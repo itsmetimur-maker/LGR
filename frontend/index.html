@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LifeGraph</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 26 26%22%3E%3Ccircle cx=%2213%22 cy=%2213%22 r=%2210%22 fill=%22%233b6ef5%22/%3E%3C/svg%3E">
+</head>
+<body>
+<div id="app">
+  <nav id="nav">
+    <div class="logo"><svg width="26" height="26" viewBox="0 0 26 26"><circle cx="6" cy="19" r="3.5" fill="#2f9e6b"/><circle cx="20" cy="18" r="3.5" fill="#e8823a"/><circle cx="13" cy="6" r="4" fill="#3b6ef5"/><path d="M8.5 16.5L11.5 9M17.5 15.5L14.5 9.5M9.5 19h7" stroke="#9a9a9e" stroke-width="1.6"/></svg><span>LifeGraph</span></div>
+    <div id="navItems"></div>
+    <div class="nav-spacer"></div>
+    <div class="nav-foot">
+      <button class="nav-item" data-act="quick"><span class="ic">⌘</span><span class="lbl">Быстрый ввод</span><span class="kbd">Ctrl+K</span></button>
+      <div class="row" style="padding:0 6px"><button class="btn sm" id="undoBtn" data-act="undo">↶ Отменить</button><button class="btn sm" id="redoBtn" data-act="redo">↷</button></div>
+      <div class="save-state" id="saveState"></div>
+    </div>
+  </nav>
+  <main id="main">
+    <header id="topbar"><h1 id="viewTitle"></h1><div id="toolbar"></div></header>
+    <section id="view"></section>
+    <div id="graphWrap">
+      <div id="cy"></div>
+      <div class="link-hint" id="linkHint"></div>
+      <div class="graph-stats" id="graphStats"></div>
+      <details class="graph-overlay"><summary class="small" style="cursor:pointer">Легенда</summary>
+        <div class="legend">
+          <span>◎ сфера</span><span>◆ цель</span><span>☐ действие</span><span>↻ привычка</span><span>✦ навык</span><span>∿ метрика</span><span>▲ барьер</span><span>⬟ ресурс</span>
+        </div>
+        <div class="legend" style="margin-top:4px">
+          <span><svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="currentColor" stroke-width="2"/></svg>влияет +</span>
+          <span><svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="var(--bad)" stroke-width="2" stroke-dasharray="4 3"/></svg>ослабляет</span>
+          <span><svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="currentColor" stroke-width="2" stroke-dasharray="1 3"/></svg>требует</span>
+          <span><svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="2 3"/></svg>измеряет</span>
+          <span class="faint">Двойной клик — новый узел · ПКМ — меню · заливка — прогресс · размер — влияние</span>
+        </div>
+      </details>
+    </div>
+  </main>
+  <aside id="panel"></aside>
+  <footer id="chat">
+    <div class="chat-head" data-act="chatTog"><b>ИИ-ассистент</b><span>— команды на естественном языке, изменения только после подтверждения</span><span style="margin-left:auto" id="chatToggle">▴</span></div>
+    <div id="chatLog"></div>
+    <div class="ai-bar" id="aiBar"></div>
+    <div class="suggest" id="chatSuggest"></div>
+    <div class="chat-input"><input class="inp" id="chatInput" placeholder="Например: «Добавь цель повысить выносливость» или «Покажи слабые места»   ( / — фокус )" autocomplete="off"><button class="btn primary" data-act="chatSend">Отправить</button></div>
+  </footer>
+</div>
+<div id="modal"></div>
+<div id="toasts"></div>
+<script src="vendor/layout-base.js"></script>
+<script src="vendor/cose-base.js"></script>
+<script src="vendor/cytoscape-fcose.js"></script>
+<script src="vendor/cytoscape.min.js"></script>
+<script src="js/data.js"></script>
+<script src="js/server.js"></script>
+<script src="js/analytics.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/graph.js"></script>
+<script src="js/views.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/chat.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

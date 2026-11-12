@@ -1,0 +1,314 @@
+"""Работа с данными: чтение/запись узлов и связей, проверки целостности, пакетная синхронизация."""
+from __future__ import annotations
+
+import json
+import secrets
+import sqlite3
+import time
+from collections import deque
+from typing import Any
+
+from .catalog import CHECK_RESULTS, EDGE_TYPES, JOURNAL_TYPES, NODE_COLUMNS, NODE_TYPES, STATUSES
+
+LOG_LIMIT = 400
+
+
+class ValidationError(ValueError):
+    """Ошибка данных — уходит клиенту как HTTP 400 с понятным текстом."""
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(5)}"
+
+
+# ---------------------------------------------------------------- узлы
+def node_to_row(n: dict) -> dict:
+    if not isinstance(n, dict):
+        raise ValidationError("Узел должен быть объектом")
+    nid = n.get("id")
+    if not isinstance(nid, str) or not nid or len(nid) > 64:
+        raise ValidationError("У узла нет корректного id")
+    if n.get("type") not in NODE_TYPES:
+        raise ValidationError(f"Неизвестный тип узла: {n.get('type')!r}")
+    title = n.get("title")
+    if not isinstance(title, str) or not title.strip():
+        raise ValidationError(f"У узла {nid} пустое название")
+    status = n.get("status")
+    if status is not None and status not in STATUSES:
+        raise ValidationError(f"Неизвестный статус {status!r} у узла «{title}»")
+    imp = n.get("importance")
+    if imp is not None and (not isinstance(imp, (int, float)) or not 1 <= imp <= 5):
+        raise ValidationError(f"Важность должна быть от 1 до 5 (узел «{title}»)")
+    tags = n.get("tags") or []
+    if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+        raise ValidationError(f"Теги узла «{title}» должны быть списком строк")
+    pos = n.get("pos") or {}
+    props = {k: v for k, v in n.items() if k not in NODE_COLUMNS}
+    return {
+        "id": nid, "type": n["type"], "title": title.strip(), "description": n.get("desc") or "",
+        "tags": json.dumps(tags, ensure_ascii=False), "importance": imp, "status": status,
+        "archived": 1 if n.get("archived") else 0, "created": n.get("created") or now_ms(),
+        "updated": n.get("updated") or now_ms(), "pos_x": pos.get("x"), "pos_y": pos.get("y"),
+        "props": json.dumps(props, ensure_ascii=False),
+    }
+
+
+def row_to_node(r: sqlite3.Row) -> dict:
+    n: dict[str, Any] = json.loads(r["props"] or "{}")
+    n.update({"id": r["id"], "type": r["type"], "title": r["title"], "desc": r["description"],
+              "tags": json.loads(r["tags"] or "[]"), "created": r["created"], "updated": r["updated"]})
+    if r["importance"] is not None:
+        n["importance"] = r["importance"]
+    if r["status"] is not None:
+        n["status"] = r["status"]
+    if r["archived"]:
+        n["archived"] = True
+    if r["pos_x"] is not None and r["pos_y"] is not None:
+        n["pos"] = {"x": r["pos_x"], "y": r["pos_y"]}
+    return n
+
+
+NODE_SQL_COLS = ["id", "type", "title", "description", "tags", "importance", "status", "archived", "created", "updated", "pos_x", "pos_y", "props"]
+
+
+def upsert_node(conn: sqlite3.Connection, n: dict) -> None:
+    row = node_to_row(n)
+    cols = ", ".join(NODE_SQL_COLS)
+    marks = ", ".join(f":{c}" for c in NODE_SQL_COLS)
+    upd = ", ".join(f"{c}=excluded.{c}" for c in NODE_SQL_COLS if c != "id")
+    conn.execute(f"INSERT INTO nodes ({cols}) VALUES ({marks}) ON CONFLICT(id) DO UPDATE SET {upd}", row)
+
+
+def get_node(conn: sqlite3.Connection, nid: str) -> dict | None:
+    r = conn.execute("SELECT * FROM nodes WHERE id = ?", (nid,)).fetchone()
+    return row_to_node(r) if r else None
+
+
+def list_nodes(conn: sqlite3.Connection, type_: str | None = None, archived: bool = True) -> list[dict]:
+    sql, args = "SELECT * FROM nodes WHERE 1=1", []
+    if type_:
+        sql += " AND type = ?"; args.append(type_)
+    if not archived:
+        sql += " AND archived = 0"
+    return [row_to_node(r) for r in conn.execute(sql + " ORDER BY created, id", args)]
+
+
+# ---------------------------------------------------------------- связи
+def edge_from_row(r: sqlite3.Row) -> dict:
+    e = {"id": r["id"], "source": r["source"], "target": r["target"], "type": r["type"], "weight": r["weight"], "origin": r["origin"]}
+    if r["comment"]:
+        e["comment"] = r["comment"]
+    return e
+
+
+def edge_basic_check(conn: sqlite3.Connection, e: dict) -> dict:
+    if not isinstance(e, dict) or not isinstance(e.get("id"), str) or not e["id"]:
+        raise ValidationError("У связи нет корректного id")
+    if e.get("type") not in EDGE_TYPES:
+        raise ValidationError(f"Неизвестный тип связи: {e.get('type')!r}")
+    if e.get("source") == e.get("target"):
+        raise ValidationError("Нельзя связать узел с самим собой")
+    for k in ("source", "target"):
+        if not conn.execute("SELECT 1 FROM nodes WHERE id = ?", (e.get(k),)).fetchone():
+            raise ValidationError(f"Связь {e['id']}: узел {e.get(k)!r} не найден")
+    try:
+        w = float(e.get("weight", 1))
+    except (TypeError, ValueError):
+        raise ValidationError("Вес связи должен быть числом") from None
+    if e["type"] == "influences" and not -1 <= w <= 1:
+        raise ValidationError("Вес связи «влияет» должен быть от −1 до +1")
+    return {"id": e["id"], "source": e["source"], "target": e["target"], "type": e["type"], "weight": w,
+            "comment": e.get("comment") or "", "origin": e.get("origin") or "user", "created": e.get("created") or now_ms()}
+
+
+def upsert_edge(conn: sqlite3.Connection, e: dict) -> None:
+    row = edge_basic_check(conn, e)
+    conn.execute("""INSERT INTO edges (id, source, target, type, weight, comment, origin, created)
+                    VALUES (:id, :source, :target, :type, :weight, :comment, :origin, :created)
+                    ON CONFLICT(id) DO UPDATE SET source=excluded.source, target=excluded.target, type=excluded.type,
+                    weight=excluded.weight, comment=excluded.comment, origin=excluded.origin""", row)
+
+
+def _reach(conn: sqlite3.Connection, start: str, goal: str, etype: str) -> bool:
+    adj: dict[str, list[str]] = {}
+    for r in conn.execute("""SELECT e.source, e.target FROM edges e JOIN nodes a ON a.id = e.source JOIN nodes b ON b.id = e.target
+                             WHERE e.type = ? AND a.archived = 0 AND b.archived = 0""", (etype,)):
+        adj.setdefault(r[0], []).append(r[1])
+    seen, q = set(), deque([start])
+    while q:
+        x = q.popleft()
+        if x == goal:
+            return True
+        if x in seen:
+            continue
+        seen.add(x)
+        q.extend(adj.get(x, []))
+    return False
+
+
+def validate_new_edge(conn: sqlite3.Connection, source: str, target: str, etype: str) -> None:
+    """Полная проверка по правилам ТЗ (те же, что в интерфейсе)."""
+    a, b = get_node(conn, source), get_node(conn, target)
+    if not a or not b:
+        raise ValidationError("Узел не найден")
+    if source == target:
+        raise ValidationError("Нельзя связать узел с самим собой")
+    if etype not in EDGE_TYPES:
+        raise ValidationError(f"Неизвестный тип связи: {etype!r}")
+    if conn.execute("SELECT 1 FROM edges WHERE source=? AND target=? AND type=?", (source, target, etype)).fetchone():
+        raise ValidationError("Такая связь уже есть")
+    if etype == "part":
+        if b["type"] not in ("goal", "sphere"):
+            raise ValidationError("«Часть» может вести только к цели или сфере")
+        if a["type"] in ("sphere", "metric", "resource"):
+            raise ValidationError("Сфера, метрика и ресурс не входят в иерархию")
+        if _reach(conn, target, source, "part"):
+            raise ValidationError("Получится цикл в иерархии")
+    if etype == "requires" and _reach(conn, target, source, "requires"):
+        raise ValidationError("Получится цикл зависимостей")
+    if etype == "measures" and a["type"] != "metric":
+        raise ValidationError("«Измеряет» начинается с метрики")
+    if etype == "uses" and b["type"] != "resource":
+        raise ValidationError("«Использует» ведёт к ресурсу")
+    if etype == "influences" and b["type"] == "sphere":
+        raise ValidationError("Для сферы используйте связь «часть»")
+
+
+def list_edges(conn: sqlite3.Connection) -> list[dict]:
+    return [edge_from_row(r) for r in conn.execute("SELECT * FROM edges ORDER BY created, id")]
+
+
+# ---------------------------------------------------------------- журнал изменений
+def add_log(conn: sqlite3.Connection, label: str, ids: list[str] | None = None, origin: str = "user", t: int | None = None) -> None:
+    conn.execute("INSERT INTO change_log (t, label, ids, origin) VALUES (?, ?, ?, ?)",
+                 (t or now_ms(), str(label)[:500], json.dumps(ids or [], ensure_ascii=False), origin or "user"))
+
+
+# ---------------------------------------------------------------- полное состояние (формат интерфейса)
+def load_state(conn: sqlite3.Connection) -> dict:
+    checks = {f"{r['date']}|{r['node_id']}": {"result": r["result"], "t": r["t"] or 0}
+              for r in conn.execute("SELECT * FROM checks")}
+    mv: dict[str, dict[str, float]] = {}
+    for r in conn.execute("SELECT * FROM metric_values"):
+        mv.setdefault(r["metric_id"], {})[r["date"]] = r["value"]
+    journal = {}
+    for r in conn.execute("SELECT * FROM journal"):
+        j = {"text": r["text"], "t": r["t"] or 0}
+        if r["type"] and r["type"] != "entry":
+            j["type"] = r["type"]
+        tags = json.loads(r["tags"] or "[]")
+        if tags:
+            j["tags"] = tags
+        journal[r["date"]] = j
+    reviews = {r["week"]: json.loads(r["data"]) for r in conn.execute("SELECT * FROM reviews")}
+    log = [{"t": r["t"], "label": r["label"], "ids": json.loads(r["ids"]), "origin": r["origin"]}
+           for r in conn.execute("SELECT * FROM change_log ORDER BY t DESC, id DESC LIMIT ?", (LOG_LIMIT,))]
+    srow = conn.execute("SELECT value FROM settings WHERE key = 'app'").fetchone()
+    return {"version": 1, "nodes": list_nodes(conn), "edges": list_edges(conn), "checks": checks,
+            "metricValues": mv, "journal": journal, "reviews": reviews, "log": log,
+            "settings": json.loads(srow["value"]) if srow else {}}
+
+
+def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
+    """Пакет изменений от интерфейса. Выполняется целиком в одной транзакции (вызывающий открывает её)."""
+    if not isinstance(ops, dict):
+        raise ValidationError("Ожидался объект с изменениями")
+    stats = {"nodes": 0, "edges": 0, "checks": 0, "metrics": 0, "journal": 0, "log": 0}
+    nodes, edges = ops.get("nodes") or {}, ops.get("edges") or {}
+    for n in nodes.get("upsert") or []:
+        upsert_node(conn, n); stats["nodes"] += 1
+    for eid in edges.get("delete") or []:
+        conn.execute("DELETE FROM edges WHERE id = ?", (eid,)); stats["edges"] += 1
+    for nid in nodes.get("delete") or []:
+        conn.execute("DELETE FROM nodes WHERE id = ?", (nid,)); stats["nodes"] += 1
+    for e in edges.get("upsert") or []:
+        upsert_edge(conn, e); stats["edges"] += 1
+
+    ch = ops.get("checks") or {}
+    for key in ch.get("delete") or []:
+        d, _, nid = str(key).partition("|")
+        conn.execute("DELETE FROM checks WHERE date = ? AND node_id = ?", (d, nid)); stats["checks"] += 1
+    for key, v in (ch.get("upsert") or {}).items():
+        d, _, nid = str(key).partition("|")
+        if v.get("result") not in CHECK_RESULTS:
+            raise ValidationError(f"Неизвестный результат отметки: {v.get('result')!r}")
+        _require_node(conn, nid, "отметки")
+        conn.execute("INSERT OR REPLACE INTO checks (date, node_id, result, t) VALUES (?, ?, ?, ?)", (d, nid, v["result"], v.get("t") or 0))
+        stats["checks"] += 1
+
+    mv = ops.get("metricValues") or {}
+    for mid, d in mv.get("delete") or []:
+        conn.execute("DELETE FROM metric_values WHERE metric_id = ? AND date = ?", (mid, d)); stats["metrics"] += 1
+    for mid, d, val in mv.get("upsert") or []:
+        _require_node(conn, mid, "метрики")
+        try:
+            val = float(val)
+        except (TypeError, ValueError):
+            raise ValidationError("Значение метрики должно быть числом") from None
+        conn.execute("INSERT OR REPLACE INTO metric_values (metric_id, date, value) VALUES (?, ?, ?)", (mid, d, val)); stats["metrics"] += 1
+
+    jr = ops.get("journal") or {}
+    for d in jr.get("delete") or []:
+        conn.execute("DELETE FROM journal WHERE date = ?", (d,)); stats["journal"] += 1
+    for d, v in (jr.get("upsert") or {}).items():
+        jt = v.get("type") or "entry"
+        if jt not in JOURNAL_TYPES:
+            raise ValidationError(f"Неизвестный тип записи журнала: {jt!r}")
+        tags = v.get("tags") or []
+        if not isinstance(tags, list) or not all(isinstance(x, str) for x in tags):
+            raise ValidationError("Теги записи журнала должны быть списком строк")
+        conn.execute("INSERT OR REPLACE INTO journal (date, text, t, type, tags) VALUES (?, ?, ?, ?, ?)",
+                     (d, str(v.get("text", "")), v.get("t") or now_ms(), jt, json.dumps(tags, ensure_ascii=False))); stats["journal"] += 1
+
+    rv = ops.get("reviews") or {}
+    for w in rv.get("delete") or []:
+        conn.execute("DELETE FROM reviews WHERE week = ?", (w,))
+    for w, v in (rv.get("upsert") or {}).items():
+        conn.execute("INSERT OR REPLACE INTO reviews (week, data) VALUES (?, ?)", (w, json.dumps(v, ensure_ascii=False)))
+
+    if isinstance(ops.get("settings"), dict):
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('app', ?)", (json.dumps(ops["settings"], ensure_ascii=False),))
+
+    for entry in ops.get("log") or []:
+        add_log(conn, entry.get("label", ""), entry.get("ids"), entry.get("origin", "user"), entry.get("t")); stats["log"] += 1
+    return stats
+
+
+def _require_node(conn: sqlite3.Connection, nid: str, what: str) -> None:
+    if not conn.execute("SELECT 1 FROM nodes WHERE id = ?", (nid,)).fetchone():
+        raise ValidationError(f"Для {what} указан несуществующий узел {nid!r}")
+
+
+def replace_all(conn: sqlite3.Connection, state: dict) -> dict:
+    """Полная замена данных (импорт JSON). Связи с отсутствующими узлами пропускаются."""
+    if not isinstance(state.get("nodes"), list) or not isinstance(state.get("edges"), list):
+        raise ValidationError("В файле нет списков nodes и edges")
+    for t in ("change_log", "reviews", "journal", "metric_values", "checks", "edges", "nodes", "settings"):
+        conn.execute(f"DELETE FROM {t}")
+    ids = {n.get("id") for n in state["nodes"]}
+    skipped = sum(1 for e in state["edges"] if e.get("source") not in ids or e.get("target") not in ids)
+    ops = {
+        "nodes": {"upsert": state["nodes"]},
+        "edges": {"upsert": [e for e in state["edges"] if e.get("source") in ids and e.get("target") in ids]},
+        "checks": {"upsert": {k: v for k, v in (state.get("checks") or {}).items() if k.partition("|")[2] in ids}},
+        "metricValues": {"upsert": [[m, d, v] for m, vals in (state.get("metricValues") or {}).items() if m in ids for d, v in vals.items()]},
+        "journal": {"upsert": state.get("journal") or {}},
+        "reviews": {"upsert": state.get("reviews") or {}},
+        "settings": state.get("settings") or {},
+        "log": list(reversed(state.get("log") or [])),
+    }
+    stats = apply_sync(conn, ops)
+    stats["skippedEdges"] = skipped
+    return stats
+
+
+def counts(conn: sqlite3.Connection) -> dict:
+    q = lambda sql: conn.execute(sql).fetchone()[0]
+    return {"nodes": q("SELECT COUNT(*) FROM nodes WHERE archived = 0"), "archived": q("SELECT COUNT(*) FROM nodes WHERE archived = 1"),
+            "edges": q("SELECT COUNT(*) FROM edges"), "checks": q("SELECT COUNT(*) FROM checks"),
+            "metricValues": q("SELECT COUNT(*) FROM metric_values"), "journal": q("SELECT COUNT(*) FROM journal"),
+            "log": q("SELECT COUNT(*) FROM change_log")}

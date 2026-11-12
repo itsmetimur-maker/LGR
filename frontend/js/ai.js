@@ -1,0 +1,178 @@
+'use strict';
+/* ================= ИИ: связь интерфейса с локальной моделью через сервер =================
+   Режимы: «Помощник» (команды и вопросы), «Анализ дневника», «Обзор периода».
+   Если ИИ на этом компьютере выключен или недоступен — чат работает на шаблонах (chat.js),
+   а тяжёлые запросы можно поставить в очередь «сделать дома». */
+const AI = {
+  status: null, mode: 'assistant', days: 30, checking: false,
+
+  get on(){ return !!(Store.server && this.status && this.status.enabled); },
+
+  async refresh(){
+    if (!Store.server) { this.status = null; this.renderBar(); return null; }
+    this.checking = true; this.renderBar();
+    try { const r = await fetch('api/ai/status', {cache: 'no-store'}); this.status = await r.json(); }
+    catch(e) { this.status = null; }
+    this.checking = false; this.renderBar();
+    return this.status;
+  },
+
+  /** Сжатая сводка аналитики для модели: ИИ объясняет готовые цифры, а не считает сам */
+  snapshot(){
+    const goals = D.nodes('goal').filter(g => ['active', 'idea', 'paused'].includes(g.status)).map(g => {
+      const p = Analytics.progress(g.id), f = Analytics.forecast(g.id);
+      return {id: g.id, title: g.title, progress: p ? round(p.value, 2) : null, forecast: f ? f.text : ''};
+    });
+    const I = Analytics.influence();
+    const influence = D.nodes().filter(n => !['goal', 'sphere'].includes(n.type)).map(n => ({id: n.id, title: n.title, score: Math.round(I.score.get(n.id)?.score || 0)}))
+      .sort((a, b) => b.score - a.score).slice(0, 8);
+    const corr = Analytics.correlations().pairs.filter(p => Math.abs(p.rho) >= 0.3).sort((a, b) => Math.abs(b.rho) - Math.abs(a.rho)).slice(0, 4)
+      .map(p => `«${p.a.title}» → «${p.b.title}»${p.lag ? ` через ${p.lag} дн.` : ''}: ${fmtNum(p.rho)}`);
+    return {
+      goals,
+      diagnostics: Analytics.diagnostics().slice(0, 10).map(d => ({title: d.title, text: d.text})),
+      habits: D.nodes('habit').map(h => ({id: h.id, title: h.title, rate: Analytics.adherence(h.id)?.rate ?? null})),
+      balance: Analytics.sphereBalance(28).map(b => ({sphere: b.sphere.title, actual: round(b.actual, 2), desired: round(b.desired, 2)})),
+      influence, correlations: corr,
+    };
+  },
+
+  async post(url, body){
+    const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    return j;
+  },
+  ask(mode, text, webQueries){
+    return this.post('api/ai/chat', {mode, text, analytics: this.snapshot(), focus: App.sel?.kind === 'node' ? App.sel.id : null,
+      days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null});
+  },
+
+  /* ---------- интернет: запросы всегда показываются перед отправкой ---------- */
+  async confirmWeb(text){
+    let qs; try { qs = (await this.post('api/ai/web/plan', {text: text || '', analytics: this.snapshot()})).queries; } catch(e) { toast('Не удалось составить запрос: ' + e.message, 'bad'); return null; }
+    if (!qs.length) return null;
+    return new Promise(res => {
+      UI.open(`<h3>Поиск в интернете</h3>
+        <div class="muted small" style="margin-bottom:10px">В интернет уйдёт <b>только этот текст</b> (${this.status.webProvider === 'wikipedia' ? 'в Википедию' : 'в DuckDuckGo'}). Ваши записи, цели и цифры не отправляются. Запросы можно исправить; пустая строка не отправляется.</div>
+        ${qs.map((q, i) => `<input class="inp" style="margin-bottom:6px" data-wq="${i}" value="${esc(q)}">`).join('')}
+        <div class="actions"><button class="btn" id="wqNo">Без интернета</button><button class="btn primary" id="wqYes" autofocus>Искать</button></div>`);
+      $('#wqNo').onclick = () => { UI.close(); res(null); };
+      $('#wqYes').onclick = () => { const v = $$('[data-wq]').map(i => i.value.trim()).filter(Boolean); UI.close(); res(v.length ? v : null); };
+    });
+  },
+  srcLink(x){
+    if (x.kind === 'web' || x.url) return `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a> <span class="faint">${esc(x.site || 'интернет')}</span>`;
+    if (x.chunk) return `<a href="#" data-act="kbChunk" data-id="${x.chunk}">${esc(x.title)}, ${esc(x.locator || '')}</a> <span class="faint">библиотека</span>`;
+    return esc(x.title || '');
+  },
+
+  /* ---------- подсказки ---------- */
+  suggestions: [], suggBusy: false, suggNotes: [],
+  async loadSuggestions(){
+    if (!Store.server) return;
+    try { this.suggestions = await (await fetch('api/ai/suggestions', {cache: 'no-store'})).json(); } catch(e) { this.suggestions = []; }
+    this.renderSuggestions();
+  },
+  async makeSuggestions(withWeb){
+    if (this.suggBusy) return; this.suggBusy = true; this.suggNotes = []; this.renderSuggestions();
+    try {
+      let wq = null; if (withWeb && this.status?.web) wq = await this.confirmWeb('');
+      const r = await this.post('api/ai/suggest', {analytics: this.snapshot(), webQueries: wq});
+      this.suggestions = r.suggestions; this.suggNotes = r.notes || [];
+      if (!r.added.length && !this.suggNotes.length) this.suggNotes = ['Новых подсказок нет — ИИ не нашёл, что добавить к уже предложенному.'];
+    } catch(e) { this.suggNotes = ['Не удалось получить подсказки: ' + e.message]; }
+    this.suggBusy = false; await this.refresh(); this.renderSuggestions();
+  },
+  async decide(id, status){
+    const sg = this.suggestions.find(x => x.id === id); if (!sg) return;
+    let created = [];
+    if (status === 'accepted' || status === 'open') {
+      const r = Chat.run(sg.commands); created = r.created;
+      if (sg.commands.length) toast('Подсказка применена', null, true);
+    }
+    try { await this.post('api/ai/suggestions/' + id, {status: status === 'open' ? 'accepted' : status}); } catch(e) { toast(e.message, 'bad'); }
+    this.suggestions = this.suggestions.filter(x => x.id !== id); this.renderSuggestions();
+    if (status === 'open') { const target = created[0] || sg.commands.map(c => c.id || c.target).find(x => x && D.node(x)); if (target) { App.select(target); App.panelTab = 'props'; App.renderPanel(); } }
+  },
+  suggHtml(){
+    const SRC = {data: ['ваши данные', ''], library: ['библиотека', 'acc'], web: ['интернет', 'warn'], general: ['общая рекомендация, без источника', '']};
+    const canAsk = this.on;
+    let h = `<h3>Подсказки ИИ <span class="sub">${this.suggestions.length ? this.suggestions.length + ' · вы решаете, что применить' : ''}</span></h3>`;
+    h += this.suggestions.map(sg => `<div class="sugg">
+        <div class="row" style="align-items:flex-start"><b style="flex:1">${esc(sg.title)}</b><span class="pill ${SRC[sg.source]?.[1] || ''}">${SRC[sg.source]?.[0] || sg.source}</span></div>
+        <div class="small muted" style="margin:3px 0">${esc(sg.reason)}</div>
+        ${sg.source === 'library' || sg.source === 'web' ? `<div class="small" style="margin:3px 0">Источник: ${this.srcLink(sg.src)}${sg.src.excerpt ? `<div class="faint" style="margin-top:2px">«${esc(sg.src.excerpt.slice(0, 220))}${sg.src.excerpt.length > 220 ? '…' : ''}»</div>` : ''}</div>` : ''}
+        ${sg.commands.length ? `<ul class="small" style="margin:4px 0 6px;padding-left:18px">${sg.commands.map(c => `<li>${Chat.describe(c, sg.commands)}</li>`).join('')}</ul>` : '<div class="small faint" style="margin:4px 0 6px">Совет без изменений в графе.</div>'}
+        <div class="row wrap"><button class="btn sm primary" data-act="suggDecide" data-id="${sg.id}" data-v="accepted">${sg.commands.length ? 'Принять' : 'Учту'}</button>
+          ${sg.commands.length ? `<button class="btn sm" data-act="suggDecide" data-id="${sg.id}" data-v="open" title="Применить и открыть узел для правки">Принять и изменить</button>` : ''}
+          <button class="btn sm" data-act="suggDecide" data-id="${sg.id}" data-v="snoozed" title="Напомнить через неделю">Позже</button>
+          <button class="btn sm ghost danger" data-act="suggDecide" data-id="${sg.id}" data-v="rejected" title="Больше не предлагать">Отклонить</button></div></div>`).join('');
+    if (!this.suggestions.length) h += `<div class="muted small" style="margin-bottom:8px">${canAsk ? 'Сейчас подсказок нет.' : Store.server ? 'ИИ на этом компьютере выключен. Подсказки, приготовленные на компьютере с ИИ, появятся здесь после синхронизации.' : 'Подсказки доступны при работе через сервер.'}</div>`;
+    h += this.suggNotes.map(n => `<div class="small faint" style="margin:4px 0">${esc(n)}</div>`).join('');
+    if (canAsk) h += `<div class="row wrap" style="margin-top:8px"><button class="btn sm" data-act="suggMake" ${this.suggBusy ? 'disabled' : ''}>${this.suggBusy ? 'ИИ думает…' : 'Что посоветуешь?'}</button>
+      ${this.status.web ? `<button class="btn sm" data-act="suggMake" data-web="1" ${this.suggBusy ? 'disabled' : ''}>…с поиском в интернете</button>` : ''}
+      <span class="faint small">источники: ваши данные${this.status.library && this.status.libraryDocs ? ' + библиотека (' + this.status.libraryDocs + ')' : ''}${this.status.web ? ' + интернет по кнопке' : ''}</span></div>`;
+    return h;
+  },
+  renderSuggestions(){ const el = $('#suggCard'); if (el) el.innerHTML = this.suggHtml(); },
+  /** Раз в день при запуске — если ИИ доступен и включена автоподготовка. Интернет автоматически не используется. */
+  async autoSuggest(){
+    await this.loadSuggestions();
+    if (this.on && this.status.autoSuggest && !this.status.suggestedToday && D.nodes('goal').length && this.suggestions.length < 3) this.makeSuggestions(false);
+  },
+
+  async queue(mode, text){
+    const r = await fetch('api/ai/queue', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({mode, text, days: mode === 'assistant' ? null : this.days, analytics: this.snapshot()})});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'ошибка');
+    await this.refresh();
+  },
+  async runQueue(){
+    const r = await fetch('api/ai/queue/run', {method: 'POST'}); const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'ошибка');
+    const items = await (await fetch('api/ai/queue', {cache: 'no-store'})).json();
+    await this.refresh();
+    return items.filter(x => j.some(d => d.id === x.id));
+  },
+  async history(limit=8){ try { return await (await fetch('api/ai/history?limit=' + limit, {cache: 'no-store'})).json(); } catch(e) { return []; } },
+  async config(patch){
+    const r = await fetch('api/ai/config', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ai: patch})});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'ошибка');
+    return this.refresh();
+  },
+
+  /** Простой Markdown → HTML: **жирный**, списки «- » и «1.», абзацы */
+  md(text){
+    const lines = esc(String(text || '').trim()).split(/\n/); let html = '', list = null;
+    const close = () => { if (list) { html += `</${list}>`; list = null; } };
+    for (let l of lines) {
+      l = l.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+      let m;
+      if ((m = l.match(/^\s*[-•*]\s+(.*)$/))) { if (list !== 'ul') { close(); html += '<ul class="md">'; list = 'ul'; } html += `<li>${m[1]}</li>`; }
+      else if ((m = l.match(/^\s*\d+[.)]\s+(.*)$/)) && !/^<b>/.test(l.trim())) { if (list !== 'ol') { close(); html += '<ol class="md">'; list = 'ol'; } html += `<li>${m[1]}</li>`; }
+      else { close(); html += l.trim() ? `<div>${l}</div>` : '<div style="height:6px"></div>'; }
+    }
+    close(); return html;
+  },
+
+  renderBar(){
+    const el = $('#aiBar'); if (!el) return;
+    const s = this.status; const modes = [['assistant', 'Помощник'], ['journal', 'Анализ дневника'], ['review', 'Обзор периода']];
+    let badge;
+    if (!Store.server) badge = '<span class="pill" title="Файл открыт без сервера">ИИ недоступен — шаблоны</span>';
+    else if (this.checking && !s) badge = '<span class="pill">проверяю ИИ…</span>';
+    else if (this.on) badge = `<span class="pill good" title="${esc(s.url)}">ИИ: ${esc(s.model)}</span>`;
+    else badge = `<span class="pill" title="${esc(s?.error || '')}">ИИ выключен — шаблоны</span>`;
+    const q = s?.queue ? (this.on ? `<button class="btn sm" data-act="aiQueueRun">Очередь: ${s.queue} — выполнить</button>` : `<span class="pill warn" title="Выполнится на компьютере с ИИ">в очереди: ${s.queue}</span>`) : '';
+    el.innerHTML = `<div class="seg">${modes.map(([k, l]) => `<button class="${this.mode === k ? 'on' : ''}" data-act="aiMode" data-v="${k}">${l}</button>`).join('')}</div>
+      ${this.mode !== 'assistant' ? `<select class="inp sm" data-ch="aiDays" title="Период">${[[7, '7 дней'], [14, '14 дней'], [30, '30 дней'], [90, '90 дней']].map(([v, l]) => `<option value="${v}" ${this.days == v ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
+      ${this.on ? `<label class="chk small" title="Искать ответы в загруженных книгах и статьях"><input type="checkbox" data-ch="aiSrc" data-k="library" ${s.library ? 'checked' : ''}> Библиотека${s.libraryDocs ? ' (' + s.libraryDocs + ')' : ''}</label>
+        <label class="chk small" title="На вопросы — поиск в интернете. Запрос показывается перед отправкой"><input type="checkbox" data-ch="aiSrc" data-k="web" ${s.web ? 'checked' : ''}> Интернет</label>` : ''}
+      <span style="flex:1"></span>${q}${badge}`;
+    const sug = $('#chatSuggest'); if (sug) sug.style.display = this.mode === 'assistant' ? '' : 'none';
+    const inp = $('#chatInput');
+    if (inp) inp.placeholder = this.mode === 'assistant' ? 'Например: «Добавь цель повысить выносливость» или «Покажи слабые места»   ( / — фокус )'
+      : this.mode === 'journal' ? 'Вопрос к дневнику (необязательно), например: «что выбивает меня из колеи?» — и Enter' : 'Вопрос к обзору (необязательно) — и Enter';
+  },
+};

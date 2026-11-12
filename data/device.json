@@ -1,0 +1,18 @@
+{
+  "name": "",
+  "ai": {
+    "mode": "on",
+    "url": "http://127.0.0.1:11434",
+    "model": "qwen3:8b",
+    "embedModel": "bge-m3",
+    "embedOnCpu": true,
+    "keepAlive": "5m",
+    "numCtx": 8192,
+    "timeout": 300,
+    "library": true,
+    "web": true,
+    "webProvider": "wikipedia",
+    "webBase": "",
+    "autoSuggest": true
+  }
+}

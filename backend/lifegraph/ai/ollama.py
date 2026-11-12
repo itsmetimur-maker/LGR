@@ -1,0 +1,79 @@
+"""Клиент локального сервера Ollama (http://127.0.0.1:11434). Только стандартная библиотека Python."""
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.request
+
+
+class OllamaError(RuntimeError):
+    pass
+
+
+class Ollama:
+    def __init__(self, url: str = "http://127.0.0.1:11434", timeout: float = 300):
+        self.url = url.rstrip("/")
+        self.timeout = timeout
+
+    # ------------------------------------------------------------ транспорт
+    def _req(self, path: str, body: dict | None = None, timeout: float | None = None) -> dict:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+        req = urllib.request.Request(self.url + path, data=data, method="POST" if body is not None else "GET",
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")
+            try:
+                detail = json.loads(detail).get("error", detail)
+            except ValueError:
+                pass
+            raise OllamaError(f"Ollama ответила ошибкой {e.code}: {detail}") from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            raise OllamaError(f"Нет связи с Ollama ({self.url}): {getattr(e, 'reason', e)}") from None
+
+    # ------------------------------------------------------------ сведения
+    def models(self) -> list[dict]:
+        return self._req("/api/tags", timeout=3).get("models", [])
+
+    def loaded(self) -> list[dict]:
+        return self._req("/api/ps", timeout=3).get("models", [])
+
+    # ------------------------------------------------------------ генерация
+    def chat(self, model: str, messages: list[dict], *, schema: dict | None = None, think: bool | None = False,
+             temperature: float = 0.2, num_ctx: int = 8192, keep_alive: str = "5m") -> dict:
+        """Ответ модели. Возвращает {'content', 'thinking', 'ms', 'promptTokens', 'evalTokens', 'tokensPerSec'}."""
+        body = {"model": model, "messages": messages, "stream": False, "keep_alive": keep_alive,
+                "options": {"temperature": temperature, "num_ctx": num_ctx}}
+        if schema is not None:
+            body["format"] = schema
+        if think is not None:
+            body["think"] = think
+        t0 = time.perf_counter()
+        try:
+            r = self._req("/api/chat", body)
+        except OllamaError as e:
+            if "think" in str(e).lower() and "think" in body:   # модель без режима рассуждений
+                body.pop("think")
+                r = self._req("/api/chat", body)
+            else:
+                raise
+        msg = r.get("message") or {}
+        ev, evd = r.get("eval_count", 0), r.get("eval_duration", 0)
+        return {"content": msg.get("content", ""), "thinking": msg.get("thinking", ""),
+                "ms": round((time.perf_counter() - t0) * 1000), "loadMs": round(r.get("load_duration", 0) / 1e6),
+                "promptMs": round(r.get("prompt_eval_duration", 0) / 1e6), "promptTokens": r.get("prompt_eval_count", 0),
+                "evalTokens": ev, "tokensPerSec": round(ev / (evd / 1e9), 1) if evd else None}
+
+    def embed(self, model: str, texts: list[str], cpu: bool = True) -> list[list[float]]:
+        """Векторы текстов. По умолчанию модель поиска считается на процессоре (num_gpu=0), чтобы не вытеснять
+        из видеопамяти основную модель — иначе каждый вопрос начинается с её перезагрузки."""
+        if not texts:
+            return []
+        body = {"model": model, "input": texts, "keep_alive": "10m"}
+        if cpu:
+            body["options"] = {"num_gpu": 0}
+        r = self._req("/api/embed", body)
+        return r.get("embeddings", [])

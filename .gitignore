@@ -1,0 +1,38 @@
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# ---------- Виртуальное окружение ----------
+.venv/
+venv/
+env/
+ENV/
+
+# ---------- Базы данных ----------
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+data/backups/
+
+# ---------- Переменные окружения / секреты ----------
+.env
+.env.*
+
+# ---------- IDE / редакторы ----------
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ---------- OS ----------
+.DS_Store
+Thumbs.db
+desktop.ini

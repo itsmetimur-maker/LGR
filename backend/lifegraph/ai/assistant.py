@@ -1,0 +1,697 @@
+"""ИИ-помощник LifeGraph: три режима работы поверх локальной модели Ollama.
+
+assistant — команды и вопросы: ответ строго JSON {reply, commands}; команды проверяются правилами сервера
+            и возвращаются интерфейсу карточкой (применяет пользователь).
+journal   — анализ дневника за период (типы записей, теги, паттерны).
+review    — обзор периода: аналитика + привычки + дневник + конспекты прошлых недель.
+
+Память: история разговоров, конспекты недель и векторы для поиска по смыслу — в базе (memory.py).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+from pathlib import Path
+from typing import Callable
+
+from .. import db, device, repo
+from ..catalog import EDGE_TYPES, JOURNAL_TYPES, NODE_TYPES, STATUSES
+from ..config import Config
+from . import kb, memory, web
+from .ollama import Ollama, OllamaError
+
+PROMPTS = Path(__file__).parent / "prompts"
+TYPE_RU = {"sphere": "сфера", "goal": "цель", "action": "действие", "habit": "привычка", "skill": "навык",
+           "metric": "метрика", "barrier": "барьер", "resource": "ресурс"}
+STATUS_RU = {"idea": "идея", "active": "активно", "paused": "пауза", "done": "достигнуто", "dropped": "отказ"}
+WEEKDAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
+MODES = ("assistant", "journal", "review")
+
+COMMAND_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "reply": {"type": "string"},
+        "commands": {"type": "array", "items": {"type": "object", "properties": {
+            "op": {"type": "string", "enum": ["create_node", "link", "update_node", "archive_node", "check", "set_metric"]},
+            "type": {"type": "string"}, "title": {"type": "string"}, "parent": {"type": "string"},
+            "source": {"type": "string"}, "target": {"type": "string"}, "edge_type": {"type": "string"},
+            "weight": {"type": "number"}, "id": {"type": "string"}, "status": {"type": "string"},
+            "importance": {"type": "integer"}, "date": {"type": "string"}, "value": {"type": "number"},
+        }, "required": ["op"]}},
+    },
+    "required": ["reply", "commands"],
+}
+
+
+_CMD_ITEM = COMMAND_SCHEMA["properties"]["commands"]["items"]
+SUGGEST_SCHEMA = {
+    "type": "object",
+    "properties": {"suggestions": {"type": "array", "items": {"type": "object", "properties": {
+        "title": {"type": "string"}, "reason": {"type": "string"}, "source": {"type": "string"},
+        "commands": {"type": "array", "items": _CMD_ITEM}}, "required": ["title", "reason", "source", "commands"]}}},
+    "required": ["suggestions"],
+}
+QUERIES_SCHEMA = {"type": "object", "properties": {"queries": {"type": "array", "items": {"type": "string"}}}, "required": ["queries"]}
+QUESTION_RE = re.compile(r"^(как|что|почему|зачем|отчего|какой|какая|какое|какие|когда|сколько|где|кто|чем|стоит ли|нужно ли|можно ли)\b", re.I)
+MAX_SUGGESTIONS = 5
+
+
+def is_question(text: str) -> bool:
+    t = text.strip()
+    return t.endswith("?") or bool(QUESTION_RE.match(t))
+
+
+class AIUnavailable(RuntimeError):
+    pass
+
+
+def prompt(name: str) -> str:
+    return (PROMPTS / f"{name}.md").read_text(encoding="utf-8")
+
+
+def norm(s: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-zа-я0-9 ]", " ", str(s).lower().replace("ё", "е"))).strip()
+
+
+def fmt_date(d: str) -> str:
+    try:
+        x = dt.date.fromisoformat(d)
+        return f"{x.day:02d}.{x.month:02d}"
+    except ValueError:
+        return d
+
+
+class Assistant:
+    def __init__(self, cfg: Config, client_factory: Callable[[dict], Ollama] | None = None, today: Callable[[], dt.date] | None = None):
+        self.cfg = cfg
+        self._factory = client_factory or (lambda s: Ollama(s["url"], s["timeout"]))
+        self._today = today or dt.date.today
+
+    # ------------------------------------------------------------ состояние
+    def settings(self) -> dict:
+        return device.load(self.cfg)["ai"]
+
+    def client(self) -> Ollama:
+        return self._factory(self.settings())
+
+    def status(self) -> dict:
+        s = self.settings()
+        out = {"mode": s["mode"], "model": s["model"], "embedModel": s["embedModel"], "url": s["url"],
+               "reachable": False, "enabled": False, "models": [], "loaded": [], "error": ""}
+        out.update({"library": s["library"], "web": s["web"], "webProvider": s["webProvider"], "autoSuggest": s["autoSuggest"]})
+        with db.reader(self.cfg) as conn:
+            out["queue"] = len(memory.queue_list(conn, "pending"))
+            out["index"] = memory.index_size(conn)
+            out["libraryDocs"] = conn.execute("SELECT COUNT(*) FROM kb_docs").fetchone()[0]
+            last = memory.get_summary(conn, "suggest:last")
+            out["suggestedToday"] = bool(last and last["text"] == self._today().isoformat())
+        if s["mode"] == "off":
+            out["error"] = "ИИ выключен в настройках этого компьютера"
+            return out
+        try:
+            c = self.client()
+            out["models"] = [m.get("name", "") for m in c.models()]
+            out["loaded"] = [{"name": m.get("name"), "vram": m.get("size_vram", 0), "size": m.get("size", 0)} for m in c.loaded()]
+            out["reachable"] = True
+        except OllamaError as e:
+            out["error"] = str(e)
+            return out
+        has = lambda name: any(m == name or m == name + ":latest" or m.split(":")[0] == name for m in out["models"])
+        out["modelInstalled"], out["embedInstalled"] = has(s["model"]), has(s["embedModel"])
+        out["enabled"] = out["modelInstalled"]
+        if not out["modelInstalled"]:
+            out["error"] = f"Модель {s['model']} не скачана: выполните  ollama pull {s['model']}"
+        return out
+
+    def _require(self) -> dict:
+        st = self.status()
+        if not st["enabled"]:
+            raise AIUnavailable(st["error"] or "ИИ недоступен")
+        return st
+
+    # ------------------------------------------------------------ данные для контекста
+    def _graph(self, conn):
+        nodes = {n["id"]: n for n in repo.list_nodes(conn) if not n.get("archived")}
+        edges = [e for e in repo.list_edges(conn) if e["source"] in nodes and e["target"] in nodes]
+        parent = {e["source"]: e["target"] for e in edges if e["type"] == "part"}
+
+        def sphere(nid, depth=0):
+            n = nodes.get(nid)
+            if not n or depth > 20:
+                return None
+            if n["type"] == "sphere":
+                return n
+            return sphere(parent[nid], depth + 1) if nid in parent else None
+        return nodes, edges, parent, sphere
+
+    def _catalog(self, conn, text: str, focus: str | None, analytics: dict, limit: int = 140):
+        """Узлы для модели с короткими ключами N1, N2…
+
+        Основной список упорядочен одинаково при любом запросе — так Ollama переиспользует уже прочитанный
+        контекст (кэш), и ответ приходит быстрее. Узлы, подходящие к запросу или к выбранному узлу, но не
+        попавшие в основной список, идут отдельно в конце запроса.
+        Возвращает (основные строки, дополнительные строки, ключ→id, id→ключ, все узлы)."""
+        nodes, edges, parent, sphere = self._graph(conn)
+        progress = {g.get("id"): g for g in (analytics.get("goals") or []) if isinstance(g, dict)}
+        words = [w[:5] for w in norm(text).split() if len(w) > 2]
+        rank = {"sphere": 0, "goal": 1, "habit": 2, "skill": 3, "barrier": 4, "metric": 5, "resource": 6, "action": 7}
+        stable = sorted(nodes.values(), key=lambda n: (1 if n.get("status") in ("done", "dropped") else 0, rank.get(n["type"], 9),
+                                                       -(n.get("importance") or 0), n["title"], n["id"]))
+        chosen = stable[:limit]
+        near = set()
+        if focus in nodes:
+            near = {focus} | {e["target"] for e in edges if e["source"] == focus} | {e["source"] for e in edges if e["target"] == focus}
+        ids = {n["id"] for n in chosen}
+        extra = [n for n in stable[limit:] if n["id"] in near or any(w in norm(n["title"]) for w in words)][:25]
+        key_of, id_of = {}, {}
+        for i, n in enumerate(chosen + extra, 1):
+            key_of[n["id"]] = f"N{i}"; id_of[f"N{i}"] = n["id"]
+
+        def line(n):
+            parts = [key_of[n["id"]], TYPE_RU[n["type"]], n["title"]]
+            sp = sphere(n["id"])
+            if sp and sp["id"] != n["id"]:
+                parts.append(f"сфера: {sp['title']}")
+            if n["id"] in parent and nodes[parent[n["id"]]]["type"] == "goal":
+                parts.append(f"входит в {key_of.get(parent[n['id']], '«' + nodes[parent[n['id']]]['title'] + '»')}")
+            if n.get("status") and n["status"] != "active" and n["type"] != "sphere":
+                parts.append(STATUS_RU.get(n["status"], n["status"]))
+            if n["type"] == "goal":
+                g = progress.get(n["id"]) or {}
+                if g.get("progress") is not None:
+                    parts.append(f"прогресс {round(100 * g['progress'])}%")
+                if n.get("deadline"):
+                    parts.append(f"срок {n['deadline']}")
+            if n["type"] == "metric" and n.get("unit"):
+                parts.append(f"ед. {n['unit']}")
+            return " | ".join(parts)
+        return [line(n) for n in chosen], [line(n) for n in extra], id_of, key_of, nodes
+
+    def _analytics_text(self, analytics: dict, key_of: dict) -> str:
+        a = analytics or {}
+        ref = lambda x: key_of.get(x.get("id"), "") if isinstance(x, dict) else ""
+        out = []
+        for g in (a.get("goals") or [])[:15]:
+            pr = f"{round(100 * g['progress'])}%" if g.get("progress") is not None else "—"
+            out.append(f"- цель {ref(g)} «{g.get('title', '')}»: прогресс {pr}; прогноз: {g.get('forecast', '—')}")
+        for d in (a.get("diagnostics") or [])[:10]:
+            out.append(f"- проблема: {d.get('title', '')} — {d.get('text', '')}")
+        hab = [f"«{h.get('title')}» {round(100 * h['rate'])}%" for h in (a.get("habits") or [])[:12] if h.get("rate") is not None]
+        if hab:
+            out.append("- регулярность привычек за 28 дней: " + ", ".join(hab))
+        bal = [f"{b.get('sphere')}: факт {round(100 * b.get('actual', 0))}% / желаемо {round(100 * b.get('desired', 0))}%" for b in (a.get("balance") or [])]
+        if bal:
+            out.append("- баланс сфер: " + "; ".join(bal))
+        inf = [f"«{x.get('title')}» {round(x.get('score', 0))}" for x in (a.get("influence") or [])[:8]]
+        if inf:
+            out.append("- сильнее всего двигают цели (влияние 0–100): " + ", ".join(inf))
+        for c in (a.get("correlations") or [])[:4]:
+            out.append(f"- связь метрик: {c}")
+        return "\n".join(out) or "(нет данных)"
+
+    def _changes_text(self, conn) -> str:
+        since = memory.last_message_time(conn)
+        if not since:
+            return ""
+        rows = conn.execute("SELECT t, label FROM change_log WHERE t > ? ORDER BY t DESC LIMIT 15", (since,)).fetchall()
+        return "\n".join(f"- {dt.datetime.fromtimestamp(r['t'] / 1000):%d.%m %H:%M} {r['label']}" for r in rows)
+
+    def _history_msgs(self, conn, n: int = 6) -> list[dict]:
+        msgs = memory.history(conn, n)
+        return [{"role": m["role"], "content": m["content"][:800]} for m in msgs if m["mode"] == "assistant"]
+
+    @staticmethod
+    def _entry_line(e: dict) -> str:
+        tags = (" #" + " #".join(e["tags"])) if e.get("tags") else ""
+        return f"[{e['date']} | {JOURNAL_TYPES.get(e.get('type') or 'entry', 'запись')}{tags}] {e['text']}"
+
+    # ------------------------------------------------------------ поиск по смыслу
+    def refresh_index(self, limit: int = 64) -> dict:
+        """Досчитать векторы для новых и изменённых записей дневника и узлов (bge-m3)."""
+        s = self.settings(); c = self.client()
+        with db.reader(self.cfg) as conn:
+            items = [("journal", r["date"], f"{r['type']} {r['tags']} {r['text']}") for r in conn.execute("SELECT date, type, tags, text FROM journal")]
+            items += [("node", n["id"], f"{TYPE_RU[n['type']]}: {n['title']}. {n.get('desc') or ''}") for n in repo.list_nodes(conn) if not n.get("archived")]
+            items += kb.all_chunks(conn)
+            todo = memory.stale_items(conn, items, s["embedModel"])
+            refs = {k: {ref for kk, ref, _ in items if kk == k} for k in ("journal", "node", "kb")}
+        done = 0
+        bulk = len(todo) > 40      # большой объём (новая книга) считаем на видеокарте — быстрее в разы
+        for i in range(0, min(len(todo), limit), 32):
+            batch = todo[i:min(i + 32, limit)]
+            vecs = c.embed(s["embedModel"], [t[2][:2000] for t in batch], cpu=s.get("embedOnCpu", True) and not bulk)
+            with db.session(self.cfg) as conn:
+                memory.store_vectors(conn, batch, vecs, s["embedModel"])
+            done += len(batch)
+        with db.session(self.cfg) as conn:
+            for k, r in refs.items():
+                memory.drop_missing(conn, k, r)
+        return {"updated": done, "left": max(0, len(todo) - done)}
+
+    def _relevant_journal(self, text: str, k: int = 5) -> list[str]:
+        """Даты записей дневника, близких по смыслу к запросу. Без модели эмбеддингов — пусто."""
+        st = self.settings()
+        with db.reader(self.cfg) as conn:
+            if not conn.execute("SELECT 1 FROM journal LIMIT 1").fetchone():
+                return []                      # дневник пуст — модель поиска не нужна
+        try:
+            self.refresh_index(limit=64)
+            qv = self.client().embed(st["embedModel"], [text], cpu=st.get("embedOnCpu", True))[0]
+        except (OllamaError, IndexError):
+            return []
+        with db.reader(self.cfg) as conn:
+            return [ref for ref, score in memory.search(conn, "journal", qv, st["embedModel"], k) if score > 0.35]
+
+    # ------------------------------------------------------------ внешние источники: библиотека и интернет
+    def _library(self, queries: list[str], k: int = 4, per_query: int = 2) -> list[dict]:
+        """Фрагменты из библиотеки знаний, близкие по смыслу к запросам."""
+        st = self.settings()
+        with db.reader(self.cfg) as conn:
+            if not conn.execute("SELECT 1 FROM kb_chunks LIMIT 1").fetchone():
+                return []
+        queries = [q for q in dict.fromkeys(q.strip() for q in queries) if q][:6]
+        if not queries:
+            return []
+        try:
+            self.refresh_index(limit=2000)
+            vecs = self.client().embed(st["embedModel"], queries, cpu=st.get("embedOnCpu", True))
+        except OllamaError:
+            return []
+        found: dict[str, float] = {}
+        with db.reader(self.cfg) as conn:
+            for v in vecs:
+                for ref, score in memory.search(conn, "kb", v, st["embedModel"], per_query):
+                    if score > 0.4:
+                        found[ref] = max(score, found.get(ref, 0))
+            out = []
+            for ref, _ in sorted(found.items(), key=lambda x: -x[1])[:k]:
+                ch = kb.get_chunk(conn, int(ref))
+                if ch:
+                    out.append({"kind": "library", "title": ch["doc"], "locator": ch["locator"], "chunk": ch["id"], "text": ch["text"][:1200]})
+        return out
+
+    def _web(self, queries: list[str], per_query: int = 2) -> tuple[list[dict], list[str]]:
+        st = self.settings(); out, notes, seen = [], [], set()
+        if not st["web"]:
+            return [], ["Поиск в интернете выключен в настройках этого компьютера"]
+        for q in [q for q in queries if isinstance(q, str) and q.strip()][:3]:
+            try:
+                for r in web.search(st["webProvider"], q, base=st.get("webBase") or None)[:per_query]:
+                    if r["url"] not in seen and r.get("snippet"):
+                        seen.add(r["url"]); out.append({"kind": "web", "title": r["title"], "url": r["url"], "site": r.get("site", ""), "text": r["snippet"][:1200], "query": q})
+            except web.WebError as e:
+                notes.append(f"Поиск «{q}»: {e}")
+        if queries and not out and not notes:
+            notes.append("Поиск в интернете ничего не нашёл")
+        return out, notes
+
+    def _sources(self, lib_queries: list[str], web_queries: list[str] | None, use_library: bool | None) -> tuple[list[dict], list[str]]:
+        st = self.settings()
+        src = self._library(lib_queries) if (st["library"] if use_library is None else use_library) else []
+        notes = []
+        if web_queries:
+            w, notes = self._web(web_queries)
+            src += w
+        for i, x in enumerate(src, 1):
+            x["key"] = f"S{i}"
+        return src, notes
+
+    @staticmethod
+    def _sources_text(src: list[dict]) -> list[str]:
+        out = []
+        for x in src:
+            where = f"книга «{x['title']}», {x['locator']}" if x["kind"] == "library" else f"интернет: {x['title']} ({x.get('site', '')})"
+            out.append(f"[{x['key']}] {where}\n{x['text']}")
+        return out
+
+    @staticmethod
+    def _public_sources(src: list[dict], used_text: str = "") -> list[dict]:
+        keep = [x for x in src if not used_text or f"[{x['key']}]" in used_text or x["key"] in used_text]
+        return [{k: v for k, v in x.items() if k != "text"} | {"excerpt": x["text"][:300]} for x in keep]
+
+    def plan_web(self, text: str = "", analytics: dict | None = None) -> list[str]:
+        """Модель предлагает обезличенные поисковые запросы. В интернет ничего не уходит — запросы показываются пользователю."""
+        self._require()
+        s = self.settings(); a = analytics or {}
+        if text.strip():
+            ask = f"Вопрос пользователя: {text.strip()}"
+        else:
+            topics = [d.get("title", "") for d in (a.get("diagnostics") or [])[:4]] + [f"цель «{g.get('title')}»: {g.get('forecast', '')}" for g in (a.get("goals") or [])[:4]]
+            ask = "Темы, по которым нужны советы:\n" + "\n".join(f"- {t}" for t in topics if t)
+        r = self.client().chat(s["model"], [{"role": "system", "content": prompt("webplan")}, {"role": "user", "content": ask}],
+                               schema=QUERIES_SCHEMA, think=False, temperature=0.2, num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
+        qs = self._parse_json(r["content"]).get("queries") or []
+        return [re.sub(r"\s+", " ", str(q)).strip()[:120] for q in qs if str(q).strip()][:3]
+
+    # ------------------------------------------------------------ конспекты недель
+    def summarize_weeks(self, date_from: dt.date, date_to: dt.date, max_new: int = 6) -> int:
+        s = self.settings(); c = self.client(); made = 0
+        w = memory.week_start(date_from)
+        while w <= date_to and made < max_new:
+            we = w + dt.timedelta(days=6)
+            if we >= self._today():          # текущую неделю не сжимаем — она берётся целиком
+                break
+            with db.reader(self.cfg) as conn:
+                entries = memory.journal_entries(conn, w.isoformat(), we.isoformat())
+                key = f"week:{w.isoformat()}"
+                src = memory.fingerprint("\n".join(self._entry_line(e) for e in entries))
+                have = memory.get_summary(conn, key)
+            if entries and (not have or have["source"] != src):
+                r = c.chat(s["model"], [{"role": "system", "content": prompt("summary")},
+                                        {"role": "user", "content": "\n".join(self._entry_line(e) for e in entries)}],
+                           think=False, temperature=0.2, num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
+                with db.session(self.cfg) as conn:
+                    memory.put_summary(conn, key, src, r["content"].strip())
+                made += 1
+            w += dt.timedelta(days=7)
+        return made
+
+    # ------------------------------------------------------------ главный вход
+    def chat(self, mode: str, text: str, analytics: dict | None = None, focus: str | None = None, days: int | None = None, save: bool = True,
+             web_queries: list[str] | None = None, use_library: bool | None = None) -> dict:
+        if mode not in MODES:
+            raise ValueError(f"Неизвестный режим: {mode}")
+        text = (text or "").strip()
+        if mode == "assistant" and not text:
+            raise ValueError("Пустой запрос")
+        self._require()
+        s = self.settings(); analytics = analytics or {}
+        today = self._today()
+        head = f"Сегодня {today.isoformat()}, {WEEKDAYS[today.weekday()]}."
+
+        if mode == "assistant":
+            rel = self._relevant_journal(text)
+            src, src_notes = self._sources([text], web_queries, use_library)
+            with db.reader(self.cfg) as conn:
+                lines, extra_lines, id_of, key_of, nodes = self._catalog(conn, text, focus, analytics)
+                recent = memory.journal_entries(conn, (today - dt.timedelta(days=3)).isoformat(), today.isoformat())
+                extra = [e for d in rel for e in memory.journal_entries(conn, d, d) if d not in {r["date"] for r in recent}]
+                # 1) постоянная часть — одинаковая от запроса к запросу (кэшируется моделью)
+                base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "", "УЗЛЫ (ключ | тип | название | детали):", *lines, "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
+                # 2) переменная часть — в конце, вместе с запросом
+                tail = [head]
+                if extra_lines:
+                    tail += ["", "ЕЩЁ УЗЛЫ, ПОДХОДЯЩИЕ К ЗАПРОСУ:", *extra_lines]
+                ch = self._changes_text(conn)
+                if ch:
+                    tail += ["", "ИЗМЕНЕНИЯ С ПРОШЛОГО РАЗГОВОРА:", ch]
+                if recent or extra:
+                    tail += ["", "ДНЕВНИК (последние дни и записи, близкие к запросу):", *[self._entry_line(e)[:600] for e in recent + extra]]
+                if src:
+                    tail += ["", "ИСТОЧНИКИ (справочные фрагменты; ссылайся на них как [S1]):", *self._sources_text(src)]
+                if focus in key_of:
+                    tail += ["", f"Пользователь сейчас смотрит на узел {key_of[focus]}."]
+                history = self._history_msgs(conn)
+            messages = [{"role": "system", "content": prompt("assistant")},
+                        {"role": "user", "content": "\n".join(base)},
+                        {"role": "assistant", "content": '{"reply":"Данные получил.","commands":[]}'},
+                        *history,
+                        {"role": "user", "content": "\n".join(tail) + f"\n\nЗАПРОС: {text}"}]
+            r = self.client().chat(s["model"], messages, schema=COMMAND_SCHEMA, think=False, temperature=0.1, num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
+            parsed = self._parse_json(r["content"])
+            with db.reader(self.cfg) as conn:
+                commands, notes = self.resolve_commands(conn, parsed.get("commands") or [], id_of, nodes, today)
+            if is_question(text) and any(c["op"] in ("check", "set_metric") for c in commands):
+                commands = [c for c in commands if c["op"] not in ("check", "set_metric")]   # из вопроса нельзя «записать» факты
+            reply = str(parsed.get("reply") or "").strip() or ("Готово." if commands else "Не понял запрос — уточните, пожалуйста.")
+            result = {"mode": mode, "reply": reply, "commands": commands, "notes": notes + src_notes, "sources": self._public_sources(src, reply)}
+        else:
+            period = days or (30 if mode == "journal" else 7)
+            d_from = today - dt.timedelta(days=period - 1)
+            ctx = [head, f"Период: {d_from.isoformat()} — {today.isoformat()} ({period} дн.)."]
+            if mode == "review" or period > 14:
+                self.summarize_weeks(d_from, today)
+            with db.reader(self.cfg) as conn:
+                raw_from = max(d_from, today - dt.timedelta(days=6)) if period > 14 else d_from
+                older = []
+                w = memory.week_start(d_from)
+                while w < memory.week_start(raw_from):
+                    sm = memory.get_summary(conn, f"week:{w.isoformat()}")
+                    if sm:
+                        older.append(f"Неделя с {fmt_date(w.isoformat())}:\n{sm['text']}")
+                    w += dt.timedelta(days=7)
+                entries = memory.journal_entries(conn, raw_from.isoformat(), today.isoformat())
+                metric_lines = self._metric_weeks(conn, d_from, today)
+            if older:
+                ctx += ["", "КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", *older]
+            ctx += ["", "ДНЕВНИК:" if not older else "ДНЕВНИК (последние дни):", *([self._entry_line(e) for e in entries] or ["(записей нет)"])]
+            if metric_lines:
+                ctx += ["", "МЕТРИКИ (средние по неделям):", *metric_lines]
+            if mode == "review":
+                ctx += ["", "АНАЛИТИКА:", self._analytics_text(analytics, {})]
+            body = "\n".join(ctx)
+            if len(body) > 24000:
+                body = body[:24000] + "\n…(обрезано)"
+            ask = text or ("Проанализируй дневник за период." if mode == "journal" else "Проведи обзор периода.")
+            messages = [{"role": "system", "content": prompt(mode)}, {"role": "user", "content": body + f"\n\nЗАПРОС: {ask}"}]
+            r = self.client().chat(s["model"], messages, think=(mode == "review"), temperature=0.6, num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
+            reply = re.sub(r"<think>.*?</think>", "", r["content"], flags=re.S).strip()
+            result = {"mode": mode, "reply": reply, "commands": [], "notes": [], "days": period}
+
+        result["stats"] = {k: r.get(k) for k in ("ms", "loadMs", "promptMs", "promptTokens", "evalTokens", "tokensPerSec")} | {"model": s["model"]}
+        if save:
+            with db.session(self.cfg) as conn:
+                memory.add_message(conn, "user", mode, text or ("анализ дневника" if mode == "journal" else "обзор периода"))
+                memory.add_message(conn, "assistant", mode, result["reply"], {"commands": result["commands"], "stats": result["stats"]})
+        return result
+
+    def _metric_weeks(self, conn, d_from: dt.date, d_to: dt.date) -> list[str]:
+        out = []
+        metrics = [n for n in repo.list_nodes(conn, "metric") if not n.get("archived") and n.get("daily", True) is not False][:6]
+        for m in metrics:
+            rows = conn.execute("SELECT date, value FROM metric_values WHERE metric_id = ? AND date >= ? AND date <= ?", (m["id"], d_from.isoformat(), d_to.isoformat())).fetchall()
+            if not rows:
+                continue
+            weeks: dict[str, list[float]] = {}
+            for r in rows:
+                weeks.setdefault(memory.week_start(dt.date.fromisoformat(r["date"])).isoformat(), []).append(r["value"])
+            vals = ", ".join(f"{fmt_date(w)}: {sum(v) / len(v):.1f}" for w, v in sorted(weeks.items()))
+            out.append(f"- {m['title']} ({m.get('unit', '')}): {vals}")
+        return out
+
+    @staticmethod
+    def _parse_json(content: str) -> dict:
+        c = re.sub(r"<think>.*?</think>", "", content or "", flags=re.S).strip()
+        c = re.sub(r"^```(?:json)?|```$", "", c, flags=re.M).strip()
+        try:
+            v = json.loads(c)
+            return v if isinstance(v, dict) else {"reply": str(v), "commands": []}
+        except ValueError:
+            m = re.search(r"\{.*\}", c, flags=re.S)
+            if m:
+                try:
+                    return json.loads(m.group(0))
+                except ValueError:
+                    pass
+            return {"reply": c[:1000], "commands": []}
+
+    # ------------------------------------------------------------ проверка команд модели
+    def resolve_commands(self, conn, raw: list, id_of: dict, nodes: dict, today: dt.date) -> tuple[list[dict], list[str]]:
+        out, notes, idx_map, created_types = [], [], {}, {}
+        by_title = {norm(n["title"]): n["id"] for n in nodes.values()}
+
+        def ref(x):
+            """Ключ N…, $k или название → id существующего узла или $<индекс в выходном списке>."""
+            if x is None or x == "":
+                return None
+            x = str(x).strip()
+            if x.startswith("$") and x[1:].isdigit():
+                return idx_map.get(int(x[1:]), "!")
+            if x in id_of:
+                return id_of[x]
+            if x in nodes:
+                return x
+            return by_title.get(norm(x.strip("«»\"' ")), "!")
+
+        def type_of(r):
+            return created_types.get(r) if r and r.startswith("$") else (nodes.get(r) or {}).get("type")
+
+        for i, c in enumerate(raw[:20]):
+            if not isinstance(c, dict):
+                continue
+            op = c.get("op")
+            try:
+                if op == "create_node":
+                    t, title = c.get("type"), str(c.get("title") or "").strip().strip("«»\"").strip()
+                    if t not in NODE_TYPES:
+                        raise ValueError(f"неизвестный тип узла «{t}»")
+                    if not title or len(title) > 120:
+                        raise ValueError("пустое или слишком длинное название")
+                    if norm(title) in by_title and nodes[by_title[norm(title)]]["type"] == t:
+                        raise ValueError(f"узел «{title}» уже есть")
+                    cmd = {"op": "create_node", "type": t, "title": title[0].upper() + title[1:]}
+                    p = ref(c.get("parent"))
+                    if p == "!":
+                        notes.append(f"Родитель для «{title}» не найден — узел будет вне иерархии")
+                    elif p:
+                        if t in ("sphere", "metric", "resource", "barrier"):
+                            pass
+                        elif type_of(p) in ("goal", "sphere"):
+                            cmd["parent"] = p
+                        else:
+                            notes.append(f"«{title}»: родителем может быть только цель или сфера")
+                    out.append(cmd); idx_map[i] = f"${len(out) - 1}"; created_types[f"${len(out) - 1}"] = t
+                elif op == "link":
+                    s_, t_ = ref(c.get("source")), ref(c.get("target"))
+                    et = c.get("edge_type") or c.get("type") or "influences"
+                    if "!" in (s_, t_) or not s_ or not t_:
+                        raise ValueError("связь ссылается на неизвестный узел")
+                    if et not in EDGE_TYPES:
+                        raise ValueError(f"неизвестный тип связи «{et}»")
+                    w = c.get("weight")
+                    w = float(w) if isinstance(w, (int, float)) else (0.6 if et == "influences" else 1.0)
+                    if et == "influences":
+                        w = max(-1.0, min(1.0, round(w, 2))) or 0.5
+                    if et == "part" and type_of(t_) not in ("goal", "sphere"):
+                        et = "influences"; w = 0.6         # «часть» возможна только для цели/сферы — по смыслу это «влияет»
+                    if not s_.startswith("$") and not t_.startswith("$"):
+                        repo.validate_new_edge(conn, s_, t_, et)
+                    else:
+                        ta, tb = type_of(s_), type_of(t_)
+                        if et == "part" and tb not in ("goal", "sphere"):
+                            raise ValueError("«часть» может вести только к цели или сфере")
+                        if et == "measures" and ta != "metric":
+                            raise ValueError("«измеряет» начинается с метрики")
+                        if et == "uses" and tb != "resource":
+                            raise ValueError("«использует» ведёт к ресурсу")
+                        if s_ == t_:
+                            raise ValueError("связь узла с самим собой")
+                    out.append({"op": "link", "source": s_, "target": t_, "type": et, "weight": w}); idx_map[i] = None
+                elif op == "update_node":
+                    nid = ref(c.get("id"))
+                    if not nid or nid == "!" or nid.startswith("$"):
+                        raise ValueError("изменение для неизвестного узла")
+                    if c.get("status") == "done" and nodes[nid]["type"] in ("action", "habit"):
+                        out.append({"op": "check", "id": nid, "date": today.isoformat()})   # «сделал» = отметка выполнения
+                        continue
+                    patch = {}
+                    if c.get("status") in STATUSES and nodes[nid]["type"] != "sphere":
+                        patch["status"] = c["status"]
+                    if isinstance(c.get("importance"), int) and 1 <= c["importance"] <= 5:
+                        patch["importance"] = c["importance"]
+                    if not patch:
+                        raise ValueError("нечего менять")
+                    out.append({"op": "update_node", "id": nid, "patch": patch})
+                elif op == "archive_node":
+                    nid = ref(c.get("id"))
+                    if not nid or nid == "!" or nid.startswith("$"):
+                        raise ValueError("архивация неизвестного узла")
+                    out.append({"op": "archive_node", "id": nid})
+                elif op in ("check", "set_metric"):
+                    nid = ref(c.get("id"))
+                    if not nid or nid == "!" or nid.startswith("$"):
+                        raise ValueError("отметка для неизвестного узла")
+                    date = str(c.get("date") or today.isoformat())
+                    try:
+                        if dt.date.fromisoformat(date) > today:
+                            date = today.isoformat()
+                    except ValueError:
+                        date = today.isoformat()
+                    if op == "check":
+                        if nodes[nid]["type"] not in ("habit", "action"):
+                            raise ValueError(f"«{nodes[nid]['title']}» — не привычка и не действие")
+                        out.append({"op": "check", "id": nid, "date": date})
+                    else:
+                        if nodes[nid]["type"] != "metric" or not isinstance(c.get("value"), (int, float)):
+                            raise ValueError("значение можно записать только в метрику, и оно должно быть числом")
+                        out.append({"op": "set_metric", "id": nid, "date": date, "value": c["value"]})
+                else:
+                    raise ValueError(f"неизвестная операция «{op}»")
+            except (ValueError, repo.ValidationError) as e:
+                notes.append(f"Пропущено предложение ИИ: {e}")
+                idx_map[i] = "!"
+        return out, notes
+
+    # ------------------------------------------------------------ подсказки по собственной инициативе
+    def suggest(self, analytics: dict | None = None, web_queries: list[str] | None = None, use_library: bool | None = None) -> dict:
+        """ИИ сам предлагает улучшения. Подсказки сохраняются в базе со статусом «новая»; применяет их пользователь."""
+        self._require()
+        s = self.settings(); analytics = analytics or {}; today = self._today()
+        lib_q = [d.get("title", "") + ". " + d.get("text", "") for d in (analytics.get("diagnostics") or [])[:3]]
+        lib_q += [f"{g.get('title')}: {g.get('forecast', '')}" for g in (analytics.get("goals") or []) if "не успева" in str(g.get("forecast", ""))][:2]
+        lib_q += [f"привычка {h.get('title')} не получается регулярно" for h in (analytics.get("habits") or []) if (h.get("rate") or 1) < 0.5][:1]
+        src, notes = self._sources(lib_q, web_queries, use_library)
+        with db.reader(self.cfg) as conn:
+            lines, _, id_of, key_of, nodes = self._catalog(conn, "", None, analytics)
+            known, rejected, accepted = memory.sugg_known(conn)
+            active = memory.sugg_active(conn, today.isoformat())
+            entries = memory.journal_entries(conn, (today - dt.timedelta(days=13)).isoformat(), today.isoformat())
+        room = MAX_SUGGESTIONS - len(active)
+        if room <= 0:
+            return {"added": [], "notes": [f"Уже есть {len(active)} неразобранных подсказок — сначала примите или отклоните их"]}
+        base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "", "УЗЛЫ (ключ | тип | название | детали):", *lines, "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
+        tail = [f"Сегодня {today.isoformat()}, {WEEKDAYS[today.weekday()]}."]
+        if entries:
+            tail += ["", "ДНЕВНИК (последние 2 недели):", *[self._entry_line(e)[:500] for e in entries[-20:]]]
+        if src:
+            tail += ["", "ИСТОЧНИКИ (справочные фрагменты):", *self._sources_text(src)]
+        if active or accepted:
+            tail += ["", "УЖЕ ПРЕДЛАГАЛОСЬ:", *[f"- {x['title']}" for x in active], *[f"- {t}" for t in accepted]]
+        if rejected:
+            tail += ["", "ОТКЛОНЕНО ПОЛЬЗОВАТЕЛЕМ:", *[f"- {t}" for t in rejected]]
+        tail += ["", f"Предложи не больше {room} подсказок."]
+        messages = [{"role": "system", "content": prompt("suggest")}, {"role": "user", "content": "\n".join(base)},
+                    {"role": "assistant", "content": '{"suggestions":[]}'}, {"role": "user", "content": "\n".join(tail)}]
+        r = self.client().chat(s["model"], messages, schema=SUGGEST_SCHEMA, think=False, temperature=0.4, num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
+        raw = self._parse_json(r["content"]).get("suggestions") or []
+        by_key = {x["key"]: x for x in src}
+        added = []
+        with db.session(self.cfg) as conn:
+            for it in raw:
+                if len(added) >= room or not isinstance(it, dict):
+                    break
+                title = re.sub(r"\s+", " ", str(it.get("title") or "")).strip()[:160]
+                if len(title) > 2 and title[0] in "«\"" and title[-1] in "»\"" and title.count("«") <= 1:
+                    title = title[1:-1].strip()
+                if len(title) < 8:
+                    continue
+                fp = memory.fingerprint(" ".join(title.lower().split()))
+                if fp in known:
+                    continue
+                cmds, cnotes = self.resolve_commands(conn, it.get("commands") or [], id_of, nodes, today)
+                cmds = [c for c in cmds if c["op"] not in ("check", "set_metric")]
+                if (it.get("commands") or []) and not cmds:
+                    notes += [f"«{title}»: предложенные изменения не прошли проверку — подсказка пропущена"]
+                    continue
+                sk = str(it.get("source") or "data").strip("[] ")
+                if sk in by_key:
+                    x = by_key[sk]; source = x["kind"]
+                    ref = {k: x[k] for k in ("title", "locator", "chunk", "url", "site", "query") if k in x} | {"excerpt": x["text"][:400]}
+                else:
+                    source, ref = ("general" if sk == "general" else "data"), {}
+                sid = memory.sugg_add(conn, title, str(it.get("reason") or "").strip()[:600], source, ref, cmds)
+                known.add(fp)
+                added.append({"id": sid, "title": title, "source": source})
+            memory.put_summary(conn, "suggest:last", "", today.isoformat())
+        return {"added": added, "notes": notes, "stats": {k: r.get(k) for k in ("ms", "promptTokens", "evalTokens")} | {"model": s["model"]}}
+
+    def suggestions(self) -> list[dict]:
+        with db.reader(self.cfg) as conn:
+            return memory.sugg_active(conn, self._today().isoformat())
+
+    def decide(self, sid: int, status: str) -> None:
+        if status not in ("accepted", "rejected", "snoozed"):
+            raise ValueError("Решение: accepted, rejected или snoozed")
+        until = (self._today() + dt.timedelta(days=7)).isoformat() if status == "snoozed" else None
+        with db.session(self.cfg) as conn:
+            if not memory.sugg_set(conn, sid, status, until):
+                raise ValueError("Подсказка не найдена")
+
+    # ------------------------------------------------------------ очередь «сделать дома»
+    def run_queue(self) -> list[dict]:
+        self._require()
+        with db.reader(self.cfg) as conn:
+            items = memory.queue_list(conn, "pending")
+        done = []
+        for it in items:
+            try:
+                r = self.chat(it["mode"], it["text"], it["params"].get("analytics"), days=it["params"].get("days"))
+                with db.session(self.cfg) as conn:
+                    memory.queue_set(conn, it["id"], "done", r["reply"])
+                done.append({"id": it["id"], "ok": True})
+            except (OllamaError, ValueError) as e:
+                with db.session(self.cfg) as conn:
+                    memory.queue_set(conn, it["id"], "error", str(e))
+                done.append({"id": it["id"], "ok": False, "error": str(e)})
+        return done

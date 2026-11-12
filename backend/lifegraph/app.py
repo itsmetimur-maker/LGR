@@ -1,0 +1,372 @@
+"""HTTP-сервер LifeGraph (Starlette — ядро FastAPI).
+
+Все адреса API начинаются с /api, остальное — файлы интерфейса из папки frontend/.
+Сервер по умолчанию доступен только с этого компьютера (127.0.0.1).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from . import VERSION, db, device, repo
+from .ai import kb, memory
+from .ai.assistant import AIUnavailable, Assistant
+from .ai.ollama import OllamaError
+from .catalog import EDGE_TYPES, NODE_TYPES
+from .config import Config, default_data_dir, frontend_dir
+
+log = logging.getLogger("lifegraph")
+
+
+class NoCacheStatic(StaticFiles):
+    """Файлы интерфейса без кэша браузера: после обновления программы сразу видна новая версия."""
+    async def get_response(self, path, scope):
+        resp = await super().get_response(path, scope)
+        resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        return resp
+
+
+def create_app(cfg: Config | None = None, static_dir: Path | None = None, assistant: Assistant | None = None) -> Starlette:
+    cfg = cfg or Config(default_data_dir())
+    static_dir = static_dir or frontend_dir()
+    ai = assistant or Assistant(cfg)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        applied = db.migrate(cfg)
+        if applied:
+            log.info("Применены миграции: %s", ", ".join(applied))
+        b = db.daily_backup(cfg)
+        if b:
+            log.info("Резервная копия: %s", b.name)
+        yield
+
+    # ------------------------------------------------------------ помощники
+    async def body(request: Request):
+        try:
+            return await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise HTTPException(400, "Тело запроса — не JSON") from None
+
+    def ok(data=None, status=200):
+        return JSONResponse(data if data is not None else {"ok": True}, status_code=status)
+
+    def write(fn):
+        """Выполнить изменение в транзакции; ошибки данных — 400 с текстом."""
+        try:
+            with db.session(cfg) as conn:
+                return fn(conn)
+        except repo.ValidationError as e:
+            raise HTTPException(400, str(e)) from None
+
+    # ------------------------------------------------------------ служебные
+    async def health(request):
+        return ok({"ok": True, "app": "LifeGraph", "version": VERSION})
+
+    async def info(request):
+        with db.reader(cfg) as conn:
+            c = repo.counts(conn); ver = db.schema_version(conn)
+        size = cfg.db_path.stat().st_size if cfg.db_path.exists() else 0
+        return ok({"version": VERSION, "schema": ver, "dataDir": str(cfg.data_dir), "dbPath": str(cfg.db_path),
+                   "dbSize": size, "counts": c, "backups": db.list_backups(cfg)[:5]})
+
+    async def make_backup(request):
+        p = db.backup(cfg, reason="manual")
+        return ok({"ok": True, "file": p.name})
+
+    # ------------------------------------------------------------ состояние целиком
+    async def state(request):
+        with db.reader(cfg) as conn:
+            return ok(repo.load_state(conn))
+
+    async def sync(request):
+        ops = await body(request)
+        t0 = time.perf_counter()
+        stats = write(lambda conn: repo.apply_sync(conn, ops))
+        return ok({"ok": True, "stats": stats, "ms": round((time.perf_counter() - t0) * 1000, 1)})
+
+    async def export(request):
+        with db.reader(cfg) as conn:
+            s = repo.load_state(conn)
+        s = {"format": "lifegraph", "schemaVersion": 1, "exported": time.strftime("%Y-%m-%dT%H:%M:%S"), **s}
+        name = f"lifegraph-{time.strftime('%Y-%m-%d')}.json"
+        return Response(json.dumps(s, ensure_ascii=False, indent=1), media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    async def import_state(request):
+        data = await body(request)
+        if cfg.db_path.exists():
+            db.backup(cfg, reason="before-import")
+        stats = write(lambda conn: repo.replace_all(conn, data))
+        return ok({"ok": True, "stats": stats})
+
+    # ------------------------------------------------------------ REST: узлы
+    async def nodes_list(request):
+        t = request.query_params.get("type")
+        if t and t not in NODE_TYPES:
+            raise HTTPException(400, f"Неизвестный тип узла: {t}")
+        arch = request.query_params.get("archived", "0") == "1"
+        with db.reader(cfg) as conn:
+            return ok(repo.list_nodes(conn, t, archived=arch))
+
+    async def node_create(request):
+        n = await body(request)
+        if not isinstance(n, dict):
+            raise HTTPException(400, "Ожидался объект узла")
+        n.setdefault("id", repo.new_id(str(n.get("type", "n"))[:2]))
+        n.setdefault("status", None if n.get("type") == "sphere" else "active")
+        n.setdefault("importance", 3)
+
+        def fn(conn):
+            if repo.get_node(conn, n["id"]):
+                raise repo.ValidationError("Узел с таким id уже есть")
+            repo.upsert_node(conn, n)
+            repo.add_log(conn, f"Создан узел «{n['title']}» (API)", [n["id"]])
+            return repo.get_node(conn, n["id"])
+        return ok(write(fn), 201)
+
+    async def node_get(request):
+        with db.reader(cfg) as conn:
+            n = repo.get_node(conn, request.path_params["id"])
+        if not n:
+            raise HTTPException(404, "Узел не найден")
+        return ok(n)
+
+    async def node_patch(request):
+        patch = await body(request)
+        nid = request.path_params["id"]
+
+        def fn(conn):
+            n = repo.get_node(conn, nid)
+            if not n:
+                raise HTTPException(404, "Узел не найден")
+            if not isinstance(patch, dict):
+                raise repo.ValidationError("Ожидался объект с изменениями")
+            patch.pop("id", None)
+            n.update(patch); n["updated"] = repo.now_ms()
+            repo.upsert_node(conn, n)
+            repo.add_log(conn, f"Изменён узел «{n['title']}» (API)", [nid])
+            return repo.get_node(conn, nid)
+        return ok(write(fn))
+
+    async def node_delete(request):
+        nid = request.path_params["id"]; hard = request.query_params.get("hard") == "1"
+
+        def fn(conn):
+            n = repo.get_node(conn, nid)
+            if not n:
+                raise HTTPException(404, "Узел не найден")
+            if hard:
+                conn.execute("DELETE FROM nodes WHERE id = ?", (nid,))
+                repo.add_log(conn, f"Удалён навсегда «{n['title']}» (API)", [nid])
+            else:
+                conn.execute("UPDATE nodes SET archived = 1, updated = ? WHERE id = ?", (repo.now_ms(), nid))
+                repo.add_log(conn, f"В архив: «{n['title']}» (API)", [nid])
+            return {"ok": True}
+        return ok(write(fn))
+
+    # ------------------------------------------------------------ REST: связи
+    async def edges_list(request):
+        with db.reader(cfg) as conn:
+            return ok(repo.list_edges(conn))
+
+    async def edge_create(request):
+        e = await body(request)
+        if not isinstance(e, dict):
+            raise HTTPException(400, "Ожидался объект связи")
+        e.setdefault("id", repo.new_id("e"))
+        e.setdefault("weight", 0.6 if e.get("type") == "influences" else 1)
+
+        def fn(conn):
+            repo.validate_new_edge(conn, e.get("source"), e.get("target"), e.get("type"))
+            if e["type"] == "part":  # у узла один родитель
+                conn.execute("DELETE FROM edges WHERE source = ? AND type = 'part'", (e["source"],))
+            repo.upsert_edge(conn, e)
+            repo.add_log(conn, f"Связь {e['source']} —{EDGE_TYPES[e['type']]}→ {e['target']} (API)", [e["source"], e["target"]])
+            return e
+        return ok(write(fn), 201)
+
+    async def edge_delete(request):
+        eid = request.path_params["id"]
+
+        def fn(conn):
+            cur = conn.execute("DELETE FROM edges WHERE id = ?", (eid,))
+            if not cur.rowcount:
+                raise HTTPException(404, "Связь не найдена")
+            repo.add_log(conn, "Удалена связь (API)", [])
+            return {"ok": True}
+        return ok(write(fn))
+
+    async def graph(request):
+        """Компактный граф для быстрых клиентов и проверки производительности."""
+        with db.reader(cfg) as conn:
+            nodes = [{"id": r[0], "type": r[1], "title": r[2]} for r in conn.execute("SELECT id, type, title FROM nodes WHERE archived = 0")]
+            edges = [{"id": r[0], "source": r[1], "target": r[2], "type": r[3], "weight": r[4]} for r in conn.execute("SELECT id, source, target, type, weight FROM edges")]
+        return ok({"nodes": nodes, "edges": edges})
+
+    # ------------------------------------------------------------ ИИ
+    async def ai_call(fn, *args, **kw):
+        """Долгие обращения к модели — в отдельном потоке; ошибки — понятным текстом."""
+        try:
+            return await run_in_threadpool(fn, *args, **kw)
+        except AIUnavailable as e:
+            raise HTTPException(409, str(e)) from None
+        except OllamaError as e:
+            raise HTTPException(502, str(e)) from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    async def ai_status(request):
+        return ok(await run_in_threadpool(ai.status))
+
+    async def ai_config_get(request):
+        return ok(device.load(cfg))
+
+    async def ai_config_put(request):
+        data = await body(request)
+        try:
+            return ok(device.save(cfg, data if isinstance(data, dict) else {}))
+        except (ValueError, TypeError) as e:
+            raise HTTPException(400, str(e)) from None
+
+    async def ai_chat(request):
+        d = await body(request)
+        if not isinstance(d, dict):
+            raise HTTPException(400, "Ожидался объект запроса")
+        wq = d.get("webQueries") if isinstance(d.get("webQueries"), list) else None
+        return ok(await ai_call(ai.chat, d.get("mode", "assistant"), d.get("text", ""), d.get("analytics"), d.get("focus"), d.get("days"),
+                                web_queries=wq, use_library=d.get("library")))
+
+    # ---- подсказки
+    async def ai_suggestions(request):
+        return ok(await run_in_threadpool(ai.suggestions))
+
+    async def ai_suggest(request):
+        d = await body(request)
+        d = d if isinstance(d, dict) else {}
+        wq = d.get("webQueries") if isinstance(d.get("webQueries"), list) else None
+        res = await ai_call(ai.suggest, d.get("analytics"), web_queries=wq, use_library=d.get("library"))
+        res["suggestions"] = await run_in_threadpool(ai.suggestions)
+        return ok(res)
+
+    async def ai_suggestion_decide(request):
+        d = await body(request)
+        await ai_call(ai.decide, request.path_params["id"], (d or {}).get("status") if isinstance(d, dict) else None)
+        return ok()
+
+    async def ai_web_plan(request):
+        d = await body(request)
+        d = d if isinstance(d, dict) else {}
+        return ok({"queries": await ai_call(ai.plan_web, str(d.get("text", "")), d.get("analytics"))})
+
+    # ---- библиотека знаний
+    async def kb_list(request):
+        with db.reader(cfg) as conn:
+            return ok(kb.list_docs(conn))
+
+    async def kb_upload(request):
+        name = request.query_params.get("name", "").strip()
+        if not name:
+            raise HTTPException(400, "Не указано имя файла")
+        data = await request.body()
+        if not data:
+            raise HTTPException(400, "Пустой файл")
+        doc = await run_in_threadpool(lambda: write(lambda conn: kb.add_doc(conn, name, data, request.query_params.get("title"))))
+        try:   # индекс поиска — сразу, если ИИ доступен; иначе посчитается позже на компьютере с ИИ
+            doc["indexed"] = (await run_in_threadpool(ai.refresh_index, 100000))["updated"] if ai.status()["reachable"] else 0
+        except OllamaError as e:
+            doc["indexed"], doc["note"] = 0, str(e)
+        return ok(doc, 201)
+
+    async def kb_delete(request):
+        with db.session(cfg) as conn:
+            kb.delete_doc(conn, request.path_params["id"])
+        return ok()
+
+    async def kb_chunk(request):
+        with db.reader(cfg) as conn:
+            ch = kb.get_chunk(conn, request.path_params["id"])
+        if not ch:
+            raise HTTPException(404, "Фрагмент не найден")
+        return ok(ch)
+
+    async def ai_history(request):
+        n = min(int(request.query_params.get("limit", 30)), 200)
+        with db.reader(cfg) as conn:
+            return ok(memory.history(conn, n))
+
+    async def ai_history_clear(request):
+        with db.session(cfg) as conn:
+            conn.execute("DELETE FROM ai_messages")
+        return ok()
+
+    async def ai_reindex(request):
+        return ok(await ai_call(ai.refresh_index, 5000))
+
+    async def ai_queue_list(request):
+        with db.reader(cfg) as conn:
+            return ok(memory.queue_list(conn))
+
+    async def ai_queue_add(request):
+        d = await body(request)
+        if not isinstance(d, dict) or not str(d.get("text", "")).strip() and d.get("mode", "assistant") == "assistant":
+            raise HTTPException(400, "Пустой запрос")
+        if d.get("mode", "assistant") not in ("assistant", "journal", "review"):
+            raise HTTPException(400, "Неизвестный режим")
+        with db.session(cfg) as conn:
+            qid = memory.queue_add(conn, d.get("mode", "assistant"), str(d.get("text", "")), {"analytics": d.get("analytics"), "days": d.get("days")})
+        return ok({"ok": True, "id": qid}, 201)
+
+    async def ai_queue_run(request):
+        return ok(await ai_call(ai.run_queue))
+
+    async def ai_queue_delete(request):
+        with db.session(cfg) as conn:
+            conn.execute("DELETE FROM ai_queue WHERE id = ?", (request.path_params["id"],))
+        return ok()
+
+    async def http_error(request, exc: HTTPException):
+        if request.url.path.startswith("/api"):
+            return JSONResponse({"ok": False, "error": exc.detail}, status_code=exc.status_code)
+        return Response(str(exc.detail), status_code=exc.status_code)
+
+    routes = [
+        Route("/api/health", health), Route("/api/info", info), Route("/api/backup", make_backup, methods=["POST"]),
+        Route("/api/state", state), Route("/api/sync", sync, methods=["POST"]),
+        Route("/api/export", export), Route("/api/import", import_state, methods=["POST"]),
+        Route("/api/graph", graph),
+        Route("/api/nodes", nodes_list, methods=["GET"]), Route("/api/nodes", node_create, methods=["POST"]),
+        Route("/api/nodes/{id}", node_get, methods=["GET"]), Route("/api/nodes/{id}", node_patch, methods=["PATCH"]),
+        Route("/api/nodes/{id}", node_delete, methods=["DELETE"]),
+        Route("/api/edges", edges_list, methods=["GET"]), Route("/api/edges", edge_create, methods=["POST"]),
+        Route("/api/edges/{id}", edge_delete, methods=["DELETE"]),
+        Route("/api/ai/status", ai_status), Route("/api/ai/config", ai_config_get, methods=["GET"]),
+        Route("/api/ai/config", ai_config_put, methods=["PUT"]), Route("/api/ai/chat", ai_chat, methods=["POST"]),
+        Route("/api/ai/history", ai_history, methods=["GET"]), Route("/api/ai/history", ai_history_clear, methods=["DELETE"]),
+        Route("/api/ai/reindex", ai_reindex, methods=["POST"]),
+        Route("/api/ai/suggestions", ai_suggestions), Route("/api/ai/suggest", ai_suggest, methods=["POST"]),
+        Route("/api/ai/suggestions/{id:int}", ai_suggestion_decide, methods=["POST"]),
+        Route("/api/ai/web/plan", ai_web_plan, methods=["POST"]),
+        Route("/api/kb", kb_list, methods=["GET"]), Route("/api/kb", kb_upload, methods=["POST"]),
+        Route("/api/kb/{id:int}", kb_delete, methods=["DELETE"]), Route("/api/kb/chunk/{id:int}", kb_chunk),
+        Route("/api/ai/queue", ai_queue_list, methods=["GET"]), Route("/api/ai/queue", ai_queue_add, methods=["POST"]),
+        Route("/api/ai/queue/run", ai_queue_run, methods=["POST"]), Route("/api/ai/queue/{id:int}", ai_queue_delete, methods=["DELETE"]),
+    ]
+    if static_dir.exists():
+        routes.append(Mount("/", app=NoCacheStatic(directory=str(static_dir), html=True), name="frontend"))
+
+    app = Starlette(routes=routes, lifespan=lifespan, exception_handlers={HTTPException: http_error})
+    app.state.cfg = cfg
+    app.state.ai = ai
+    return app

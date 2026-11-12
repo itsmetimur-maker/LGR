@@ -1,0 +1,533 @@
+"""Тесты ИИ-модуля с подставной моделью (настоящая Ollama не нужна)."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from starlette.testclient import TestClient  # noqa: E402
+
+from lifegraph import device  # noqa: E402
+from lifegraph.ai.assistant import Assistant  # noqa: E402
+from lifegraph.ai.ollama import OllamaError  # noqa: E402
+from lifegraph.app import create_app  # noqa: E402
+from lifegraph.config import Config  # noqa: E402
+
+TODAY = dt.date(2026, 11, 10)
+
+
+class FakeOllama:
+    """Подставная модель: отвечает заранее заданным текстом и запоминает запросы."""
+    def __init__(self, replies=None, installed=("qwen3:8b", "bge-m3:latest"), up=True):
+        self.replies = list(replies or [])
+        self.installed, self.up = installed, up
+        self.calls, self.embeds = [], []
+
+    def models(self):
+        if not self.up:
+            raise OllamaError("Нет связи с Ollama")
+        return [{"name": m} for m in self.installed]
+
+    def loaded(self):
+        return []
+
+    def chat(self, model, messages, **kw):
+        self.calls.append({"model": model, "messages": messages, **kw})
+        content = self.replies.pop(0) if self.replies else '{"reply":"ok","commands":[]}'
+        return {"content": content, "thinking": "", "ms": 5, "promptTokens": 100, "evalTokens": 20, "tokensPerSec": 40.0}
+
+    def embed(self, model, texts, **kw):
+        self.embeds.append(texts)
+        def vec(t):  # «смысл» = частоты букв: похожие тексты — похожие векторы
+            v = [0.0] * 33
+            for ch in t.lower():
+                if "а" <= ch <= "я":
+                    v[ord(ch) - ord("а")] += 1
+            return v
+        return [vec(t) for t in texts]
+
+
+@pytest.fixture()
+def env(tmp_path):
+    cfg = Config(tmp_path / "data")
+    fake = FakeOllama()
+    ai = Assistant(cfg, client_factory=lambda s: fake, today=lambda: TODAY)
+    app = create_app(cfg, static_dir=tmp_path / "none", assistant=ai)
+    with TestClient(app) as c:
+        c.post("/api/sync", json={
+            "nodes": {"upsert": [
+                {"id": "sp", "type": "sphere", "title": "Здоровье"},
+                {"id": "g10", "type": "goal", "title": "Пробежать 10 км", "status": "active", "importance": 5, "deadline": "2027-04-01"},
+                {"id": "end", "type": "skill", "title": "Выносливость", "status": "active"},
+                {"id": "run", "type": "habit", "title": "Пробежка", "status": "active"},
+                {"id": "sleep", "type": "metric", "title": "Сон", "unit": "ч"},
+                {"id": "res", "type": "resource", "title": "Свободное время"},
+            ]},
+            "edges": {"upsert": [{"id": "e1", "source": "g10", "target": "sp", "type": "part", "weight": 1},
+                                  {"id": "e2", "source": "run", "target": "g10", "type": "part", "weight": 1}]},
+            "journal": {"upsert": {
+                "2026-11-09": {"text": "Пробежал 5 км, устал", "type": "eval", "tags": ["бег", "усталость"]},
+                "2026-10-20": {"text": "Совещания весь день, стресс", "type": "error", "tags": ["работа", "стресс"]},
+                "2026-10-21": {"text": "Опять лёг поздно", "tags": ["сон"]}}},
+            "metricValues": {"upsert": [["sleep", "2026-11-08", 6.5], ["sleep", "2026-11-09", 7.2]]},
+        })
+        yield c, fake, cfg
+
+
+def node_key(call, title):
+    """Найти ключ узла N… в контексте, который получила модель."""
+    ctx = "\n".join(m["content"] for m in call["messages"])
+    for line in ctx.splitlines():
+        if line.startswith("N") and f"| {title}" in line:
+            return line.split(" | ")[0]
+    raise AssertionError(f"узел {title} не найден в контексте")
+
+
+# ------------------------------------------------------------- журнал: типы и теги
+def test_journal_type_and_tags_roundtrip(env):
+    c, _, _ = env
+    j = c.get("/api/state").json()["journal"]
+    assert j["2026-11-09"] == {"text": "Пробежал 5 км, устал", "t": j["2026-11-09"]["t"], "type": "eval", "tags": ["бег", "усталость"]}
+    assert "type" not in j["2026-10-21"]       # тип по умолчанию «запись» не передаётся
+    r = c.post("/api/sync", json={"journal": {"upsert": {"2026-11-01": {"text": "x", "type": "nonsense"}}}})
+    assert r.status_code == 400
+
+
+# ------------------------------------------------------------- состояние и настройки
+def test_status_and_device_config(env):
+    c, fake, cfg = env
+    s = c.get("/api/ai/status").json()
+    assert s["enabled"] and s["reachable"] and s["modelInstalled"] and s["embedInstalled"]
+    c.put("/api/ai/config", json={"ai": {"mode": "off"}})
+    s = c.get("/api/ai/status").json()
+    assert not s["enabled"] and "выключен" in s["error"]
+    assert device.load(cfg)["ai"]["mode"] == "off"
+    assert c.post("/api/ai/chat", json={"text": "привет"}).status_code == 409
+    assert c.put("/api/ai/config", json={"ai": {"mode": "maybe"}}).status_code == 400
+
+
+def test_status_when_ollama_down_or_model_missing(env):
+    c, fake, _ = env
+    fake.up = False
+    s = c.get("/api/ai/status").json()
+    assert not s["reachable"] and not s["enabled"] and "Нет связи" in s["error"]
+    fake.up, fake.installed = True, ("mistral:latest",)
+    s = c.get("/api/ai/status").json()
+    assert s["reachable"] and not s["enabled"] and "ollama pull qwen3:8b" in s["error"]
+
+
+# ------------------------------------------------------------- режим «Помощник»
+def test_assistant_resolves_keys_and_creates(env):
+    c, fake, _ = env
+    # первый вызов — только чтобы узнать ключи узлов в контексте
+    c.post("/api/ai/chat", json={"text": "привет"})
+    k_goal, k_skill, k_sp = node_key(fake.calls[-1], "Пробежать 10 км"), node_key(fake.calls[-1], "Выносливость"), node_key(fake.calls[-1], "Здоровье")
+    fake.replies = [json.dumps({"reply": "Сделаю.", "commands": [
+        {"op": "create_node", "type": "habit", "title": "растяжка 10 минут", "parent": k_sp},
+        {"op": "link", "source": "$0", "target": k_skill, "edge_type": "influences", "weight": 0.7},
+        {"op": "link", "source": k_skill, "target": k_goal, "edge_type": "influences", "weight": 3},
+        {"op": "update_node", "id": k_goal, "importance": 4},
+    ]}, ensure_ascii=False)]
+    r = c.post("/api/ai/chat", json={"text": "добавь растяжку", "analytics": {"goals": [{"id": "g10", "title": "Пробежать 10 км", "progress": 0.36}]}}).json()
+    assert r["reply"] == "Сделаю."
+    assert r["commands"][0] == {"op": "create_node", "type": "habit", "title": "Растяжка 10 минут", "parent": "sp"}
+    assert r["commands"][1] == {"op": "link", "source": "$0", "target": "end", "type": "influences", "weight": 0.7}
+    assert r["commands"][2]["weight"] == 1.0                     # вес обрезан до диапазона
+    assert r["commands"][3] == {"op": "update_node", "id": "g10", "patch": {"importance": 4}}
+    call = fake.calls[-1]
+    assert call["schema"] and call["think"] is False and call["temperature"] == 0.1
+    assert "прогресс 36%" in call["messages"][1]["content"]
+
+
+def test_assistant_drops_invalid_commands(env):
+    c, fake, _ = env
+    c.post("/api/ai/chat", json={"text": "привет"})
+    k_goal, k_sp, k_run = node_key(fake.calls[-1], "Пробежать 10 км"), node_key(fake.calls[-1], "Здоровье"), node_key(fake.calls[-1], "Пробежка")
+    k_sleep = node_key(fake.calls[-1], "Сон")
+    fake.replies = [json.dumps({"reply": "Вот.", "commands": [
+        {"op": "link", "source": "N999", "target": k_goal, "edge_type": "influences"},           # неизвестный ключ
+        {"op": "link", "source": k_sp, "target": k_goal, "edge_type": "part"},                   # сфера не может быть частью
+        {"op": "create_node", "type": "unicorn", "title": "X"},                                  # неизвестный тип
+        {"op": "link", "source": "$2", "target": k_goal, "edge_type": "influences"},              # ссылка на отброшенную команду
+        {"op": "check", "id": k_goal},                                                          # цель нельзя «отметить»
+        {"op": "check", "id": k_run, "date": "2030-01-01"},                                       # дата из будущего → сегодня
+        {"op": "set_metric", "id": k_sleep, "value": 7.5},
+        {"op": "create_node", "type": "goal", "title": "Пробежать 10 км"},                       # дубль
+    ]}, ensure_ascii=False)]
+    r = c.post("/api/ai/chat", json={"text": "сделай что-нибудь"}).json()
+    assert r["commands"] == [{"op": "check", "id": "run", "date": "2026-11-10"},
+                             {"op": "set_metric", "id": "sleep", "date": "2026-11-10", "value": 7.5}]
+    assert len(r["notes"]) == 6 and all("Пропущено" in n for n in r["notes"])
+
+
+def test_assistant_accepts_titles_and_bad_json(env):
+    c, fake, _ = env
+    fake.replies = ['```json\n{"reply":"Связал.","commands":[{"op":"link","source":"Пробежка","target":"«Выносливость»","edge_type":"influences","weight":0.5}]}\n```',
+                    "Просто текст без JSON"]
+    r = c.post("/api/ai/chat", json={"text": "свяжи пробежку с выносливостью"}).json()
+    assert r["commands"] == [{"op": "link", "source": "run", "target": "end", "type": "influences", "weight": 0.5}]
+    r = c.post("/api/ai/chat", json={"text": "что?"}).json()
+    assert r["reply"] == "Просто текст без JSON" and r["commands"] == []
+
+
+def test_memory_history_and_changes(env):
+    c, fake, _ = env
+    c.post("/api/ai/chat", json={"text": "первый вопрос"})
+    c.post("/api/nodes", json={"type": "goal", "title": "Новая цель"})
+    c.post("/api/ai/chat", json={"text": "второй вопрос"})
+    msgs = fake.calls[-1]["messages"]
+    assert [m["role"] for m in msgs[3:5]] == ["user", "assistant"] and msgs[3]["content"] == "первый вопрос"
+    assert "УЗЛЫ" in msgs[1]["content"] and "ЗАПРОС: второй вопрос" in msgs[-1]["content"]
+    assert "ИЗМЕНЕНИЯ С ПРОШЛОГО РАЗГОВОРА" in msgs[-1]["content"] and "Новая цель" in msgs[-1]["content"]
+    h = c.get("/api/ai/history").json()
+    assert len(h) == 4 and h[-1]["role"] == "assistant"
+    c.delete("/api/ai/history")
+    assert c.get("/api/ai/history").json() == []
+
+
+def test_semantic_search_brings_old_journal(env):
+    c, fake, _ = env
+    c.post("/api/ai/chat", json={"text": "почему у меня стресс на работе и совещания"})
+    ctx = fake.calls[-1]["messages"][-1]["content"]
+    assert "Пробежал 5 км" in ctx                      # последние дни — всегда
+    assert "Совещания весь день" in ctx                # старая запись — найдена по смыслу
+    assert c.get("/api/ai/status").json()["index"]["journal"] == 3
+
+
+def test_assistant_works_without_embed_model(env):
+    c, fake, _ = env
+    fake.installed = ("qwen3:8b",)
+    def no_embed(model, texts, **kw):
+        raise OllamaError("model not found")
+    fake.embed = no_embed
+    r = c.post("/api/ai/chat", json={"text": "привет"})
+    assert r.status_code == 200
+
+
+# ------------------------------------------------------------- дневник и обзор
+def test_journal_mode_uses_types_tags_and_summaries(env):
+    c, fake, _ = env
+    fake.replies = ["- совещания и стресс\n- поздний отбой", "**1. Кратко**\nВсё хорошо."]
+    r = c.post("/api/ai/chat", json={"mode": "journal", "days": 30}).json()
+    assert r["reply"].startswith("**1. Кратко**") and r["days"] == 30
+    summary_call, main_call = fake.calls[-2], fake.calls[-1]
+    assert "Совещания весь день" in summary_call["messages"][-1]["content"]           # неделя 19.10 сжата в конспект
+    body = main_call["messages"][-1]["content"]
+    assert "КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ" in body and "поздний отбой" in body
+    assert "оценка #бег #усталость" in body                                          # тип и теги последних дней
+    assert "Сон (ч)" in body                                                           # недельные средние метрик
+    assert main_call["temperature"] == 0.6 and main_call["think"] is False
+    # повторный анализ: конспект уже есть и данные не менялись — модель для сжатия не вызывается
+    n = len(fake.calls)
+    c.post("/api/ai/chat", json={"mode": "journal", "days": 30})
+    assert len(fake.calls) == n + 1
+
+
+def test_review_mode_thinks_and_strips_think(env):
+    c, fake, _ = env
+    fake.replies = ["<think>рассуждаю…</think>\n**1. Итог периода**\nНеделя ровная."]
+    r = c.post("/api/ai/chat", json={"mode": "review", "analytics": {"diagnostics": [{"title": "Цель без действий", "text": "…"}]}}).json()
+    assert r["reply"] == "**1. Итог периода**\nНеделя ровная."
+    assert fake.calls[-1]["think"] is True and "Цель без действий" in fake.calls[-1]["messages"][-1]["content"]
+
+
+# ------------------------------------------------------------- очередь «сделать дома»
+def test_queue_add_run(env):
+    c, fake, _ = env
+    c.put("/api/ai/config", json={"ai": {"mode": "off"}})
+    assert c.post("/api/ai/queue", json={"mode": "review", "text": "", "days": 7}).status_code == 201
+    assert c.post("/api/ai/queue", json={"mode": "assistant", "text": ""}).status_code == 400
+    assert c.get("/api/ai/status").json()["queue"] == 1
+    assert c.post("/api/ai/queue/run").status_code == 409            # на «рабочем» ПК не выполнится
+    c.put("/api/ai/config", json={"ai": {"mode": "auto"}})
+    fake.replies = ["**1. Итог периода**\nОк."]
+    res = c.post("/api/ai/queue/run").json()
+    assert res == [{"id": 1, "ok": True}]
+    q = c.get("/api/ai/queue").json()
+    assert q[0]["status"] == "done" and "Итог" in q[0]["result"]
+    c.delete("/api/ai/queue/1")
+    assert c.get("/api/ai/queue").json() == []
+
+
+def test_ollama_error_is_502(env):
+    c, fake, _ = env
+    def boom(*a, **k):
+        raise OllamaError("Ollama ответила ошибкой 500: out of memory")
+    fake.chat = boom
+    r = c.post("/api/ai/chat", json={"text": "привет"})
+    assert r.status_code == 502 and "out of memory" in r.json()["error"]
+
+
+# ------------------------------------------------------------- скрипт проверки качества
+def test_eval_fixture_and_checker(tmp_path):
+    from lifegraph.ai import eval as ev
+    cfg = Config(tmp_path / "d")
+    ev.build_fixture(cfg)
+    fake = FakeOllama()
+    ai = Assistant(cfg, client_factory=lambda s: fake, today=lambda: TODAY)
+    titles = {nid: title for nid, _, title, _, _ in ev.FIXTURE}
+    cases = {c["text"]: c for c in json.loads(ev.PHRASES.read_text(encoding="utf-8"))}
+    good = {  # правильные ответы модели; k(...) — ключ узла в контексте этого же запроса
+        "Создай привычку растяжка 10 минут в сфере здоровье": lambda k: [{"op": "create_node", "type": "habit", "title": "Растяжка 10 минут", "parent": k("Здоровье")}],
+        "Много совещаний мешает делегированию": lambda k: [{"op": "link", "source": k("Много оперативных совещаний"), "target": k("Делегирование"), "edge_type": "influences", "weight": -0.6}],
+        "Вчера лёг до 23:00": lambda k: [{"op": "check", "id": k("Отбой до 23:00"), "date": "2026-11-09"}],
+        "Добавь барьер болит колено, он мешает пробежке": lambda k: [{"op": "create_node", "type": "barrier", "title": "Болит колено"}, {"op": "link", "source": "$0", "target": k("Пробежка"), "edge_type": "influences", "weight": -0.5}],
+        "Возобнови цель про английский": lambda k: [{"op": "update_node", "id": k("Английский до уровня B2"), "status": "active"}],
+    }
+
+    def answer(text, make, mutate=None):
+        ai.chat("assistant", text, ev.ANALYTICS, save=False)          # пробный вызов — узнать ключи
+        call = fake.calls[-1]
+        cmds = make(lambda t: node_key(call, t))
+        if mutate:
+            mutate(cmds)
+        fake.replies = [json.dumps({"reply": "Прогресс 36%", "commands": cmds}, ensure_ascii=False)]
+        return ai.chat("assistant", text, ev.ANALYTICS, save=False)
+
+    for text, make in good.items():
+        assert ev.check(cases[text], answer(text, make), titles, TODAY) == [], text
+    # неверный знак связи — ошибка
+    t = "Много совещаний мешает делегированию"
+    res = answer(t, good[t], mutate=lambda c: c[0].update(weight=0.6))
+    assert ev.check(cases[t], res, titles, TODAY)
+    # на вопрос предложены команды — ошибка
+    res = answer("Как дела с целью пробежать 10 км?", good["Возобнови цель про английский"])
+    assert ev.check(cases["Как дела с целью пробежать 10 км?"], res, titles, TODAY) == ["ожидался только ответ, а предложено команд: 1"]
+
+
+# ------------------------------------------------------------- HTTP-клиент Ollama против поддельного сервера
+def test_ollama_http_client():
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from lifegraph.ai.ollama import Ollama
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, obj):
+            b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+        def do_GET(self):
+            self._send(200, {"models": [{"name": "qwen3:8b", "size_vram": 5}]})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8"))
+            seen.append((self.path, body))
+            if self.path == "/api/chat":
+                if body["model"] == "old" and "think" in body:
+                    return self._send(400, {"error": "old does not support thinking"})
+                return self._send(200, {"message": {"content": "Привет"}, "prompt_eval_count": 12, "eval_count": 40, "eval_duration": 1_000_000_000})
+            if self.path == "/api/embed":
+                return self._send(200, {"embeddings": [[1.0, 0.0] for _ in body["input"]]})
+            self._send(404, {"error": "not found"})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        c = Ollama(f"http://127.0.0.1:{srv.server_port}", timeout=5)
+        assert c.models()[0]["name"] == "qwen3:8b" and c.loaded()
+        r = c.chat("qwen3:8b", [{"role": "user", "content": "x"}], schema={"type": "object"}, think=False, num_ctx=8192)
+        assert r["content"] == "Привет" and r["tokensPerSec"] == 40.0 and r["evalTokens"] == 40
+        path, body = seen[-1]
+        assert body["format"] == {"type": "object"} and body["think"] is False and body["options"]["num_ctx"] == 8192 and body["stream"] is False
+        r = c.chat("old", [{"role": "user", "content": "x"}], think=False)       # модель без режима рассуждений — повтор без think
+        assert r["content"] == "Привет" and "think" not in seen[-1][1]
+        assert c.embed("bge-m3", ["а", "б"]) == [[1.0, 0.0], [1.0, 0.0]]
+    finally:
+        srv.shutdown()
+    with pytest.raises(OllamaError, match="Нет связи"):
+        Ollama("http://127.0.0.1:9", timeout=1).models()
+
+
+def test_context_prefix_is_stable_for_cache(env):
+    c, fake, _ = env
+    c.post("/api/ai/chat", json={"text": "свяжи пробежку с выносливостью"})
+    c.post("/api/ai/chat", json={"text": "сон 7"})
+    a, b = fake.calls[-2]["messages"], fake.calls[-1]["messages"]
+    assert a[0] == b[0] and a[1] == b[1] and a[2] == b[2]     # системный промпт и данные одинаковы → кэш модели
+
+
+def test_auto_corrections(env):
+    c, fake, _ = env
+    c.post("/api/ai/chat", json={"text": "x"}); call = fake.calls[-1]
+    k = lambda t: node_key(call, t)
+    fake.replies = [json.dumps({"reply": "ок", "commands": [
+        {"op": "link", "source": k("Пробежка"), "target": k("Выносливость"), "edge_type": "part"},      # «часть» к навыку → «влияет»
+        {"op": "update_node", "id": k("Пробежка"), "status": "done"},                                     # «сделал» привычку → отметка
+    ]}, ensure_ascii=False)]
+    r = c.post("/api/ai/chat", json={"text": "x"}).json()
+    assert r["commands"] == [{"op": "link", "source": "run", "target": "end", "type": "influences", "weight": 0.6},
+                             {"op": "check", "id": "run", "date": "2026-11-10"}]
+
+
+# ============================================================= v0.4: подсказки, библиотека, интернет
+BOOK = ("Привычки закрепляются, когда новое действие привязано к уже существующему: после ужина сразу надеть кроссовки. "
+        "Такой приём называют привязкой привычек, он снижает зависимость от силы воли.\n\n"
+        "Совещания стоит группировать в один блок дня, а утро оставлять для глубокой работы без встреч и стресса.\n\n"
+        "Сон улучшается, если ложиться в одно и то же время и убирать экраны за час до сна.")
+ANALYT = {"goals": [{"id": "g10", "title": "Пробежать 10 км", "progress": 0.36, "forecast": "не успеваю"}],
+          "diagnostics": [{"title": "Привычка проседает: «Пробежка»", "text": "Регулярность 30% за 28 дней, привычки срываются"}],
+          "habits": [{"id": "run", "title": "Пробежка", "rate": 0.3}]}
+
+
+def test_kb_upload_formats_and_search(env):
+    c, fake, _ = env
+    r = c.post("/api/kb?name=Привычки.txt", content=BOOK.encode("utf-8"))
+    assert r.status_code == 201 and r.json()["chunks"] >= 1 and r.json()["indexed"] >= 1
+    # DOCX собираем вручную (zip + xml)
+    import io, zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+                   '<w:p><w:r><w:t>Делегирование начинается с описания результата, а не способа. </w:t></w:r><w:r><w:t>Контроль — по вехам.</w:t></w:r></w:p></w:body></w:document>')
+    assert c.post("/api/kb?name=book.docx", content=buf.getvalue()).status_code == 201
+    assert c.post("/api/kb?name=x.exe", content=b"123").status_code == 400
+    assert c.post("/api/kb?name=bad.docx", content=b"not a zip").status_code == 400
+    docs = c.get("/api/kb").json()
+    assert [d["title"] for d in docs] == ["Привычки", "book"] and all(d["indexed"] == d["chunks"] for d in docs)
+    # вопрос → фрагмент книги попадает в контекст, ссылка [S1] возвращается как источник
+    fake.replies = ['{"reply":"Привяжите пробежку к ужину [S1].","commands":[]}']
+    res = c.post("/api/ai/chat", json={"text": "как закрепить привычки и привязать новое действие"}).json()
+    assert "ИСТОЧНИКИ" in fake.calls[-1]["messages"][-1]["content"] and "привязкой привычек" in fake.calls[-1]["messages"][-1]["content"]
+    assert res["sources"][0]["kind"] == "library" and res["sources"][0]["title"] == "Привычки"
+    ch = c.get(f"/api/kb/chunk/{res['sources'][0]['chunk']}").json()
+    assert "привязкой привычек" in ch["text"]
+    # библиотека выключена переключателем → источников нет
+    fake.replies = ['{"reply":"ок","commands":[]}']
+    c.post("/api/ai/chat", json={"text": "как закрепить привычки", "library": False})
+    assert "ИСТОЧНИКИ" not in fake.calls[-1]["messages"][-1]["content"]
+    c.delete(f"/api/kb/{docs[0]['id']}")
+    assert len(c.get("/api/kb").json()) == 1 and c.get("/api/ai/status").json()["index"].get("kb", 0) == docs[1]["chunks"]
+
+
+def test_kb_pdf(env):
+    pypdf = pytest.importorskip("pypdf")
+    c, _, _ = env
+    import io
+    w = pypdf.PdfWriter(); w.add_blank_page(width=200, height=200)
+    buf = io.BytesIO(); w.write(buf)
+    r = c.post("/api/kb?name=scan.pdf", content=buf.getvalue())
+    assert r.status_code == 400 and "текстового слоя" in r.json()["error"]
+
+
+def test_suggest_flow(env):
+    c, fake, _ = env
+    c.post("/api/kb?name=Привычки.txt", content=BOOK.encode("utf-8"))
+    c.post("/api/ai/chat", json={"text": "x"}); call = fake.calls[-1]
+    k = lambda t: node_key(call, t)
+    fake.replies = [json.dumps({"suggestions": [
+        {"title": "Привязать пробежку к ужину", "reason": "Регулярность 30%. В книге описана привязка привычек.", "source": "S1",
+         "commands": [{"op": "create_node", "type": "barrier", "title": "Нет привязки ко времени"}, {"op": "link", "source": "$0", "target": k("Пробежка"), "edge_type": "influences", "weight": -0.5}]},
+        {"title": "Отметить пробежку за сегодня", "reason": "…", "source": "data", "commands": [{"op": "check", "id": k("Пробежка")}]},      # факты — нельзя
+        {"title": "Поставить цель на паузу", "reason": "Прогноз «не успеваю».", "source": "data", "commands": [{"op": "update_node", "id": k("Пробежать 10 км"), "status": "paused"}]},
+        {"title": "Пить больше воды", "reason": "Общий совет.", "source": "general", "commands": []},
+        {"title": "ок", "reason": "", "source": "data", "commands": []},                                                                    # слишком короткий заголовок
+    ]}, ensure_ascii=False)]
+    r = c.post("/api/ai/suggest", json={"analytics": ANALYT}).json()
+    assert [a["title"] for a in r["added"]] == ["Привязать пробежку к ужину", "Поставить цель на паузу", "Пить больше воды"]
+    sg = r["suggestions"]
+    assert sg[0]["source"] == "library" and sg[0]["src"]["title"] == "Привычки" and "привязкой" in sg[0]["src"]["excerpt"]
+    assert sg[0]["commands"][1] == {"op": "link", "source": "$0", "target": "run", "type": "influences", "weight": -0.5}
+    assert sg[1]["commands"] == [{"op": "update_node", "id": "g10", "patch": {"status": "paused"}}] and sg[2]["source"] == "general"
+    ctx = fake.calls[-1]["messages"][-1]["content"]
+    assert "ИСТОЧНИКИ" in ctx and "Предложи не больше 5" in ctx and fake.calls[-1]["schema"]["required"] == ["suggestions"]
+    assert c.get("/api/ai/status").json()["suggestedToday"] is True
+    # решения: принять, отклонить, отложить
+    for s_, st in zip(sg, ["accepted", "rejected", "snoozed"]):
+        assert c.post(f"/api/ai/suggestions/{s_['id']}", json={"status": st}).status_code == 200
+    assert c.post("/api/ai/suggestions/999", json={"status": "accepted"}).status_code == 400
+    assert c.get("/api/ai/suggestions").json() == []                    # отложенная вернётся через неделю
+    # повтор: отклонённое уходит в запрос, дубли не сохраняются
+    fake.replies = [json.dumps({"suggestions": [{"title": "Поставить цель на паузу", "reason": "снова", "source": "data", "commands": []},
+                                                 {"title": "Добавить контрмеру для барьера", "reason": "Барьер без контрмеры.", "source": "data", "commands": []}]}, ensure_ascii=False)]
+    r = c.post("/api/ai/suggest", json={"analytics": ANALYT}).json()
+    ctx = fake.calls[-1]["messages"][-1]["content"]
+    assert "ОТКЛОНЕНО ПОЛЬЗОВАТЕЛЕМ:\n- Поставить цель на паузу" in ctx and "- Привязать пробежку к ужину" in ctx
+    assert [a["title"] for a in r["added"]] == ["Добавить контрмеру для барьера"]
+
+
+def test_suggest_respects_limit(env):
+    c, fake, _ = env
+    fake.replies = [json.dumps({"suggestions": [{"title": f"Подсказка номер {i}", "reason": "r", "source": "data", "commands": []} for i in range(8)]}, ensure_ascii=False)]
+    assert len(c.post("/api/ai/suggest", json={}).json()["added"]) == 5
+    n = len(fake.calls)
+    r = c.post("/api/ai/suggest", json={}).json()
+    assert r["added"] == [] and "неразобранных" in r["notes"][0] and len(fake.calls) == n      # модель не вызывалась
+
+
+def test_question_drops_fact_commands(env):
+    c, fake, _ = env
+    c.post("/api/ai/chat", json={"text": "x"}); call = fake.calls[-1]
+    cmds = [{"op": "check", "id": node_key(call, "Пробежка")}, {"op": "set_metric", "id": node_key(call, "Сон"), "value": 7.5}]
+    fake.replies = [json.dumps({"reply": "Сделайте пробежку.", "commands": cmds})] * 2
+    assert c.post("/api/ai/chat", json={"text": "Что мне сделать сегодня?"}).json()["commands"] == []
+    assert len(c.post("/api/ai/chat", json={"text": "Отметь пробежку, сон 7,5"}).json()["commands"]) == 2
+
+
+def test_web_search_and_plan(env):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    c, fake, _ = env
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            seen.append(self.path)
+            if self.path.startswith("/w/api.php"):
+                b = json.dumps({"query": {"pages": {"1": {"index": 1, "title": "Бег", "fullurl": "https://ru.wikipedia.org/wiki/Бег", "extract": "Дистанцию увеличивают не более чем на 10% в неделю."}}}}, ensure_ascii=False).encode()
+            else:
+                b = ('<div><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Frun&amp;rut=1">Как <b>бегать</b> дольше</a>'
+                     '<a class="result__snippet" href="x">Чередуйте бег и <b>шаг</b>.</a></div>').encode()
+            self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        # план: модель предлагает запросы, в сеть ничего не уходит
+        fake.replies = ['{"queries":["как увеличить дистанцию бега до 10 км","  ",""]}']
+        q = c.post("/api/ai/web/plan", json={"text": "как мне пробежать 10 км к апрелю?"}).json()["queries"]
+        assert q == ["как увеличить дистанцию бега до 10 км"] and seen == []
+        # интернет выключен — запросы не отправляются
+        fake.replies = ['{"reply":"ок","commands":[]}']
+        r = c.post("/api/ai/chat", json={"text": "как пробежать 10 км", "webQueries": q}).json()
+        assert seen == [] and "выключен" in r["notes"][0]
+        # включили: Википедия
+        c.put("/api/ai/config", json={"ai": {"web": True, "webBase": base}})
+        fake.replies = ['{"reply":"Прибавляйте не больше 10% в неделю [S1].","commands":[]}']
+        r = c.post("/api/ai/chat", json={"text": "как пробежать 10 км", "webQueries": q, "library": False}).json()
+        assert len(seen) == 1 and "gsrsearch=" in seen[0] and "10%25" not in seen[0]
+        assert r["sources"] == [{"kind": "web", "title": "Бег", "url": "https://ru.wikipedia.org/wiki/Бег", "site": "Википедия", "query": q[0], "key": "S1",
+                                 "excerpt": "Дистанцию увеличивают не более чем на 10% в неделю."}]
+        assert "интернет: Бег" in fake.calls[-1]["messages"][-1]["content"]
+        # DuckDuckGo: разбор страницы результатов
+        c.put("/api/ai/config", json={"ai": {"webProvider": "duckduckgo"}})
+        fake.replies = [json.dumps({"suggestions": [{"title": "Чередовать бег и шаг", "reason": "Так советуют для роста дистанции.", "source": "S1", "commands": []}]}, ensure_ascii=False)]
+        r = c.post("/api/ai/suggest", json={"analytics": ANALYT, "webQueries": q, "library": False}).json()
+        sg = r["suggestions"][0]
+        assert sg["source"] == "web" and sg["src"]["url"] == "https://example.org/run" and sg["src"]["title"] == "Как бегать дольше" and "шаг" in sg["src"]["excerpt"]
+    finally:
+        srv.shutdown()
+    # сайт недоступен — понятная заметка, ответ всё равно есть
+    c.put("/api/ai/config", json={"ai": {"webBase": "http://127.0.0.1:9"}})
+    fake.replies = ['{"reply":"ок","commands":[]}']
+    r = c.post("/api/ai/chat", json={"text": "вопрос", "webQueries": ["бег"]}).json()
+    assert r["reply"] == "ок" and "Нет доступа" in r["notes"][0]
+    assert c.put("/api/ai/config", json={"ai": {"webProvider": "google"}}).status_code == 400
+
+
+def test_static_files_not_cached(tmp_path):
+    (tmp_path / "fe").mkdir(); (tmp_path / "fe" / "index.html").write_text("<html></html>")
+    with TestClient(create_app(Config(tmp_path / "d"), static_dir=tmp_path / "fe")) as c:
+        assert "no-cache" in c.get("/").headers["cache-control"]

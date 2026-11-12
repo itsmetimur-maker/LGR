@@ -1,0 +1,125 @@
+"""Библиотека знаний: загруженные пользователем книги и статьи (TXT, MD, DOCX, PDF).
+
+Текст режется на фрагменты, для каждого считается вектор (bge-m3); при вопросе находятся ближайшие
+по смыслу фрагменты, и ИИ ссылается на документ и место в нём. Всё хранится локально в базе.
+"""
+from __future__ import annotations
+
+import io
+import re
+import sqlite3
+import zipfile
+from xml.etree import ElementTree
+
+from ..repo import ValidationError, now_ms
+
+CHUNK = 900        # символов во фрагменте
+MAX_BYTES = 40 * 1024 * 1024
+
+
+def _decode(data: bytes) -> str:
+    for enc in ("utf-8-sig", "utf-16", "cp1251"):
+        try:
+            return data.decode(enc)
+        except (UnicodeDecodeError, UnicodeError):
+            continue
+    return data.decode("utf-8", "replace")
+
+
+def _docx(data: bytes) -> str:
+    ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        root = ElementTree.fromstring(z.read("word/document.xml"))
+    paras = []
+    for p in root.iter(ns + "p"):
+        t = "".join(x.text or "" for x in p.iter(ns + "t"))
+        if t.strip():
+            paras.append(t)
+    return "\n\n".join(paras)
+
+
+def _pdf(data: bytes) -> list[tuple[str, str]]:
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        raise ValidationError("Для PDF нужен пакет pypdf: выполните  pip install pypdf") from None
+    out = []
+    for i, page in enumerate(PdfReader(io.BytesIO(data)).pages, 1):
+        t = (page.extract_text() or "").strip()
+        if t:
+            out.append((f"стр. {i}", t))
+    if not out:
+        raise ValidationError("В PDF нет текстового слоя (похоже, это скан) — такой файл прочитать нельзя")
+    return out
+
+
+def extract(filename: str, data: bytes) -> list[tuple[str, str]]:
+    """Файл → список (место, текст)."""
+    if len(data) > MAX_BYTES:
+        raise ValidationError("Файл больше 40 МБ")
+    ext = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
+    try:
+        if ext == "pdf":
+            return _pdf(data)
+        if ext == "docx":
+            return [("", _docx(data))]
+        if ext in ("txt", "md", "markdown", ""):
+            return [("", _decode(data))]
+    except ValidationError:
+        raise
+    except Exception as e:  # повреждённый файл
+        raise ValidationError(f"Не удалось прочитать файл: {e}") from None
+    raise ValidationError(f"Формат .{ext} не поддерживается. Подходят: TXT, MD, DOCX, PDF")
+
+
+def split(parts: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Резка на фрагменты по абзацам, примерно по CHUNK символов."""
+    out = []
+    for loc, text in parts:
+        text = re.sub(r"[ \t]+", " ", text.replace("\r", ""))
+        paras = [p.strip() for p in re.split(r"\n\s*\n|\n(?=[А-ЯA-Z0-9•\-])", text) if p.strip()]
+        buf = ""
+        for p in paras:
+            while len(p) > CHUNK * 1.5:                       # очень длинный абзац — режем по предложениям
+                cut = p.rfind(". ", 0, CHUNK) + 1 or CHUNK
+                out.append((loc, (buf + " " + p[:cut]).strip())); buf = ""; p = p[cut:].strip()
+            if len(buf) + len(p) > CHUNK and buf:
+                out.append((loc, buf)); buf = p
+            else:
+                buf = (buf + "\n" + p).strip()
+        if buf:
+            out.append((loc, buf))
+    return [(loc or f"фрагмент {i}", t) for i, (loc, t) in enumerate(out, 1) if len(t) > 40]
+
+
+def add_doc(conn: sqlite3.Connection, filename: str, data: bytes, title: str | None = None) -> dict:
+    chunks = split(extract(filename, data))
+    if not chunks:
+        raise ValidationError("В файле не найден текст")
+    title = (title or re.sub(r"\.[A-Za-z0-9]+$", "", filename)).strip()[:200] or "Без названия"
+    cur = conn.execute("INSERT INTO kb_docs (t, title, file, chars, chunks) VALUES (?, ?, ?, ?, ?)",
+                       (now_ms(), title, filename, sum(len(t) for _, t in chunks), len(chunks)))
+    doc_id = cur.lastrowid
+    conn.executemany("INSERT INTO kb_chunks (doc_id, idx, locator, text) VALUES (?, ?, ?, ?)",
+                     [(doc_id, i, loc, t) for i, (loc, t) in enumerate(chunks, 1)])
+    return {"id": doc_id, "title": title, "chunks": len(chunks)}
+
+
+def list_docs(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute("""SELECT d.*, (SELECT COUNT(*) FROM ai_embeddings e JOIN kb_chunks c ON e.kind = 'kb' AND e.ref = CAST(c.id AS TEXT)
+                                        WHERE c.doc_id = d.id) AS indexed FROM kb_docs d ORDER BY d.id""")
+    return [{"id": r["id"], "t": r["t"], "title": r["title"], "file": r["file"], "chars": r["chars"], "chunks": r["chunks"], "indexed": r["indexed"]} for r in rows]
+
+
+def delete_doc(conn: sqlite3.Connection, doc_id: int) -> None:
+    conn.execute("DELETE FROM ai_embeddings WHERE kind = 'kb' AND ref IN (SELECT CAST(id AS TEXT) FROM kb_chunks WHERE doc_id = ?)", (doc_id,))
+    conn.execute("DELETE FROM kb_docs WHERE id = ?", (doc_id,))
+
+
+def get_chunk(conn: sqlite3.Connection, chunk_id: int) -> dict | None:
+    r = conn.execute("SELECT c.*, d.title FROM kb_chunks c JOIN kb_docs d ON d.id = c.doc_id WHERE c.id = ?", (chunk_id,)).fetchone()
+    return {"id": r["id"], "doc": r["title"], "locator": r["locator"], "text": r["text"]} if r else None
+
+
+def all_chunks(conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
+    return [("kb", str(r["id"]), r["text"]) for r in conn.execute("SELECT id, text FROM kb_chunks")]

@@ -1,0 +1,13 @@
+# Сервер LifeGraph
+starlette>=0.37        # веб-ядро (то же, на котором построен FastAPI)
+uvicorn>=0.29          # HTTP-сервер
+
+# Библиотека знаний: чтение PDF (TXT, MD и DOCX читаются без дополнительных пакетов)
+pypdf>=4
+
+# Тесты
+pytest>=8
+httpx>=0.27            # нужен для TestClient
+
+# Позже (v0.2 — аналитика на сервере): networkx, scipy
+# Позже (v0.3 — ИИ, только домашний ПК): sentence-transformers
