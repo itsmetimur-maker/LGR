@@ -216,10 +216,16 @@ def test_stress_2000_nodes_via_api(client):
 # ------------------------------------------------------------- доменная целостность графа
 
 def test_sync_rejects_invalid_part_types_and_cycles(client):
-    client.post("/api/sync", json={"nodes": {"upsert": [node(1), node(2, "action")]}})
+    client.post("/api/sync", json={"nodes": {"upsert": [node(1), node(2, "action"), node(3)]}})
+    # Недопустимый тип целевого узла должен отклоняться отдельно от проверки циклов.
+    invalid = client.post("/api/sync", json={"edges": {"upsert": [
+        {"id": "bad", "source": "n1", "target": "n2", "type": "part", "weight": 1},
+    ]}})
+    assert invalid.status_code == 400 and "только к цели или сфере" in invalid.json()["error"]
+    # Два допустимых направления между целями образуют цикл и должны быть отклонены.
     r = client.post("/api/sync", json={"edges": {"upsert": [
-        {"id": "e1", "source": "n2", "target": "n1", "type": "part", "weight": 1},
-        {"id": "e2", "source": "n1", "target": "n2", "type": "part", "weight": 1},
+        {"id": "e1", "source": "n1", "target": "n3", "type": "part", "weight": 1},
+        {"id": "e2", "source": "n3", "target": "n1", "type": "part", "weight": 1},
     ]}})
     assert r.status_code == 400 and "цикл" in r.json()["error"]
 
@@ -244,9 +250,15 @@ def test_sync_rejects_invalid_semantic_weights(client, etype, weight):
         node(1, "goal"), node(2, "action"), node(3, "resource")
     ]}})
     target = "n1" if etype != "uses" else "n3"
-    r = client.post("/api/sync", json={"edges": {"upsert": [
+    payload = {"edges": {"upsert": [
         {"id": "e", "source": "n2", "target": target, "type": etype, "weight": weight}
-    ]}})
+    ]}}
+    if isinstance(weight, float) and not __import__("math").isfinite(weight):
+        # httpx запрещает NaN в параметре json=; отправляем сырой JSON для проверки серверного парсера.
+        r = client.post("/api/sync", content=__import__("json").dumps(payload, allow_nan=True),
+                        headers={"content-type": "application/json"})
+    else:
+        r = client.post("/api/sync", json=payload)
     assert r.status_code == 400
 
 
