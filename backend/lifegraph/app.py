@@ -132,6 +132,7 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
             if repo.get_node(conn, n["id"]):
                 raise repo.ValidationError("Узел с таким id уже есть")
             repo.upsert_node(conn, n)
+            repo.validate_graph(conn)
             repo.add_log(conn, f"Создан узел «{n['title']}» (API)", [n["id"]])
             return repo.get_node(conn, n["id"])
         return ok(write(fn), 201)
@@ -156,6 +157,7 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
             patch.pop("id", None)
             n.update(patch); n["updated"] = repo.now_ms()
             repo.upsert_node(conn, n)
+            repo.validate_graph(conn)
             repo.add_log(conn, f"Изменён узел «{n['title']}» (API)", [nid])
             return repo.get_node(conn, nid)
         return ok(write(fn))
@@ -189,10 +191,11 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         e.setdefault("weight", 0.6 if e.get("type") == "influences" else 1)
 
         def fn(conn):
-            repo.validate_new_edge(conn, e.get("source"), e.get("target"), e.get("type"))
-            if e["type"] == "part":  # у узла один родитель
+            repo.validate_new_edge(conn, e.get("source"), e.get("target"), e.get("type"), e.get("weight", 1))
+            if e["type"] == "part":  # REST сохраняет прежнее поведение: переносит узел к новому родителю
                 conn.execute("DELETE FROM edges WHERE source = ? AND type = 'part'", (e["source"],))
             repo.upsert_edge(conn, e)
+            repo.validate_graph(conn)
             repo.add_log(conn, f"Связь {e['source']} —{EDGE_TYPES[e['type']]}→ {e['target']} (API)", [e["source"], e["target"]])
             return e
         return ok(write(fn), 201)
