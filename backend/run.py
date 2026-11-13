@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import logging
 import os
 import socket
@@ -20,6 +21,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lifegraph import VERSION  # noqa: E402
+
+
+def is_loopback_host(host: str) -> bool:
+    """Разрешает только loopback; удалённый API пока не имеет аутентификации."""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host.lower() == "localhost"
 
 
 def port_busy(host: str, port: int) -> bool:
@@ -46,6 +55,8 @@ def main() -> None:
     ap.add_argument("--data", help="папка данных (по умолчанию data/ в проекте)")
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
+    if not is_loopback_host(args.host):
+        ap.error("удалённый запуск запрещён: API пока не защищён аутентификацией; используйте 127.0.0.1 или localhost")
 
     if args.data:
         os.environ["LIFEGRAPH_DATA"] = args.data
