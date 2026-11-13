@@ -211,3 +211,103 @@ def test_stress_2000_nodes_via_api(client):
     assert len(gr["nodes"]) == 2000
     print(f"\n  запись 2000 узлов / {len(g['edges'])} связей: {(t1 - t0) * 1000:.0f} мс; чтение: {(t2 - t1) * 1000:.0f} мс")
     assert t1 - t0 < 10 and t2 - t1 < 5
+
+
+# ------------------------------------------------------------- доменная целостность графа
+
+def test_sync_rejects_invalid_part_types_and_cycles(client):
+    client.post("/api/sync", json={"nodes": {"upsert": [node(1), node(2, "action")]}})
+    r = client.post("/api/sync", json={"edges": {"upsert": [
+        {"id": "e1", "source": "n2", "target": "n1", "type": "part", "weight": 1},
+        {"id": "e2", "source": "n1", "target": "n2", "type": "part", "weight": 1},
+    ]}})
+    assert r.status_code == 400 and "цикл" in r.json()["error"]
+
+
+def test_sync_rejects_multiple_part_parents(client):
+    r = client.post("/api/sync", json={
+        "nodes": {"upsert": [node(1), node(2), node(3)]},
+        "edges": {"upsert": [
+            {"id": "e1", "source": "n3", "target": "n1", "type": "part", "weight": 1},
+            {"id": "e2", "source": "n3", "target": "n2", "type": "part", "weight": 1},
+        ]},
+    })
+    assert r.status_code == 400 and "только один родитель" in r.json()["error"]
+
+
+@pytest.mark.parametrize("etype,weight", [
+    ("part", 0), ("part", -0.1), ("influences", -1.01), ("influences", 1.01),
+    ("influences", float("nan")), ("uses", -1),
+])
+def test_sync_rejects_invalid_semantic_weights(client, etype, weight):
+    client.post("/api/sync", json={"nodes": {"upsert": [
+        node(1, "goal"), node(2, "action"), node(3, "resource")
+    ]}})
+    target = "n1" if etype != "uses" else "n3"
+    r = client.post("/api/sync", json={"edges": {"upsert": [
+        {"id": "e", "source": "n2", "target": target, "type": etype, "weight": weight}
+    ]}})
+    assert r.status_code == 400
+
+
+def test_sync_rejects_check_for_non_action_or_habit(client):
+    client.post("/api/sync", json={"nodes": {"upsert": [node(1, "goal")]}})
+    r = client.post("/api/sync", json={"checks": {"upsert": {
+        "2026-11-13|n1": {"result": "done"}
+    }}})
+    assert r.status_code == 400 and "действий и привычек" in r.json()["error"]
+
+
+def test_sync_rejects_metric_value_for_non_metric(client):
+    client.post("/api/sync", json={"nodes": {"upsert": [node(1, "goal")]}})
+    r = client.post("/api/sync", json={"metricValues": {"upsert": [["n1", "2026-11-13", 42]]}})
+    assert r.status_code == 400 and "типа «метрика»" in r.json()["error"]
+
+
+def test_sync_rejects_node_type_change_that_invalidates_edges(client):
+    client.post("/api/sync", json={"nodes": {"upsert": [
+        node(1, "goal"), node(2, "metric")
+    ]}, "edges": {"upsert": [
+        {"id": "e", "source": "n2", "target": "n1", "type": "measures", "weight": 1}
+    ]}})
+    r = client.post("/api/sync", json={"nodes": {"upsert": [node(2, "action")]}})
+    assert r.status_code == 400 and "«Измеряет» начинается с метрики" in r.json()["error"]
+    assert next(n for n in client.get("/api/state").json()["nodes"] if n["id"] == "n2")["type"] == "metric"
+
+
+def test_sync_validates_final_state_atomically(client):
+    r = client.post("/api/sync", json={
+        "nodes": {"upsert": [node(1), node(2, "action")]},
+        "edges": {"upsert": [
+            {"id": "e1", "source": "n2", "target": "n1", "type": "part", "weight": 1},
+            {"id": "e2", "source": "n1", "target": "n2", "type": "part", "weight": 1},
+        ]},
+    })
+    assert r.status_code == 400 and client.get("/api/state").json()["nodes"] == []
+
+
+def test_rest_node_patch_cannot_break_edge_contract(client):
+    metric = client.post("/api/nodes", json={"type": "metric", "title": "Метр"}).json()
+    goal = client.post("/api/nodes", json={"type": "goal", "title": "Цель"}).json()
+    assert client.post("/api/edges", json={"source": metric["id"], "target": goal["id"], "type": "measures"}).status_code == 201
+    assert client.patch(f"/api/nodes/{metric['id']}", json={"type": "action"}).status_code == 400
+
+
+def test_part_weight_positive_and_uses_nonnegative(client):
+    client.post("/api/sync", json={"nodes": {"upsert": [
+        node(1), node(2, "action"), node(3, "resource")
+    ]}})
+    for etype, target, weight in [("part", "n1", 0), ("uses", "n3", -0.01)]:
+        r = client.post("/api/sync", json={"edges": {"upsert": [
+            {"id": f"e-{etype}", "source": "n2", "target": target, "type": etype, "weight": weight}
+        ]}})
+        assert r.status_code == 400
+
+
+def test_remote_bind_is_restricted_to_loopback():
+    import run as launcher
+    assert launcher.is_loopback_host("127.0.0.1")
+    assert launcher.is_loopback_host("::1")
+    assert launcher.is_loopback_host("localhost")
+    assert not launcher.is_loopback_host("0.0.0.0")
+    assert not launcher.is_loopback_host("192.168.1.10")
