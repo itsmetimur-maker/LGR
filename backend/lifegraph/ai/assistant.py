@@ -542,19 +542,15 @@ class Assistant:
                     w = c.get("weight")
                     w = float(w) if isinstance(w, (int, float)) else (0.6 if et == "influences" else 1.0)
                     if et == "influences":
-                        w = max(-1.0, min(1.0, round(w, 2))) or 0.5
+                        w = round(w, 2)
+                    repo.validate_edge_weight(et, w)
                     if et == "part" and type_of(t_) not in ("goal", "sphere"):
                         et = "influences"; w = 0.6         # «часть» возможна только для цели/сферы — по смыслу это «влияет»
                     if not s_.startswith("$") and not t_.startswith("$"):
-                        repo.validate_new_edge(conn, s_, t_, et)
+                        repo.validate_new_edge(conn, s_, t_, et, w)
                     else:
                         ta, tb = type_of(s_), type_of(t_)
-                        if et == "part" and tb not in ("goal", "sphere"):
-                            raise ValueError("«часть» может вести только к цели или сфере")
-                        if et == "measures" and ta != "metric":
-                            raise ValueError("«измеряет» начинается с метрики")
-                        if et == "uses" and tb != "resource":
-                            raise ValueError("«использует» ведёт к ресурсу")
+                        repo.validate_edge_types(ta, tb, et)
                         if s_ == t_:
                             raise ValueError("связь узла с самим собой")
                     out.append({"op": "link", "source": s_, "target": t_, "type": et, "weight": w}); idx_map[i] = None
