@@ -1,6 +1,8 @@
 """Тесты сервера. Запуск из корня проекта:  python -m pytest backend/tests -q"""
 from __future__ import annotations
 
+import json
+import math
 import sqlite3
 import sys
 import time
@@ -253,9 +255,9 @@ def test_sync_rejects_invalid_semantic_weights(client, etype, weight):
     payload = {"edges": {"upsert": [
         {"id": "e", "source": "n2", "target": target, "type": etype, "weight": weight}
     ]}}
-    if isinstance(weight, float) and not __import__("math").isfinite(weight):
+    if isinstance(weight, float) and not math.isfinite(weight):
         # httpx запрещает NaN в параметре json=; отправляем сырой JSON для проверки серверного парсера.
-        r = client.post("/api/sync", content=__import__("json").dumps(payload, allow_nan=True),
+        r = client.post("/api/sync", content=json.dumps(payload, allow_nan=True),
                         headers={"content-type": "application/json"})
     else:
         r = client.post("/api/sync", json=payload)
