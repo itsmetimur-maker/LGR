@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import secrets
 import sqlite3
 import time
@@ -105,6 +106,40 @@ def edge_from_row(r: sqlite3.Row) -> dict:
     return e
 
 
+def validate_edge_weight(etype: str, weight: Any) -> float:
+    """Проверка веса с учётом его фактического использования в аналитике."""
+    try:
+        w = float(weight)
+    except (TypeError, ValueError):
+        raise ValidationError("Вес связи должен быть числом") from None
+    if not math.isfinite(w):
+        raise ValidationError("Вес связи должен быть конечным числом")
+    if etype == "influences" and not -1 <= w <= 1:
+        raise ValidationError("Вес связи «влияет» должен быть от −1 до +1")
+    if etype == "part" and w <= 0:
+        raise ValidationError("Вес связи «часть» должен быть больше нуля")
+    if etype == "uses" and w < 0:
+        raise ValidationError("Расход ресурса в связи «использует» не может быть отрицательным")
+    return w
+
+
+def validate_edge_types(source_type: str, target_type: str, etype: str) -> None:
+    """Семантические ограничения типов связей — общий контракт для API и ИИ."""
+    if etype not in EDGE_TYPES:
+        raise ValidationError(f"Неизвестный тип связи: {etype!r}")
+    if etype == "part":
+        if target_type not in ("goal", "sphere"):
+            raise ValidationError("«Часть» может вести только к цели или сфере")
+        if source_type in ("sphere", "metric", "resource"):
+            raise ValidationError("Сфера, метрика и ресурс не входят в иерархию")
+    if etype == "measures" and source_type != "metric":
+        raise ValidationError("«Измеряет» начинается с метрики")
+    if etype == "uses" and target_type != "resource":
+        raise ValidationError("«Использует» ведёт к ресурсу")
+    if etype == "influences" and target_type == "sphere":
+        raise ValidationError("Для сферы используйте связь «часть»")
+
+
 def edge_basic_check(conn: sqlite3.Connection, e: dict) -> dict:
     if not isinstance(e, dict) or not isinstance(e.get("id"), str) or not e["id"]:
         raise ValidationError("У связи нет корректного id")
@@ -115,14 +150,65 @@ def edge_basic_check(conn: sqlite3.Connection, e: dict) -> dict:
     for k in ("source", "target"):
         if not conn.execute("SELECT 1 FROM nodes WHERE id = ?", (e.get(k),)).fetchone():
             raise ValidationError(f"Связь {e['id']}: узел {e.get(k)!r} не найден")
-    try:
-        w = float(e.get("weight", 1))
-    except (TypeError, ValueError):
-        raise ValidationError("Вес связи должен быть числом") from None
-    if e["type"] == "influences" and not -1 <= w <= 1:
-        raise ValidationError("Вес связи «влияет» должен быть от −1 до +1")
+    w = validate_edge_weight(e["type"], e.get("weight", 1))
     return {"id": e["id"], "source": e["source"], "target": e["target"], "type": e["type"], "weight": w,
             "comment": e.get("comment") or "", "origin": e.get("origin") or "user", "created": e.get("created") or now_ms()}
+
+
+def validate_graph(conn: sqlite3.Connection) -> None:
+    """Проверяет целостность итогового состояния графа, независимо от способа записи."""
+    nodes = {n["id"]: n for n in list_nodes(conn)}
+    seen_edges: set[tuple[str, str, str]] = set()
+    parents: dict[str, str] = {}
+    adjacency = {"part": {}, "requires": {}}
+    indegree = {"part": {}, "requires": {}}
+
+    for e in list_edges(conn):
+        source, target, etype = e["source"], e["target"], e["type"]
+        if source not in nodes or target not in nodes:
+            raise ValidationError(f"Связь {e['id']}: отсутствует исходный или целевой узел")
+        validate_edge_types(nodes[source]["type"], nodes[target]["type"], etype)
+        validate_edge_weight(etype, e.get("weight", 1))
+        key = (source, target, etype)
+        if key in seen_edges:
+            raise ValidationError("Такая связь уже есть")
+        seen_edges.add(key)
+        if etype == "part":
+            if source in parents:
+                raise ValidationError(f"У узла {source!r} может быть только один родитель по связи «часть»")
+            parents[source] = target
+        if etype in adjacency:
+            adjacency[etype].setdefault(source, []).append(target)
+            indegree[etype][target] = indegree[etype].get(target, 0) + 1
+            indegree[etype].setdefault(source, indegree[etype].get(source, 0))
+
+    for etype, adj in adjacency.items():
+        degree = indegree[etype]
+        queue = deque(nid for nid in set(degree) | set(adj) if degree.get(nid, 0) == 0)
+        visited = 0
+        while queue:
+            nid = queue.popleft()
+            visited += 1
+            for target in adj.get(nid, []):
+                degree[target] -= 1
+                if degree[target] == 0:
+                    queue.append(target)
+        if visited != len(set(degree) | set(adj)):
+            label = "иерархии" if etype == "part" else "зависимостей"
+            raise ValidationError(f"Получится цикл в {label}")
+
+    invalid_check = conn.execute(
+        """SELECT c.node_id FROM checks c JOIN nodes n ON n.id=c.node_id
+           WHERE n.type NOT IN ('action', 'habit') LIMIT 1"""
+    ).fetchone()
+    if invalid_check:
+        raise ValidationError(f"Отметки выполнения допустимы только для действий и привычек: {invalid_check[0]}")
+    invalid_metric = conn.execute(
+        """SELECT m.metric_id FROM metric_values m JOIN nodes n ON n.id=m.metric_id
+           WHERE n.type != 'metric' LIMIT 1"""
+    ).fetchone()
+    if invalid_metric:
+        raise ValidationError(f"Значения можно записывать только для узлов типа «метрика»: {invalid_metric[0]}")
 
 
 def upsert_edge(conn: sqlite3.Connection, e: dict) -> None:
@@ -150,32 +236,21 @@ def _reach(conn: sqlite3.Connection, start: str, goal: str, etype: str) -> bool:
     return False
 
 
-def validate_new_edge(conn: sqlite3.Connection, source: str, target: str, etype: str) -> None:
-    """Полная проверка по правилам ТЗ (те же, что в интерфейсе)."""
+def validate_new_edge(conn: sqlite3.Connection, source: str, target: str, etype: str, weight: Any = 1) -> None:
+    """Проверяет новую связь против действующего графа; окончательная проверка — validate_graph."""
     a, b = get_node(conn, source), get_node(conn, target)
     if not a or not b:
         raise ValidationError("Узел не найден")
     if source == target:
         raise ValidationError("Нельзя связать узел с самим собой")
-    if etype not in EDGE_TYPES:
-        raise ValidationError(f"Неизвестный тип связи: {etype!r}")
+    validate_edge_types(a["type"], b["type"], etype)
+    validate_edge_weight(etype, weight)
     if conn.execute("SELECT 1 FROM edges WHERE source=? AND target=? AND type=?", (source, target, etype)).fetchone():
         raise ValidationError("Такая связь уже есть")
-    if etype == "part":
-        if b["type"] not in ("goal", "sphere"):
-            raise ValidationError("«Часть» может вести только к цели или сфере")
-        if a["type"] in ("sphere", "metric", "resource"):
-            raise ValidationError("Сфера, метрика и ресурс не входят в иерархию")
-        if _reach(conn, target, source, "part"):
-            raise ValidationError("Получится цикл в иерархии")
+    if etype == "part" and _reach(conn, target, source, "part"):
+        raise ValidationError("Получится цикл в иерархии")
     if etype == "requires" and _reach(conn, target, source, "requires"):
         raise ValidationError("Получится цикл зависимостей")
-    if etype == "measures" and a["type"] != "metric":
-        raise ValidationError("«Измеряет» начинается с метрики")
-    if etype == "uses" and b["type"] != "resource":
-        raise ValidationError("«Использует» ведёт к ресурсу")
-    if etype == "influences" and b["type"] == "sphere":
-        raise ValidationError("Для сферы используйте связь «часть»")
 
 
 def list_edges(conn: sqlite3.Connection) -> list[dict]:
@@ -275,6 +350,8 @@ def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
 
     for entry in ops.get("log") or []:
         add_log(conn, entry.get("label", ""), entry.get("ids"), entry.get("origin", "user"), entry.get("t")); stats["log"] += 1
+
+    validate_graph(conn)
     return stats
 
 
