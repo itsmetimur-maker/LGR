@@ -137,8 +137,9 @@ def test_assistant_resolves_keys_and_creates(env):
     assert r["reply"] == "Сделаю."
     assert r["commands"][0] == {"op": "create_node", "type": "habit", "title": "Растяжка 10 минут", "parent": "sp"}
     assert r["commands"][1] == {"op": "link", "source": "$0", "target": "end", "type": "influences", "weight": 0.7}
-    assert r["commands"][2]["weight"] == 1.0                     # вес обрезан до диапазона
-    assert r["commands"][3] == {"op": "update_node", "id": "g10", "patch": {"importance": 4}}
+    # Некорректный вес не обрезается молча: команда связи отбрасывается.
+    assert r["commands"][2] == {"op": "update_node", "id": "g10", "patch": {"importance": 4}}
+    assert any("вес" in note.lower() for note in r["notes"])
     call = fake.calls[-1]
     assert call["schema"] and call["think"] is False and call["temperature"] == 0.1
     assert "прогресс 36%" in call["messages"][1]["content"]
