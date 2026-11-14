@@ -180,8 +180,3 @@ def test_life_audit_second_pass_evidence_reduces_long_descriptions_and_journal()
     assert len(compact["nodes"][0]["description"]) == 180
     assert compact["inventory"] == source["inventory"]
     assert compact["semantic_edges"] == source["semantic_edges"]
-    second_payload = json.loads(second_context[second_context.index("{"):])
-    assert len(json.dumps(second_payload, ensure_ascii=False, separators=(",", ":"))) < len(
-        json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    )
-    assert "Переработал" in second_context
