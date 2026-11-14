@@ -83,8 +83,8 @@ def _complete(text: str) -> bool:
         positions.append(match.start())
     if positions != sorted(positions):
         return False
-    final_section = value[positions[-1]:].split("\\n", 1)[1]
-    findings = re.findall(r"(?m)^\\s*(?:[-*]\\s+|\\d+[.)]\\s+)", final_section)
+    final_section = value[positions[-1]:].split("\n", 1)[1]
+    findings = re.findall(r"(?m)^\s*(?:[-*]\s+|\d+[.)]\s+)", final_section)
     return len(findings) == 5
 
 def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
