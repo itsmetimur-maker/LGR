@@ -403,7 +403,7 @@ class Assistant:
                 if ch:
                     tail += ["", "ИЗМЕНЕНИЯ С ПРОШЛОГО РАЗГОВОРА:", ch]
                 if recent or extra:
-                    tail += ["", "ДНЕВНИК (последние дни и записи, близкие к запросу):", *[self._entry_line(e)[:600] for e in recent + extra]]
+                    tail += ["", "ДНЕВНИК: ЛИЧНЫЕ ЗАПИСИ ПОЛЬЗОВАТЕЛЯ (последние дни и записи, близкие к запросу):", *[self._entry_line(e)[:600] for e in recent + extra]]
                 if src:
                     tail += ["", "ИСТОЧНИКИ (справочные фрагменты; ссылайся на них как [S1]):", *self._sources_text(src)]
                 if focus in key_of:
