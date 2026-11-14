@@ -24,7 +24,8 @@ DEFAULTS = {
         "web": False,                         # поиск в интернете (по умолчанию выключен)
         "webProvider": "wikipedia",           # wikipedia | duckduckgo
         "webBase": "",                        # для тестов: адрес вместо настоящего сайта
-        "autoSuggest": True,                  # готовить подсказки раз в день при запуске
+        "autoSuggest": True,                  # периодически анализировать модель жизни
+        "autoSuggestIntervalDays": 1,          # 1, 3, 7, 14 или 30 дней
     },
 }
 
