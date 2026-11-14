@@ -637,6 +637,11 @@ class Assistant:
                         if len(desc) > 4000:
                             raise ValueError("описание нового узла длиннее 4000 символов")
                         cmd["desc"] = desc
+                    tags = c.get("tags")
+                    if tags is not None:
+                        if not isinstance(tags, list) or len(tags) > 30 or not all(isinstance(t, str) and len(t) <= 40 for t in tags):
+                            raise ValueError("теги должны быть списком не более 30 строк длиной до 40 символов")
+                        cmd["tags"] = tags
                     p = ref(c.get("parent"))
                     if p == "!":
                         notes.append(f"Родитель для «{title}» не найден — узел будет вне иерархии")
