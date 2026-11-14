@@ -1,6 +1,6 @@
 'use strict';
 /* ================= ИИ: связь интерфейса с локальной моделью через сервер =================
-   Режимы: «Помощник» (команды и вопросы), «Анализ дневника», «Обзор периода».
+   Режимы: «Помощник», «Анализ дневника», «Обзор периода», «Аудит модели жизни».
    Если ИИ на этом компьютере выключен или недоступен — чат работает на шаблонах (chat.js),
    а тяжёлые запросы можно поставить в очередь «сделать дома». */
 const AI = {
@@ -176,7 +176,7 @@ const AI = {
 
   renderBar(){
     const el = $('#aiBar'); if (!el) return;
-    const s = this.status; const modes = [['assistant', 'Помощник'], ['journal', 'Анализ дневника'], ['review', 'Обзор периода']];
+    const s = this.status; const modes = [['assistant', 'Помощник'], ['journal', 'Анализ дневника'], ['review', 'Обзор периода'], ['audit', 'Аудит модели жизни']];
     let badge;
     if (!Store.server) badge = '<span class="pill" title="Файл открыт без сервера">ИИ недоступен — шаблоны</span>';
     else if (this.checking && !s) badge = '<span class="pill">проверяю ИИ…</span>';
@@ -185,12 +185,13 @@ const AI = {
     const q = s?.queue ? (this.on ? `<button class="btn sm" data-act="aiQueueRun">Очередь: ${s.queue} — выполнить</button>` : `<span class="pill warn" title="Выполнится на компьютере с ИИ">в очереди: ${s.queue}</span>`) : '';
     el.innerHTML = `<div class="seg">${modes.map(([k, l]) => `<button class="${this.mode === k ? 'on' : ''}" data-act="aiMode" data-v="${k}">${l}</button>`).join('')}</div>
       ${this.mode !== 'assistant' ? `<select class="inp sm" data-ch="aiDays" title="Период">${[[7, '7 дней'], [14, '14 дней'], [30, '30 дней'], [90, '90 дней']].map(([v, l]) => `<option value="${v}" ${this.days == v ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
-      ${this.on ? `<label class="chk small" title="Искать ответы в загруженных книгах и статьях"><input type="checkbox" data-ch="aiSrc" data-k="library" ${s.library ? 'checked' : ''}> Библиотека${s.libraryDocs ? ' (' + s.libraryDocs + ')' : ''}</label>
+      ${this.on && this.mode !== 'audit' ? `<label class="chk small" title="Искать ответы в загруженных книгах и статьях"><input type="checkbox" data-ch="aiSrc" data-k="library" ${s.library ? 'checked' : ''}> Библиотека${s.libraryDocs ? ' (' + s.libraryDocs + ')' : ''}</label>
         <label class="chk small" title="На вопросы — поиск в интернете. Запрос показывается перед отправкой"><input type="checkbox" data-ch="aiSrc" data-k="web" ${s.web ? 'checked' : ''}> Интернет</label>` : ''}
       <span style="flex:1"></span>${q}${badge}`;
     const sug = $('#chatSuggest'); if (sug) sug.style.display = this.mode === 'assistant' ? '' : 'none';
     const inp = $('#chatInput');
     if (inp) inp.placeholder = this.mode === 'assistant' ? 'Например: «Добавь цель повысить выносливость» или «Покажи слабые места»   ( / — фокус )'
-      : this.mode === 'journal' ? 'Вопрос к дневнику (необязательно), например: «что выбивает меня из колеи?» — и Enter' : 'Вопрос к обзору (необязательно) — и Enter';
+      : this.mode === 'journal' ? 'Вопрос к дневнику (необязательно), например: «что выбивает меня из колеи?» — и Enter'
+      : this.mode === 'audit' ? 'Дополнительный фокус аудита (необязательно) — или оставьте пустым для полного аудита' : 'Вопрос к обзору (необязательно) — и Enter';
   },
 };
