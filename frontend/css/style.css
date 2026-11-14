@@ -188,6 +188,11 @@ svg text{font-family:var(--font)}
 .chat-input .inp{flex:1}
 .msg{margin:6px 0;display:flex}
 .msg .bub{max-width:760px;padding:8px 12px;border-radius:12px;background:var(--surface2);white-space:pre-wrap}
+.msg.bot .bub{position:relative;padding-bottom:30px}
+.chat-copy{position:absolute;right:6px;bottom:5px;width:24px;height:22px;padding:3px;display:grid;place-items:center;border:0;border-radius:5px;background:transparent;color:var(--muted);cursor:pointer;opacity:.65}
+.chat-copy:hover,.chat-copy:focus-visible{opacity:1;background:var(--accent-weak);color:var(--accent);outline:none}
+.chat-copy svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round}
+.chat-copy.copied{color:var(--good);opacity:1}
 .msg.me{justify-content:flex-end}
 .msg.me .bub{background:var(--accent);color:#fff}
 .cmdcard{border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-top:6px;background:var(--surface);white-space:normal}
