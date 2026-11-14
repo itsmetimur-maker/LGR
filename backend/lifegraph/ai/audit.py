@@ -58,18 +58,52 @@ def _collect(ai, days: int) -> tuple[str, dt.date, dt.date]:
             values = [float(row["value"]) for row in rows]
             metric_summary.append({
                 "name": node["title"], "unit": node.get("unit") or "",
-                "target": node.get("targetValue"), "aggregation": node.get("agg"),
+                "target": node.get("target", node.get("targetValue")),
+                "better": node.get("better"), "aggregation": node.get("agg"),
                 "samples": len(values),
                 "first": {"date": rows[0]["date"], "value": values[0]} if rows else None,
                 "last": {"date": rows[-1]["date"], "value": values[-1]} if rows else None,
                 "min": min(values) if values else None, "max": max(values) if values else None,
                 "mean": round(sum(values) / len(values), 3) if values else None,
             })
+            metric = metric_summary[-1]
+            target = metric["target"]
+            if values and isinstance(target, (int, float)):
+                aggregation = metric["aggregation"] or "last"
+                observed = {
+                    "sum": sum(values), "avg": sum(values) / len(values),
+                    "mean": sum(values) / len(values), "last": values[-1],
+                    "min": min(values), "max": max(values),
+                }.get(aggregation)
+                metric["observed_for_target"] = round(observed, 3) if observed is not None else None
+                if observed is not None and metric["better"] in ("up", "down"):
+                    reached = observed >= target if metric["better"] == "up" else observed <= target
+                    metric["target_status"] = "достигнуто" if reached else "не достигнуто"
+                else:
+                    metric["target_status"] = "нельзя определить автоматически"
+            else:
+                metric["observed_for_target"] = None
+                metric["target_status"] = "нет целевого значения или измерений"
 
         # Use the repository's journal decoder to remain compatible with the current schema.
         journal_rows = memory.journal_entries(conn, start.isoformat(), today.isoformat())
 
     counts = Counter(n["type"] for n in nodes)
+    degree = Counter()
+    edge_type_counts = Counter()
+    uses_by_resource = defaultdict(list)
+    title_to_type = {n["title"]: TYPE_RU.get(n["type"], n["type"]) for n in nodes}
+    for edge in edges:
+        degree[edge["from"]] += 1
+        degree[edge["to"]] += 1
+        edge_type_counts[edge["relation"]] += 1
+        if edge["relation"] == "uses":
+            uses_by_resource[edge["to"]].append(edge["from"])
+    isolated_nodes = sorted(n["title"] for n in nodes if degree[n["title"]] == 0)
+    shared_resources = [
+        {"resource": resource, "users": sorted(set(users)), "users_count": len(set(users))}
+        for resource, users in sorted(uses_by_resource.items()) if len(set(users)) > 1
+    ]
     compact_nodes = []
     for node in nodes:
         item = {
@@ -115,11 +149,26 @@ def _collect(ai, days: int) -> tuple[str, dt.date, dt.date]:
         },
         "nodes": compact_nodes,
         "semantic_edges": edges,
+        "structural_facts": {
+            "isolated_nodes": isolated_nodes,
+            "isolated_nodes_count": len(isolated_nodes),
+            "edge_type_counts": dict(sorted(edge_type_counts.items())),
+            "shared_resources": shared_resources,
+        },
         "habit_action_check_summary": check_summary,
         "metric_statistics": metric_summary,
+        "metric_target_evaluations": [
+            {"name": m["name"], "unit": m["unit"], "target": m["target"],
+             "observed": m["observed_for_target"], "aggregation": m["aggregation"],
+             "samples": m["samples"], "status": m["target_status"]}
+            for m in metric_summary if m.get("target") is not None
+        ],
         "journal": journal,
         "data_quality_rules": [
-            "Inventory counts and computed statistics are authoritative backend calculations; quote them, do not recalculate.",
+            "Inventory counts, structural_facts, metric_statistics and metric_target_evaluations are authoritative backend calculations; quote them, do not recalculate.",
+            "isolated_nodes lists only nodes with zero incident edges; a node with any listed edge is not isolated.",
+            "A target_status is calculated using the metric aggregation and better direction; do not contradict it.",
+            "A barrier influences a node is not by itself a contradiction; resource competition is supported only when multiple actions use the same resource.",
             "A missing node or event means only that it is absent from this LifeGraph snapshot, not necessarily from real life.",
             "Check totals count recorded events, not scheduled opportunities or completion percentages.",
             "Metric first/last compare chronological observations; do not call this a trend when sample size is insufficient.",
@@ -180,8 +229,10 @@ def _second_pass_evidence(data: str) -> str:
         "inventory": source["inventory"],
         "nodes": nodes,
         "semantic_edges": source["semantic_edges"],
+        "structural_facts": source.get("structural_facts", {}),
         "habit_action_check_summary": source["habit_action_check_summary"],
         "metric_statistics": source["metric_statistics"],
+        "metric_target_evaluations": source.get("metric_target_evaluations", []),
         "journal": journal,
         "data_quality_rules": source["data_quality_rules"],
     }
