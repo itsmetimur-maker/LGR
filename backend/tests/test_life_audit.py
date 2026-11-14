@@ -7,7 +7,7 @@ from pathlib import Path
 from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lifegraph.ai.assistant import Assistant
+from lifegraph.ai.assistant import Assistant, prompt
 from lifegraph.ai.audit import _second_pass_evidence
 from lifegraph.app import create_app
 from lifegraph.config import Config
@@ -109,6 +109,12 @@ def test_life_audit_uses_two_compact_non_thinking_requests_and_is_read_only(tmp_
         after = client.get("/api/state").json()
 
     assert result["mode"] == "audit"
+    audit_prompt = prompt("audit")
+    assert "направление строго от поля from к полю to" in audit_prompt
+    assert "Не называй связь отсутствующей" in audit_prompt
+    assert "first, last и samples" in audit_prompt
+    assert "не заявляй устойчивый тренд" in audit_prompt
+    assert "тестового/синтетического" in audit_prompt
     assert result["reply"] == (AUDIT_PART_1.strip() + "\n\n" + AUDIT_PART_2.strip())
     assert result["commands"] == []
     assert len(fake.calls) == 2
