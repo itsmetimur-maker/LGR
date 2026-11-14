@@ -116,10 +116,10 @@ const AI = {
     return h;
   },
   renderSuggestions(){ const el = $('#suggCard'); if (el) el.innerHTML = this.suggHtml(); },
-  /** Раз в день при запуске — если ИИ доступен и включена автоподготовка. Интернет автоматически не используется. */
+  /** Периодический анализ модели жизни при запуске. Интернет автоматически не используется. */
   async autoSuggest(){
     await this.loadSuggestions();
-    if (this.on && this.status.autoSuggest && !this.status.suggestedToday && D.nodes('goal').length && this.suggestions.length < 3) this.makeSuggestions(false);
+    if (this.on && this.status.autoSuggest && this.status.suggestionDue && this.suggestions.length < 3) this.makeSuggestions(false);
   },
 
   async queue(mode, text){
