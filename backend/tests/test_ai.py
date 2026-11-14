@@ -738,3 +738,14 @@ def test_ai_suggestion_interval_setting_is_validated(env):
     assert c.get("/api/ai/config").json()["ai"]["autoSuggestIntervalDays"] == 7
     bad = c.put("/api/ai/config", json={"ai": {"autoSuggestIntervalDays": 2}})
     assert bad.status_code == 400 and "1, 3, 7, 14 или 30" in bad.json()["error"]
+
+
+def test_model_change_marks_proactive_review_due(env):
+    c, fake, cfg = env
+    fake.replies = ['{"suggestions":[]}']
+    c.post("/api/ai/suggest", json={})
+    assert c.get("/api/ai/status").json()["suggestionDue"] is False
+    updated = {"id": "run", "type": "habit", "title": "Пробежка", "status": "active",
+               "desc": "Новое описание: прогулка после обеда для восстановления."}
+    assert c.post("/api/sync", json={"nodes": {"upsert": [updated]}}).status_code == 200
+    assert c.get("/api/ai/status").json()["suggestionDue"] is True
