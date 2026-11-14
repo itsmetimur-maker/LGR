@@ -19,15 +19,16 @@ AUDIT_PART_1 = """1. Полнота модели
 
 2. Согласованность
 ФАКТ: привычка «Прогулка» связана с целью «Поддерживать энергию».
+"""
 
-3. Результативность
+AUDIT_PART_2 = """3. Результативность
 ФАКТ: у привычки есть отметки, цель связана с метрикой «Сон».
 
 4. Динамика
 ФАКТ: за период записаны два значения сна и одна запись дневника.
 """
 
-AUDIT_PART_2 = """5. Системные противоречия
+AUDIT_PART_3 = """5. Системные противоречия
 ГИПОТЕЗА: переработки могут конкурировать со временем для прогулок.
 
 6. Пробелы
@@ -95,13 +96,13 @@ def _seed(client):
     })
 
 
-def test_life_audit_uses_two_compact_non_thinking_requests_and_is_read_only(tmp_path):
+def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tmp_path):
     cfg = Config(tmp_path / "data")
     cfg.ensure()
     (cfg.data_dir / "device.json").write_text(
         json.dumps({"ai": {"numCtx": 32768}}), encoding="utf-8"
     )
-    fake = FakeOllama([AUDIT_PART_1, AUDIT_PART_2])
+    fake = FakeOllama([AUDIT_PART_1, AUDIT_PART_2, AUDIT_PART_3])
     ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
     app = create_app(cfg, static_dir=tmp_path / "no-frontend", assistant=ai)
     with TestClient(app) as client:
@@ -123,10 +124,10 @@ def test_life_audit_uses_two_compact_non_thinking_requests_and_is_read_only(tmp_
     assert "не является системным противоречием автоматически" in audit_prompt
     assert result["reply"] == (AUDIT_PART_1.strip() + "\n\n" + AUDIT_PART_2.strip())
     assert result["commands"] == []
-    assert len(fake.calls) == 2
+    assert len(fake.calls) == 3
     assert result["auditComplete"] is True
-    assert result["auditParts"] == 2
-    assert [x["pass"] for x in result["auditDiagnostics"]] == ["1-4", "5-7"]
+    assert result["auditParts"] == 3
+    assert [x["pass"] for x in result["auditDiagnostics"]] == ["1-2", "3-4", "5-7"]
     assert all(x["complete"] for x in result["auditDiagnostics"])
     assert result["auditDiagnostics"][0]["doneReason"] == "stop"
     for call in fake.calls:
