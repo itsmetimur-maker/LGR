@@ -688,3 +688,53 @@ def test_library_retrieves_more_candidates_for_each_query(env, monkeypatch):
     assert len(calls) == 2
     assert calls == [4, 4]
 
+
+
+def test_all_node_descriptions_are_in_assistant_and_suggestion_context(env):
+    c, fake, _ = env
+    descriptions = {
+        "g10": "Результат: поддерживать физическое и психологическое здоровье.",
+        "run": "Хочу развить выносливость и снизить напряжение после рабочего дня.",
+        "res": "Свободное время ограничено рабочими обязанностями.",
+    }
+    nodes = [
+        {"id": "g10", "type": "goal", "title": "Пробежать 10 км", "status": "active", "importance": 5, "desc": descriptions["g10"]},
+        {"id": "run", "type": "habit", "title": "Пробежка", "status": "active", "desc": descriptions["run"]},
+        {"id": "res", "type": "resource", "title": "Свободное время", "desc": descriptions["res"]},
+    ]
+    assert c.post("/api/sync", json={"nodes": {"upsert": nodes}}).status_code == 200
+    fake.replies = ['{"reply":"Учёл описания.","commands":[]}']
+    c.post("/api/ai/chat", json={"text": "Проанализируй мою систему", "library": False})
+    context = "\\n".join(m["content"] for m in fake.calls[-1]["messages"])
+    assert "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ" in context
+    for desc in descriptions.values():
+        assert desc in context
+
+    fake.replies = ['{"suggestions":[]}']
+    c.post("/api/ai/suggest", json={})
+    context = "\\n".join(m["content"] for m in fake.calls[-1]["messages"])
+    for desc in descriptions.values():
+        assert desc in context
+
+
+def test_ai_can_propose_description_edits_but_does_not_apply_them(env):
+    c, fake, _ = env
+    c.post("/api/ai/chat", json={"text": "x"})
+    key = node_key(fake.calls[-1], "Пробежка")
+    fake.replies = [json.dumps({"reply": "Предлагаю уточнить описание привычки.", "commands": [
+        {"op": "update_node", "id": key, "desc": "Пробежка поддерживает выносливость и восстановление."}
+    ]}, ensure_ascii=False)]
+    result = c.post("/api/ai/chat", json={"text": "Уточни описание пробежки"}).json()
+    assert result["commands"] == [{"op": "update_node", "id": "run", "patch": {
+        "desc": "Пробежка поддерживает выносливость и восстановление."
+    }}]
+    state = c.get("/api/state").json()
+    assert next(n for n in state["nodes"] if n["id"] == "run").get("desc", "") == ""
+
+
+def test_ai_suggestion_interval_setting_is_validated(env):
+    c, _, _ = env
+    assert c.put("/api/ai/config", json={"ai": {"autoSuggestIntervalDays": 7}}).status_code == 200
+    assert c.get("/api/ai/config").json()["ai"]["autoSuggestIntervalDays"] == 7
+    bad = c.put("/api/ai/config", json={"ai": {"autoSuggestIntervalDays": 2}})
+    assert bad.status_code == 400 and "1, 3, 7, 14 или 30" in bad.json()["error"]
