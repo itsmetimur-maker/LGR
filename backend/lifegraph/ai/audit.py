@@ -214,7 +214,7 @@ def _request(ai, settings: dict, system: str, user: str, max_tokens: int = 900) 
 
 
 def _second_pass_evidence(data: str) -> str:
-    """Keep structural evidence for sections 5–7 while removing redundant descriptive context."""
+    """Keep structural evidence for later passes while removing redundant descriptive context."""
     source = json.loads(data)
     nodes = []
     for node in source["nodes"]:
