@@ -127,6 +127,18 @@ class Assistant:
     def settings(self) -> dict:
         return device.load(self.cfg)["ai"]
 
+    @staticmethod
+    def _model_fingerprint(conn) -> str:
+        """Отпечаток пользовательской модели: изменения узлов, связей и журнала требуют нового анализа."""
+        payload = {
+            "nodes": repo.list_nodes(conn),
+            "edges": repo.list_edges(conn),
+            "journal": [dict(r) for r in conn.execute("SELECT date, type, tags, text FROM journal ORDER BY date")],
+            "checks": [dict(r) for r in conn.execute("SELECT date, node_id, result FROM checks ORDER BY date, node_id")],
+            "metrics": [dict(r) for r in conn.execute("SELECT metric_id, date, value FROM metric_values ORDER BY date, metric_id")],
+        }
+        return memory.fingerprint(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str))
+
     def client(self) -> Ollama:
         return self._factory(self.settings())
 
@@ -147,7 +159,9 @@ class Assistant:
             except ValueError:
                 last_day = None
             interval = int(s.get("autoSuggestIntervalDays", 1))
-            out["suggestionDue"] = last_day is None or (self._today() - last_day).days >= interval
+            last_state = memory.get_summary(conn, "suggest:state")
+            changed = not last_state or last_state["text"] != self._model_fingerprint(conn)
+            out["suggestionDue"] = changed or last_day is None or (self._today() - last_day).days >= interval
         if s["mode"] == "off":
             out["error"] = "ИИ выключен в настройках этого компьютера"
             return out
@@ -784,6 +798,7 @@ class Assistant:
                 known.add(fp)
                 added.append({"id": sid, "title": title, "source": source})
             memory.put_summary(conn, "suggest:last", "", today.isoformat())
+            memory.put_summary(conn, "suggest:state", "", self._model_fingerprint(conn))
         return {"added": added, "notes": notes, "stats": {k: r.get(k) for k in ("ms", "promptTokens", "evalTokens")} | {"model": s["model"]}}
 
     def suggestions(self) -> list[dict]:
