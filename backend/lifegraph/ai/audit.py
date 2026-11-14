@@ -7,6 +7,7 @@ import re
 from collections import Counter, defaultdict
 from .. import db, repo
 from .assistant import TYPE_RU
+from . import memory
 
 HEADINGS = (
     "Полнота модели", "Согласованность", "Результативность", "Динамика",
@@ -65,11 +66,8 @@ def _collect(ai, days: int) -> tuple[str, dt.date, dt.date]:
                 "mean": round(sum(values) / len(values), 3) if values else None,
             })
 
-        # Keep the journal bounded and date-labelled; no embeddings or external sources are involved.
-        journal_rows = conn.execute(
-            "SELECT date, type, tags, text FROM journal WHERE date >= ? AND date <= ? ORDER BY date",
-            (start.isoformat(), today.isoformat()),
-        ).fetchall()
+        # Use the repository's journal decoder to remain compatible with the current schema.
+        journal_rows = memory.journal_entries(conn, start.isoformat(), today.isoformat())
 
     counts = Counter(n["type"] for n in nodes)
     compact_nodes = []
@@ -97,14 +95,11 @@ def _collect(ai, days: int) -> tuple[str, dt.date, dt.date]:
 
     journal = []
     for row in journal_rows:
-        try:
-            tags = json.loads(row["tags"] or "[]")
-        except (TypeError, ValueError):
-            tags = []
+        tags = row.get("tags") or []
         journal.append({
-            "date": row["date"], "type": row["type"] or "entry",
+            "date": row["date"], "type": row.get("type") or "entry",
             "tags": tags[:8] if isinstance(tags, list) else [],
-            "text": str(row["text"] or "")[:420],
+            "text": str(row.get("text") or "")[:420],
         })
 
     payload = {
