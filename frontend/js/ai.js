@@ -185,7 +185,7 @@ const AI = {
     const q = s?.queue ? (this.on ? `<button class="btn sm" data-act="aiQueueRun">Очередь: ${s.queue} — выполнить</button>` : `<span class="pill warn" title="Выполнится на компьютере с ИИ">в очереди: ${s.queue}</span>`) : '';
     el.innerHTML = `<div class="seg">${modes.map(([k, l]) => `<button class="${this.mode === k ? 'on' : ''}" data-act="aiMode" data-v="${k}">${l}</button>`).join('')}</div>
       ${this.mode !== 'assistant' ? `<select class="inp sm" data-ch="aiDays" title="Период">${[[7, '7 дней'], [14, '14 дней'], [30, '30 дней'], [90, '90 дней']].map(([v, l]) => `<option value="${v}" ${this.days == v ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
-      ${this.on ? `<label class="chk small" title="Искать ответы в загруженных книгах и статьях"><input type="checkbox" data-ch="aiSrc" data-k="library" ${s.library ? 'checked' : ''}> Библиотека${s.libraryDocs ? ' (' + s.libraryDocs + ')' : ''}</label>
+      ${this.on && this.mode !== 'audit' ? `<label class="chk small" title="Искать ответы в загруженных книгах и статьях"><input type="checkbox" data-ch="aiSrc" data-k="library" ${s.library ? 'checked' : ''}> Библиотека${s.libraryDocs ? ' (' + s.libraryDocs + ')' : ''}</label>
         <label class="chk small" title="На вопросы — поиск в интернете. Запрос показывается перед отправкой"><input type="checkbox" data-ch="aiSrc" data-k="web" ${s.web ? 'checked' : ''}> Интернет</label>` : ''}
       <span style="flex:1"></span>${q}${badge}`;
     const sug = $('#chatSuggest'); if (sug) sug.style.display = this.mode === 'assistant' ? '' : 'none';
