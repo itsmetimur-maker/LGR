@@ -126,6 +126,9 @@ def test_life_audit_uses_two_compact_non_thinking_requests_and_is_read_only(tmp_
     assert len(fake.calls) == 2
     assert result["auditComplete"] is True
     assert result["auditParts"] == 2
+    assert [x["pass"] for x in result["auditDiagnostics"]] == ["1-4", "5-7"]
+    assert all(x["complete"] for x in result["auditDiagnostics"])
+    assert result["auditDiagnostics"][0]["doneReason"] == "stop"
     for call in fake.calls:
         assert call["think"] is False
         assert call["num_ctx"] == 16384
@@ -179,6 +182,10 @@ def test_life_audit_does_not_retry_a_truncated_answer(tmp_path):
     assert len(fake.calls) == 1
     assert "Аудит не завершён" in result["reply"]
     assert result["auditComplete"] is False
+    assert result["auditParts"] == 0
+    assert result["auditDiagnostics"][0]["doneReason"] == "stop"
+    assert result["auditDiagnostics"][0]["contentChars"] > 0
+    assert "причина завершения — stop" in result["reply"]
     assert result["commands"] == []
 
 
