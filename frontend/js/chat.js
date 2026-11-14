@@ -34,21 +34,23 @@ const Chat = {
     const el = document.createElement('div');
     el.className = 'msg ' + who;
     el.innerHTML = `<div class="bub">${html}</div>`;
-    if (who === 'bot') {
-      const copy = document.createElement('button');
-      copy.type = 'button';
-      copy.className = 'chat-copy';
-      copy.dataset.chatCopy = '1';
-      copy.title = 'Скопировать ответ';
-      copy.setAttribute('aria-label', 'Скопировать ответ');
-      copy.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="10" rx="1.5"></rect><path d="M11 3V2.5A1.5 1.5 0 0 0 9.5 1h-7A1.5 1.5 0 0 0 1 2.5v8A1.5 1.5 0 0 0 2.5 12H4"></path></svg>';
-      el.querySelector('.bub').appendChild(copy);
-    }
+    if (who === 'bot') this.addCopyButton(el.querySelector('.bub'));
     $('#chatLog').appendChild(el);
     $('#chatLog').scrollTop = 1e9;
     return el;
   },
   bot(html){ return this.push('bot', html); },
+  addCopyButton(bub){
+    if (!bub || bub.querySelector('[data-chat-copy]')) return;
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'chat-copy';
+    copy.dataset.chatCopy = '1';
+    copy.title = 'Скопировать ответ';
+    copy.setAttribute('aria-label', 'Скопировать ответ');
+    copy.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="10" rx="1.5"></rect><path d="M11 3V2.5A1.5 1.5 0 0 0 9.5 1h-7A1.5 1.5 0 0 0 1 2.5v8A1.5 1.5 0 0 0 2.5 12H4"></path></svg>';
+    bub.appendChild(copy);
+  },
   async copyAnswer(button){
     const bub = button.closest('.bub');
     if (!bub) return;
@@ -84,7 +86,7 @@ const Chat = {
     $('#chatInput').value = ''; this.open(true);
     const label = mode === 'assistant' ? text : `${mode === 'journal' ? 'Анализ дневника' : 'Обзор периода'} за ${AI.days} дн.${text ? ': ' + text : ''}`;
     this.push('me', esc(label)); const wait = this.bot('<span class="faint">…</span>'); const bub = wait.querySelector('.bub');
-    const done = html => { bub.innerHTML = html; $('#chatLog').scrollTop = 1e9; };
+    const done = html => { bub.innerHTML = html; this.addCopyButton(bub); $('#chatLog').scrollTop = 1e9; };
     if (AI.on) {
       bub.innerHTML = `<span class="faint">ИИ думает…${mode === 'assistant' ? '' : ' Анализ периода может занять до минуты.'}</span>`;
       try {
