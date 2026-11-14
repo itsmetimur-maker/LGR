@@ -92,7 +92,7 @@ def _seed(client):
     })
 
 
-def test_life_audit_uses_one_compact_non_thinking_request_and_is_read_only(tmp_path):
+def test_life_audit_uses_two_compact_non_thinking_requests_and_is_read_only(tmp_path):
     cfg = Config(tmp_path / "data")
     cfg.ensure()
     (cfg.data_dir / "device.json").write_text(
