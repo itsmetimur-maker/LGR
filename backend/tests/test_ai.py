@@ -667,3 +667,24 @@ def test_assistant_expands_book_search_with_personal_entry_for_comparison(env, m
     assert captured[0][0].startswith("Сопоставь мою личную мысль")
     assert personal in captured[0][1:]
 
+def test_library_retrieves_more_candidates_for_each_query(env, monkeypatch):
+    from lifegraph.ai import assistant as ai_module
+
+    c, fake, cfg = env
+    payload = ("Системное мышление рассматривает взаимосвязи элементов, границы системы и модели восприятия. " * 35).encode("utf-8")
+    assert c.post("/api/kb?name=systems.txt", content=payload).status_code == 201
+    ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
+    calls = []
+    original_search = ai_module.memory.search
+
+    def recording_search(conn, kind, query_vec, model, k=5):
+        if kind == "kb":
+            calls.append(k)
+        return original_search(conn, kind, query_vec, model, k)
+
+    monkeypatch.setattr(ai_module.memory, "search", recording_search)
+    ai._library(["системное мышление", "границы ментальных моделей"])
+
+    assert len(calls) == 2
+    assert calls == [4, 4]
+
