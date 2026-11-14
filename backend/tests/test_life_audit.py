@@ -13,36 +13,37 @@ from lifegraph.config import Config
 
 
 TODAY = dt.date(2026, 11, 14)
-AUDIT = """1. Полнота модели
-ФАКТ: представлены сферы «Здоровье» и цель «Поддерживать энергию».
+AUDIT_PART_1 = """1. Полнота модели
+ФАКТ: представлены сфера «Здоровье» и цель «Поддерживать энергию».
 
 2. Согласованность
-ФАКТ: привычка «Прогулка» входит в цель «Поддерживать энергию».
+ФАКТ: привычка «Прогулка» связана с целью «Поддерживать энергию».
 
 3. Результативность
-ФАКТ: у привычки есть отметки, а цель связана с метрикой «Сон».
+ФАКТ: у привычки есть отметки, цель связана с метрикой «Сон».
 
 4. Динамика
-ФАКТ: значения сна за период менялись; дневник содержит записи о нагрузке.
+ФАКТ: за период записаны два значения сна и одна запись дневника.
+"""
 
-5. Системные противоречия
+AUDIT_PART_2 = """5. Системные противоречия
 ГИПОТЕЗА: переработки могут конкурировать со временем для прогулок.
 
 6. Пробелы
-ПРОБЕЛ ДАННЫХ: недостаточно измерений, чтобы установить причинную связь.
+ПРОБЕЛ ДАННЫХ: двух измерений недостаточно для вывода о тенденции.
 
 7. Пять наиболее важных наблюдений
-1. Есть цель и поддерживающая привычка — это связывает намерение с поведением.
-2. Метрика сна измеряет цель — появляется проверяемый критерий.
-3. В дневнике отмечена нагрузка — возможен контекст для динамики.
+1. Есть цель и поддерживающая привычка — намерение связано с поведением.
+2. Метрика сна измеряет цель — есть проверяемый критерий.
+3. В дневнике отмечена нагрузка — доступен контекст.
 4. Есть барьер переработок — важно учитывать ограничения.
-5. Часть влияний остаётся гипотезой — нельзя считать корреляцию причиной.
+5. Причинность не доказана — корреляцию нельзя считать причиной.
 """
 
 
 class FakeOllama:
     def __init__(self, reply):
-        self.reply = reply
+        self.replies = reply if isinstance(reply, list) else [reply]
         self.calls = []
 
     def models(self):
@@ -53,7 +54,8 @@ class FakeOllama:
 
     def chat(self, model, messages, **kwargs):
         self.calls.append({"model": model, "messages": messages, **kwargs})
-        return {"content": self.reply, "ms": 12, "loadMs": 0, "promptMs": 2,
+        reply = self.replies[min(len(self.calls) - 1, len(self.replies) - 1)]
+        return {"content": reply, "ms": 12, "loadMs": 0, "promptMs": 2,
                 "promptTokens": 900, "evalTokens": 500, "tokensPerSec": 35.0}
 
 
@@ -96,7 +98,7 @@ def test_life_audit_uses_one_compact_non_thinking_request_and_is_read_only(tmp_p
     (cfg.data_dir / "device.json").write_text(
         json.dumps({"ai": {"numCtx": 32768}}), encoding="utf-8"
     )
-    fake = FakeOllama(AUDIT)
+    fake = FakeOllama([AUDIT_PART_1, AUDIT_PART_2])
     ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
     app = create_app(cfg, static_dir=tmp_path / "no-frontend", assistant=ai)
     with TestClient(app) as client:
@@ -106,15 +108,17 @@ def test_life_audit_uses_one_compact_non_thinking_request_and_is_read_only(tmp_p
         after = client.get("/api/state").json()
 
     assert result["mode"] == "audit"
-    assert result["reply"] == AUDIT.strip()
+    assert result["reply"] == (AUDIT_PART_1.strip() + "\n\n" + AUDIT_PART_2.strip())
     assert result["commands"] == []
-    assert len(fake.calls) == 1
-    call = fake.calls[0]
-    assert call["think"] is False
-    assert call["num_predict"] == 1400
-    assert call["num_ctx"] == 16384
-    context = call["messages"][1]["content"]
-    payload = json.loads(context.split("\n\n", 1)[1])
+    assert len(fake.calls) == 2
+    assert result["auditComplete"] is True
+    assert result["auditParts"] == 2
+    for call in fake.calls:
+        assert call["think"] is False
+        assert call["num_predict"] == 900
+        assert call["num_ctx"] == 16384
+    context = fake.calls[0]["messages"][1]["content"]
+    payload = json.loads(context[context.index("{"):])
     assert payload["inventory"] == {
         "nodes_by_type": {"action": 1, "barrier": 1, "goal": 1, "habit": 1, "metric": 1,
                           "resource": 1, "skill": 1, "sphere": 1},
@@ -124,6 +128,8 @@ def test_life_audit_uses_one_compact_non_thinking_request_and_is_read_only(tmp_p
     assert payload["metric_statistics"][0]["mean"] == 6.5
     assert payload["habit_action_check_summary"][0]["results"] == {"done": 1, "skip": 1}
     assert "Переработал" in context and "Прогулка" in context
+    assert "ТОЛЬКО разделы 1–4" in fake.calls[0]["messages"][1]["content"]
+    assert "ТОЛЬКО разделы 5–7" in fake.calls[1]["messages"][1]["content"]
     assert before["nodes"] == after["nodes"]
     assert before["edges"] == after["edges"]
     assert before["checks"] == after["checks"]
@@ -133,10 +139,12 @@ def test_life_audit_uses_one_compact_non_thinking_request_and_is_read_only(tmp_p
 
 def test_life_audit_does_not_retry_a_truncated_answer(tmp_path):
     cfg = Config(tmp_path / "data")
-    fake = FakeOllama("1. Полнота модели\nФАКТ: ответ оборвался.")
+    fake = FakeOllama(["1. Полнота модели\nФАКТ: ответ оборвался."])
     ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
     app = create_app(cfg, static_dir=tmp_path / "no-frontend", assistant=ai)
     with TestClient(app) as client:
         result = client.post("/api/ai/chat", json={"mode": "audit", "days": 7, "analytics": {}}).json()
     assert len(fake.calls) == 1
     assert "Аудит не завершён" in result["reply"]
+    assert result["auditComplete"] is False
+    assert result["commands"] == []
