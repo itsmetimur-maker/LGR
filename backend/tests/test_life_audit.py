@@ -57,7 +57,8 @@ class FakeOllama:
         self.calls.append({"model": model, "messages": messages, **kwargs})
         reply = self.replies[min(len(self.calls) - 1, len(self.replies) - 1)]
         return {"content": reply, "ms": 12, "loadMs": 0, "promptMs": 2,
-                "promptTokens": 900, "evalTokens": 500, "tokensPerSec": 35.0,\n                "doneReason": "stop", "thinking": ""}
+                "promptTokens": 900, "evalTokens": 500, "tokensPerSec": 35.0,
+                "doneReason": "stop", "thinking": ""}
 
 
 def _seed(client):
