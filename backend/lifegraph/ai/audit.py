@@ -219,9 +219,9 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
     for first, last, task in tasks:
         evidence = data if first == 1 else _second_pass_evidence(data)
         pass_common = common if first == 1 else (
-            f"Период: {start.isoformat()} — {today.isoformat()} ({days} дней).\\n"
+            f"Период: {start.isoformat()} — {today.isoformat()} ({days} дней).\n"
             "Это сокращённый снимок для анализа противоречий и пробелов. Числа inventory и статистики — факты backend. "
-            "Не выдумывай причинность и не делай выводов о реальной жизни без подтверждения.\\n\\n"
+            "Не выдумывай причинность и не делай выводов о реальной жизни без подтверждения.\n\n"
         )
         result = _request(ai, settings, system, pass_common + task + evidence,
                           max_tokens=900 if first == 1 else 650)
