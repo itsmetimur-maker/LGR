@@ -90,7 +90,7 @@ def node_key(call, title):
 
 def test_kb_external_source_metadata_is_preserved(env):
     c, _, _ = env
-    payload = b"Это достаточно длинный текст внешнего источника для проверки сохранения метаданных и происхождения сведений. " * 3
+    payload = ("Это достаточно длинный текст внешнего источника для проверки сохранения метаданных и происхождения сведений. " * 3).encode("utf-8")
     r = c.post("/api/kb?name=book.txt&sourceType=book&author=Автор+Книги&year=2024&url=https%3A%2F%2Fexample.org%2Fbook&notes=Ключевая+глава", content=payload)
     assert r.status_code == 201, r.text
     docs = c.get("/api/kb").json()
