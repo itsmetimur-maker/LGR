@@ -193,7 +193,7 @@ def test_assistant_does_not_retry_ordinary_short_answer(env):
 
 def test_kb_rejects_unknown_source_category(env):
     c, _, _ = env
-    r = c.post("/api/kb?name=book.txt&sourceType=personal", content=b"Это достаточно длинный текст для теста неправильной категории внешнего источника. " * 3)
+    r = c.post("/api/kb?name=book.txt&sourceType=personal", content=("Это достаточно длинный текст для теста неправильной категории внешнего источника. " * 3).encode("utf-8"))
     assert r.status_code == 400
 
 
