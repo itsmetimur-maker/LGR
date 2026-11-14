@@ -114,7 +114,7 @@ def test_life_audit_uses_one_compact_non_thinking_request_and_is_read_only(tmp_p
     assert payload["inventory"] == {
         "nodes_by_type": {"action": 1, "barrier": 1, "goal": 1, "habit": 1, "metric": 1,
                           "resource": 1, "skill": 1, "sphere": 1},
-        "nodes_total": 8, "edges_total": 6, "checks_total": 1, "check_events_total": 2,
+        "nodes_total": 8, "edges_total": 6, "checks_total": 2, "check_elements_total": 1,
         "metric_series": 1, "metric_samples_total": 2, "journal_entries": 1,
     }
     assert payload["metric_statistics"][0]["mean"] == 6.5
