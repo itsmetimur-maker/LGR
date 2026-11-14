@@ -471,9 +471,10 @@ class Assistant:
                 if re.search(r"сопостав|сравн|соотнес|связь между|сходств|различ", norm(text)):
                     source_queries.extend(e["text"] for e in recent + extra if e.get("text"))
                 # 1) постоянная часть — одинаковая при любом запросе (кэшируется моделью)
-                base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "", "УЗЛЫ (ключ | тип | название | детали):", *lines,
-                        "", "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, не сокращать и учитывать при анализе):",
+                base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "",
+                        "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, приоритетный контекст):",
                         *(self._descriptions_text(nodes) or ["(описаний нет)"]),
+                        "", "УЗЛЫ (ключ | тип | название | детали):", *lines,
                         "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
                 # 2) переменная часть — в конце, вместе с запросом
                 tail = [head]
@@ -548,9 +549,9 @@ class Assistant:
                 metric_lines = self._metric_weeks(conn, d_from, today)
             if older:
                 ctx += ["", "КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", *older]
-            ctx += ["", "ДНЕВНИК:" if not older else "ДНЕВНИК (последние дни):", *([self._entry_line(e) for e in entries] or ["(записей нет)"])]
-            ctx += ["", "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст):",
+            ctx += ["", "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, приоритетный контекст):",
                     *(self._descriptions_text(graph_nodes) or ["(описаний нет)"])]
+            ctx += ["", "ДНЕВНИК:" if not older else "ДНЕВНИК (последние дни):", *([self._entry_line(e) for e in entries] or ["(записей нет)"])]
             if metric_lines:
                 ctx += ["", "МЕТРИКИ (средние по неделям):", *metric_lines]
             if mode == "review":
@@ -761,9 +762,10 @@ class Assistant:
         room = MAX_SUGGESTIONS - len(active)
         if room <= 0:
             return {"added": [], "notes": [f"Уже есть {len(active)} неразобранных подсказок — сначала примите или отклоните их"]}
-        base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "", "УЗЛЫ (ключ | тип | название | детали):", *lines,
-                "", "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, не сокращать и учитывать при анализе):",
+        base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "",
+                "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, приоритетный контекст):",
                 *(self._descriptions_text(nodes) or ["(описаний нет)"]),
+                "", "УЗЛЫ (ключ | тип | название | детали):", *lines,
                 "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
         tail = [f"Сегодня {today.isoformat()}, {WEEKDAYS[today.weekday()]}."]
         if entries:
