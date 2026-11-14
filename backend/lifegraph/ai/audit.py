@@ -81,7 +81,11 @@ def _complete(text: str) -> bool:
         if not match:
             return False
         positions.append(match.start())
-    return positions == sorted(positions)
+    if positions != sorted(positions):
+        return False
+    final_section = value[positions[-1]:].split("\\n", 1)[1]
+    findings = re.findall(r"(?m)^\\s*(?:[-*]\\s+|\\d+[.)]\\s+)", final_section)
+    return len(findings) == 5
 
 def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
     """Run an audit without mutating the database or proposing commands."""
