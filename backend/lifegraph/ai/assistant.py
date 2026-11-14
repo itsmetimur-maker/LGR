@@ -38,6 +38,7 @@ COMMAND_SCHEMA = {
             "source": {"type": "string"}, "target": {"type": "string"}, "edge_type": {"type": "string"},
             "weight": {"type": "number"}, "id": {"type": "string"}, "status": {"type": "string"},
             "importance": {"type": "integer"}, "date": {"type": "string"}, "value": {"type": "number"},
+            "desc": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}},
         }, "required": ["op"]}},
     },
     "required": ["reply", "commands"],
@@ -221,6 +222,15 @@ class Assistant:
                 parts.append(f"ед. {n['unit']}")
             return " | ".join(parts)
         return [line(n) for n in chosen], [line(n) for n in extra], id_of, key_of, nodes
+
+    @staticmethod
+    def _descriptions_text(nodes: dict) -> list[str]:
+        """Полные описания всех активных элементов — отдельный обязательный слой контекста."""
+        return [
+            f"- {TYPE_RU[n['type']]} «{n['title']}»: {str(n.get('desc') or '').strip()}"
+            for n in nodes.values()
+            if str(n.get("desc") or "").strip()
+        ]
 
     def _analytics_text(self, analytics: dict, key_of: dict) -> str:
         a = analytics or {}
@@ -436,7 +446,10 @@ class Assistant:
                 if re.search(r"сопостав|сравн|соотнес|связь между|сходств|различ", norm(text)):
                     source_queries.extend(e["text"] for e in recent + extra if e.get("text"))
                 # 1) постоянная часть — одинаковая при любом запросе (кэшируется моделью)
-                base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "", "УЗЛЫ (ключ | тип | название | детали):", *lines, "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
+                base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "", "УЗЛЫ (ключ | тип | название | детали):", *lines,
+                        "", "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, не сокращать и учитывать при анализе):",
+                        *(self._descriptions_text(nodes) or ["(описаний нет)"]),
+                        "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
                 # 2) переменная часть — в конце, вместе с запросом
                 tail = [head]
                 if extra_lines:
@@ -498,6 +511,7 @@ class Assistant:
                 self.summarize_weeks(d_from, today)
             with db.reader(self.cfg) as conn:
                 raw_from = max(d_from, today - dt.timedelta(days=6)) if period > 14 else d_from
+                graph_nodes, _, _, _ = self._graph(conn)
                 older = []
                 w = memory.week_start(d_from)
                 while w < memory.week_start(raw_from):
@@ -510,6 +524,8 @@ class Assistant:
             if older:
                 ctx += ["", "КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", *older]
             ctx += ["", "ДНЕВНИК:" if not older else "ДНЕВНИК (последние дни):", *([self._entry_line(e) for e in entries] or ["(записей нет)"])]
+            ctx += ["", "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст):",
+                    *(self._descriptions_text(graph_nodes) or ["(описаний нет)"])]
             if metric_lines:
                 ctx += ["", "МЕТРИКИ (средние по неделям):", *metric_lines]
             if mode == "review":
@@ -595,6 +611,11 @@ class Assistant:
                     if norm(title) in by_title and nodes[by_title[norm(title)]]["type"] == t:
                         raise ValueError(f"узел «{title}» уже есть")
                     cmd = {"op": "create_node", "type": t, "title": title[0].upper() + title[1:]}
+                    desc = str(c.get("desc") or "").strip()
+                    if desc:
+                        if len(desc) > 4000:
+                            raise ValueError("описание нового узла длиннее 4000 символов")
+                        cmd["desc"] = desc
                     p = ref(c.get("parent"))
                     if p == "!":
                         notes.append(f"Родитель для «{title}» не найден — узел будет вне иерархии")
@@ -640,6 +661,24 @@ class Assistant:
                         patch["status"] = c["status"]
                     if isinstance(c.get("importance"), int) and 1 <= c["importance"] <= 5:
                         patch["importance"] = c["importance"]
+                    if "desc" in c:
+                        desc = str(c.get("desc") or "").strip()
+                        if len(desc) > 4000:
+                            raise ValueError("описание длиннее 4000 символов")
+                        patch["desc"] = desc
+                    if "title" in c:
+                        title = str(c.get("title") or "").strip()
+                        if not title or len(title) > 120:
+                            raise ValueError("название пустое или длиннее 120 символов")
+                        other = by_title.get(norm(title))
+                        if other and other != nid:
+                            raise ValueError(f"узел «{title}» уже существует")
+                        patch["title"] = title
+                    if "tags" in c:
+                        tags = c.get("tags")
+                        if not isinstance(tags, list) or len(tags) > 30 or not all(isinstance(t, str) and len(t) <= 40 for t in tags):
+                            raise ValueError("теги должны быть списком не более 30 строк длиной до 40 символов")
+                        patch["tags"] = tags
                     if not patch:
                         raise ValueError("нечего менять")
                     out.append({"op": "update_node", "id": nid, "patch": patch})
