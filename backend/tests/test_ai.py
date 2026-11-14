@@ -699,20 +699,25 @@ def test_all_node_descriptions_are_in_assistant_and_suggestion_context(env):
     }
     nodes = [
         {"id": "g10", "type": "goal", "title": "Пробежать 10 км", "status": "active", "importance": 5, "desc": descriptions["g10"]},
-        {"id": "run", "type": "habit", "title": "Пробежка", "status": "active", "desc": descriptions["run"]},
-        {"id": "res", "type": "resource", "title": "Свободное время", "desc": descriptions["res"]},
+        {"id": "run", "type": "habit", "title": "Пробежка", "status": "active", "desc": descriptions["run"],
+         "minutes": 25, "schedule": {"mode": "perWeek", "n": 5}},
+        {"id": "res", "type": "resource", "title": "Свободное время", "desc": descriptions["res"], "capacity": 120, "unit": "мин"},
     ]
-    assert c.post("/api/sync", json={"nodes": {"upsert": nodes}}).status_code == 200
+    edges = [{"id": "e_desc_test", "source": "run", "target": "res", "type": "influences", "weight": 0.7}]
+    assert c.post("/api/sync", json={"nodes": {"upsert": nodes}, "edges": {"upsert": edges}}).status_code == 200
     fake.replies = ['{"reply":"Учёл описания.","commands":[]}']
     c.post("/api/ai/chat", json={"text": "Проанализируй мою систему", "library": False})
     context = "\\n".join(m["content"] for m in fake.calls[-1]["messages"])
     assert "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ" in context
+    assert "minutes" in context and "schedule" in context and "capacity" in context
+    assert "Пробежка —influences (+0.7)→ Свободное время" in context
     for desc in descriptions.values():
         assert desc in context
 
     fake.replies = ['{"suggestions":[]}']
     c.post("/api/ai/suggest", json={})
     context = "\\n".join(m["content"] for m in fake.calls[-1]["messages"])
+    assert "Пробежка —influences (+0.7)→ Свободное время" in context
     for desc in descriptions.values():
         assert desc in context
 
