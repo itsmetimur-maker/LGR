@@ -114,6 +114,51 @@ def test_assistant_marks_journal_as_personal_and_requires_substantive_answers(en
     assert "не отвечай фразами о намерении" in call["messages"][0]["content"].lower()
 
 
+def test_assistant_retries_meta_only_comparison_with_personal_and_external_context(env, monkeypatch):
+    c, fake, _ = env
+    personal = "Моя личная мысль: систему нужно рассматривать через взаимосвязи элементов."
+    c.post("/api/sync", json={"journal": {"upsert": {
+        "2026-11-10": {"text": personal, "type": "idea", "tags": ["системное мышление"]}
+    }}})
+    external = {
+        "kind": "library", "title": "Ksenchuk_Sistemnoe_myshlenie", "locator": "фрагмент 12",
+        "provenance": "external", "sourceType": "book", "author": "Автор книги", "year": "2020",
+        "url": "", "notes": "", "text": "Организация представляет собой систему взаимосвязанных элементов.", "key": "S1",
+    }
+    monkeypatch.setattr(Assistant, "_sources", lambda self, *args: ([external], []))
+    fake.replies = [
+        json.dumps({"reply": "Сопоставление выполнено.", "commands": []}, ensure_ascii=False),
+        json.dumps({"reply": "Личная запись от 10.11.2026: система рассматривается через взаимосвязи. "
+                            "В книге организация также описана как система взаимосвязанных элементов [S1]. "
+                            "Обе мысли сходятся в признании взаимосвязей; книга переносит этот принцип на организацию.",
+                    "commands": []}, ensure_ascii=False),
+    ]
+
+    result = c.post("/api/ai/chat", json={
+        "text": "Сопоставь мою личную мысль с идеями книги о системном мышлении",
+        "library": True,
+    }).json()
+
+    assert result["reply"].startswith("Личная запись от 10.11.2026")
+    assert len(fake.calls) == 2
+    first_context = fake.calls[0]["messages"][-1]["content"]
+    retry_messages = fake.calls[1]["messages"]
+    retry_context = retry_messages[-3]["content"]
+    assert personal in first_context and personal in retry_context
+    assert "ВНЕШНИЙ ИСТОЧНИК — книга «Ksenchuk_Sistemnoe_myshlenie»" in first_context
+    assert "Организация представляет собой систему взаимосвязанных элементов." in retry_context
+    assert "Предыдущий ответ описал намерение" in retry_messages[-1]["content"]
+    assert fake.calls[1]["schema"]["required"] == ["reply", "commands"]
+
+
+def test_assistant_does_not_retry_ordinary_short_answer(env):
+    c, fake, _ = env
+    fake.replies = [json.dumps({"reply": "Да.", "commands": []}, ensure_ascii=False)]
+    result = c.post("/api/ai/chat", json={"text": "Ты согласен?"}).json()
+    assert result["reply"] == "Да."
+    assert len(fake.calls) == 1
+
+
 def test_kb_rejects_unknown_source_category(env):
     c, _, _ = env
     r = c.post("/api/kb?name=book.txt&sourceType=personal", content=b"Это достаточно длинный текст для теста неправильной категории внешнего источника. " * 3)
