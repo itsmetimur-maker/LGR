@@ -6,7 +6,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from .. import db, repo
-from .assistant import TYPE_RU
+from .assistant import TYPE_RU, prompt
 from . import memory
 
 HEADINGS = (
