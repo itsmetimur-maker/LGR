@@ -736,7 +736,10 @@ class Assistant:
         room = MAX_SUGGESTIONS - len(active)
         if room <= 0:
             return {"added": [], "notes": [f"Уже есть {len(active)} неразобранных подсказок — сначала примите или отклоните их"]}
-        base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "", "УЗЛЫ (ключ | тип | название | детали):", *lines, "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
+        base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "", "УЗЛЫ (ключ | тип | название | детали):", *lines,
+                "", "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, не сокращать и учитывать при анализе):",
+                *(self._descriptions_text(nodes) or ["(описаний нет)"]),
+                "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
         tail = [f"Сегодня {today.isoformat()}, {WEEKDAYS[today.weekday()]}."]
         if entries:
             tail += ["", "ДНЕВНИК (последние 2 недели):", *[self._entry_line(e)[:500] for e in entries[-20:]]]
