@@ -1,4 +1,4 @@
-"""Read-only audit: deterministic data preparation, one compact non-thinking LLM pass."""
+"""Read-only audit: deterministic data preparation and bounded non-thinking LLM passes."""
 from __future__ import annotations
 
 import datetime as dt
@@ -152,12 +152,40 @@ def _complete(text: str) -> bool:
     return len(findings) == 5
 
 
-def _request(ai, settings: dict, system: str, user: str) -> dict:
+def _request(ai, settings: dict, system: str, user: str, max_tokens: int = 900) -> dict:
     return ai.client().chat(
         settings["model"], [{"role": "system", "content": system}, {"role": "user", "content": user}],
         think=False, temperature=0.15, num_ctx=min(int(settings["numCtx"]), 16384),
-        num_predict=900, keep_alive=settings["keepAlive"],
+        num_predict=max_tokens, keep_alive=settings["keepAlive"],
     )
+
+
+def _second_pass_evidence(data: str) -> str:
+    """Keep structural evidence for sections 5–7 while removing redundant descriptive context."""
+    source = json.loads(data)
+    nodes = []
+    for node in source["nodes"]:
+        item = {key: node[key] for key in ("type", "title", "status", "importance", "tags", "attributes")
+                if key in node}
+        description = node.get("description")
+        if description:
+            item["description"] = description[:180]
+        nodes.append(item)
+    journal = [
+        {"date": row["date"], "type": row["type"], "tags": row["tags"], "text": row["text"][:180]}
+        for row in source["journal"][-8:]
+    ]
+    compact = {
+        "period": source["period"],
+        "inventory": source["inventory"],
+        "nodes": nodes,
+        "semantic_edges": source["semantic_edges"],
+        "habit_action_check_summary": source["habit_action_check_summary"],
+        "metric_statistics": source["metric_statistics"],
+        "journal": journal,
+        "data_quality_rules": source["data_quality_rules"],
+    }
+    return json.dumps(compact, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
 def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
@@ -182,13 +210,21 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
         (
             5, 7,
             "Сформируй ТОЛЬКО разделы 5–7: системные противоречия, пробелы, пять наиболее важных наблюдений. "
-            "Не повторяй разделы 1–4. В разделе 7 дай ровно пять нумерованных наблюдений. "
-            "Каждый раздел должен иметь точный номер и заголовок из системной инструкции.\n\n",
+            "Не повторяй разделы 1–4. В разделах 5 и 6 дай не более двух кратких пунктов в каждом. "
+            "В разделе 7 дай ровно пять нумерованных наблюдений: по одному предложению, не более 20 слов каждое. "
+            "Не добавляй вступление и вывод. Каждый раздел должен иметь точный номер и заголовок.\n\n",
         ),
     )
     parts, results = [], []
     for first, last, task in tasks:
-        result = _request(ai, settings, system, common + task + data)
+        evidence = data if first == 1 else _second_pass_evidence(data)
+        pass_common = common if first == 1 else (
+            f"Период: {start.isoformat()} — {today.isoformat()} ({days} дней).\\n"
+            "Это сокращённый снимок для анализа противоречий и пробелов. Числа inventory и статистики — факты backend. "
+            "Не выдумывай причинность и не делай выводов о реальной жизни без подтверждения.\\n\\n"
+        )
+        result = _request(ai, settings, system, pass_common + task + evidence,
+                          max_tokens=900 if first == 1 else 650)
         results.append(result)
         content = re.sub(r"<think>.*?</think>", "", result.get("content", ""), flags=re.S).strip()
         if not _section_complete(content, first, last):
