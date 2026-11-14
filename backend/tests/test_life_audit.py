@@ -106,7 +106,7 @@ def test_life_audit_retries_incomplete_answer_and_is_read_only(tmp_path):
     first_context = fake.calls[0]["messages"][1]["content"]
     assert '"Здоровье"' in first_context
     assert '"Переработки"' in first_context
-    assert '"habit-walk"' not in first_context  # внешние ID не раскрываются в снимке
+    assert '"id":"habit-walk"' in first_context  # ID нужны только для однозначной идентификации узлов
     assert "2026-11-13" in first_context
     assert "Прогулка" in first_context and "Переработал" in first_context
     assert fake.calls[0]["num_predict"] == 1800
