@@ -92,6 +92,10 @@ def _seed(client):
 
 def test_life_audit_uses_one_compact_non_thinking_request_and_is_read_only(tmp_path):
     cfg = Config(tmp_path / "data")
+    cfg.ensure()
+    (cfg.data_dir / "device.json").write_text(
+        json.dumps({"ai": {"numCtx": 32768}}), encoding="utf-8"
+    )
     fake = FakeOllama(AUDIT)
     ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
     app = create_app(cfg, static_dir=tmp_path / "no-frontend", assistant=ai)
