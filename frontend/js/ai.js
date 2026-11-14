@@ -119,7 +119,7 @@ const AI = {
   /** Раз в день при запуске — если ИИ доступен и включена автоподготовка. Интернет автоматически не используется. */
   async autoSuggest(){
     await this.loadSuggestions();
-    if (this.on && this.status.autoSuggest && !this.status.suggestedToday && D.nodes('goal').length && this.suggestions.length < 3) this.makeSuggestions(false);
+    if (this.on && this.status.autoSuggest && this.status.suggestionDue && D.nodes().length && this.suggestions.length < 3) this.makeSuggestions(false);
   },
 
   async queue(mode, text){

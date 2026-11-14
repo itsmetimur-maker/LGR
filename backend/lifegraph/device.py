@@ -24,7 +24,8 @@ DEFAULTS = {
         "web": False,                         # поиск в интернете (по умолчанию выключен)
         "webProvider": "wikipedia",           # wikipedia | duckduckgo
         "webBase": "",                        # для тестов: адрес вместо настоящего сайта
-        "autoSuggest": True,                  # готовить подсказки раз в день при запуске
+        "autoSuggest": True,                  # периодически анализировать модель жизни при запуске
+        "suggestIntervalDays": 1,              # интервал анализа: 1, 3, 7, 14 или 30 дней
     },
 }
 
@@ -54,6 +55,9 @@ def save(cfg: Config, data: dict) -> dict:
         raise ValueError("Источник поиска: wikipedia или duckduckgo")
     for k in ("library", "web", "autoSuggest"):
         a[k] = bool(a[k])
+    a["suggestIntervalDays"] = int(a.get("suggestIntervalDays", 1))
+    if a["suggestIntervalDays"] not in (1, 3, 7, 14, 30):
+        raise ValueError("Интервал анализа: 1, 3, 7, 14 или 30 дней")
     a["numCtx"] = max(2048, min(int(a["numCtx"]), 32768))
     a["timeout"] = max(30, min(int(a["timeout"]), 1800))
     (cfg.data_dir / "device.json").write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
