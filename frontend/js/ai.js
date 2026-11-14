@@ -135,7 +135,8 @@ const AI = {
   /** Периодический анализ модели жизни при запуске. Интернет автоматически не используется. */
   async autoSuggest(){
     await this.loadSuggestions();
-    if (this.on && this.status.autoSuggest && this.status.suggestionDue && this.suggestions.length < 3) this.makeSuggestions(false);
+    const hasPersonalData = D.s.nodes.length > 0 || Object.keys(D.s.journal || {}).length > 0;
+    if (this.on && hasPersonalData && this.status.autoSuggest && this.status.suggestionDue && this.suggestions.length < 3) this.makeSuggestions(false);
   },
 
   async queue(mode, text){
