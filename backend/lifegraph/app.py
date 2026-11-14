@@ -328,7 +328,7 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         d = await body(request)
         if not isinstance(d, dict) or not str(d.get("text", "")).strip() and d.get("mode", "assistant") == "assistant":
             raise HTTPException(400, "Пустой запрос")
-        if d.get("mode", "assistant") not in ("assistant", "journal", "review"):
+        if d.get("mode", "assistant") not in ("assistant", "journal", "review", "audit"):
             raise HTTPException(400, "Неизвестный режим")
         with db.session(cfg) as conn:
             qid = memory.queue_add(conn, d.get("mode", "assistant"), str(d.get("text", "")), {"analytics": d.get("analytics"), "days": d.get("days")})
