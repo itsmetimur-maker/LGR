@@ -101,6 +101,19 @@ def test_kb_external_source_metadata_is_preserved(env):
     assert chunk["provenance"] == "external" and chunk["sourceType"] == "book"
 
 
+def test_assistant_marks_journal_as_personal_and_requires_substantive_answers(env):
+    c, fake, _ = env
+    c.post("/api/sync", json={"journal": {"upsert": {
+        "2026-11-10": {"text": "Моя личная мысль о системном мышлении: важно видеть взаимосвязи.", "type": "idea", "tags": ["системное мышление"]}
+    }}})
+    fake.replies = ['{"reply":"В личной записи говорится о взаимосвязях.","commands":[]}']
+    c.post("/api/ai/chat", json={"text": "Что я записал о системном мышлении?", "library": False})
+    call = fake.calls[-1]
+    assert "ДНЕВНИК: ЛИЧНЫЕ ЗАПИСИ ПОЛЬЗОВАТЕЛЯ" in call["messages"][-1]["content"]
+    assert "СОДЕРЖАТЕЛЬНЫЙ ОТВЕТ ОБЯЗАТЕЛЕН" in call["messages"][0]["content"]
+    assert "не отвечай фразами о намерении" in call["messages"][0]["content"].lower()
+
+
 def test_kb_rejects_unknown_source_category(env):
     c, _, _ = env
     r = c.post("/api/kb?name=book.txt&sourceType=personal", content=b"Это достаточно длинный текст для теста неправильной категории внешнего источника. " * 3)
