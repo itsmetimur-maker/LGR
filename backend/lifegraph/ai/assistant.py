@@ -298,8 +298,12 @@ class Assistant:
             return [ref for ref, score in memory.search(conn, "journal", qv, st["embedModel"], k) if score > 0.35]
 
     # ------------------------------------------------------------ внешние источники: библиотека и интернет
-    def _library(self, queries: list[str], k: int = 4, per_query: int = 2) -> list[dict]:
-        """Фрагменты из библиотеки знаний, близкие по смыслу к запросам."""
+    def _library(self, queries: list[str], k: int = 8, per_query: int = 4) -> list[dict]:
+        """Фрагменты из библиотеки знаний, близкие по смыслу к нескольким аспектам запроса.
+
+        Для аналитических запросов сюда передаются исходный вопрос и релевантные личные записи.
+        Увеличенный пул кандидатов помогает не сводить ответ к одному случайному фрагменту.
+        """
         st = self.settings()
         with db.reader(self.cfg) as conn:
             if not conn.execute("SELECT 1 FROM kb_chunks LIMIT 1").fetchone():
@@ -422,12 +426,16 @@ class Assistant:
 
         if mode == "assistant":
             rel = self._relevant_journal(text)
-            src, src_notes = self._sources([text], web_queries, use_library)
             with db.reader(self.cfg) as conn:
                 lines, extra_lines, id_of, key_of, nodes = self._catalog(conn, text, focus, analytics)
                 recent = memory.journal_entries(conn, (today - dt.timedelta(days=3)).isoformat(), today.isoformat())
                 extra = [e for d in rel for e in memory.journal_entries(conn, d, d) if d not in {r["date"] for r in recent}]
-                # 1) постоянная часть — одинаковая от запроса к запросу (кэшируется моделью)
+                # При сравнении личной мысли с внешним материалом ищем книгу не только
+                # по формулировке вопроса, но и по содержанию самой личной записи.
+                source_queries = [text]
+                if re.search(r"сопостав|сравн|соотнес|связь между|сходств|различ", norm(text)):
+                    source_queries.extend(e["text"] for e in recent + extra if e.get("text"))
+                # 1) постоянная часть — одинаковая при любом запросе (кэшируется моделью)
                 base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "", "УЗЛЫ (ключ | тип | название | детали):", *lines, "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
                 # 2) переменная часть — в конце, вместе с запросом
                 tail = [head]
@@ -438,11 +446,12 @@ class Assistant:
                     tail += ["", "ИЗМЕНЕНИЯ С ПРОШЛОГО РАЗГОВОРА:", ch]
                 if recent or extra:
                     tail += ["", "ДНЕВНИК: ЛИЧНЫЕ ЗАПИСИ ПОЛЬЗОВАТЕЛЯ (последние дни и записи, близкие к запросу):", *[self._entry_line(e)[:600] for e in recent + extra]]
-                if src:
-                    tail += ["", "ИСТОЧНИКИ (справочные фрагменты; ссылайся на них как [S1]):", *self._sources_text(src)]
                 if focus in key_of:
                     tail += ["", f"Пользователь сейчас смотрит на узел {key_of[focus]}."]
                 history = self._history_msgs(conn)
+            src, src_notes = self._sources(source_queries, web_queries, use_library)
+            if src:
+                tail += ["", "ИСТОЧНИКИ (справочные фрагменты; ссылайся на них как [S1]):", *self._sources_text(src)]
             messages = [{"role": "system", "content": prompt("assistant")},
                         {"role": "user", "content": "\n".join(base)},
                         {"role": "assistant", "content": '{"reply":"Данные получил.","commands":[]}'},
