@@ -265,11 +265,11 @@ const UI = {
       <div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="dayPlanSave">Добавить в план</button></div>`);
     const input = $('#dayPlanText');
     $('#dayPlanSave').onclick = () => {
-      const titles = [...new Set(input.value.split(/\\r?\\n/).map(x => x.trim()).filter(Boolean))];
+      const titles = [...new Set(input.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean))];
       if (!titles.length) return input.focus();
       titles.forEach(title => Ops.addNode('action', title, {due: day}));
       this.close(); App.renderView();
-      toast(`Добавлено в план: ${titles.length} ${titles.length === 1 ? 'действие' : 'действий'}`, null, true);
+      toast(`Добавлено в план: ${titles.length} ${titles.length === 1 ? 'действие' : 'действий'}`);
     };
   },
 
