@@ -27,6 +27,7 @@ def _collect(ai, days: int) -> tuple[str, dt.date, dt.date]:
             source, target = by_id.get(edge["source"]), by_id.get(edge["target"])
             if source and target:
                 edges.append({
+                    "from_id": source["id"], "to_id": target["id"],
                     "from": source["title"], "from_type": TYPE_RU.get(source["type"], source["type"]),
                     "relation": edge["type"], "weight": edge.get("weight", 1),
                     "to": target["title"], "to_type": TYPE_RU.get(target["type"], target["type"]),
@@ -58,7 +59,7 @@ def _collect(ai, days: int) -> tuple[str, dt.date, dt.date]:
             values = [float(row["value"]) for row in rows]
             metric_summary.append({
                 "name": node["title"], "unit": node.get("unit") or "",
-                "target": node.get("target", node.get("targetValue")),
+                "target": node.get("target") if node.get("target") is not None else node.get("targetValue"),
                 "better": node.get("better"), "aggregation": node.get("agg"),
                 "samples": len(values),
                 "first": {"date": rows[0]["date"], "value": values[0]} if rows else None,
@@ -91,19 +92,22 @@ def _collect(ai, days: int) -> tuple[str, dt.date, dt.date]:
     counts = Counter(n["type"] for n in nodes)
     degree = Counter()
     edge_type_counts = Counter()
-    uses_by_resource = defaultdict(list)
-    title_to_type = {n["title"]: TYPE_RU.get(n["type"], n["type"]) for n in nodes}
+    uses_by_resource = defaultdict(lambda: {"title": "", "users": set()})
     for edge in edges:
-        degree[edge["from"]] += 1
-        degree[edge["to"]] += 1
+        degree[edge["from_id"]] += 1
+        degree[edge["to_id"]] += 1
         edge_type_counts[edge["relation"]] += 1
         if edge["relation"] == "uses":
-            uses_by_resource[edge["to"]].append(edge["from"])
-    isolated_nodes = sorted(n["title"] for n in nodes if degree[n["title"]] == 0)
+            resource = uses_by_resource[edge["to_id"]]
+            resource["title"] = edge["to"]
+            resource["users"].add(edge["from"])
+    isolated_nodes = sorted(n["title"] for n in nodes if degree[n["id"]] == 0)
     shared_resources = [
-        {"resource": resource, "users": sorted(set(users)), "users_count": len(set(users))}
-        for resource, users in sorted(uses_by_resource.items()) if len(set(users)) > 1
+        {"resource": item["title"], "users": sorted(item["users"]),
+         "users_count": len(item["users"])}
+        for item in uses_by_resource.values() if len(item["users"]) > 1
     ]
+    shared_resources.sort(key=lambda item: item["resource"])
     compact_nodes = []
     for node in nodes:
         item = {
