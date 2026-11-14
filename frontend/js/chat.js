@@ -147,7 +147,7 @@ const Chat = {
     const id = 'c' + (++this.n); this.cards[id] = {cmds, state: 'new'};
     const desc = c => {
       const nm = x => x?.startsWith?.('$') ? `«${esc(cmds[+x.slice(1)].title)}» (новый)` : `«${esc(D.node(x)?.title)}»`;
-      if (c.op === 'create_node') return `Создать ${TYPES[c.type].short.toLowerCase()} <b>«${esc(c.title)}»</b>${c.parent ? ' как часть ' + nm(c.parent) : ''}${c.schedule ? ` (${c.schedule.mode==='perWeek' ? c.schedule.n + ' раз в неделю' : 'по расписанию'})` : ''}`;
+      if (c.op === 'create_node') return `Создать ${TYPES[c.type].short.toLowerCase()} <b>«${esc(c.title)}»</b>${c.parent ? ' как часть ' + nm(c.parent) : ''}${c.desc ? `<div class="faint small">Описание: ${esc(c.desc)}</div>` : ''}${c.schedule ? ` (${c.schedule.mode==='perWeek' ? c.schedule.n + ' раз в неделю' : 'по расписанию'})` : ''}`;
       if (c.op === 'link') return `Связать ${nm(c.source)} —<b>${EDGE_TYPES[c.type].label}${c.type==='influences' ? ' ' + (c.weight > 0 ? '+' : '') + c.weight : ''}</b>→ ${nm(c.target)}`;
       if (c.op === 'update_node') return `Изменить ${nm(c.id)}: ${Object.entries(c.patch).map(([k,v]) => `${({status:'статус', importance:'важность', countermeasure:'контрмера', desc:'описание', title:'название', tags:'теги'})[k] || k} → <b>${esc(k==='status' ? STATUSES[v] : v)}</b>`).join(', ')}`;
       if (c.op === 'archive_node') return `Перенести в архив ${nm(c.id)}`;
