@@ -76,14 +76,18 @@ def _collect(ai, days: int, analytics: dict) -> tuple[str, dt.date, dt.date]:
 def _complete(text: str) -> bool:
     value = str(text or "").lower()
     positions = []
+    heading_ends = []
     for index, heading in enumerate(HEADINGS, 1):
         match = re.search(r"(?:^|\n)\s*(?:#{1,3}\s*)?(?:\*\*)?\s*" + str(index) + r"[.)]\s*(?:\*\*)?" + re.escape(heading.lower()), value)
         if not match:
             return False
         positions.append(match.start())
+        heading_ends.append(match.end())
     if positions != sorted(positions):
         return False
-    final_section = value[positions[-1]:].split("\n", 1)[-1]
+    # Start after the seventh heading: the heading itself is numbered and
+    # must not be counted as one of the five findings.
+    final_section = value[heading_ends[-1]:]
     findings = re.findall(r"(?m)^\s*(?:[-*]\s+|\d+[.)]\s+)", final_section)
     return len(findings) == 5
 
