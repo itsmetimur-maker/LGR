@@ -130,12 +130,16 @@ class Assistant:
     @staticmethod
     def _model_fingerprint(conn) -> str:
         """Отпечаток пользовательской модели: изменения узлов, связей и журнала требуют нового анализа."""
+        nodes = [n for n in repo.list_nodes(conn) if not n.get("archived")]
+        active_ids = {n["id"] for n in nodes}
+        for n in nodes:
+            n.pop("pos", None); n.pop("created", None); n.pop("updated", None)
         payload = {
-            "nodes": repo.list_nodes(conn),
-            "edges": repo.list_edges(conn),
+            "nodes": nodes,
+            "edges": [e for e in repo.list_edges(conn) if e["source"] in active_ids and e["target"] in active_ids],
             "journal": [dict(r) for r in conn.execute("SELECT date, type, tags, text FROM journal ORDER BY date")],
-            "checks": [dict(r) for r in conn.execute("SELECT date, node_id, result FROM checks ORDER BY date, node_id")],
-            "metrics": [dict(r) for r in conn.execute("SELECT metric_id, date, value FROM metric_values ORDER BY date, metric_id")],
+            "checks": [dict(r) for r in conn.execute("SELECT date, node_id, result FROM checks ORDER BY date, node_id") if r["node_id"] in active_ids],
+            "metrics": [dict(r) for r in conn.execute("SELECT metric_id, date, value FROM metric_values ORDER BY date, metric_id") if r["metric_id"] in active_ids],
         }
         return memory.fingerprint(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str))
 
