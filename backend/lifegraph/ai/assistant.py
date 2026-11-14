@@ -288,7 +288,7 @@ class Assistant:
             for ref, _ in sorted(found.items(), key=lambda x: -x[1])[:k]:
                 ch = kb.get_chunk(conn, int(ref))
                 if ch:
-                    out.append({"kind": "library", "title": ch["doc"], "locator": ch["locator"], "chunk": ch["id"], "text": ch["text"][:1200]})
+                    out.append({"kind": "library", "title": ch["doc"], "locator": ch["locator"], "chunk": ch["id"], "provenance": "external", "sourceType": ch.get("sourceType", "document"), "author": ch.get("author", ""), "year": ch.get("year", ""), "url": ch.get("url", ""), "notes": ch.get("notes", ""), "text": ch["text"][:1200]})
         return out
 
     def _web(self, queries: list[str], per_query: int = 2) -> tuple[list[dict], list[str]]:
@@ -321,7 +321,13 @@ class Assistant:
     def _sources_text(src: list[dict]) -> list[str]:
         out = []
         for x in src:
-            where = f"книга «{x['title']}», {x['locator']}" if x["kind"] == "library" else f"интернет: {x['title']} ({x.get('site', '')})"
+            if x["kind"] == "library":
+                labels = {"book": "книга", "article": "статья", "website": "веб-источник", "document": "документ"}
+                where = f"ВНЕШНИЙ ИСТОЧНИК — {labels.get(x.get('sourceType'), 'документ')} «{x['title']}», {x['locator']}"
+                meta = [x.get("author"), x.get("year"), x.get("url"), x.get("notes")]
+                if any(meta): where += "; " + "; ".join(v for v in meta if v)
+            else:
+                where = f"ВНЕШНИЙ ИСТОЧНИК — интернет: {x['title']} ({x.get('site', '')}; {x.get('url', '')})"
             out.append(f"[{x['key']}] {where}\n{x['text']}")
         return out
 
