@@ -133,7 +133,10 @@ def test_life_audit_uses_two_compact_non_thinking_requests_and_is_read_only(tmp_
     second_context = fake.calls[1]["messages"][1]["content"]
     assert "ТОЛЬКО разделы 5–7" in second_context
     assert "не более 20 слов каждое" in second_context
-    assert len(second_context) < len(context)
+    second_payload = json.loads(second_context[second_context.index("{"):])
+    assert len(json.dumps(second_payload, ensure_ascii=False, separators=(",", ":"))) < len(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    )
     assert "Переработал" in second_context
     assert before["nodes"] == after["nodes"]
     assert before["edges"] == after["edges"]
