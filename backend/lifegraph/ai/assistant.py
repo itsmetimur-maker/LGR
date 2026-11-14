@@ -679,11 +679,11 @@ class Assistant:
                     nid = ref(c.get("id"))
                     if not nid or nid == "!" or nid.startswith("$"):
                         raise ValueError("изменение для неизвестного узла")
-                    if c.get("status") == "done" and nodes[nid]["type"] in ("action", "habit"):
+                    completion = c.get("status") == "done" and nodes[nid]["type"] in ("action", "habit")
+                    if completion:
                         out.append({"op": "check", "id": nid, "date": today.isoformat()})   # «сделал» = отметка выполнения
-                        continue
                     patch = {}
-                    if c.get("status") in STATUSES and nodes[nid]["type"] != "sphere":
+                    if c.get("status") in STATUSES and nodes[nid]["type"] != "sphere" and not completion:
                         patch["status"] = c["status"]
                     if isinstance(c.get("importance"), int) and 1 <= c["importance"] <= 5:
                         patch["importance"] = c["importance"]
@@ -706,6 +706,8 @@ class Assistant:
                             raise ValueError("теги должны быть списком не более 30 строк длиной до 40 символов")
                         patch["tags"] = tags
                     if not patch:
+                        if completion:
+                            continue
                         raise ValueError("нечего менять")
                     out.append({"op": "update_node", "id": nid, "patch": patch})
                 elif op == "archive_node":
