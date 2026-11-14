@@ -26,7 +26,7 @@ TYPE_RU = {"sphere": "сфера", "goal": "цель", "action": "действи
            "metric": "метрика", "barrier": "барьер", "resource": "ресурс"}
 STATUS_RU = {"idea": "идея", "active": "активно", "paused": "пауза", "done": "достигнуто", "dropped": "отказ"}
 WEEKDAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
-MODES = ("assistant", "journal", "review")
+MODES = ("assistant", "journal", "review", "audit")
 
 COMMAND_SCHEMA = {
     "type": "object",
@@ -552,6 +552,11 @@ class Assistant:
                 commands = [c for c in commands if c["op"] not in ("check", "set_metric")]   # из вопроса нельзя «записать» факты
             reply = str(parsed.get("reply") or "").strip() or ("Готово." if commands else "Не понял запрос — уточните, пожалуйста.")
             result = {"mode": mode, "reply": reply, "commands": commands, "notes": notes + src_notes, "sources": self._public_sources(src, reply)}
+        elif mode == "audit":
+            from .audit import run_audit
+            r = run_audit(self, days or 30, analytics)
+            reply = r["content"].strip()
+            result = {"mode": mode, "reply": reply, "commands": [], "notes": [], "days": days or 30}
         else:
             period = days or (30 if mode == "journal" else 7)
             d_from = today - dt.timedelta(days=period - 1)
@@ -595,7 +600,7 @@ class Assistant:
         result["stats"] = {k: r.get(k) for k in ("ms", "loadMs", "promptMs", "promptTokens", "evalTokens", "tokensPerSec")} | {"model": s["model"]}
         if save:
             with db.session(self.cfg) as conn:
-                memory.add_message(conn, "user", mode, text or ("анализ дневника" if mode == "journal" else "обзор периода"))
+                memory.add_message(conn, "user", mode, text or ("анализ дневника" if mode == "journal" else "аудит модели жизни" if mode == "audit" else "обзор периода"))
                 memory.add_message(conn, "assistant", mode, result["reply"], {"commands": result["commands"], "stats": result["stats"]})
         return result
 
