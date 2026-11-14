@@ -4,7 +4,7 @@
    Если ИИ на этом компьютере выключен или недоступен — чат работает на шаблонах (chat.js),
    а тяжёлые запросы можно поставить в очередь «сделать дома». */
 const AI = {
-  status: null, mode: 'assistant', days: 30, checking: false,
+  status: null, mode: 'assistant', days: 30, checking: false, modelWatchInstalled: false, reviewTimer: null,
 
   get on(){ return !!(Store.server && this.status && this.status.enabled); },
 
@@ -14,7 +14,23 @@ const AI = {
     try { const r = await fetch('api/ai/status', {cache: 'no-store'}); this.status = await r.json(); }
     catch(e) { this.status = null; }
     this.checking = false; this.renderBar();
+    this.watchModelChanges();
     return this.status;
+  },
+
+  /** После изменения пользовательских данных откладывает анализ, чтобы не запускать его на каждый ввод символа. */
+  watchModelChanges(){
+    if (this.modelWatchInstalled || !Store.server || typeof Store.on !== 'function') return;
+    this.modelWatchInstalled = true;
+    Store.on(() => {
+      if (!Store.server || !this.on || !this.status?.autoSuggest) return;
+      clearTimeout(this.reviewTimer);
+      this.reviewTimer = setTimeout(async () => {
+        this.reviewTimer = null;
+        const status = await this.refresh();
+        if (status?.autoSuggest && status?.suggestionDue && this.suggestions.length < 3) this.makeSuggestions(false);
+      }, 1800);
+    });
   },
 
   /** Сжатая сводка аналитики для модели: ИИ объясняет готовые цифры, а не считает сам */
