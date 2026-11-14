@@ -641,3 +641,29 @@ def test_static_files_not_cached(tmp_path):
     (tmp_path / "fe").mkdir(); (tmp_path / "fe" / "index.html").write_text("<html></html>")
     with TestClient(create_app(Config(tmp_path / "d"), static_dir=tmp_path / "fe")) as c:
         assert "no-cache" in c.get("/").headers["cache-control"]
+
+def test_assistant_expands_book_search_with_personal_entry_for_comparison(env, monkeypatch):
+    c, fake, _ = env
+    personal = "Я считаю, что системное мышление помогает обнаруживать взаимосвязи и пересматривать представления о реальности."
+    c.post("/api/sync", json={"journal": {"upsert": {
+        "2026-11-10": {"text": personal, "type": "idea", "tags": ["системное мышление"]}
+    }}})
+    captured = []
+
+    def capture_sources(self, queries, web_queries, use_library):
+        captured.append(list(queries))
+        return [], []
+
+    monkeypatch.setattr(Assistant, "_sources", capture_sources)
+    fake.replies = [
+        json.dumps({"reply": "Сравнение: личная мысль и идея книги.", "commands": []}, ensure_ascii=False)
+    ]
+    c.post("/api/ai/chat", json={
+        "text": "Сопоставь мою личную мысль с идеями книги о системном мышлении",
+        "library": True,
+    })
+
+    assert len(captured) == 1
+    assert captured[0][0].startswith("Сопоставь мою личную мысль")
+    assert personal in captured[0][1:]
+
