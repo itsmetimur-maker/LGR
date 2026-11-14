@@ -257,21 +257,30 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
     )
     tasks = (
         (
-            1, 4,
-            "Сформируй ТОЛЬКО разделы 1–4: полнота модели, согласованность, результативность, динамика. "
-            "Не выводи разделы 5–7. Пиши кратко, используй проверяемые названия и факты. "
-            "Каждый раздел должен иметь точный номер и заголовок из системной инструкции.\n\n",
+            1, 2,
+            "Сформируй ТОЛЬКО разделы 1–2: полнота модели и согласованность. "
+            "Не выводи остальные разделы. Пиши кратко, используй проверяемые названия и факты. "
+            "Каждый раздел должен иметь точный номер и заголовок из системной инструкции.\\n\\n",
+            650,
+        ),
+        (
+            3, 4,
+            "Сформируй ТОЛЬКО разделы 3–4: результативность и динамика. "
+            "Не выводи остальные разделы. Пиши кратко, используй проверяемые названия и факты. "
+            "Каждый раздел должен иметь точный номер и заголовок из системной инструкции.\\n\\n",
+            650,
         ),
         (
             5, 7,
             "Сформируй ТОЛЬКО разделы 5–7: системные противоречия, пробелы, пять наиболее важных наблюдений. "
-            "Не повторяй разделы 1–4. В разделах 5 и 6 дай не более двух кратких пунктов в каждом. "
+            "Не повторяй предыдущие разделы. В разделах 5 и 6 дай не более двух кратких пунктов в каждом. "
             "В разделе 7 дай ровно пять нумерованных наблюдений: по одному предложению, не более 20 слов каждое. "
-            "Не добавляй вступление и вывод. Каждый раздел должен иметь точный номер и заголовок.\n\n",
+            "Не добавляй вступление и вывод. Каждый раздел должен иметь точный номер и заголовок.\\n\\n",
+            650,
         ),
     )
     parts, results, diagnostics = [], [], []
-    for first, last, task in tasks:
+    for first, last, task, max_tokens in tasks:
         evidence = data if first == 1 else _second_pass_evidence(data)
         pass_common = common if first == 1 else (
             f"Период: {start.isoformat()} — {today.isoformat()} ({days} дней).\n"
@@ -279,7 +288,7 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "Не выдумывай причинность и не делай выводов о реальной жизни без подтверждения.\n\n"
         )
         result = _request(ai, settings, system, pass_common + task + evidence,
-                          max_tokens=900 if first == 1 else 650)
+                          max_tokens=max_tokens)
         results.append(result)
         raw_content = str(result.get("content") or "")
         thinking = str(result.get("thinking") or "")
@@ -293,13 +302,13 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "thinkingChars": len(thinking),
             "promptTokens": int(result.get("promptTokens") or 0),
             "evalTokens": int(result.get("evalTokens") or 0),
-            "numPredict": 900 if first == 1 else 650,
+            "numPredict": max_tokens,
         })
         if not section_ok:
             break
         parts.append(content)
 
-    complete = len(parts) == 2
+    complete = len(parts) == 3
     combined = "\n\n".join(parts)
     if complete and not _complete(combined):
         complete = False
