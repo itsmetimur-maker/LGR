@@ -10,7 +10,7 @@
 - commands — изменения графа, которые выполнятся, если пользователь нажмёт «Принять». Формат команд — как у помощника:
     {"op":"create_node","type":"goal|action|habit|skill|metric|barrier|resource","title":"…","parent":"N3"}
     {"op":"link","source":"N5","target":"N2","edge_type":"influences|part|requires|measures|uses","weight":0.6}
-    {"op":"update_node","id":"N4","status":"idea|active|paused|done|dropped","importance":3}
+    {"op":"update_node","id":"N4","title":"Новое название","desc":"новое описание","tags":["тег"],"status":"idea|active|paused|done|dropped","importance":3}
     {"op":"archive_node","id":"N7"}
   Ключи узлов — из блока УЗЛЫ; на узел, созданный в этой же подсказке, ссылайся как "$0", "$1" (номер команды внутри подсказки).
 
