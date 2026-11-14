@@ -62,6 +62,21 @@ def is_question(text: str) -> bool:
     return t.endswith("?") or bool(QUESTION_RE.match(t))
 
 
+def _is_meta_only_reply(reply: str) -> bool:
+    """Распознаёт короткий ответ о намерении/выполнении анализа вместо результата."""
+    value = norm(reply)
+    if not value or len(value) > 180:
+        return False
+    patterns = (
+        r"^(?:сопоставление|сравнение|анализ|обобщение) выполнено$",
+        r"^(?:вывожу|привожу|представляю) (?:дословно )?(?:запись|записи|результат|идеи|сравнение).*$",
+        r"^(?:сейчас )?(?:проанализирую|сопоставлю|сравню|подготовлю ответ|выведу результат).*$",
+        r"^(?:приступаю к|перехожу к) (?:анализу|сопоставлению|сравнению).*$",
+        r"^(?:готовлю|формирую) (?:ответ|сопоставление|сравнение).*$",
+    )
+    return any(re.fullmatch(pattern, value) for pattern in patterns)
+
+
 class AIUnavailable(RuntimeError):
     pass
 
@@ -414,8 +429,27 @@ class Assistant:
                         {"role": "assistant", "content": '{"reply":"Данные получил.","commands":[]}'},
                         *history,
                         {"role": "user", "content": "\n".join(tail) + f"\n\nЗАПРОС: {text}"}]
-            r = self.client().chat(s["model"], messages, schema=COMMAND_SCHEMA, think=False, temperature=0.1, num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
+            client = self.client()
+            r = client.chat(s["model"], messages, schema=COMMAND_SCHEMA, think=False, temperature=0.1, num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
             parsed = self._parse_json(r["content"])
+            # Qwen иногда возвращает мета-фразу вместо результата. Повторяем один раз,
+            # только для аналитического запроса и только если модель не предложила команд.
+            analytical_request = bool(re.search(r"сопостав|сравн|проанализ|выдели|перечисли|иде[ия]|что я записал|что говорится|объясни", norm(text)))
+            if analytical_request and not (parsed.get("commands") or []) and _is_meta_only_reply(str(parsed.get("reply") or "")):
+                retry_messages = messages + [
+                    {"role": "assistant", "content": r["content"]},
+                    {"role": "user", "content": (
+                        "Предыдущий ответ описал намерение или факт выполнения, но не содержал результата. "
+                        "Выполни исходный запрос сейчас. Используй сведения из уже переданного контекста: "
+                        "отдельно назови личные записи пользователя с датами, отдельно идеи внешнего источника "
+                        "с ссылками [S1], [S2], затем дай конкретное сопоставление. Не обещай выполнить работу "
+                        "и не описывай процесс. Если нужных сведений действительно нет, точно укажи, чего не хватает. "
+                        "Верни только JSON требуемой схемы."
+                    )},
+                ]
+                r = client.chat(s["model"], retry_messages, schema=COMMAND_SCHEMA, think=False, temperature=0.1,
+                                num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
+                parsed = self._parse_json(r["content"])
             with db.reader(self.cfg) as conn:
                 commands, notes = self.resolve_commands(conn, parsed.get("commands") or [], id_of, nodes, today)
             if is_question(text) and any(c["op"] in ("check", "set_metric") for c in commands):
