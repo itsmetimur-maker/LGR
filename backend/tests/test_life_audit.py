@@ -100,7 +100,7 @@ def test_life_audit_retries_incomplete_answer_and_is_read_only(tmp_path):
         after = client.get("/api/state").json()
 
     assert result["mode"] == "audit"
-    assert result["reply"] == AUDIT
+    assert result["reply"] == AUDIT.strip()
     assert result["commands"] == []
     assert len(fake.calls) == 2
     first_context = fake.calls[0]["messages"][1]["content"]
