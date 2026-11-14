@@ -285,7 +285,10 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         data = await request.body()
         if not data:
             raise HTTPException(400, "Пустой файл")
-        doc = await run_in_threadpool(lambda: write(lambda conn: kb.add_doc(conn, name, data, request.query_params.get("title"))))
+        source_type = request.query_params.get("sourceType", "document")
+        if source_type not in ("book", "article", "website", "document"):
+            raise HTTPException(400, "Тип источника: book, article, website или document")
+        doc = await run_in_threadpool(lambda: write(lambda conn: kb.add_doc(conn, name, data, request.query_params.get("title"), source_type, request.query_params.get("author", ""), request.query_params.get("year", ""), request.query_params.get("url", ""), request.query_params.get("notes", ""))))
         try:   # индекс поиска — сразу, если ИИ доступен; иначе посчитается позже на компьютере с ИИ
             doc["indexed"] = (await run_in_threadpool(ai.refresh_index, 100000))["updated"] if ai.status()["reachable"] else 0
         except OllamaError as e:
