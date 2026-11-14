@@ -35,6 +35,7 @@ COMMAND_SCHEMA = {
         "commands": {"type": "array", "items": {"type": "object", "properties": {
             "op": {"type": "string", "enum": ["create_node", "link", "update_node", "archive_node", "check", "set_metric"]},
             "type": {"type": "string"}, "title": {"type": "string"}, "parent": {"type": "string"},
+            "desc": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}},
             "source": {"type": "string"}, "target": {"type": "string"}, "edge_type": {"type": "string"},
             "weight": {"type": "number"}, "id": {"type": "string"}, "status": {"type": "string"},
             "importance": {"type": "integer"}, "date": {"type": "string"}, "value": {"type": "number"},
@@ -140,6 +141,13 @@ class Assistant:
             out["libraryDocs"] = conn.execute("SELECT COUNT(*) FROM kb_docs").fetchone()[0]
             last = memory.get_summary(conn, "suggest:last")
             out["suggestedToday"] = bool(last and last["text"] == self._today().isoformat())
+        interval = max(1, min(30, int(s.get("suggestIntervalDays", 1))))
+        try:
+            last_day = dt.date.fromisoformat(last["text"]) if last else None
+        except ValueError:
+            last_day = None
+        out["suggestIntervalDays"] = interval
+        out["suggestionDue"] = last_day is None or (self._today() - last_day).days >= interval
         if s["mode"] == "off":
             out["error"] = "ИИ выключен в настройках этого компьютера"
             return out
@@ -196,8 +204,8 @@ class Assistant:
         near = set()
         if focus in nodes:
             near = {focus} | {e["target"] for e in edges if e["source"] == focus} | {e["source"] for e in edges if e["target"] == focus}
-        ids = {n["id"] for n in chosen}
-        extra = [n for n in stable[limit:] if n["id"] in near or any(w in norm(n["title"]) for w in words)][:25]
+        # Описания всех активных узлов доступны модели, включая узлы вне основного лимита.
+        extra = stable[limit:]
         key_of, id_of = {}, {}
         for i, n in enumerate(chosen + extra, 1):
             key_of[n["id"]] = f"N{i}"; id_of[f"N{i}"] = n["id"]
@@ -211,6 +219,10 @@ class Assistant:
                 parts.append(f"входит в {key_of.get(parent[n['id']], '«' + nodes[parent[n['id']]]['title'] + '»')}")
             if n.get("status") and n["status"] != "active" and n["type"] != "sphere":
                 parts.append(STATUS_RU.get(n["status"], n["status"]))
+            if n.get("desc"):
+                parts.append("описание: " + str(n["desc"]))
+            if n.get("tags"):
+                parts.append("теги: " + ", ".join(str(t) for t in n["tags"]))
             if n["type"] == "goal":
                 g = progress.get(n["id"]) or {}
                 if g.get("progress") is not None:
@@ -595,6 +607,17 @@ class Assistant:
                     if norm(title) in by_title and nodes[by_title[norm(title)]]["type"] == t:
                         raise ValueError(f"узел «{title}» уже есть")
                     cmd = {"op": "create_node", "type": t, "title": title[0].upper() + title[1:]}
+                    desc = c.get("desc")
+                    if desc is not None:
+                        if not isinstance(desc, str) or len(desc) > 4000:
+                            raise ValueError("описание должно быть текстом не длиннее 4000 символов")
+                        if desc.strip():
+                            cmd["desc"] = desc.strip()
+                    tags = c.get("tags")
+                    if tags is not None:
+                        if not isinstance(tags, list) or len(tags) > 20 or not all(isinstance(x, str) and len(x) <= 40 for x in tags):
+                            raise ValueError("теги должны быть списком до 20 строк длиной до 40 символов")
+                        cmd["tags"] = [x.strip().lstrip("#") for x in tags if x.strip()]
                     p = ref(c.get("parent"))
                     if p == "!":
                         notes.append(f"Родитель для «{title}» не найден — узел будет вне иерархии")
@@ -636,6 +659,24 @@ class Assistant:
                         out.append({"op": "check", "id": nid, "date": today.isoformat()})   # «сделал» = отметка выполнения
                         continue
                     patch = {}
+                    if "title" in c:
+                        title = str(c.get("title") or "").strip()
+                        if not title or len(title) > 120:
+                            raise ValueError("название должно содержать от 1 до 120 символов")
+                        duplicate = next((n for n in nodes.values() if n["id"] != nid and norm(n["title"]) == norm(title) and n["type"] == nodes[nid]["type"]), None)
+                        if duplicate:
+                            raise ValueError(f"узел «{duplicate['title']}» такого типа уже существует")
+                        patch["title"] = title
+                    if "desc" in c:
+                        desc = c.get("desc")
+                        if not isinstance(desc, str) or len(desc) > 4000:
+                            raise ValueError("описание должно быть текстом не длиннее 4000 символов")
+                        patch["desc"] = desc.strip()
+                    if "tags" in c:
+                        tags = c.get("tags")
+                        if not isinstance(tags, list) or len(tags) > 20 or not all(isinstance(x, str) and len(x) <= 40 for x in tags):
+                            raise ValueError("теги должны быть списком до 20 строк длиной до 40 символов")
+                        patch["tags"] = [x.strip().lstrip("#") for x in tags if x.strip()]
                     if c.get("status") in STATUSES and nodes[nid]["type"] != "sphere":
                         patch["status"] = c["status"]
                     if isinstance(c.get("importance"), int) and 1 <= c["importance"] <= 5:
@@ -687,6 +728,9 @@ class Assistant:
             known, rejected, accepted = memory.sugg_known(conn)
             active = memory.sugg_active(conn, today.isoformat())
             entries = memory.journal_entries(conn, (today - dt.timedelta(days=13)).isoformat(), today.isoformat())
+            last_review = memory.get_summary(conn, "suggest:last")
+            since = last_review["t"] if last_review else int(dt.datetime.combine(today - dt.timedelta(days=14), dt.time.min).timestamp() * 1000)
+            changes = conn.execute("SELECT t, label FROM change_log WHERE t > ? ORDER BY t LIMIT 60", (since,)).fetchall()
         room = MAX_SUGGESTIONS - len(active)
         if room <= 0:
             return {"added": [], "notes": [f"Уже есть {len(active)} неразобранных подсказок — сначала примите или отклоните их"]}
@@ -694,6 +738,8 @@ class Assistant:
         tail = [f"Сегодня {today.isoformat()}, {WEEKDAYS[today.weekday()]}."]
         if entries:
             tail += ["", "ДНЕВНИК (последние 2 недели):", *[self._entry_line(e)[:500] for e in entries[-20:]]]
+        if changes:
+            tail += ["", "ИЗМЕНЕНИЯ В LIFEGRAPH С ПОСЛЕДНЕГО АНАЛИЗА:", *[f"- {r['label']}" for r in changes]]
         if src:
             tail += ["", "ИСТОЧНИКИ (справочные фрагменты):", *self._sources_text(src)]
         if active or accepted:

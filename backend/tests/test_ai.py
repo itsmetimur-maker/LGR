@@ -218,6 +218,9 @@ def test_status_and_device_config(env):
     assert device.load(cfg)["ai"]["mode"] == "off"
     assert c.post("/api/ai/chat", json={"text": "привет"}).status_code == 409
     assert c.put("/api/ai/config", json={"ai": {"mode": "maybe"}}).status_code == 400
+    assert c.put("/api/ai/config", json={"ai": {"suggestIntervalDays": 7}}).status_code == 200
+    assert c.get("/api/ai/status").json()["suggestIntervalDays"] == 7
+    assert c.put("/api/ai/config", json={"ai": {"suggestIntervalDays": 2}}).status_code == 400
 
 
 def test_status_when_ollama_down_or_model_missing(env):
@@ -688,3 +691,43 @@ def test_library_retrieves_more_candidates_for_each_query(env, monkeypatch):
     assert len(calls) == 2
     assert calls == [4, 4]
 
+
+
+
+def test_assistant_context_includes_node_descriptions_and_all_nodes(env):
+    c, fake, _ = env
+    nodes = [{"id": f"extra{i}", "type": "habit", "title": f"Дополнительная привычка {i}",
+              "desc": f"Уникальное описание для проверки контекста {i}"} for i in range(145)]
+    assert c.post("/api/sync", json={"nodes": {"upsert": nodes}}).status_code == 200
+    fake.replies = ['{"reply":"контекст получен","commands":[]}']
+    c.post("/api/ai/chat", json={"text": "Проанализируй мои записи"})
+    context = "\\n".join(m["content"] for m in fake.calls[-1]["messages"])
+    assert "описание: Уникальное описание для проверки контекста 0" in context
+    assert "описание: Уникальное описание для проверки контекста 144" in context
+
+
+def test_assistant_can_propose_create_and_update_descriptions(env):
+    c, fake, _ = env
+    c.post("/api/ai/chat", json={"text": "получи ключи"})
+    key = node_key(fake.calls[-1], "Пробежка")
+    fake.replies = [json.dumps({"reply": "Предлагаю уточнить описание и создать элемент.",
+        "commands": [
+            {"op": "update_node", "id": key, "desc": "Привычка для поддержания выносливости"},
+            {"op": "create_node", "type": "habit", "title": "Прогулка после обеда",
+             "desc": "Помогает переключиться после работы и поддерживать здоровье", "parent": "N1"}
+        ]}, ensure_ascii=False)]
+    result = c.post("/api/ai/chat", json={"text": "Уточни модель"}).json()
+    assert result["commands"][0] == {"op": "update_node", "id": "run",
+                                     "patch": {"desc": "Привычка для поддержания выносливости"}}
+    assert result["commands"][1]["desc"] == "Помогает переключиться после работы и поддерживать здоровье"
+
+
+def test_proactive_suggest_context_contains_descriptions_and_recent_changes(env):
+    c, fake, _ = env
+    c.post("/api/nodes", json={"id": "described", "type": "goal", "title": "Цель с описанием",
+                              "desc": "Это личное описание для контекста анализа"})
+    fake.replies = [json.dumps({"suggestions": []}, ensure_ascii=False)]
+    c.post("/api/ai/suggest", json={})
+    context = "\\n".join(m["content"] for m in fake.calls[-1]["messages"])
+    assert "описание: Это личное описание для контекста анализа" in context
+    assert "ИЗМЕНЕНИЯ В LIFEGRAPH С ПОСЛЕДНЕГО АНАЛИЗА" in context

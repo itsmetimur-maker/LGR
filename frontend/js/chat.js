@@ -149,7 +149,7 @@ const Chat = {
       const nm = x => x?.startsWith?.('$') ? `«${esc(cmds[+x.slice(1)].title)}» (новый)` : `«${esc(D.node(x)?.title)}»`;
       if (c.op === 'create_node') return `Создать ${TYPES[c.type].short.toLowerCase()} <b>«${esc(c.title)}»</b>${c.parent ? ' как часть ' + nm(c.parent) : ''}${c.schedule ? ` (${c.schedule.mode==='perWeek' ? c.schedule.n + ' раз в неделю' : 'по расписанию'})` : ''}`;
       if (c.op === 'link') return `Связать ${nm(c.source)} —<b>${EDGE_TYPES[c.type].label}${c.type==='influences' ? ' ' + (c.weight > 0 ? '+' : '') + c.weight : ''}</b>→ ${nm(c.target)}`;
-      if (c.op === 'update_node') return `Изменить ${nm(c.id)}: ${Object.entries(c.patch).map(([k,v]) => `${({status:'статус', importance:'важность', countermeasure:'контрмера'})[k] || k} → <b>${esc(k==='status' ? STATUSES[v] : v)}</b>`).join(', ')}`;
+      if (c.op === 'update_node') return `Изменить ${nm(c.id)}: ${Object.entries(c.patch).map(([k,v]) => `${({status:'статус', importance:'важность', desc:'описание', title:'название', tags:'теги', countermeasure:'контрмера'})[k] || k} → <b>${esc(k==='status' ? STATUSES[v] : k==='desc' ? (v ? 'обновлено' : 'очищено') : k==='tags' ? v.join(', ') : v)}</b>`).join(', ')}`;
       if (c.op === 'archive_node') return `Перенести в архив ${nm(c.id)}`;
       if (c.op === 'check') return `Отметить ${nm(c.id)}: <b>сделано</b> за ${fmtDate(c.date)}`;
       if (c.op === 'set_metric') return `Записать ${nm(c.id)} = <b>${fmtNum(c.value)}</b> за ${fmtDate(c.date)}`;
@@ -166,7 +166,7 @@ const Chat = {
     Store.originOverride = 'ai';
     try {
       cmds.forEach((cmd, i) => {
-        if (cmd.op === 'create_node') { const extra = {}; ['schedule','importance','tags','deadline','due','subtype','unit','kind'].forEach(k => cmd[k] !== undefined && (extra[k] = cmd[k]));
+        if (cmd.op === 'create_node') { const extra = {}; ['desc','schedule','importance','tags','deadline','due','subtype','unit','kind'].forEach(k => cmd[k] !== undefined && (extra[k] = cmd[k]));
           const n = Ops.addNode(cmd.type, cmd.title, extra, cmd.parent ? {target: R(cmd.parent), type: 'part', weight: 1} : null, 'ai'); created[i] = n.id; }
         else if (!['source','target','id'].every(k => cmd[k] === undefined || R(cmd[k]) && D.node(R(cmd[k])))) toast('Пропущено: узел из подсказки больше не существует', 'bad');
         else if (cmd.op === 'link') Ops.addEdge(R(cmd.source), R(cmd.target), cmd.type, cmd.weight, 'ai');
@@ -183,7 +183,7 @@ const Chat = {
     const nm = x => x?.startsWith?.('$') ? `«${esc(cmds[+x.slice(1)]?.title)}» (новый)` : `«${esc(D.node(x)?.title ?? '?')}»`;
     if (c.op === 'create_node') return `Создать ${TYPES[c.type].short.toLowerCase()} <b>«${esc(c.title)}»</b>${c.parent ? ' как часть ' + nm(c.parent) : ''}`;
     if (c.op === 'link') return `Связать ${nm(c.source)} —<b>${EDGE_TYPES[c.type].label}${c.type==='influences' ? ' ' + (c.weight > 0 ? '+' : '') + c.weight : ''}</b>→ ${nm(c.target)}`;
-    if (c.op === 'update_node') return `Изменить ${nm(c.id)}: ${Object.entries(c.patch).map(([k,v]) => `${({status:'статус', importance:'важность'})[k] || k} → <b>${esc(k==='status' ? STATUSES[v] : v)}</b>`).join(', ')}`;
+    if (c.op === 'update_node') return `Изменить ${nm(c.id)}: ${Object.entries(c.patch).map(([k,v]) => `${({status:'статус', importance:'важность', desc:'описание', title:'название', tags:'теги'})[k] || k} → <b>${esc(k==='status' ? STATUSES[v] : k==='desc' ? (v ? 'обновлено' : 'очищено') : k==='tags' ? v.join(', ') : v)}</b>`).join(', ')}`;
     if (c.op === 'archive_node') return `Перенести в архив ${nm(c.id)}`;
     return esc(JSON.stringify(c));
   },
