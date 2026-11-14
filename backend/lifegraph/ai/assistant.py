@@ -81,16 +81,16 @@ def _is_incomplete_source_analysis(reply: str) -> bool:
     """Проверяет, не подменён ли раздел об идеях автора перечнем ссылок."""
     value = str(reply or "")
     match = re.search(
-        r"(?:^|\\n)\\s*(?:2[.)]|②)\\s*(?:\\*\\*)?идеи автора[^:\\n]*:?\\s*(.*?)(?=\\n\\s*(?:3[.)]|③)|$)",
+        r"(?:^|\n)\s*(?:2[.)]|②)\s*(?:\*\*)?идеи автора[^:\n]*:?\s*(.*?)(?=\n\s*(?:3[.)]|③)|$)",
         value, flags=re.I | re.S,
     )
     if not match:
         return False
     section = match.group(1)
     # Убираем цитатные маркеры и служебные подписи, оставляя только изложение идей.
-    section = re.sub(r"\\[S\\d+\\]", " ", section, flags=re.I)
-    section = re.sub(r"ВНЕШНИЙ ИСТОЧНИК[^\\n]*", " ", section, flags=re.I)
-    section = re.sub(r"(?:источники|библиотека|фрагмент\\s*\\d+|Ksenchuk_Sistemnoe_myshlenie)", " ", section, flags=re.I)
+    section = re.sub(r"\[S\d+\]", " ", section, flags=re.I)
+    section = re.sub(r"ВНЕШНИЙ ИСТОЧНИК[^\n]*", " ", section, flags=re.I)
+    section = re.sub(r"(?:источники|библиотека|фрагмент\s*\d+|Ksenchuk_Sistemnoe_myshlenie)", " ", section, flags=re.I)
     section = re.sub(r"[^a-zа-яё]+", " ", section, flags=re.I)
     words = [w for w in section.lower().split() if len(w) > 2]
     return len(words) < 8
