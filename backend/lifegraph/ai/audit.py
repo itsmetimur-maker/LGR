@@ -270,7 +270,7 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "Не добавляй вступление и вывод. Каждый раздел должен иметь точный номер и заголовок.\n\n",
         ),
     )
-    parts, results = [], []
+    parts, results, diagnostics = [], [], []
     for first, last, task in tasks:
         evidence = data if first == 1 else _second_pass_evidence(data)
         pass_common = common if first == 1 else (
@@ -281,8 +281,21 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
         result = _request(ai, settings, system, pass_common + task + evidence,
                           max_tokens=900 if first == 1 else 650)
         results.append(result)
-        content = re.sub(r"<think>.*?</think>", "", result.get("content", ""), flags=re.S).strip()
-        if not _section_complete(content, first, last):
+        raw_content = str(result.get("content") or "")
+        thinking = str(result.get("thinking") or "")
+        content = re.sub(r"<think>.*?</think>", "", raw_content, flags=re.S).strip()
+        section_ok = _section_complete(content, first, last)
+        diagnostics.append({
+            "pass": f"{first}-{last}",
+            "complete": section_ok,
+            "doneReason": result.get("doneReason"),
+            "contentChars": len(content),
+            "thinkingChars": len(thinking),
+            "promptTokens": int(result.get("promptTokens") or 0),
+            "evalTokens": int(result.get("evalTokens") or 0),
+            "numPredict": 900 if first == 1 else 650,
+        })
+        if not section_ok:
             break
         parts.append(content)
 
@@ -295,7 +308,15 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "Аудит не завершён: одна из частей структурированного ответа неполна. "
             "Данные LifeGraph не изменены.\n\n"
         )
-        combined = prefix + (combined or "Модель не вернула ни одной полной части аудита.")
+        failed = diagnostics[-1] if diagnostics else {}
+        reason = failed.get("doneReason") or "не сообщена Ollama"
+        detail = (
+            f"Диагностика: проход {failed.get('pass', 'неизвестен')}; "
+            f"причина завершения — {reason}; символов ответа — {failed.get('contentChars', 0)}; "
+            f"токенов генерации — {failed.get('evalTokens', 0)}; "
+            f"thinking — {failed.get('thinkingChars', 0)} символов."
+        )
+        combined = prefix + (combined or "Модель не вернула ни одной полной части аудита.") + "\\n\\n" + detail
     total_eval = sum(int(x.get("evalTokens") or 0) for x in results)
     generation_seconds = sum(
         (int(x.get("evalTokens") or 0) / float(x["tokensPerSec"]))
@@ -312,5 +333,4 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
         "promptMs": sum(int(x.get("promptMs") or 0) for x in results),
         "promptTokens": sum(int(x.get("promptTokens") or 0) for x in results),
         "evalTokens": total_eval,
-        "tokensPerSec": round(total_eval / generation_seconds, 1) if generation_seconds else None,
-    }
+        "tokensPerSec": round(total_eval / generation_seconds, 1) if generation_seconds else None,\n        "auditDiagnostics": diagnostics,\n    }
