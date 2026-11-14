@@ -41,8 +41,8 @@ AUDIT = """1. Полнота модели
 
 
 class FakeOllama:
-    def __init__(self, replies):
-        self.replies = list(replies)
+    def __init__(self, reply):
+        self.reply = reply
         self.calls = []
 
     def models(self):
@@ -53,48 +53,50 @@ class FakeOllama:
 
     def chat(self, model, messages, **kwargs):
         self.calls.append({"model": model, "messages": messages, **kwargs})
-        return {"content": self.replies.pop(0), "ms": 12, "loadMs": 0, "promptMs": 2,
-                "promptTokens": 1500, "evalTokens": 900, "tokensPerSec": 35.0}
+        return {"content": self.reply, "ms": 12, "loadMs": 0, "promptMs": 2,
+                "promptTokens": 900, "evalTokens": 500, "tokensPerSec": 35.0}
 
 
-def test_life_audit_retries_incomplete_answer_and_is_read_only(tmp_path):
+def _seed(client):
+    return client.post("/api/sync", json={
+        "nodes": {"upsert": [
+            {"id": "sphere-health", "type": "sphere", "title": "Здоровье", "desc": "Поддерживать физическое состояние."},
+            {"id": "goal-energy", "type": "goal", "title": "Поддерживать энергию", "status": "active"},
+            {"id": "habit-walk", "type": "habit", "title": "Прогулка", "status": "active", "schedule": {"mode": "days", "days": [1, 2, 3, 4, 5, 6, 7]}},
+            {"id": "action-plan", "type": "action", "title": "Планировать нагрузку", "status": "active"},
+            {"id": "skill-plan", "type": "skill", "title": "Планирование"},
+            {"id": "metric-sleep", "type": "metric", "title": "Сон", "unit": "ч"},
+            {"id": "resource-time", "type": "resource", "title": "Свободное время", "capacity": 4},
+            {"id": "barrier-overtime", "type": "barrier", "title": "Переработки"},
+        ]},
+        "edges": {"upsert": [
+            {"id": "e1", "source": "goal-energy", "target": "sphere-health", "type": "part", "weight": 1},
+            {"id": "e2", "source": "habit-walk", "target": "goal-energy", "type": "part", "weight": 1},
+            {"id": "e3", "source": "action-plan", "target": "goal-energy", "type": "part", "weight": 1},
+            {"id": "e4", "source": "metric-sleep", "target": "goal-energy", "type": "measures", "weight": 1},
+            {"id": "e5", "source": "barrier-overtime", "target": "goal-energy", "type": "influences", "weight": -0.5},
+            {"id": "e6", "source": "action-plan", "target": "resource-time", "type": "uses", "weight": 1},
+        ]},
+        "checks": {"upsert": {
+            "2026-11-12|habit-walk": {"result": "done"},
+            "2026-11-13|habit-walk": {"result": "skip"},
+        }},
+        "metricValues": {"upsert": [
+            ["metric-sleep", "2026-11-12", 6.0], ["metric-sleep", "2026-11-13", 7.0],
+        ]},
+        "journal": {"upsert": {
+            "2026-11-13": {"text": "Переработал, не хватило времени на прогулку.", "type": "error", "tags": ["работа", "время"]}
+        }},
+    })
+
+
+def test_life_audit_uses_one_compact_non_thinking_request_and_is_read_only(tmp_path):
     cfg = Config(tmp_path / "data")
-    fake = FakeOllama(["Аудит модели жизни проведён. Ниже — анализ.", AUDIT])
+    fake = FakeOllama(AUDIT)
     ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
     app = create_app(cfg, static_dir=tmp_path / "no-frontend", assistant=ai)
     with TestClient(app) as client:
-        seeded = client.post("/api/sync", json={
-            "nodes": {"upsert": [
-                {"id": "sphere-health", "type": "sphere", "title": "Здоровье", "desc": "Поддерживать физическое состояние."},
-                {"id": "goal-energy", "type": "goal", "title": "Поддерживать энергию", "status": "active"},
-                {"id": "habit-walk", "type": "habit", "title": "Прогулка", "status": "active", "schedule": {"mode": "days", "days": [1, 2, 3, 4, 5, 6, 7]}},
-                {"id": "action-plan", "type": "action", "title": "Планировать нагрузку", "status": "active"},
-                {"id": "skill-plan", "type": "skill", "title": "Планирование"},
-                {"id": "metric-sleep", "type": "metric", "title": "Сон", "unit": "ч"},
-                {"id": "resource-time", "type": "resource", "title": "Свободное время", "capacity": 4},
-                {"id": "barrier-overtime", "type": "barrier", "title": "Переработки"},
-            ]},
-            "edges": {"upsert": [
-                {"id": "e1", "source": "goal-energy", "target": "sphere-health", "type": "part", "weight": 1},
-                {"id": "e2", "source": "habit-walk", "target": "goal-energy", "type": "part", "weight": 1},
-                {"id": "e3", "source": "action-plan", "target": "goal-energy", "type": "part", "weight": 1},
-                {"id": "e4", "source": "metric-sleep", "target": "goal-energy", "type": "measures", "weight": 1},
-                {"id": "e5", "source": "barrier-overtime", "target": "goal-energy", "type": "influences", "weight": -0.5},
-                {"id": "e6", "source": "action-plan", "target": "resource-time", "type": "uses", "weight": 1},
-            ]},
-            "checks": {"upsert": {
-                "2026-11-12|habit-walk": {"result": "done"},
-                "2026-11-13|habit-walk": {"result": "skip"},
-            }},
-            "metricValues": {"upsert": [
-                ["metric-sleep", "2026-11-12", 6.0],
-                ["metric-sleep", "2026-11-13", 7.0],
-            ]},
-            "journal": {"upsert": {
-                "2026-11-13": {"text": "Переработал, не хватило времени на прогулку.", "type": "error", "tags": ["работа", "время"]}
-            }},
-        })
-        assert seeded.status_code == 200
+        assert _seed(client).status_code == 200
         before = client.get("/api/state").json()
         result = client.post("/api/ai/chat", json={"mode": "audit", "days": 30, "analytics": {}}).json()
         after = client.get("/api/state").json()
@@ -102,17 +104,35 @@ def test_life_audit_retries_incomplete_answer_and_is_read_only(tmp_path):
     assert result["mode"] == "audit"
     assert result["reply"] == AUDIT.strip()
     assert result["commands"] == []
-    assert len(fake.calls) == 2
-    first_context = fake.calls[0]["messages"][1]["content"]
-    assert '"Здоровье"' in first_context
-    assert '"Переработки"' in first_context
-    assert '"id":"habit-walk"' in first_context  # ID нужны только для однозначной идентификации узлов
-    assert "2026-11-13" in first_context
-    assert "Прогулка" in first_context and "Переработал" in first_context
-    assert fake.calls[0]["num_predict"] == 1800
-    assert "все семь разделов" in fake.calls[1]["messages"][-1]["content"]
+    assert len(fake.calls) == 1
+    call = fake.calls[0]
+    assert call["think"] is False
+    assert call["num_predict"] == 1400
+    assert call["num_ctx"] == 16384
+    context = call["messages"][1]["content"]
+    payload = json.loads(context.split("\n\n", 1)[1])
+    assert payload["inventory"] == {
+        "nodes_by_type": {"action": 1, "barrier": 1, "goal": 1, "habit": 1, "metric": 1,
+                          "resource": 1, "skill": 1, "sphere": 1},
+        "nodes_total": 8, "edges_total": 6, "checks_total": 1, "check_events_total": 2,
+        "metric_series": 1, "metric_samples_total": 2, "journal_entries": 1,
+    }
+    assert payload["metric_statistics"][0]["mean"] == 6.5
+    assert payload["habit_action_check_summary"][0]["results"] == {"done": 1, "skip": 1}
+    assert "Переработал" in context and "Прогулка" in context
     assert before["nodes"] == after["nodes"]
     assert before["edges"] == after["edges"]
     assert before["checks"] == after["checks"]
     assert before["metricValues"] == after["metricValues"]
     assert before["journal"] == after["journal"]
+
+
+def test_life_audit_does_not_retry_a_truncated_answer(tmp_path):
+    cfg = Config(tmp_path / "data")
+    fake = FakeOllama("1. Полнота модели\nФАКТ: ответ оборвался.")
+    ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
+    app = create_app(cfg, static_dir=tmp_path / "no-frontend", assistant=ai)
+    with TestClient(app) as client:
+        result = client.post("/api/ai/chat", json={"mode": "audit", "days": 7, "analytics": {}}).json()
+    assert len(fake.calls) == 1
+    assert "Аудит не завершён" in result["reply"]
