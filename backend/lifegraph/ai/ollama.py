@@ -43,10 +43,13 @@ class Ollama:
 
     # ------------------------------------------------------------ генерация
     def chat(self, model: str, messages: list[dict], *, schema: dict | None = None, think: bool | None = False,
-             temperature: float = 0.2, num_ctx: int = 8192, keep_alive: str = "5m") -> dict:
+             temperature: float = 0.2, num_ctx: int = 8192, keep_alive: str = "5m",
+             num_predict: int | None = None) -> dict:
         """Ответ модели. Возвращает {'content', 'thinking', 'ms', 'promptTokens', 'evalTokens', 'tokensPerSec'}."""
         body = {"model": model, "messages": messages, "stream": False, "keep_alive": keep_alive,
                 "options": {"temperature": temperature, "num_ctx": num_ctx}}
+        if num_predict is not None:
+            body["options"]["num_predict"] = max(1, int(num_predict))
         if schema is not None:
             body["format"] = schema
         if think is not None:
