@@ -134,13 +134,20 @@ class Assistant:
         s = self.settings()
         out = {"mode": s["mode"], "model": s["model"], "embedModel": s["embedModel"], "url": s["url"],
                "reachable": False, "enabled": False, "models": [], "loaded": [], "error": ""}
-        out.update({"library": s["library"], "web": s["web"], "webProvider": s["webProvider"], "autoSuggest": s["autoSuggest"]})
+        out.update({"library": s["library"], "web": s["web"], "webProvider": s["webProvider"],
+                    "autoSuggest": s["autoSuggest"], "autoSuggestIntervalDays": s.get("autoSuggestIntervalDays", 1)})
         with db.reader(self.cfg) as conn:
             out["queue"] = len(memory.queue_list(conn, "pending"))
             out["index"] = memory.index_size(conn)
             out["libraryDocs"] = conn.execute("SELECT COUNT(*) FROM kb_docs").fetchone()[0]
             last = memory.get_summary(conn, "suggest:last")
             out["suggestedToday"] = bool(last and last["text"] == self._today().isoformat())
+            try:
+                last_day = dt.date.fromisoformat(last["text"]) if last else None
+            except ValueError:
+                last_day = None
+            interval = int(s.get("autoSuggestIntervalDays", 1))
+            out["suggestionDue"] = last_day is None or (self._today() - last_day).days >= interval
         if s["mode"] == "off":
             out["error"] = "ИИ выключен в настройках этого компьютера"
             return out
@@ -739,7 +746,8 @@ class Assistant:
             tail += ["", "УЖЕ ПРЕДЛАГАЛОСЬ:", *[f"- {x['title']}" for x in active], *[f"- {t}" for t in accepted]]
         if rejected:
             tail += ["", "ОТКЛОНЕНО ПОЛЬЗОВАТЕЛЕМ:", *[f"- {t}" for t in rejected]]
-        tail += ["", f"Предложи не больше {room} подсказок."]
+        tail += ["", "ОБЯЗАТЕЛЬНО ПРОАНАЛИЗИРУЙ ВСЕ ОПИСАНИЯ ЭЛЕМЕНТОВ. Ищи противоречия, отсутствующие связи, неясные результаты, факторы влияния и недостающие элементы. Не делай вывод, что связь причинная, если это только гипотеза.",
+                 f"Предложи не больше {room} подсказок."]
         messages = [{"role": "system", "content": prompt("suggest")}, {"role": "user", "content": "\n".join(base)},
                     {"role": "assistant", "content": '{"suggestions":[]}'}, {"role": "user", "content": "\n".join(tail)}]
         r = self.client().chat(s["model"], messages, schema=SUGGEST_SCHEMA, think=False, temperature=0.4, num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
