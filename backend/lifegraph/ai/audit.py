@@ -316,7 +316,7 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             f"токенов генерации — {failed.get('evalTokens', 0)}; "
             f"thinking — {failed.get('thinkingChars', 0)} символов."
         )
-        combined = prefix + (combined or "Модель не вернула ни одной полной части аудита.") + "\\n\\n" + detail
+        combined = prefix + (combined or "Модель не вернула ни одной полной части аудита.") + "\n\n" + detail
     total_eval = sum(int(x.get("evalTokens") or 0) for x in results)
     generation_seconds = sum(
         (int(x.get("evalTokens") or 0) / float(x["tokensPerSec"]))
