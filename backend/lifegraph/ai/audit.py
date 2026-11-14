@@ -65,7 +65,6 @@ def _collect(ai, days: int) -> tuple[str, dt.date, dt.date]:
                 "mean": round(sum(values) / len(values), 3) if values else None,
             })
 
-        journal_rows = memory_rows = []
         # Keep the journal bounded and date-labelled; no embeddings or external sources are involved.
         journal_rows = conn.execute(
             "SELECT date, type, tags, text FROM journal WHERE date >= ? AND date <= ? ORDER BY date",
@@ -113,8 +112,8 @@ def _collect(ai, days: int) -> tuple[str, dt.date, dt.date]:
         "inventory": {
             "nodes_by_type": dict(sorted(counts.items())),
             "nodes_total": len(nodes), "edges_total": len(edges),
-            "checks_total": len(check_summary),
-            "check_events_total": sum(x["total"] for x in check_summary),
+            "checks_total": sum(x["total"] for x in check_summary),
+            "check_elements_total": len(check_summary),
             "metric_series": len(metric_summary),
             "metric_samples_total": sum(x["samples"] for x in metric_summary),
             "journal_entries": len(journal),
