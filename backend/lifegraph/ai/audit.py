@@ -1,18 +1,21 @@
-"""Read-only semantic audit for a LifeGraph model."""
+"""Read-only audit: deterministic data preparation, one compact non-thinking LLM pass."""
 from __future__ import annotations
+
 import datetime as dt
 import json
 import re
+from collections import Counter, defaultdict
 from .. import db, repo
-from . import memory
-from .assistant import TYPE_RU, prompt
+from .assistant import TYPE_RU
 
 HEADINGS = (
     "Полнота модели", "Согласованность", "Результативность", "Динамика",
     "Системные противоречия", "Пробелы", "Пять наиболее важных наблюдений",
 )
 
-def _collect(ai, days: int, analytics: dict) -> tuple[str, dt.date, dt.date]:
+
+def _collect(ai, days: int) -> tuple[str, dt.date, dt.date]:
+    """Calculate inventory and time-series facts in Python; send only compact evidence to the LLM."""
     today = ai._today()
     start = today - dt.timedelta(days=days - 1)
     with db.reader(ai.cfg) as conn:
@@ -26,16 +29,24 @@ def _collect(ai, days: int, analytics: dict) -> tuple[str, dt.date, dt.date]:
                     "from": source["title"], "from_type": TYPE_RU.get(source["type"], source["type"]),
                     "relation": edge["type"], "weight": edge.get("weight", 1),
                     "to": target["title"], "to_type": TYPE_RU.get(target["type"], target["type"]),
-                    "comment": edge.get("comment") or "",
+                    "comment": (edge.get("comment") or "")[:160],
                 })
-        checks = [
-            {"date": row["date"], "node": by_id[row["node_id"]]["title"], "result": row["result"]}
-            for row in conn.execute(
-                "SELECT date, node_id, result FROM checks WHERE date >= ? AND date <= ? ORDER BY date, node_id",
-                (start.isoformat(), today.isoformat()),
-            ) if row["node_id"] in by_id
+
+        checks = conn.execute(
+            "SELECT date, node_id, result FROM checks WHERE date >= ? AND date <= ? ORDER BY date, node_id",
+            (start.isoformat(), today.isoformat()),
+        ).fetchall()
+        check_groups = defaultdict(Counter)
+        for row in checks:
+            node = by_id.get(row["node_id"])
+            if node and node["type"] in ("habit", "action"):
+                check_groups[node["title"]][row["result"]] += 1
+        check_summary = [
+            {"element": title, "total": sum(counts.values()), "results": dict(counts)}
+            for title, counts in sorted(check_groups.items())
         ]
-        metrics = []
+
+        metric_summary = []
         for node in nodes:
             if node["type"] != "metric":
                 continue
@@ -43,93 +54,128 @@ def _collect(ai, days: int, analytics: dict) -> tuple[str, dt.date, dt.date]:
                 "SELECT date, value FROM metric_values WHERE metric_id = ? AND date >= ? AND date <= ? ORDER BY date",
                 (node["id"], start.isoformat(), today.isoformat()),
             ).fetchall()
-            metrics.append({
+            values = [float(row["value"]) for row in rows]
+            metric_summary.append({
                 "name": node["title"], "unit": node.get("unit") or "",
                 "target": node.get("targetValue"), "aggregation": node.get("agg"),
-                "values": [[row["date"], row["value"]] for row in rows],
+                "samples": len(values),
+                "first": {"date": rows[0]["date"], "value": values[0]} if rows else None,
+                "last": {"date": rows[-1]["date"], "value": values[-1]} if rows else None,
+                "min": min(values) if values else None, "max": max(values) if values else None,
+                "mean": round(sum(values) / len(values), 3) if values else None,
             })
-        journal = [
-            {"date": entry["date"], "type": entry.get("type") or "entry",
-             "tags": entry.get("tags") or [], "text": entry["text"]}
-            for entry in memory.journal_entries(conn, start.isoformat(), today.isoformat())
-        ]
+
+        journal_rows = memory_rows = []
+        # Keep the journal bounded and date-labelled; no embeddings or external sources are involved.
+        journal_rows = conn.execute(
+            "SELECT date, type, tags, text FROM journal WHERE date >= ? AND date <= ? ORDER BY date",
+            (start.isoformat(), today.isoformat()),
+        ).fetchall()
+
+    counts = Counter(n["type"] for n in nodes)
     compact_nodes = []
     for node in nodes:
-        compact_nodes.append({
-            key: value for key, value in node.items()
-            if key not in ("pos", "created", "updated", "archived")
-            and value is not None and value != "" and value != [] and value != {}
+        item = {
+            "type": TYPE_RU.get(node["type"], node["type"]),
+            "title": node["title"],
+            "status": node.get("status"),
+            "importance": node.get("importance"),
+        }
+        desc = str(node.get("desc") or "").strip()
+        if desc:
+            item["description"] = desc[:420]
+        tags = node.get("tags") or []
+        if tags:
+            item["tags"] = tags[:8]
+        # Preserve functional fields that affect interpretation, but exclude UI/internal metadata.
+        reserved = {"id", "type", "title", "desc", "tags", "importance", "status", "archived",
+                    "created", "updated", "pos"}
+        attrs = {k: v for k, v in node.items()
+                 if k not in reserved and v is not None and v != "" and v != [] and v != {}}
+        if attrs:
+            item["attributes"] = attrs
+        compact_nodes.append(item)
+
+    journal = []
+    for row in journal_rows:
+        try:
+            tags = json.loads(row["tags"] or "[]")
+        except (TypeError, ValueError):
+            tags = []
+        journal.append({
+            "date": row["date"], "type": row["type"] or "entry",
+            "tags": tags[:8] if isinstance(tags, list) else [],
+            "text": str(row["text"] or "")[:420],
         })
-    counts = {}
-    for node in nodes:
-        counts[node["type"]] = counts.get(node["type"], 0) + 1
+
     payload = {
         "period": {"from": start.isoformat(), "to": today.isoformat(), "days": days},
-        "inventory": {"nodes_by_type": counts, "nodes_total": len(nodes), "edges_total": len(edges),
-                      "checks_total": len(checks), "metric_series": len(metrics), "journal_entries": len(journal)},
-        "nodes": compact_nodes, "semantic_edges": edges,
-        "habit_and_action_checks": checks, "metric_values": metrics, "journal": journal,
-        "calculated_analytics": ai._analytics_text(analytics or {}, {}),
+        "inventory": {
+            "nodes_by_type": dict(sorted(counts.items())),
+            "nodes_total": len(nodes), "edges_total": len(edges),
+            "checks_total": len(check_summary),
+            "check_events_total": sum(x["total"] for x in check_summary),
+            "metric_series": len(metric_summary),
+            "metric_samples_total": sum(x["samples"] for x in metric_summary),
+            "journal_entries": len(journal),
+        },
+        "nodes": compact_nodes,
+        "semantic_edges": edges,
+        "habit_action_check_summary": check_summary,
+        "metric_statistics": metric_summary,
+        "journal": journal,
+        "data_quality_rules": [
+            "Inventory counts and computed statistics are authoritative backend calculations; quote them, do not recalculate.",
+            "A missing node or event means only that it is absent from this LifeGraph snapshot, not necessarily from real life.",
+            "Check totals count recorded events, not scheduled opportunities or completion percentages.",
+            "Metric first/last compare chronological observations; do not call this a trend when sample size is insufficient.",
+        ],
     }
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str), start, today
 
+
 def _complete(text: str) -> bool:
     value = str(text or "").lower()
-    positions = []
-    heading_ends = []
+    positions, heading_ends = [], []
     for index, heading in enumerate(HEADINGS, 1):
-        match = re.search(r"(?:^|\n)\s*(?:#{1,3}\s*)?(?:\*\*)?\s*" + str(index) + r"[.)]\s*(?:\*\*)?" + re.escape(heading.lower()), value)
+        match = re.search(
+            r"(?:^|\n)\s*(?:#{1,3}\s*)?(?:\*\*)?\s*" + str(index)
+            + r"[.)]\s*(?:\*\*)?" + re.escape(heading.lower()), value,
+        )
         if not match:
             return False
         positions.append(match.start())
         heading_ends.append(match.end())
     if positions != sorted(positions):
         return False
-    # Start after the seventh heading: the heading itself is numbered and
-    # must not be counted as one of the five findings.
     final_section = value[heading_ends[-1]:]
     findings = re.findall(r"(?m)^\s*(?:[-*]\s+|\d+[.)]\s+)", final_section)
     return len(findings) == 5
 
+
 def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
-    """Run an audit without mutating the database or proposing commands."""
+    """One bounded, read-only LLM request over backend-calculated compact evidence."""
     days = max(1, min(int(days or 30), 365))
-    data, start, today = _collect(ai, days, analytics or {})
+    data, start, today = _collect(ai, days)
     system = prompt("audit")
     user = (
-        f"Период анализа: {start.isoformat()} — {today.isoformat()} ({days} дней).\n"
-        "Ниже полный снимок активной модели, связей и событий за период. "
-        "Это единственный источник фактов. Не придумывай недостающие данные.\n\n" + data
+        f"Период: {start.isoformat()} — {today.isoformat()} ({days} дней).\n"
+        "Ниже компактный снимок LifeGraph. Числа в inventory и статистиках рассчитаны backend "
+        "и являются контрольными фактами. Не пересчитывай их и не заменяй другими числами. "
+        "Используй только этот снимок; отделяй факты, гипотезы и пробелы данных.\n\n" + data
     )
     settings = ai.settings()
-    client = ai.client()
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-    result = client.chat(
-        settings["model"], messages, think=True, temperature=0.2,
-        num_ctx=settings["numCtx"], num_predict=1800, keep_alive=settings["keepAlive"],
+    result = ai.client().chat(
+        settings["model"], [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        think=False, temperature=0.15, num_ctx=min(int(settings["numCtx"]), 16384),
+        num_predict=1400, keep_alive=settings["keepAlive"],
     )
     content = re.sub(r"<think>.*?</think>", "", result.get("content", ""), flags=re.S).strip()
     if not _complete(content):
-        retry_messages = messages + [
-            {"role": "assistant", "content": content or "(пустой ответ)"},
-            {"role": "user", "content": (
-                "Предыдущий ответ не выполнил структуру аудита. Повтори анализ по тому же набору данных. "
-                "Обязательно выведи все семь разделов с точными заголовками и в указанном порядке. "
-                "В каждом разделе дай конкретные выводы со ссылками на названия узлов, даты или значения. "
-                "Не заменяй анализ вступлением о том, что аудит проведён. В разделе 7 перечисли ровно пять "
-                "наблюдений и объясни значимость каждого. Если данных недостаточно, прямо укажи это. "
-                "Не создавай команды и не предлагай автоматически изменять модель. Верни только текст аудита."
-            )},
-        ]
-        result = client.chat(
-            settings["model"], retry_messages, think=True, temperature=0.15,
-            num_ctx=settings["numCtx"], num_predict=1800, keep_alive=settings["keepAlive"],
-        )
-        content = re.sub(r"<think>.*?</think>", "", result.get("content", ""), flags=re.S).strip()
-    if not _complete(content):
         content = (
-            "Аудит не удалось завершить: модель дважды вернула ответ без всех обязательных разделов. "
-            "Данные LifeGraph не изменены. Попробуйте меньший период или модель с большим контекстным окном.\n\n"
+            "Аудит не завершён: модель вернула неполный структурированный ответ. "
+            "Данные LifeGraph не изменены. Сократите период или проверьте модель.\n\n"
             + content[:6000]
         )
-    return result | {"content": content}
+    return result | {"content": content, "auditPeriod": {"from": start.isoformat(), "to": today.isoformat()},
+                     "auditData": json.loads(data)["inventory"]}
