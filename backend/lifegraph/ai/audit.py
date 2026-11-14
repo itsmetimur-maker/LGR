@@ -128,10 +128,12 @@ def _collect(ai, days: int) -> tuple[str, dt.date, dt.date]:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str), start, today
 
 
-def _complete(text: str) -> bool:
+def _section_complete(text: str, first: int, last: int) -> bool:
+    """Check that one bounded generation contains exactly its assigned headings."""
     value = str(text or "").lower()
-    positions, heading_ends = [], []
-    for index, heading in enumerate(HEADINGS, 1):
+    positions = []
+    for index in range(first, last + 1):
+        heading = HEADINGS[index - 1]
         match = re.search(
             r"(?:^|\n)\s*(?:#{1,3}\s*)?(?:\*\*)?\s*" + str(index)
             + r"[.)]\s*(?:\*\*)?" + re.escape(heading.lower()), value,
@@ -139,37 +141,85 @@ def _complete(text: str) -> bool:
         if not match:
             return False
         positions.append(match.start())
-        heading_ends.append(match.end())
-    if positions != sorted(positions):
+    return positions == sorted(positions)
+
+
+def _complete(text: str) -> bool:
+    if not _section_complete(text, 1, 7):
         return False
-    final_section = value[heading_ends[-1]:]
+    final_section = str(text or "").lower().split(HEADINGS[-1].lower(), 1)[-1]
     findings = re.findall(r"(?m)^\s*(?:[-*]\s+|\d+[.)]\s+)", final_section)
     return len(findings) == 5
 
 
+def _request(ai, settings: dict, system: str, user: str) -> dict:
+    return ai.client().chat(
+        settings["model"], [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        think=False, temperature=0.15, num_ctx=min(int(settings["numCtx"]), 16384),
+        num_predict=900, keep_alive=settings["keepAlive"],
+    )
+
+
 def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
-    """One bounded, read-only LLM request over backend-calculated compact evidence."""
+    """Read-only audit in two bounded LLM passes to avoid truncating a seven-section report."""
     days = max(1, min(int(days or 30), 365))
     data, start, today = _collect(ai, days)
+    settings = ai.settings()
     system = prompt("audit")
-    user = (
+    common = (
         f"Период: {start.isoformat()} — {today.isoformat()} ({days} дней).\n"
         "Ниже компактный снимок LifeGraph. Числа в inventory и статистиках рассчитаны backend "
         "и являются контрольными фактами. Не пересчитывай их и не заменяй другими числами. "
-        "Используй только этот снимок; отделяй факты, гипотезы и пробелы данных.\n\n" + data
+        "Используй только этот снимок; отделяй факты, гипотезы и пробелы данных.\n\n"
     )
-    settings = ai.settings()
-    result = ai.client().chat(
-        settings["model"], [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        think=False, temperature=0.15, num_ctx=min(int(settings["numCtx"]), 16384),
-        num_predict=1400, keep_alive=settings["keepAlive"],
+    tasks = (
+        (
+            1, 4,
+            "Сформируй ТОЛЬКО разделы 1–4: полнота модели, согласованность, результативность, динамика. "
+            "Не выводи разделы 5–7. Пиши кратко, используй проверяемые названия и факты. "
+            "Каждый раздел должен иметь точный номер и заголовок из системной инструкции.\n\n",
+        ),
+        (
+            5, 7,
+            "Сформируй ТОЛЬКО разделы 5–7: системные противоречия, пробелы, пять наиболее важных наблюдений. "
+            "Не повторяй разделы 1–4. В разделе 7 дай ровно пять нумерованных наблюдений. "
+            "Каждый раздел должен иметь точный номер и заголовок из системной инструкции.\n\n",
+        ),
     )
-    content = re.sub(r"<think>.*?</think>", "", result.get("content", ""), flags=re.S).strip()
-    if not _complete(content):
-        content = (
-            "Аудит не завершён: модель вернула неполный структурированный ответ. "
-            "Данные LifeGraph не изменены. Сократите период или проверьте модель.\n\n"
-            + content[:6000]
+    parts, results = [], []
+    for first, last, task in tasks:
+        result = _request(ai, settings, system, common + task + data)
+        results.append(result)
+        content = re.sub(r"<think>.*?</think>", "", result.get("content", ""), flags=re.S).strip()
+        if not _section_complete(content, first, last):
+            break
+        parts.append(content)
+
+    complete = len(parts) == 2
+    combined = "\n\n".join(parts)
+    if complete and not _complete(combined):
+        complete = False
+    if not complete:
+        prefix = (
+            "Аудит не завершён: одна из частей структурированного ответа неполна. "
+            "Данные LifeGraph не изменены.\n\n"
         )
-    return result | {"content": content, "auditPeriod": {"from": start.isoformat(), "to": today.isoformat()},
-                     "auditData": json.loads(data)["inventory"]}
+        combined = prefix + (combined or "Модель не вернула ни одной полной части аудита.")
+    total_eval = sum(int(x.get("evalTokens") or 0) for x in results)
+    generation_seconds = sum(
+        (int(x.get("evalTokens") or 0) / float(x["tokensPerSec"]))
+        for x in results if x.get("tokensPerSec")
+    )
+    return {
+        "content": combined,
+        "auditComplete": complete,
+        "auditParts": len(parts),
+        "auditPeriod": {"from": start.isoformat(), "to": today.isoformat()},
+        "auditData": json.loads(data)["inventory"],
+        "ms": sum(int(x.get("ms") or 0) for x in results),
+        "loadMs": sum(int(x.get("loadMs") or 0) for x in results),
+        "promptMs": sum(int(x.get("promptMs") or 0) for x in results),
+        "promptTokens": sum(int(x.get("promptTokens") or 0) for x in results),
+        "evalTokens": total_eval,
+        "tokensPerSec": round(total_eval / generation_seconds, 1) if generation_seconds else None,
+    }
