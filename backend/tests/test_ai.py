@@ -151,6 +151,38 @@ def test_assistant_retries_meta_only_comparison_with_personal_and_external_conte
     assert fake.calls[1]["schema"]["required"] == ["reply", "commands"]
 
 
+def test_assistant_retries_when_author_section_contains_only_source_links(env, monkeypatch):
+    c, fake, _ = env
+    source = {
+        "kind": "library", "title": "Ksenchuk_Sistemnoe_myshlenie", "locator": "фрагмент 546",
+        "provenance": "external", "sourceType": "book", "author": "", "year": "",
+        "url": "", "notes": "", "text": "Научные парадигмы принимаются экспертным сообществом и задают способы объяснения явлений.", "key": "S1",
+    }
+    monkeypatch.setattr(Assistant, "_sources", lambda self, *args: ([source], []))
+    incomplete = (
+        "1. Личные идеи пользователя: личная запись о пересмотре представлений.\n"
+        "2. Идеи автора книги:\n"
+        "[S1] ВНЕШНИЙ ИСТОЧНИК — книга «Ksenchuk_Sistemnoe_myshlenie», фрагмент 546.\n"
+        "3. Сходства и различия: обе позиции связаны с пониманием реальности."
+    )
+    complete = (
+        "1. Личные идеи пользователя: важность пересмотра собственных представлений.\n"
+        "2. Идеи автора книги: научные парадигмы принимаются экспертным сообществом и задают способы объяснения явлений [S1].\n"
+        "3. Сходства и различия: обе позиции признают, что понимание реальности зависит от используемой системы представлений."
+    )
+    fake.replies = [
+        json.dumps({"reply": incomplete, "commands": []}, ensure_ascii=False),
+        json.dumps({"reply": complete, "commands": []}, ensure_ascii=False),
+    ]
+    result = c.post("/api/ai/chat", json={
+        "text": "Сопоставь мою мысль с идеями книги",
+        "library": True,
+    }).json()
+    assert result["reply"] == complete
+    assert len(fake.calls) == 2
+    assert "перечислил ссылки вместо изложения идей" in fake.calls[1]["messages"][-1]["content"]
+
+
 def test_assistant_does_not_retry_ordinary_short_answer(env):
     c, fake, _ = env
     fake.replies = [json.dumps({"reply": "Да.", "commands": []}, ensure_ascii=False)]
