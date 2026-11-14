@@ -114,7 +114,7 @@ def test_life_audit_uses_two_compact_non_thinking_requests_and_is_read_only(tmp_
     assert "Не называй связь отсутствующей" in audit_prompt
     assert "first, last и samples" in audit_prompt
     assert "не заявляй устойчивый тренд" in audit_prompt
-    assert "тестового/синтетического" in audit_prompt
+    assert "тестовых/синтетических данных" in audit_prompt
     assert result["reply"] == (AUDIT_PART_1.strip() + "\n\n" + AUDIT_PART_2.strip())
     assert result["commands"] == []
     assert len(fake.calls) == 2
