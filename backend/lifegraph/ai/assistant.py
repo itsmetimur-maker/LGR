@@ -77,6 +77,25 @@ def _is_meta_only_reply(reply: str) -> bool:
     return any(re.fullmatch(pattern, value) for pattern in patterns)
 
 
+def _is_incomplete_source_analysis(reply: str) -> bool:
+    """Проверяет, не подменён ли раздел об идеях автора перечнем ссылок."""
+    value = str(reply or "")
+    match = re.search(
+        r"(?:^|\\n)\\s*(?:2[.)]|②)\\s*(?:\\*\\*)?идеи автора[^\\n]*\\n?(.*?)(?=\\n\\s*(?:3[.)]|③)|$)",
+        value, flags=re.I | re.S,
+    )
+    if not match:
+        return False
+    section = match.group(1)
+    # Убираем цитатные маркеры и служебные подписи, оставляя только изложение идей.
+    section = re.sub(r"\\[S\\d+\\]", " ", section, flags=re.I)
+    section = re.sub(r"ВНЕШНИЙ ИСТОЧНИК[^\\n]*", " ", section, flags=re.I)
+    section = re.sub(r"(?:источники|библиотека|фрагмент\\s*\\d+|Ksenchuk_Sistemnoe_myshlenie)", " ", section, flags=re.I)
+    section = re.sub(r"[^a-zа-яё]+", " ", section, flags=re.I)
+    words = [w for w in section.lower().split() if len(w) > 2]
+    return len(words) < 8
+
+
 class AIUnavailable(RuntimeError):
     pass
 
@@ -435,15 +454,21 @@ class Assistant:
             # Qwen иногда возвращает мета-фразу вместо результата. Повторяем один раз,
             # только для аналитического запроса и только если модель не предложила команд.
             analytical_request = bool(re.search(r"сопостав|сравн|проанализ|выдели|перечисли|иде[ия]|что я записал|что говорится|объясни", norm(text)))
-            if analytical_request and not (parsed.get("commands") or []) and _is_meta_only_reply(str(parsed.get("reply") or "")):
+            first_reply = str(parsed.get("reply") or "")
+            meta_only = _is_meta_only_reply(first_reply)
+            source_section_missing = bool(src) and analytical_request and _is_incomplete_source_analysis(first_reply)
+            if analytical_request and not (parsed.get("commands") or []) and (meta_only or source_section_missing):
                 retry_messages = messages + [
                     {"role": "assistant", "content": r["content"]},
                     {"role": "user", "content": (
-                        "Предыдущий ответ описал намерение или факт выполнения, но не содержал результата. "
-                        "Выполни исходный запрос сейчас. Используй сведения из уже переданного контекста: "
-                        "отдельно назови личные записи пользователя с датами, отдельно идеи внешнего источника "
-                        "с ссылками [S1], [S2], затем дай конкретное сопоставление. Не обещай выполнить работу "
-                        "и не описывай процесс. Если нужных сведений действительно нет, точно укажи, чего не хватает. "
+                        ("Предыдущий ответ описал намерение или факт выполнения, но не содержал результата. " if meta_only else
+                         "Предыдущий ответ перечислил ссылки вместо изложения идей внешнего автора. Это не является выполнением запроса. ")
+                        + "Выполни исходный запрос сейчас. Используй сведения из уже переданного контекста: "
+                        "отдельно назови личные записи пользователя с датами; затем изложи конкретные идеи автора "
+                        "содержательными тезисами, каждый подкрепи ссылками [S1], [S2]; после этого сравни идеи, "
+                        "указав сходства и различия. Сами обозначения [S1] и [S2] не являются изложением идей. "
+                        "Если текст найденных фрагментов не позволяет выделить идеи автора, прямо скажи об этом "
+                        "и не делай неподтверждённых выводов. Не обещай выполнить работу и не описывай процесс. "
                         "Верни только JSON требуемой схемы."
                     )},
                 ]
