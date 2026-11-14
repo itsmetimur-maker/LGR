@@ -333,4 +333,5 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
         "promptMs": sum(int(x.get("promptMs") or 0) for x in results),
         "promptTokens": sum(int(x.get("promptTokens") or 0) for x in results),
         "evalTokens": total_eval,
-        "tokensPerSec": round(total_eval / generation_seconds, 1) if generation_seconds else None,\n        "auditDiagnostics": diagnostics,\n    }
+        "tokensPerSec": round(total_eval / generation_seconds, 1) if generation_seconds else None,
+        "auditDiagnostics": diagnostics,\n    }
