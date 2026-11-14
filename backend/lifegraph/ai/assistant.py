@@ -38,6 +38,7 @@ COMMAND_SCHEMA = {
             "source": {"type": "string"}, "target": {"type": "string"}, "edge_type": {"type": "string"},
             "weight": {"type": "number"}, "id": {"type": "string"}, "status": {"type": "string"},
             "importance": {"type": "integer"}, "date": {"type": "string"}, "value": {"type": "number"},
+            "desc": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}},
         }, "required": ["op"]}},
     },
     "required": ["reply", "commands"],
@@ -126,6 +127,22 @@ class Assistant:
     def settings(self) -> dict:
         return device.load(self.cfg)["ai"]
 
+    @staticmethod
+    def _model_fingerprint(conn) -> str:
+        """Отпечаток пользовательской модели: изменения узлов, связей и журнала требуют нового анализа."""
+        nodes = [n for n in repo.list_nodes(conn) if not n.get("archived")]
+        active_ids = {n["id"] for n in nodes}
+        for n in nodes:
+            n.pop("pos", None); n.pop("created", None); n.pop("updated", None)
+        payload = {
+            "nodes": nodes,
+            "edges": [e for e in repo.list_edges(conn) if e["source"] in active_ids and e["target"] in active_ids],
+            "journal": [dict(r) for r in conn.execute("SELECT date, type, tags, text FROM journal ORDER BY date")],
+            "checks": [dict(r) for r in conn.execute("SELECT date, node_id, result FROM checks ORDER BY date, node_id") if r["node_id"] in active_ids],
+            "metrics": [dict(r) for r in conn.execute("SELECT metric_id, date, value FROM metric_values ORDER BY date, metric_id") if r["metric_id"] in active_ids],
+        }
+        return memory.fingerprint(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str))
+
     def client(self) -> Ollama:
         return self._factory(self.settings())
 
@@ -133,13 +150,22 @@ class Assistant:
         s = self.settings()
         out = {"mode": s["mode"], "model": s["model"], "embedModel": s["embedModel"], "url": s["url"],
                "reachable": False, "enabled": False, "models": [], "loaded": [], "error": ""}
-        out.update({"library": s["library"], "web": s["web"], "webProvider": s["webProvider"], "autoSuggest": s["autoSuggest"]})
+        out.update({"library": s["library"], "web": s["web"], "webProvider": s["webProvider"],
+                    "autoSuggest": s["autoSuggest"], "autoSuggestIntervalDays": s.get("autoSuggestIntervalDays", 1)})
         with db.reader(self.cfg) as conn:
             out["queue"] = len(memory.queue_list(conn, "pending"))
             out["index"] = memory.index_size(conn)
             out["libraryDocs"] = conn.execute("SELECT COUNT(*) FROM kb_docs").fetchone()[0]
             last = memory.get_summary(conn, "suggest:last")
             out["suggestedToday"] = bool(last and last["text"] == self._today().isoformat())
+            try:
+                last_day = dt.date.fromisoformat(last["text"]) if last else None
+            except ValueError:
+                last_day = None
+            interval = int(s.get("autoSuggestIntervalDays", 1))
+            last_state = memory.get_summary(conn, "suggest:state")
+            changed = not last_state or last_state["text"] != self._model_fingerprint(conn)
+            out["suggestionDue"] = changed or last_day is None or (self._today() - last_day).days >= interval
         if s["mode"] == "off":
             out["error"] = "ИИ выключен в настройках этого компьютера"
             return out
@@ -217,10 +243,40 @@ class Assistant:
                     parts.append(f"прогресс {round(100 * g['progress'])}%")
                 if n.get("deadline"):
                     parts.append(f"срок {n['deadline']}")
-            if n["type"] == "metric" and n.get("unit"):
-                parts.append(f"ед. {n['unit']}")
+            if n.get("importance") is not None:
+                parts.append(f"важность: {n['importance']}/5")
+            if n.get("tags"):
+                parts.append("теги: " + ", ".join(n["tags"]))
+            reserved = {"id", "type", "title", "desc", "tags", "importance", "status", "archived",
+                        "created", "updated", "pos"}
+            attrs = {k: v for k, v in n.items() if k not in reserved and v is not None and v != ""}
+            if attrs:
+                parts.append("функциональные атрибуты: " + json.dumps(attrs, ensure_ascii=False, sort_keys=True))
             return " | ".join(parts)
         return [line(n) for n in chosen], [line(n) for n in extra], id_of, key_of, nodes
+
+    @staticmethod
+    def _relationships_text(conn, nodes: dict) -> list[str]:
+        """Все существующие семантические связи, чтобы ИИ анализировал реальную структуру графа."""
+        out = []
+        for e in repo.list_edges(conn):
+            source, target = nodes.get(e["source"]), nodes.get(e["target"])
+            if not source or not target:
+                continue
+            weight = f" ({e.get('weight', 1):+g})" if e["type"] == "influences" else (
+                f" (вес {e.get('weight', 1):g})" if e["type"] in ("uses", "part") else "")
+            comment = f"; комментарий: {e['comment']}" if e.get("comment") else ""
+            out.append(f"- {source['title']} —{e['type']}{weight}→ {target['title']}{comment}")
+        return out
+
+    @staticmethod
+    def _descriptions_text(nodes: dict) -> list[str]:
+        """Полные описания всех активных элементов — отдельный обязательный слой контекста."""
+        return [
+            f"- {TYPE_RU[n['type']]} «{n['title']}»: {str(n.get('desc') or '').strip()}"
+            for n in nodes.values()
+            if str(n.get("desc") or "").strip()
+        ]
 
     def _analytics_text(self, analytics: dict, key_of: dict) -> str:
         a = analytics or {}
@@ -436,7 +492,13 @@ class Assistant:
                 if re.search(r"сопостав|сравн|соотнес|связь между|сходств|различ", norm(text)):
                     source_queries.extend(e["text"] for e in recent + extra if e.get("text"))
                 # 1) постоянная часть — одинаковая при любом запросе (кэшируется моделью)
-                base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "", "УЗЛЫ (ключ | тип | название | детали):", *lines, "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
+                base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "",
+                        "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, приоритетный контекст):",
+                        *(self._descriptions_text(nodes) or ["(описаний нет)"]),
+                        "", "СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:",
+                        *(self._relationships_text(conn, nodes) or ["(связей нет)"]),
+                        "", "УЗЛЫ (ключ | тип | название | детали):", *lines,
+                        "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
                 # 2) переменная часть — в конце, вместе с запросом
                 tail = [head]
                 if extra_lines:
@@ -498,6 +560,7 @@ class Assistant:
                 self.summarize_weeks(d_from, today)
             with db.reader(self.cfg) as conn:
                 raw_from = max(d_from, today - dt.timedelta(days=6)) if period > 14 else d_from
+                graph_nodes, _, _, _ = self._graph(conn)
                 older = []
                 w = memory.week_start(d_from)
                 while w < memory.week_start(raw_from):
@@ -507,6 +570,12 @@ class Assistant:
                     w += dt.timedelta(days=7)
                 entries = memory.journal_entries(conn, raw_from.isoformat(), today.isoformat())
                 metric_lines = self._metric_weeks(conn, d_from, today)
+            ctx += ["", "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, приоритетный контекст):",
+                    *(self._descriptions_text(graph_nodes) or ["(описаний нет)"])]
+            with db.reader(self.cfg) as conn:
+                graph_edges = self._relationships_text(conn, graph_nodes)
+            ctx += ["", "СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:",
+                    *(graph_edges or ["(связей нет)"])]
             if older:
                 ctx += ["", "КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", *older]
             ctx += ["", "ДНЕВНИК:" if not older else "ДНЕВНИК (последние дни):", *([self._entry_line(e) for e in entries] or ["(записей нет)"])]
@@ -595,6 +664,16 @@ class Assistant:
                     if norm(title) in by_title and nodes[by_title[norm(title)]]["type"] == t:
                         raise ValueError(f"узел «{title}» уже есть")
                     cmd = {"op": "create_node", "type": t, "title": title[0].upper() + title[1:]}
+                    desc = str(c.get("desc") or "").strip()
+                    if desc:
+                        if len(desc) > 4000:
+                            raise ValueError("описание нового узла длиннее 4000 символов")
+                        cmd["desc"] = desc
+                    tags = c.get("tags")
+                    if tags is not None:
+                        if not isinstance(tags, list) or len(tags) > 30 or not all(isinstance(t, str) and len(t) <= 40 for t in tags):
+                            raise ValueError("теги должны быть списком не более 30 строк длиной до 40 символов")
+                        cmd["tags"] = tags
                     p = ref(c.get("parent"))
                     if p == "!":
                         notes.append(f"Родитель для «{title}» не найден — узел будет вне иерархии")
@@ -632,15 +711,35 @@ class Assistant:
                     nid = ref(c.get("id"))
                     if not nid or nid == "!" or nid.startswith("$"):
                         raise ValueError("изменение для неизвестного узла")
-                    if c.get("status") == "done" and nodes[nid]["type"] in ("action", "habit"):
+                    completion = c.get("status") == "done" and nodes[nid]["type"] in ("action", "habit")
+                    if completion:
                         out.append({"op": "check", "id": nid, "date": today.isoformat()})   # «сделал» = отметка выполнения
-                        continue
                     patch = {}
-                    if c.get("status") in STATUSES and nodes[nid]["type"] != "sphere":
+                    if c.get("status") in STATUSES and nodes[nid]["type"] != "sphere" and not completion:
                         patch["status"] = c["status"]
                     if isinstance(c.get("importance"), int) and 1 <= c["importance"] <= 5:
                         patch["importance"] = c["importance"]
+                    if "desc" in c:
+                        desc = str(c.get("desc") or "").strip()
+                        if len(desc) > 4000:
+                            raise ValueError("описание длиннее 4000 символов")
+                        patch["desc"] = desc
+                    if "title" in c:
+                        title = str(c.get("title") or "").strip()
+                        if not title or len(title) > 120:
+                            raise ValueError("название пустое или длиннее 120 символов")
+                        other = by_title.get(norm(title))
+                        if other and other != nid:
+                            raise ValueError(f"узел «{title}» уже существует")
+                        patch["title"] = title
+                    if "tags" in c:
+                        tags = c.get("tags")
+                        if not isinstance(tags, list) or len(tags) > 30 or not all(isinstance(t, str) and len(t) <= 40 for t in tags):
+                            raise ValueError("теги должны быть списком не более 30 строк длиной до 40 символов")
+                        patch["tags"] = tags
                     if not patch:
+                        if completion:
+                            continue
                         raise ValueError("нечего менять")
                     out.append({"op": "update_node", "id": nid, "patch": patch})
                 elif op == "archive_node":
@@ -684,13 +783,20 @@ class Assistant:
         src, notes = self._sources(lib_q, web_queries, use_library)
         with db.reader(self.cfg) as conn:
             lines, _, id_of, key_of, nodes = self._catalog(conn, "", None, analytics)
+            relationship_lines = self._relationships_text(conn, nodes)
             known, rejected, accepted = memory.sugg_known(conn)
             active = memory.sugg_active(conn, today.isoformat())
             entries = memory.journal_entries(conn, (today - dt.timedelta(days=13)).isoformat(), today.isoformat())
         room = MAX_SUGGESTIONS - len(active)
         if room <= 0:
             return {"added": [], "notes": [f"Уже есть {len(active)} неразобранных подсказок — сначала примите или отклоните их"]}
-        base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "", "УЗЛЫ (ключ | тип | название | детали):", *lines, "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
+        base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "",
+                "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, приоритетный контекст):",
+                *(self._descriptions_text(nodes) or ["(описаний нет)"]),
+                "", "СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:",
+                *(relationship_lines or ["(связей нет)"]),
+                "", "УЗЛЫ (ключ | тип | название | детали):", *lines,
+                "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
         tail = [f"Сегодня {today.isoformat()}, {WEEKDAYS[today.weekday()]}."]
         if entries:
             tail += ["", "ДНЕВНИК (последние 2 недели):", *[self._entry_line(e)[:500] for e in entries[-20:]]]
@@ -700,7 +806,8 @@ class Assistant:
             tail += ["", "УЖЕ ПРЕДЛАГАЛОСЬ:", *[f"- {x['title']}" for x in active], *[f"- {t}" for t in accepted]]
         if rejected:
             tail += ["", "ОТКЛОНЕНО ПОЛЬЗОВАТЕЛЕМ:", *[f"- {t}" for t in rejected]]
-        tail += ["", f"Предложи не больше {room} подсказок."]
+        tail += ["", "ОБЯЗАТЕЛЬНО ПРОАНАЛИЗИРУЙ ВСЕ ОПИСАНИЯ ЭЛЕМЕНТОВ. Ищи противоречия, отсутствующие связи, неясные результаты, факторы влияния и недостающие элементы. Не делай вывод, что связь причинная, если это только гипотеза.",
+                 f"Предложи не больше {room} подсказок."]
         messages = [{"role": "system", "content": prompt("suggest")}, {"role": "user", "content": "\n".join(base)},
                     {"role": "assistant", "content": '{"suggestions":[]}'}, {"role": "user", "content": "\n".join(tail)}]
         r = self.client().chat(s["model"], messages, schema=SUGGEST_SCHEMA, think=False, temperature=0.4, num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
@@ -734,6 +841,7 @@ class Assistant:
                 known.add(fp)
                 added.append({"id": sid, "title": title, "source": source})
             memory.put_summary(conn, "suggest:last", "", today.isoformat())
+            memory.put_summary(conn, "suggest:state", "", self._model_fingerprint(conn))
         return {"added": added, "notes": notes, "stats": {k: r.get(k) for k in ("ms", "promptTokens", "evalTokens")} | {"model": s["model"]}}
 
     def suggestions(self) -> list[dict]:

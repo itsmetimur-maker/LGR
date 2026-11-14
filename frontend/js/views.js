@@ -380,7 +380,11 @@ const Views = {
           <div class="muted" style="margin-bottom:8px">Индекс поиска: ${s.index.journal || 0} записей дневника, ${s.index.node || 0} узлов. Новые записи добавляются в индекс автоматически при обращении к ИИ.</div>
           <div class="row wrap"><button class="btn sm" data-act="aiReindex">Обновить индекс полностью</button><button class="btn sm" data-act="aiClearHist">Очистить историю разговоров</button></div>
           <div class="section-title">Источники подсказок и ответов</div>
-          <label class="chk" style="display:flex;margin-bottom:6px"><input type="checkbox" data-ch="aiSrc" data-k="autoSuggest" ${cfg.ai.autoSuggest ? 'checked' : ''}> Готовить подсказки раз в день при запуске (без интернета)</label>
+          <label class="chk" style="display:flex;margin-bottom:6px"><input type="checkbox" data-ch="aiSrc" data-k="autoSuggest" ${cfg.ai.autoSuggest ? 'checked' : ''}> Автоматически анализировать модель жизни при запуске (без интернета)</label>
+          <label class="fld"><span>Периодичность анализа</span><select class="inp" data-ch="aiModel" data-k="autoSuggestIntervalDays">
+            ${[[1,'Каждый день'],[3,'Раз в 3 дня'],[7,'Раз в неделю'],[14,'Раз в 2 недели'],[30,'Раз в месяц']].map(([v,l]) => `<option value="${v}" ${Number(cfg.ai.autoSuggestIntervalDays || 1) === v ? 'selected' : ''}>${l}</option>`).join('')}
+          </select></label>
+          <div class="muted small" style="margin-bottom:8px">ИИ анализирует описания и связи элементов и показывает предложения. Изменения в базе выполняются только после вашего согласия.</div>
           <label class="chk" style="display:flex;margin-bottom:6px"><input type="checkbox" data-ch="aiSrc" data-k="library" ${cfg.ai.library ? 'checked' : ''}> Библиотека знаний (локально)</label>
           <label class="chk" style="display:flex;margin-bottom:6px"><input type="checkbox" data-ch="aiSrc" data-k="web" ${cfg.ai.web ? 'checked' : ''}> Поиск в интернете — только по кнопке и после показа запроса</label>
           ${cfg.ai.web ? `<label class="fld"><span>Где искать</span><select class="inp" data-ch="aiModel" data-k="webProvider"><option value="wikipedia" ${cfg.ai.webProvider === 'wikipedia' ? 'selected' : ''}>Википедия — официальный доступ, надёжно</option><option value="duckduckgo" ${cfg.ai.webProvider === 'duckduckgo' ? 'selected' : ''}>DuckDuckGo — весь интернет, неофициальный способ (может перестать работать)</option></select></label>

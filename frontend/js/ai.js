@@ -4,7 +4,7 @@
    Если ИИ на этом компьютере выключен или недоступен — чат работает на шаблонах (chat.js),
    а тяжёлые запросы можно поставить в очередь «сделать дома». */
 const AI = {
-  status: null, mode: 'assistant', days: 30, checking: false,
+  status: null, mode: 'assistant', days: 30, checking: false, modelWatchInstalled: false, reviewTimer: null,
 
   get on(){ return !!(Store.server && this.status && this.status.enabled); },
 
@@ -14,7 +14,23 @@ const AI = {
     try { const r = await fetch('api/ai/status', {cache: 'no-store'}); this.status = await r.json(); }
     catch(e) { this.status = null; }
     this.checking = false; this.renderBar();
+    this.watchModelChanges();
     return this.status;
+  },
+
+  /** После изменения пользовательских данных откладывает анализ, чтобы не запускать его на каждый ввод символа. */
+  watchModelChanges(){
+    if (this.modelWatchInstalled || !Store.server || typeof Store.on !== 'function') return;
+    this.modelWatchInstalled = true;
+    Store.on(() => {
+      if (!Store.server || !this.on || !this.status?.autoSuggest) return;
+      clearTimeout(this.reviewTimer);
+      this.reviewTimer = setTimeout(async () => {
+        this.reviewTimer = null;
+        const status = await this.refresh();
+        if (status?.autoSuggest && status?.suggestionDue && this.suggestions.length < 3) this.makeSuggestions(false, true);
+      }, 1800);
+    });
   },
 
   /** Сжатая сводка аналитики для модели: ИИ объясняет готовые цифры, а не считает сам */
@@ -74,13 +90,14 @@ const AI = {
     try { this.suggestions = await (await fetch('api/ai/suggestions', {cache: 'no-store'})).json(); } catch(e) { this.suggestions = []; }
     this.renderSuggestions();
   },
-  async makeSuggestions(withWeb){
+  async makeSuggestions(withWeb, notify=false){
     if (this.suggBusy) return; this.suggBusy = true; this.suggNotes = []; this.renderSuggestions();
     try {
       let wq = null; if (withWeb && this.status?.web) wq = await this.confirmWeb('');
       const r = await this.post('api/ai/suggest', {analytics: this.snapshot(), webQueries: wq});
       this.suggestions = r.suggestions; this.suggNotes = r.notes || [];
       if (!r.added.length && !this.suggNotes.length) this.suggNotes = ['Новых подсказок нет — ИИ не нашёл, что добавить к уже предложенному.'];
+      if (notify && r.added.length) Chat.bot(esc('Я обнаружил изменения в модели жизни и подготовил предложения: ' + r.added.map(x => x.title).join('; ') + '. Посмотри карточки «Подсказки ИИ» и реши, что принять.'));
     } catch(e) { this.suggNotes = ['Не удалось получить подсказки: ' + e.message]; }
     this.suggBusy = false; await this.refresh(); this.renderSuggestions();
   },
@@ -116,10 +133,11 @@ const AI = {
     return h;
   },
   renderSuggestions(){ const el = $('#suggCard'); if (el) el.innerHTML = this.suggHtml(); },
-  /** Раз в день при запуске — если ИИ доступен и включена автоподготовка. Интернет автоматически не используется. */
+  /** Периодический анализ модели жизни при запуске. Интернет автоматически не используется. */
   async autoSuggest(){
     await this.loadSuggestions();
-    if (this.on && this.status.autoSuggest && !this.status.suggestedToday && D.nodes('goal').length && this.suggestions.length < 3) this.makeSuggestions(false);
+    const hasPersonalData = D.s.nodes.length > 0 || Object.keys(D.s.journal || {}).length > 0;
+    if (this.on && hasPersonalData && this.status.autoSuggest && this.status.suggestionDue && this.suggestions.length < 3) this.makeSuggestions(false, true);
   },
 
   async queue(mode, text){
