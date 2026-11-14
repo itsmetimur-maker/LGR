@@ -60,7 +60,7 @@ const Views = {
       <div class="grid2">
         <div class="card"><h3>План дня <span class="sub">${habits.length} привыч. · ${actions.length} действ.</span></h3>
           ${items.length ? items.map(row).join('') : '<div class="empty">На этот день ничего не запланировано</div>'}
-          <div class="row" style="margin-top:10px"><button class="btn sm" data-act="new" data-type="action" data-due="${day}">+ Действие на этот день</button><button class="btn sm" data-act="new" data-type="habit">+ Привычка</button></div>
+          <div class="row wrap" style="margin-top:10px"><button class="btn sm primary" data-act="planDay">+ Составить план списком</button><button class="btn sm" data-act="new" data-type="action" data-due="${day}">+ Действие</button><button class="btn sm" data-act="new" data-type="habit">+ Привычка</button></div>
         </div>
         <div class="card"><h3>Метрики дня <span class="sub">вводятся за ${fmtDate(day)}</span></h3>
           ${metrics.filter(m => m.daily !== false).map(mrow).join('')}
@@ -323,7 +323,11 @@ const Views = {
         </div>
         ${Store.server ? `<div class="card"><h3>Сервер и база данных</h3><div id="srvInfo" class="small muted">Загрузка…</div></div>
         <div class="card"><h3>ИИ на этом компьютере <button class="btn sm" style="margin-left:auto" data-act="aiRefresh">Проверить</button></h3><div id="aiInfo" class="small muted">Загрузка…</div></div>
-        <div class="card"><h3>Библиотека знаний <label class="btn sm" style="margin-left:auto">+ Добавить файл<input type="file" accept=".txt,.md,.docx,.pdf" data-ch="kbUpload" hidden multiple></label></h3><div id="kbInfo" class="small muted">Загрузка…</div></div>` : ''}
+        <div class="card"><h3>Внешние источники</h3>
+          <div class="small muted" style="margin-bottom:8px">Книги, статьи и материалы, которые ИИ учитывает как внешние сведения, отдельно от ваших личных записей и мыслей.</div>
+          <div class="row wrap" style="margin-bottom:6px"><select class="inp sm" id="kbSourceType" style="min-width:130px"><option value="book">Книга</option><option value="article">Статья</option><option value="website">Сайт</option><option value="document">Документ</option></select><input class="inp sm" id="kbAuthor" placeholder="Автор / организация" style="flex:1;min-width:150px"><input class="inp sm" id="kbYear" placeholder="Год" style="width:80px"></div>
+          <div class="row wrap" style="margin-bottom:8px"><input class="inp sm" id="kbUrl" placeholder="Ссылка на источник (необязательно)" style="flex:1;min-width:180px"><input class="inp sm" id="kbNotes" placeholder="Комментарий к источнику (необязательно)" style="flex:1;min-width:180px"></div>
+          <label class="btn sm">+ Добавить файл<input type="file" accept=".txt,.md,.docx,.pdf" data-ch="kbUpload" hidden multiple></label><div id="kbInfo" class="small muted" style="margin-top:8px">Загрузка…</div></div>` : ''}
         <div class="card"><h3>Архив <span class="sub">${arch.length}</span></h3>
           ${arch.map(n => `<div class="lnk"><span class="nm">${TYPES[n.type].icon} ${esc(n.title)}</span><button class="btn sm" data-act="restore" data-id="${n.id}">Восстановить</button><button class="btn sm danger" data-act="purge" data-id="${n.id}">Удалить</button></div>`).join('') || '<div class="muted small">Архив пуст. Узлы удаляются мягко — сначала в архив.</div>'}
         </div>
@@ -355,8 +359,8 @@ const Views = {
       const el = $('#kbInfo'); if (!el) return;
       let docs; try { docs = await (await fetch('api/kb', {cache: 'no-store'})).json(); } catch(e) { el.textContent = 'Нет связи с сервером'; return; }
       el.classList.remove('muted');
-      el.innerHTML = `<div class="muted" style="margin-bottom:8px">Книги, статьи и конспекты (TXT, MD, DOCX, PDF с текстом). ИИ ищет в них по смыслу и ссылается на документ и место. Файлы хранятся только в вашей базе.</div>
-        ${docs.map(d => `<div class="lnk"><span class="nm" title="${esc(d.file)}">${esc(d.title)}</span><span class="faint">${Math.round(d.chars / 1000)} тыс. знаков · ${d.indexed < d.chunks ? `<span style="color:var(--warn)">в индексе ${d.indexed} из ${d.chunks}</span>` : d.chunks + ' фрагм.'}</span><button class="btn sm ghost danger" data-act="kbDel" data-id="${d.id}" data-t="${esc(d.title)}">×</button></div>`).join('') || '<div class="faint">Пока пусто. Добавьте первую книгу или статью.</div>'}
+      el.innerHTML = `<div class="muted" style="margin-bottom:8px">Все материалы библиотеки помечаются как внешние источники. Дневник и личные мысли пользователя остаются отдельным контекстом.</div>
+        ${docs.map(d => `<div class="lnk"><span class="nm" title="${esc(d.file)}">${esc(d.title)} <span class="pill">${({book:'книга',article:'статья',website:'сайт',document:'документ'}[d.sourceType] || 'внешний источник')}</span>${d.author ? ' · '+esc(d.author) : ''}${d.year ? ' · '+esc(d.year) : ''}</span><span class="faint">${Math.round(d.chars / 1000)} тыс. знаков · ${d.indexed < d.chunks ? `<span style="color:var(--warn)">в индексе ${d.indexed} из ${d.chunks}</span>` : d.chunks + ' фрагм.'}</span><button class="btn sm ghost danger" data-act="kbDel" data-id="${d.id}" data-t="${esc(d.title)}">×</button></div>`).join('') || '<div class="faint">Пока пусто. Добавьте первую книгу или статью.</div>'}
         ${docs.some(d => d.indexed < d.chunks) ? '<div class="faint" style="margin-top:6px">Не всё в индексе: он досчитается на компьютере с ИИ (кнопка «Обновить индекс полностью»).</div>' : ''}`;
     },
     async aiCard(){

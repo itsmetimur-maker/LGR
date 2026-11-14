@@ -62,6 +62,40 @@ def is_question(text: str) -> bool:
     return t.endswith("?") or bool(QUESTION_RE.match(t))
 
 
+def _is_meta_only_reply(reply: str) -> bool:
+    """Распознаёт короткий ответ о намерении/выполнении анализа вместо результата."""
+    value = norm(reply)
+    if not value or len(value) > 180:
+        return False
+    patterns = (
+        r"^(?:сопоставление|сравнение|анализ|обобщение) выполнено$",
+        r"^(?:вывожу|привожу|представляю) (?:дословно )?(?:запись|записи|результат|идеи|сравнение).*$",
+        r"^(?:сейчас )?(?:проанализирую|сопоставлю|сравню|подготовлю ответ|выведу результат).*$",
+        r"^(?:приступаю к|перехожу к) (?:анализу|сопоставлению|сравнению).*$",
+        r"^(?:готовлю|формирую) (?:ответ|сопоставление|сравнение).*$",
+    )
+    return any(re.fullmatch(pattern, value) for pattern in patterns)
+
+
+def _is_incomplete_source_analysis(reply: str) -> bool:
+    """Проверяет, не подменён ли раздел об идеях автора перечнем ссылок."""
+    value = str(reply or "")
+    match = re.search(
+        r"(?:^|\n)\s*(?:2[.)]|②)\s*(?:\*\*)?идеи автора[^:\n]*:?\s*(.*?)(?=\n\s*(?:3[.)]|③)|$)",
+        value, flags=re.I | re.S,
+    )
+    if not match:
+        return False
+    section = match.group(1)
+    # Убираем цитатные маркеры и служебные подписи, оставляя только изложение идей.
+    section = re.sub(r"\[S\d+\]", " ", section, flags=re.I)
+    section = re.sub(r"ВНЕШНИЙ ИСТОЧНИК[^\n]*", " ", section, flags=re.I)
+    section = re.sub(r"(?:источники|библиотека|фрагмент\s*\d+|Ksenchuk_Sistemnoe_myshlenie)", " ", section, flags=re.I)
+    section = re.sub(r"[^a-zа-яё]+", " ", section, flags=re.I)
+    words = [w for w in section.lower().split() if len(w) > 2]
+    return len(words) < 8
+
+
 class AIUnavailable(RuntimeError):
     pass
 
@@ -264,8 +298,12 @@ class Assistant:
             return [ref for ref, score in memory.search(conn, "journal", qv, st["embedModel"], k) if score > 0.35]
 
     # ------------------------------------------------------------ внешние источники: библиотека и интернет
-    def _library(self, queries: list[str], k: int = 4, per_query: int = 2) -> list[dict]:
-        """Фрагменты из библиотеки знаний, близкие по смыслу к запросам."""
+    def _library(self, queries: list[str], k: int = 8, per_query: int = 4) -> list[dict]:
+        """Фрагменты из библиотеки знаний, близкие по смыслу к нескольким аспектам запроса.
+
+        Для аналитических запросов сюда передаются исходный вопрос и релевантные личные записи.
+        Увеличенный пул кандидатов помогает не сводить ответ к одному случайному фрагменту.
+        """
         st = self.settings()
         with db.reader(self.cfg) as conn:
             if not conn.execute("SELECT 1 FROM kb_chunks LIMIT 1").fetchone():
@@ -288,7 +326,7 @@ class Assistant:
             for ref, _ in sorted(found.items(), key=lambda x: -x[1])[:k]:
                 ch = kb.get_chunk(conn, int(ref))
                 if ch:
-                    out.append({"kind": "library", "title": ch["doc"], "locator": ch["locator"], "chunk": ch["id"], "text": ch["text"][:1200]})
+                    out.append({"kind": "library", "title": ch["doc"], "locator": ch["locator"], "chunk": ch["id"], "provenance": "external", "sourceType": ch.get("sourceType", "document"), "author": ch.get("author", ""), "year": ch.get("year", ""), "url": ch.get("url", ""), "notes": ch.get("notes", ""), "text": ch["text"][:1200]})
         return out
 
     def _web(self, queries: list[str], per_query: int = 2) -> tuple[list[dict], list[str]]:
@@ -321,7 +359,13 @@ class Assistant:
     def _sources_text(src: list[dict]) -> list[str]:
         out = []
         for x in src:
-            where = f"книга «{x['title']}», {x['locator']}" if x["kind"] == "library" else f"интернет: {x['title']} ({x.get('site', '')})"
+            if x["kind"] == "library":
+                labels = {"book": "книга", "article": "статья", "website": "веб-источник", "document": "документ"}
+                where = f"ВНЕШНИЙ ИСТОЧНИК — {labels.get(x.get('sourceType'), 'документ')} «{x['title']}», {x['locator']}"
+                meta = [x.get("author"), x.get("year"), x.get("url"), x.get("notes")]
+                if any(meta): where += "; " + "; ".join(v for v in meta if v)
+            else:
+                where = f"ВНЕШНИЙ ИСТОЧНИК — интернет: {x['title']} ({x.get('site', '')}; {x.get('url', '')})"
             out.append(f"[{x['key']}] {where}\n{x['text']}")
         return out
 
@@ -382,12 +426,16 @@ class Assistant:
 
         if mode == "assistant":
             rel = self._relevant_journal(text)
-            src, src_notes = self._sources([text], web_queries, use_library)
             with db.reader(self.cfg) as conn:
                 lines, extra_lines, id_of, key_of, nodes = self._catalog(conn, text, focus, analytics)
                 recent = memory.journal_entries(conn, (today - dt.timedelta(days=3)).isoformat(), today.isoformat())
                 extra = [e for d in rel for e in memory.journal_entries(conn, d, d) if d not in {r["date"] for r in recent}]
-                # 1) постоянная часть — одинаковая от запроса к запросу (кэшируется моделью)
+                # При сравнении личной мысли с внешним материалом ищем книгу не только
+                # по формулировке вопроса, но и по содержанию самой личной записи.
+                source_queries = [text]
+                if re.search(r"сопостав|сравн|соотнес|связь между|сходств|различ", norm(text)):
+                    source_queries.extend(e["text"] for e in recent + extra if e.get("text"))
+                # 1) постоянная часть — одинаковая при любом запросе (кэшируется моделью)
                 base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "", "УЗЛЫ (ключ | тип | название | детали):", *lines, "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
                 # 2) переменная часть — в конце, вместе с запросом
                 tail = [head]
@@ -397,19 +445,45 @@ class Assistant:
                 if ch:
                     tail += ["", "ИЗМЕНЕНИЯ С ПРОШЛОГО РАЗГОВОРА:", ch]
                 if recent or extra:
-                    tail += ["", "ДНЕВНИК (последние дни и записи, близкие к запросу):", *[self._entry_line(e)[:600] for e in recent + extra]]
-                if src:
-                    tail += ["", "ИСТОЧНИКИ (справочные фрагменты; ссылайся на них как [S1]):", *self._sources_text(src)]
+                    tail += ["", "ДНЕВНИК: ЛИЧНЫЕ ЗАПИСИ ПОЛЬЗОВАТЕЛЯ (последние дни и записи, близкие к запросу):", *[self._entry_line(e)[:600] for e in recent + extra]]
                 if focus in key_of:
                     tail += ["", f"Пользователь сейчас смотрит на узел {key_of[focus]}."]
                 history = self._history_msgs(conn)
+            src, src_notes = self._sources(source_queries, web_queries, use_library)
+            if src:
+                tail += ["", "ИСТОЧНИКИ (справочные фрагменты; ссылайся на них как [S1]):", *self._sources_text(src)]
             messages = [{"role": "system", "content": prompt("assistant")},
                         {"role": "user", "content": "\n".join(base)},
                         {"role": "assistant", "content": '{"reply":"Данные получил.","commands":[]}'},
                         *history,
                         {"role": "user", "content": "\n".join(tail) + f"\n\nЗАПРОС: {text}"}]
-            r = self.client().chat(s["model"], messages, schema=COMMAND_SCHEMA, think=False, temperature=0.1, num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
+            client = self.client()
+            r = client.chat(s["model"], messages, schema=COMMAND_SCHEMA, think=False, temperature=0.1, num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
             parsed = self._parse_json(r["content"])
+            # Qwen иногда возвращает мета-фразу вместо результата. Повторяем один раз,
+            # только для аналитического запроса и только если модель не предложила команд.
+            analytical_request = bool(re.search(r"сопостав|сравн|проанализ|выдели|перечисли|иде[ия]|что я записал|что говорится|объясни", norm(text)))
+            first_reply = str(parsed.get("reply") or "")
+            meta_only = _is_meta_only_reply(first_reply)
+            source_section_missing = bool(src) and analytical_request and _is_incomplete_source_analysis(first_reply)
+            if analytical_request and not (parsed.get("commands") or []) and (meta_only or source_section_missing):
+                retry_messages = messages + [
+                    {"role": "assistant", "content": r["content"]},
+                    {"role": "user", "content": (
+                        ("Предыдущий ответ описал намерение или факт выполнения, но не содержал результата. " if meta_only else
+                         "Предыдущий ответ перечислил ссылки вместо изложения идей внешнего автора. Это не является выполнением запроса. ")
+                        + "Выполни исходный запрос сейчас. Используй сведения из уже переданного контекста: "
+                        "отдельно назови личные записи пользователя с датами; затем изложи конкретные идеи автора "
+                        "содержательными тезисами, каждый подкрепи ссылками [S1], [S2]; после этого сравни идеи, "
+                        "указав сходства и различия. Сами обозначения [S1] и [S2] не являются изложением идей. "
+                        "Если текст найденных фрагментов не позволяет выделить идеи автора, прямо скажи об этом "
+                        "и не делай неподтверждённых выводов. Не обещай выполнить работу и не описывай процесс. "
+                        "Верни только JSON требуемой схемы."
+                    )},
+                ]
+                r = client.chat(s["model"], retry_messages, schema=COMMAND_SCHEMA, think=False, temperature=0.1,
+                                num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
+                parsed = self._parse_json(r["content"])
             with db.reader(self.cfg) as conn:
                 commands, notes = self.resolve_commands(conn, parsed.get("commands") or [], id_of, nodes, today)
             if is_question(text) and any(c["op"] in ("check", "set_metric") for c in commands):

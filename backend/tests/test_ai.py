@@ -88,6 +88,115 @@ def node_key(call, title):
     raise AssertionError(f"узел {title} не найден в контексте")
 
 
+def test_kb_external_source_metadata_is_preserved(env):
+    c, _, _ = env
+    payload = b"Это достаточно длинный текст внешнего источника для проверки сохранения метаданных и происхождения сведений. " * 3
+    r = c.post("/api/kb?name=book.txt&sourceType=book&author=Автор+Книги&year=2024&url=https%3A%2F%2Fexample.org%2Fbook&notes=Ключевая+глава", content=payload)
+    assert r.status_code == 201, r.text
+    docs = c.get("/api/kb").json()
+    doc = next(x for x in docs if x["id"] == r.json()["id"])
+    assert doc["provenance"] == "external"
+    assert (doc["sourceType"], doc["author"], doc["year"], doc["url"], doc["notes"]) == ("book", "Автор Книги", "2024", "https://example.org/book", "Ключевая глава")
+    chunk = c.get("/api/kb/chunk/1").json()
+    assert chunk["provenance"] == "external" and chunk["sourceType"] == "book"
+
+
+def test_assistant_marks_journal_as_personal_and_requires_substantive_answers(env):
+    c, fake, _ = env
+    c.post("/api/sync", json={"journal": {"upsert": {
+        "2026-11-10": {"text": "Моя личная мысль о системном мышлении: важно видеть взаимосвязи.", "type": "idea", "tags": ["системное мышление"]}
+    }}})
+    fake.replies = ['{"reply":"В личной записи говорится о взаимосвязях.","commands":[]}']
+    c.post("/api/ai/chat", json={"text": "Что я записал о системном мышлении?", "library": False})
+    call = fake.calls[-1]
+    assert "ДНЕВНИК: ЛИЧНЫЕ ЗАПИСИ ПОЛЬЗОВАТЕЛЯ" in call["messages"][-1]["content"]
+    assert "СОДЕРЖАТЕЛЬНЫЙ ОТВЕТ ОБЯЗАТЕЛЕН" in call["messages"][0]["content"]
+    assert "не отвечай фразами о намерении" in call["messages"][0]["content"].lower()
+
+
+def test_assistant_retries_meta_only_comparison_with_personal_and_external_context(env, monkeypatch):
+    c, fake, _ = env
+    personal = "Моя личная мысль: систему нужно рассматривать через взаимосвязи элементов."
+    c.post("/api/sync", json={"journal": {"upsert": {
+        "2026-11-10": {"text": personal, "type": "idea", "tags": ["системное мышление"]}
+    }}})
+    external = {
+        "kind": "library", "title": "Ksenchuk_Sistemnoe_myshlenie", "locator": "фрагмент 12",
+        "provenance": "external", "sourceType": "book", "author": "Автор книги", "year": "2020",
+        "url": "", "notes": "", "text": "Организация представляет собой систему взаимосвязанных элементов.", "key": "S1",
+    }
+    monkeypatch.setattr(Assistant, "_sources", lambda self, *args: ([external], []))
+    fake.replies = [
+        json.dumps({"reply": "Сопоставление выполнено.", "commands": []}, ensure_ascii=False),
+        json.dumps({"reply": "Личная запись от 10.11.2026: система рассматривается через взаимосвязи. "
+                            "В книге организация также описана как система взаимосвязанных элементов [S1]. "
+                            "Обе мысли сходятся в признании взаимосвязей; книга переносит этот принцип на организацию.",
+                    "commands": []}, ensure_ascii=False),
+    ]
+
+    result = c.post("/api/ai/chat", json={
+        "text": "Сопоставь мою личную мысль с идеями книги о системном мышлении",
+        "library": True,
+    }).json()
+
+    assert result["reply"].startswith("Личная запись от 10.11.2026")
+    assert len(fake.calls) == 2
+    first_context = fake.calls[0]["messages"][-1]["content"]
+    retry_messages = fake.calls[1]["messages"]
+    retry_context = retry_messages[-3]["content"]
+    assert personal in first_context and personal in retry_context
+    assert "ВНЕШНИЙ ИСТОЧНИК — книга «Ksenchuk_Sistemnoe_myshlenie»" in first_context
+    assert "Организация представляет собой систему взаимосвязанных элементов." in retry_context
+    assert "Предыдущий ответ описал намерение" in retry_messages[-1]["content"]
+    assert fake.calls[1]["schema"]["required"] == ["reply", "commands"]
+
+
+def test_assistant_retries_when_author_section_contains_only_source_links(env, monkeypatch):
+    c, fake, _ = env
+    source = {
+        "kind": "library", "title": "Ksenchuk_Sistemnoe_myshlenie", "locator": "фрагмент 546",
+        "provenance": "external", "sourceType": "book", "author": "", "year": "",
+        "url": "", "notes": "", "text": "Научные парадигмы принимаются экспертным сообществом и задают способы объяснения явлений.", "key": "S1",
+    }
+    monkeypatch.setattr(Assistant, "_sources", lambda self, *args: ([source], []))
+    incomplete = (
+        "1. Личные идеи пользователя: личная запись о пересмотре представлений.\n"
+        "2. Идеи автора книги:\n"
+        "[S1] ВНЕШНИЙ ИСТОЧНИК — книга «Ksenchuk_Sistemnoe_myshlenie», фрагмент 546.\n"
+        "3. Сходства и различия: обе позиции связаны с пониманием реальности."
+    )
+    complete = (
+        "1. Личные идеи пользователя: важность пересмотра собственных представлений.\n"
+        "2. Идеи автора книги: научные парадигмы принимаются экспертным сообществом и задают способы объяснения явлений [S1].\n"
+        "3. Сходства и различия: обе позиции признают, что понимание реальности зависит от используемой системы представлений."
+    )
+    fake.replies = [
+        json.dumps({"reply": incomplete, "commands": []}, ensure_ascii=False),
+        json.dumps({"reply": complete, "commands": []}, ensure_ascii=False),
+    ]
+    result = c.post("/api/ai/chat", json={
+        "text": "Сопоставь мою мысль с идеями книги",
+        "library": True,
+    }).json()
+    assert result["reply"] == complete
+    assert len(fake.calls) == 2
+    assert "перечислил ссылки вместо изложения идей" in fake.calls[1]["messages"][-1]["content"]
+
+
+def test_assistant_does_not_retry_ordinary_short_answer(env):
+    c, fake, _ = env
+    fake.replies = [json.dumps({"reply": "Да.", "commands": []}, ensure_ascii=False)]
+    result = c.post("/api/ai/chat", json={"text": "Ты согласен?"}).json()
+    assert result["reply"] == "Да."
+    assert len(fake.calls) == 1
+
+
+def test_kb_rejects_unknown_source_category(env):
+    c, _, _ = env
+    r = c.post("/api/kb?name=book.txt&sourceType=personal", content=b"Это достаточно длинный текст для теста неправильной категории внешнего источника. " * 3)
+    assert r.status_code == 400
+
+
 # ------------------------------------------------------------- журнал: типы и теги
 def test_journal_type_and_tags_roundtrip(env):
     c, _, _ = env
@@ -532,3 +641,50 @@ def test_static_files_not_cached(tmp_path):
     (tmp_path / "fe").mkdir(); (tmp_path / "fe" / "index.html").write_text("<html></html>")
     with TestClient(create_app(Config(tmp_path / "d"), static_dir=tmp_path / "fe")) as c:
         assert "no-cache" in c.get("/").headers["cache-control"]
+
+def test_assistant_expands_book_search_with_personal_entry_for_comparison(env, monkeypatch):
+    c, fake, _ = env
+    personal = "Я считаю, что системное мышление помогает обнаруживать взаимосвязи и пересматривать представления о реальности."
+    c.post("/api/sync", json={"journal": {"upsert": {
+        "2026-11-10": {"text": personal, "type": "idea", "tags": ["системное мышление"]}
+    }}})
+    captured = []
+
+    def capture_sources(self, queries, web_queries, use_library):
+        captured.append(list(queries))
+        return [], []
+
+    monkeypatch.setattr(Assistant, "_sources", capture_sources)
+    fake.replies = [
+        json.dumps({"reply": "Сравнение: личная мысль и идея книги.", "commands": []}, ensure_ascii=False)
+    ]
+    c.post("/api/ai/chat", json={
+        "text": "Сопоставь мою личную мысль с идеями книги о системном мышлении",
+        "library": True,
+    })
+
+    assert len(captured) == 1
+    assert captured[0][0].startswith("Сопоставь мою личную мысль")
+    assert personal in captured[0][1:]
+
+def test_library_retrieves_more_candidates_for_each_query(env, monkeypatch):
+    from lifegraph.ai import assistant as ai_module
+
+    c, fake, cfg = env
+    payload = ("Системное мышление рассматривает взаимосвязи элементов, границы системы и модели восприятия. " * 35).encode("utf-8")
+    assert c.post("/api/kb?name=systems.txt", content=payload).status_code == 201
+    ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
+    calls = []
+    original_search = ai_module.memory.search
+
+    def recording_search(conn, kind, query_vec, model, k=5):
+        if kind == "kb":
+            calls.append(k)
+        return original_search(conn, kind, query_vec, model, k)
+
+    monkeypatch.setattr(ai_module.memory, "search", recording_search)
+    ai._library(["системное мышление", "границы ментальных моделей"])
+
+    assert len(calls) == 2
+    assert calls == [4, 4]
+
