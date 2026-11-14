@@ -176,7 +176,7 @@ const AI = {
 
   renderBar(){
     const el = $('#aiBar'); if (!el) return;
-    const s = this.status; const modes = [['assistant', 'Помощник'], ['journal', 'Анализ дневника'], ['review', 'Обзор периода']];
+    const s = this.status; const modes = [['assistant', 'Помощник'], ['journal', 'Анализ дневника'], ['review', 'Обзор периода'], ['audit', 'Аудит модели жизни']];
     let badge;
     if (!Store.server) badge = '<span class="pill" title="Файл открыт без сервера">ИИ недоступен — шаблоны</span>';
     else if (this.checking && !s) badge = '<span class="pill">проверяю ИИ…</span>';
@@ -191,6 +191,7 @@ const AI = {
     const sug = $('#chatSuggest'); if (sug) sug.style.display = this.mode === 'assistant' ? '' : 'none';
     const inp = $('#chatInput');
     if (inp) inp.placeholder = this.mode === 'assistant' ? 'Например: «Добавь цель повысить выносливость» или «Покажи слабые места»   ( / — фокус )'
-      : this.mode === 'journal' ? 'Вопрос к дневнику (необязательно), например: «что выбивает меня из колеи?» — и Enter' : 'Вопрос к обзору (необязательно) — и Enter';
+      : this.mode === 'journal' ? 'Вопрос к дневнику (необязательно), например: «что выбивает меня из колеи?» — и Enter'
+      : this.mode === 'audit' ? 'Дополнительный фокус аудита (необязательно) — или оставьте пустым для полного аудита' : 'Вопрос к обзору (необязательно) — и Enter';
   },
 };
