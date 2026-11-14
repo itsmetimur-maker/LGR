@@ -84,7 +84,7 @@ def test_life_audit_retries_incomplete_answer_and_is_read_only(tmp_path):
             ]},
             "checks": {"upsert": {
                 "2026-11-12|habit-walk": {"result": "done"},
-                "2026-11-13|habit-walk": {"result": "missed"},
+                "2026-11-13|habit-walk": {"result": "skip"},
             }},
             "metricValues": {"upsert": [
                 ["metric-sleep", "2026-11-12", 6.0],
