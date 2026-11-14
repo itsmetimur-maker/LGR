@@ -77,7 +77,7 @@ def _complete(text: str) -> bool:
     value = str(text or "").lower()
     positions = []
     for index, heading in enumerate(HEADINGS, 1):
-        match = re.search(r"(?:^|\n)\s*(?:\*\*)?\s*" + str(index) + r"[.)]\s*" + re.escape(heading.lower()), value)
+        match = re.search(r"(?:^|\n)\s*(?:#{1,3}\s*)?(?:\*\*)?\s*" + str(index) + r"[.)]\s*(?:\*\*)?" + re.escape(heading.lower()), value)
         if not match:
             return False
         positions.append(match.start())
