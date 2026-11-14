@@ -243,10 +243,31 @@ class Assistant:
                     parts.append(f"прогресс {round(100 * g['progress'])}%")
                 if n.get("deadline"):
                     parts.append(f"срок {n['deadline']}")
-            if n["type"] == "metric" and n.get("unit"):
-                parts.append(f"ед. {n['unit']}")
+            if n.get("importance") is not None:
+                parts.append(f"важность: {n['importance']}/5")
+            if n.get("tags"):
+                parts.append("теги: " + ", ".join(n["tags"]))
+            reserved = {"id", "type", "title", "desc", "tags", "importance", "status", "archived",
+                        "created", "updated", "pos"}
+            attrs = {k: v for k, v in n.items() if k not in reserved and v is not None and v != ""}
+            if attrs:
+                parts.append("функциональные атрибуты: " + json.dumps(attrs, ensure_ascii=False, sort_keys=True))
             return " | ".join(parts)
         return [line(n) for n in chosen], [line(n) for n in extra], id_of, key_of, nodes
+
+    @staticmethod
+    def _relationships_text(conn, nodes: dict) -> list[str]:
+        """Все существующие семантические связи, чтобы ИИ анализировал реальную структуру графа."""
+        out = []
+        for e in repo.list_edges(conn):
+            source, target = nodes.get(e["source"]), nodes.get(e["target"])
+            if not source or not target:
+                continue
+            weight = f" ({e.get('weight', 1):+g})" if e["type"] == "influences" else (
+                f" (вес {e.get('weight', 1):g})" if e["type"] in ("uses", "part") else "")
+            comment = f"; комментарий: {e['comment']}" if e.get("comment") else ""
+            out.append(f"- {source['title']} —{e['type']}{weight}→ {target['title']}{comment}")
+        return out
 
     @staticmethod
     def _descriptions_text(nodes: dict) -> list[str]:
@@ -474,6 +495,8 @@ class Assistant:
                 base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "",
                         "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, приоритетный контекст):",
                         *(self._descriptions_text(nodes) or ["(описаний нет)"]),
+                        "", "СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:",
+                        *(self._relationships_text(conn, nodes) or ["(связей нет)"]),
                         "", "УЗЛЫ (ключ | тип | название | детали):", *lines,
                         "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
                 # 2) переменная часть — в конце, вместе с запросом
@@ -549,6 +572,10 @@ class Assistant:
                 metric_lines = self._metric_weeks(conn, d_from, today)
             ctx += ["", "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, приоритетный контекст):",
                     *(self._descriptions_text(graph_nodes) or ["(описаний нет)"])]
+            with db.reader(self.cfg) as conn:
+                graph_edges = self._relationships_text(conn, graph_nodes)
+            ctx += ["", "СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:",
+                    *(graph_edges or ["(связей нет)"])]
             if older:
                 ctx += ["", "КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", *older]
             ctx += ["", "ДНЕВНИК:" if not older else "ДНЕВНИК (последние дни):", *([self._entry_line(e) for e in entries] or ["(записей нет)"])]
@@ -756,6 +783,7 @@ class Assistant:
         src, notes = self._sources(lib_q, web_queries, use_library)
         with db.reader(self.cfg) as conn:
             lines, _, id_of, key_of, nodes = self._catalog(conn, "", None, analytics)
+            relationship_lines = self._relationships_text(conn, nodes)
             known, rejected, accepted = memory.sugg_known(conn)
             active = memory.sugg_active(conn, today.isoformat())
             entries = memory.journal_entries(conn, (today - dt.timedelta(days=13)).isoformat(), today.isoformat())
@@ -765,6 +793,8 @@ class Assistant:
         base = ["ДАННЫЕ ПОЛЬЗОВАТЕЛЯ.", "",
                 "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, приоритетный контекст):",
                 *(self._descriptions_text(nodes) or ["(описаний нет)"]),
+                "", "СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:",
+                *(relationship_lines or ["(связей нет)"]),
                 "", "УЗЛЫ (ключ | тип | название | детали):", *lines,
                 "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
         tail = [f"Сегодня {today.isoformat()}, {WEEKDAYS[today.weekday()]}."]
