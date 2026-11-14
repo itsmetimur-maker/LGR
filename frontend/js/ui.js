@@ -417,9 +417,9 @@ const Act = {
   aiMode: d => { AI.mode = d.v; AI.renderBar(); $('#chatInput').focus(); },
   aiQueue: async (d, el) => { try { await AI.queue(d.mode, d.text || ''); el.outerHTML = '<span class="pill warn">в очереди — выполнится на компьютере с ИИ</span>'; } catch(e) { toast('Не удалось: ' + e.message, 'bad'); } },
   aiQueueRun: async () => { Chat.open(true); const w = Chat.bot('<span class="faint">Выполняю очередь запросов…</span>');
-    try { const items = await AI.runQueue(); w.querySelector('.bub').innerHTML = `Выполнено запросов из очереди: ${items.length}.`;
+    try { const items = await AI.runQueue(); w.querySelector('.bub').innerHTML = `Выполнено запросов из очереди: ${items.length}.`; Chat.addCopyButton(w.querySelector('.bub'));
       items.forEach(it => { Chat.push('me', esc(it.mode === 'assistant' ? it.text : (it.mode === 'journal' ? 'Анализ дневника' : 'Обзор периода') + (it.text ? ': ' + it.text : ''))); Chat.bot(it.status === 'done' ? AI.md(it.result) : `<span style="color:var(--bad)">${esc(it.result)}</span>`); });
-    } catch(e) { w.querySelector('.bub').innerHTML = `<span style="color:var(--bad)">${esc(e.message)}</span>`; } },
+    } catch(e) { w.querySelector('.bub').innerHTML = `<span style="color:var(--bad)">${esc(e.message)}</span>`; Chat.addCopyButton(w.querySelector('.bub')); } },
   aiRefresh: async () => { await AI.refresh(); if (App.view === 'settings') App.renderView(); toast(AI.on ? 'ИИ доступен' : 'ИИ недоступен: ' + (AI.status?.error || '')); },
   aiSetMode: async d => { try { await AI.config({mode: d.v}); App.renderView(); } catch(e) { toast(e.message, 'bad'); } },
   aiReindex: async (d, el) => { el.disabled = true; el.textContent = 'Считаю…'; try { const r = await (await fetch('api/ai/reindex', {method: 'POST'})).json(); toast(r.error ? 'Ошибка: ' + r.error : `Индекс обновлён: ${r.updated}`); } catch(e) { toast(e.message, 'bad'); } await AI.refresh(); App.renderView(); },
