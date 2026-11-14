@@ -88,6 +88,25 @@ def node_key(call, title):
     raise AssertionError(f"узел {title} не найден в контексте")
 
 
+def test_kb_external_source_metadata_is_preserved(env):
+    c, _, _ = env
+    payload = b"Это достаточно длинный текст внешнего источника для проверки сохранения метаданных и происхождения сведений. " * 3
+    r = c.post("/api/kb?name=book.txt&sourceType=book&author=Автор+Книги&year=2024&url=https%3A%2F%2Fexample.org%2Fbook&notes=Ключевая+глава", content=payload)
+    assert r.status_code == 201, r.text
+    docs = c.get("/api/kb").json()
+    doc = next(x for x in docs if x["id"] == r.json()["id"])
+    assert doc["provenance"] == "external"
+    assert (doc["sourceType"], doc["author"], doc["year"], doc["url"], doc["notes"]) == ("book", "Автор Книги", "2024", "https://example.org/book", "Ключевая глава")
+    chunk = c.get("/api/kb/chunk/1").json()
+    assert chunk["provenance"] == "external" and chunk["sourceType"] == "book"
+
+
+def test_kb_rejects_unknown_source_category(env):
+    c, _, _ = env
+    r = c.post("/api/kb?name=book.txt&sourceType=personal", content=b"Это достаточно длинный текст для теста неправильной категории внешнего источника. " * 3)
+    assert r.status_code == 400
+
+
 # ------------------------------------------------------------- журнал: типы и теги
 def test_journal_type_and_tags_roundtrip(env):
     c, _, _ = env
