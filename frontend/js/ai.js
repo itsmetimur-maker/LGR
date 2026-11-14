@@ -28,7 +28,7 @@ const AI = {
       this.reviewTimer = setTimeout(async () => {
         this.reviewTimer = null;
         const status = await this.refresh();
-        if (status?.autoSuggest && status?.suggestionDue && this.suggestions.length < 3) this.makeSuggestions(false);
+        if (status?.autoSuggest && status?.suggestionDue && this.suggestions.length < 3) this.makeSuggestions(false, true);
       }, 1800);
     });
   },
@@ -90,13 +90,14 @@ const AI = {
     try { this.suggestions = await (await fetch('api/ai/suggestions', {cache: 'no-store'})).json(); } catch(e) { this.suggestions = []; }
     this.renderSuggestions();
   },
-  async makeSuggestions(withWeb){
+  async makeSuggestions(withWeb, notify=false){
     if (this.suggBusy) return; this.suggBusy = true; this.suggNotes = []; this.renderSuggestions();
     try {
       let wq = null; if (withWeb && this.status?.web) wq = await this.confirmWeb('');
       const r = await this.post('api/ai/suggest', {analytics: this.snapshot(), webQueries: wq});
       this.suggestions = r.suggestions; this.suggNotes = r.notes || [];
       if (!r.added.length && !this.suggNotes.length) this.suggNotes = ['Новых подсказок нет — ИИ не нашёл, что добавить к уже предложенному.'];
+      if (notify && r.added.length) Chat.bot(esc('Я обнаружил изменения в модели жизни и подготовил предложения: ' + r.added.map(x => x.title).join('; ') + '. Посмотри карточки «Подсказки ИИ» и реши, что принять.'));
     } catch(e) { this.suggNotes = ['Не удалось получить подсказки: ' + e.message]; }
     this.suggBusy = false; await this.refresh(); this.renderSuggestions();
   },
@@ -136,7 +137,7 @@ const AI = {
   async autoSuggest(){
     await this.loadSuggestions();
     const hasPersonalData = D.s.nodes.length > 0 || Object.keys(D.s.journal || {}).length > 0;
-    if (this.on && hasPersonalData && this.status.autoSuggest && this.status.suggestionDue && this.suggestions.length < 3) this.makeSuggestions(false);
+    if (this.on && hasPersonalData && this.status.autoSuggest && this.status.suggestionDue && this.suggestions.length < 3) this.makeSuggestions(false, true);
   },
 
   async queue(mode, text){
