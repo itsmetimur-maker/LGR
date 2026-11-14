@@ -8,6 +8,7 @@ from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lifegraph.ai.assistant import Assistant
+from lifegraph.ai.audit import _second_pass_evidence
 from lifegraph.app import create_app
 from lifegraph.config import Config
 
@@ -134,9 +135,7 @@ def test_life_audit_uses_two_compact_non_thinking_requests_and_is_read_only(tmp_
     assert "ТОЛЬКО разделы 5–7" in second_context
     assert "не более 20 слов каждое" in second_context
     second_payload = json.loads(second_context[second_context.index("{"):])
-    assert len(json.dumps(second_payload, ensure_ascii=False, separators=(",", ":"))) < len(
-        json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    )
+    assert len(second_payload["journal"]) <= 8
     assert "Переработал" in second_context
     assert before["nodes"] == after["nodes"]
     assert before["edges"] == after["edges"]
@@ -156,3 +155,33 @@ def test_life_audit_does_not_retry_a_truncated_answer(tmp_path):
     assert "Аудит не завершён" in result["reply"]
     assert result["auditComplete"] is False
     assert result["commands"] == []
+
+
+
+def test_life_audit_second_pass_evidence_reduces_long_descriptions_and_journal():
+    source = {
+        "period": {"from": "2026-10-16", "to": "2026-11-14", "days": 30},
+        "inventory": {"nodes_total": 1, "edges_total": 0},
+        "nodes": [{"type": "Цель", "title": "Проверить гипотезу",
+                   "description": "Описание " * 80}],
+        "semantic_edges": [],
+        "habit_action_check_summary": [],
+        "metric_statistics": [],
+        "journal": [
+            {"date": f"2026-11-{day:02d}", "type": "entry", "tags": [],
+             "text": "Запись " * 50}
+            for day in range(1, 11)
+        ],
+        "data_quality_rules": ["Использовать только факты."],
+    }
+    compact = json.loads(_second_pass_evidence(json.dumps(source, ensure_ascii=False)))
+
+    assert len(compact["journal"]) == 8
+    assert len(compact["nodes"][0]["description"]) == 180
+    assert compact["inventory"] == source["inventory"]
+    assert compact["semantic_edges"] == source["semantic_edges"]
+    second_payload = json.loads(second_context[second_context.index("{"):])
+    assert len(json.dumps(second_payload, ensure_ascii=False, separators=(",", ":"))) < len(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    )
+    assert "Переработал" in second_context
