@@ -244,7 +244,7 @@ def _second_pass_evidence(data: str) -> str:
 
 
 def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
-    """Read-only audit in two bounded LLM passes to avoid truncating a seven-section report."""
+    """Read-only audit in three bounded LLM passes to avoid truncating a seven-section report."""
     days = max(1, min(int(days or 30), 365))
     data, start, today = _collect(ai, days)
     settings = ai.settings()
@@ -260,14 +260,14 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             1, 2,
             "Сформируй ТОЛЬКО разделы 1–2: полнота модели и согласованность. "
             "Не выводи остальные разделы. Пиши кратко, используй проверяемые названия и факты. "
-            "Каждый раздел должен иметь точный номер и заголовок из системной инструкции.\\n\\n",
+            "Каждый раздел должен иметь точный номер и заголовок из системной инструкции.\n\n",
             650,
         ),
         (
             3, 4,
             "Сформируй ТОЛЬКО разделы 3–4: результативность и динамика. "
             "Не выводи остальные разделы. Пиши кратко, используй проверяемые названия и факты. "
-            "Каждый раздел должен иметь точный номер и заголовок из системной инструкции.\\n\\n",
+            "Каждый раздел должен иметь точный номер и заголовок из системной инструкции.\n\n",
             650,
         ),
         (
@@ -275,7 +275,7 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "Сформируй ТОЛЬКО разделы 5–7: системные противоречия, пробелы, пять наиболее важных наблюдений. "
             "Не повторяй предыдущие разделы. В разделах 5 и 6 дай не более двух кратких пунктов в каждом. "
             "В разделе 7 дай ровно пять нумерованных наблюдений: по одному предложению, не более 20 слов каждое. "
-            "Не добавляй вступление и вывод. Каждый раздел должен иметь точный номер и заголовок.\\n\\n",
+            "Не добавляй вступление и вывод. Каждый раздел должен иметь точный номер и заголовок.\n\n",
             650,
         ),
     )
@@ -284,7 +284,7 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
         evidence = data if first == 1 else _second_pass_evidence(data)
         pass_common = common if first == 1 else (
             f"Период: {start.isoformat()} — {today.isoformat()} ({days} дней).\n"
-            "Это сокращённый снимок для анализа противоречий и пробелов. Числа inventory и статистики — факты backend. "
+            "Это сокращённый снимок LifeGraph для назначенных разделов. Числа inventory и статистики — факты backend. "
             "Не выдумывай причинность и не делай выводов о реальной жизни без подтверждения.\n\n"
         )
         result = _request(ai, settings, system, pass_common + task + evidence,
