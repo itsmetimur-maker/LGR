@@ -54,6 +54,13 @@ def save(cfg: Config, data: dict) -> dict:
         raise ValueError("Источник поиска: wikipedia или duckduckgo")
     for k in ("library", "web", "autoSuggest"):
         a[k] = bool(a[k])
+    try:
+        interval = int(a.get("autoSuggestIntervalDays", 1))
+    except (TypeError, ValueError):
+        raise ValueError("Периодичность анализа ИИ: 1, 3, 7, 14 или 30 дней") from None
+    if interval not in (1, 3, 7, 14, 30):
+        raise ValueError("Периодичность анализа ИИ: 1, 3, 7, 14 или 30 дней")
+    a["autoSuggestIntervalDays"] = interval
     a["numCtx"] = max(2048, min(int(a["numCtx"]), 32768))
     a["timeout"] = max(30, min(int(a["timeout"]), 1800))
     (cfg.data_dir / "device.json").write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
