@@ -122,7 +122,7 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     assert "metric_target_evaluations" in audit_prompt
     assert "не доказывает превышение его capacity" in audit_prompt
     assert "не является системным противоречием автоматически" in audit_prompt
-    assert result["reply"] == (AUDIT_PART_1.strip() + "\n\n" + AUDIT_PART_2.strip())
+    assert result["reply"] == (AUDIT_PART_1.strip() + "\n\n" + AUDIT_PART_2.strip() + "\n\n" + AUDIT_PART_3.strip())
     assert result["commands"] == []
     assert len(fake.calls) == 3
     assert result["auditComplete"] is True
@@ -133,8 +133,7 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     for call in fake.calls:
         assert call["think"] is False
         assert call["num_ctx"] == 16384
-    assert fake.calls[0]["num_predict"] == 900
-    assert fake.calls[1]["num_predict"] == 650
+    assert [call["num_predict"] for call in fake.calls] == [650, 650, 650]
     context = fake.calls[0]["messages"][1]["content"]
     payload = json.loads(context[context.index("{"):])
     assert payload["inventory"] == {
@@ -159,8 +158,9 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     assert payload["structural_facts"]["shared_resources"] == []
     assert payload["habit_action_check_summary"][0]["results"] == {"done": 1, "skip": 1}
     assert "Переработал" in context and "Прогулка" in context
-    assert "ТОЛЬКО разделы 1–4" in fake.calls[0]["messages"][1]["content"]
-    second_context = fake.calls[1]["messages"][1]["content"]
+    assert "ТОЛЬКО разделы 1–2" in fake.calls[0]["messages"][1]["content"]
+    assert "ТОЛЬКО разделы 3–4" in fake.calls[1]["messages"][1]["content"]
+    second_context = fake.calls[2]["messages"][1]["content"]
     assert "ТОЛЬКО разделы 5–7" in second_context
     assert "не более 20 слов каждое" in second_context
     second_payload = json.loads(second_context[second_context.index("{"):])
