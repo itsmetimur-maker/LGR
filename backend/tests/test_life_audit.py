@@ -115,8 +115,9 @@ def test_life_audit_uses_two_compact_non_thinking_requests_and_is_read_only(tmp_
     assert result["auditParts"] == 2
     for call in fake.calls:
         assert call["think"] is False
-        assert call["num_predict"] == 900
         assert call["num_ctx"] == 16384
+    assert fake.calls[0]["num_predict"] == 900
+    assert fake.calls[1]["num_predict"] == 650
     context = fake.calls[0]["messages"][1]["content"]
     payload = json.loads(context[context.index("{"):])
     assert payload["inventory"] == {
@@ -129,7 +130,11 @@ def test_life_audit_uses_two_compact_non_thinking_requests_and_is_read_only(tmp_
     assert payload["habit_action_check_summary"][0]["results"] == {"done": 1, "skip": 1}
     assert "Переработал" in context and "Прогулка" in context
     assert "ТОЛЬКО разделы 1–4" in fake.calls[0]["messages"][1]["content"]
-    assert "ТОЛЬКО разделы 5–7" in fake.calls[1]["messages"][1]["content"]
+    second_context = fake.calls[1]["messages"][1]["content"]
+    assert "ТОЛЬКО разделы 5–7" in second_context
+    assert "не более 20 слов каждое" in second_context
+    assert len(second_context) < len(context)
+    assert "Переработал" in second_context
     assert before["nodes"] == after["nodes"]
     assert before["edges"] == after["edges"]
     assert before["checks"] == after["checks"]
