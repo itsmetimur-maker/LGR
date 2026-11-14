@@ -68,7 +68,8 @@ def _seed(client):
             {"id": "habit-walk", "type": "habit", "title": "Прогулка", "status": "active", "schedule": {"mode": "days", "days": [1, 2, 3, 4, 5, 6, 7]}},
             {"id": "action-plan", "type": "action", "title": "Планировать нагрузку", "status": "active"},
             {"id": "skill-plan", "type": "skill", "title": "Планирование"},
-            {"id": "metric-sleep", "type": "metric", "title": "Сон", "unit": "ч"},
+            {"id": "metric-sleep", "type": "metric", "title": "Сон", "unit": "ч",
+             "target": 7, "agg": "avg", "better": "up"},
             {"id": "resource-time", "type": "resource", "title": "Свободное время", "capacity": 4},
             {"id": "barrier-overtime", "type": "barrier", "title": "Переработки"},
         ]},
@@ -115,6 +116,10 @@ def test_life_audit_uses_two_compact_non_thinking_requests_and_is_read_only(tmp_
     assert "first, last и samples" in audit_prompt
     assert "не заявляй устойчивый тренд" in audit_prompt
     assert "тестовых/синтетических данных" in audit_prompt
+    assert "isolated_nodes" in audit_prompt
+    assert "metric_target_evaluations" in audit_prompt
+    assert "не доказывает превышение его capacity" in audit_prompt
+    assert "не является системным противоречием автоматически" in audit_prompt
     assert result["reply"] == (AUDIT_PART_1.strip() + "\n\n" + AUDIT_PART_2.strip())
     assert result["commands"] == []
     assert len(fake.calls) == 2
@@ -134,6 +139,19 @@ def test_life_audit_uses_two_compact_non_thinking_requests_and_is_read_only(tmp_
         "metric_series": 1, "metric_samples_total": 2, "journal_entries": 1,
     }
     assert payload["metric_statistics"][0]["mean"] == 6.5
+    assert payload["metric_statistics"][0]["target"] == 7
+    assert payload["metric_statistics"][0]["observed_for_target"] == 6.5
+    assert payload["metric_statistics"][0]["target_status"] == "не достигнуто"
+    assert payload["metric_target_evaluations"] == [{
+        "name": "Сон", "unit": "ч", "target": 7, "observed": 6.5,
+        "aggregation": "avg", "samples": 2, "status": "не достигнуто",
+    }]
+    assert payload["structural_facts"]["isolated_nodes"] == ["Планирование"]
+    assert payload["structural_facts"]["isolated_nodes_count"] == 1
+    assert payload["structural_facts"]["edge_type_counts"] == {
+        "influences": 1, "measures": 1, "part": 3, "uses": 1,
+    }
+    assert payload["structural_facts"]["shared_resources"] == []
     assert payload["habit_action_check_summary"][0]["results"] == {"done": 1, "skip": 1}
     assert "Переработал" in context and "Прогулка" in context
     assert "ТОЛЬКО разделы 1–4" in fake.calls[0]["messages"][1]["content"]
@@ -184,5 +202,7 @@ def test_life_audit_second_pass_evidence_reduces_long_descriptions_and_journal()
 
     assert len(compact["journal"]) == 8
     assert len(compact["nodes"][0]["description"]) == 180
+    assert "structural_facts" in compact
+    assert "metric_target_evaluations" in compact
     assert compact["inventory"] == source["inventory"]
     assert compact["semantic_edges"] == source["semantic_edges"]
