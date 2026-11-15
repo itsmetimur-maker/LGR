@@ -666,12 +666,21 @@ class Assistant:
         else:
             period = days or (30 if mode == "journal" else 7)
             d_from = today - dt.timedelta(days=period - 1)
+            if mode == "journal" and period > 14:
+                self.summarize_weeks(d_from, today)
+            raw_from = max(d_from, today - dt.timedelta(days=6)) if mode == "journal" and period > 14 else d_from
             ctx = [head, f"Период: {d_from.isoformat()} — {today.isoformat()} ({period} дн.)."]
             with db.reader(self.cfg) as conn:
                 graph_nodes, _, _, _ = self._graph(conn)
-                # Периодический обзор всегда читает первичные записи за весь период.
-                # Фоновая сводка нужна для ежедневной беседы, но не заменяет факты.
-                entries = memory.journal_entries(conn, d_from.isoformat(), today.isoformat())
+                older = []
+                if mode == "journal" and period > 14:
+                    w = memory.week_start(d_from)
+                    while w < memory.week_start(raw_from):
+                        sm = memory.get_summary(conn, f"week:{w.isoformat()}")
+                        if sm:
+                            older.append(f"Неделя с {fmt_date(w.isoformat())}:\n{sm['text']}")
+                        w += dt.timedelta(days=7)
+                entries = memory.journal_entries(conn, raw_from.isoformat(), today.isoformat())
                 metric_lines = self._metric_weeks(conn, d_from, today)
             ctx += ["", "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, приоритетный контекст):",
                     *(self._descriptions_text(graph_nodes) or ["(описаний нет)"])]
@@ -679,7 +688,10 @@ class Assistant:
                 graph_edges = self._relationships_text(conn, graph_nodes)
             ctx += ["", "СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:",
                     *(graph_edges or ["(связей нет)"])]
-            ctx += ["", "ДНЕВНИК:", *([self._entry_line(e) for e in entries] or ["(записей нет)"])]
+            if older:
+                ctx += ["", "КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", *older]
+            ctx += ["", "ДНЕВНИК:" if not older else "ДНЕВНИК (последние дни):",
+                    *([self._entry_line(e) for e in entries] or ["(записей нет)"])]
             if metric_lines:
                 ctx += ["", "МЕТРИКИ (средние по неделям):", *metric_lines]
             if mode == "review":
@@ -689,10 +701,16 @@ class Assistant:
                 body = body[:16000] + "\n…(контекст сокращён для ускорения обзора)"
             ask = text or ("Проанализируй дневник за период." if mode == "journal" else "Проведи обзор периода.")
             messages = [{"role": "system", "content": prompt(mode)}, {"role": "user", "content": body + f"\n\nЗАПРОС: {ask}"}]
-            r = self.client().chat(
-                s["model"], messages, think=True, temperature=0.35,
-                num_ctx=min(int(s["numCtx"]), 8192), keep_alive=s["keepAlive"], num_predict=800,
-            )
+            if mode == "review":
+                r = self.client().chat(
+                    s["model"], messages, think=True, temperature=0.35,
+                    num_ctx=min(int(s["numCtx"]), 8192), keep_alive=s["keepAlive"], num_predict=800,
+                )
+            else:
+                r = self.client().chat(
+                    s["model"], messages, think=False, temperature=0.6,
+                    num_ctx=s["numCtx"], keep_alive=s["keepAlive"],
+                )
             reply = re.sub(r"<think>.*?</think>", "", r["content"], flags=re.S).strip()
             result = {"mode": mode, "reply": reply, "commands": [], "notes": [], "days": period}
 
