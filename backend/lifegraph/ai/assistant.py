@@ -471,11 +471,11 @@ class Assistant:
 
     # ------------------------------------------------------------ короткий ежедневный анализ
     def daily_insight(self, analytics: dict | None = None) -> dict:
-        """Накопительный фоновый разбор новых записей за последние двое суток."""
+        """Накопительный фоновый разбор новых записей за текущие сутки."""
         self._require()
         s = self.settings()
         today = self._today()
-        date_from = (today - dt.timedelta(days=1)).isoformat()
+        date_from = today.isoformat()
         date_to = today.isoformat()
         with db.reader(self.cfg) as conn:
             nodes = {n["id"]: n for n in repo.list_nodes(conn) if not n.get("archived")}
@@ -538,7 +538,7 @@ class Assistant:
             "ПРЕДЫДУЩАЯ НАКОПЛЕННАЯ КАРТИНА:",
             previous[:1400] if previous else "(пока нет предыдущей сводки)",
             "",
-            "НОВЫЕ И АКТУАЛЬНЫЕ ДАННЫЕ ЗА ПОСЛЕДНИЕ ДВОЕ СУТОК:",
+            "НОВЫЕ И АКТУАЛЬНЫЕ ДАННЫЕ ЗА ТЕКУЩИЕ СУТКИ:",
             json.dumps(compact_events, ensure_ascii=False, separators=(",", ":")),
             "",
             "ТЕКУЩИЕ ПОКАЗАТЕЛИ LIFEGRAPH:",
