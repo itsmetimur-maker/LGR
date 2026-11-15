@@ -378,7 +378,8 @@ def test_daily_insight_accumulates_recent_events_and_skips_unchanged_snapshot(en
     assert second["updated"] is True
     context = fake.calls[-1]["messages"][-1]["content"]
     assert "Предыдущая накопленная картина" in context
-    assert "спокойное время для проекта" in context
+    assert "спокойно поработать" in context
+    assert "спокойное время для проекта" not in context
     assert "Пробежка" in context and "Сон" in context
 
 
