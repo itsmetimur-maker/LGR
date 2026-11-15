@@ -498,17 +498,36 @@ class Assistant:
                 if node and node["type"] == "metric":
                     metrics.append({"date": row["date"], "metric": node["title"],
                                     "unit": node.get("unit") or "", "value": row["value"]})
-            previous_today = memory.get_summary(conn, f"daily:{date_to}")
+            previous_scan = memory.get_summary(conn, f"daily:scan:{date_to}")
             previous_state = memory.get_summary(conn, "daily:state")
 
         events = {"from": date_from, "to": date_to, "journal": journal, "checks": checks, "metrics": metrics}
         if not journal and not checks and not metrics:
             return {"updated": False, "reply": "", "stats": {"model": s["model"]}}
         source = memory.fingerprint(json.dumps(events, ensure_ascii=False, sort_keys=True, default=str))
-        if previous_today and previous_today["source"] == source:
+        if previous_scan and previous_scan["source"] == source:
             return {"updated": False, "reply": "", "stats": {"model": s["model"]}}
 
-        previous = previous_today["text"] if previous_today else (previous_state["text"] if previous_state else "")
+        # Сохраняем проверяемую ежедневную хронику отдельно от накопительного вывода ИИ.
+        # Благодаря этому обзор периода получает факты по дням, а не повторяющиеся сводки.
+        by_date: dict[str, dict] = {}
+        for date in {e["date"] for e in journal} | {e["date"] for e in checks} | {e["date"] for e in metrics}:
+            by_date[date] = {
+                "journal": [e for e in journal if e["date"] == date],
+                "checks": [e for e in checks if e["date"] == date],
+                "metrics": [e for e in metrics if e["date"] == date],
+            }
+        with db.session(self.cfg) as conn:
+            for date, day in by_date.items():
+                day_source = memory.fingerprint(json.dumps(day, ensure_ascii=False, sort_keys=True, default=str))
+                lines = [date]
+                lines += [f"Дневник ({e['type']}): {e['text'][:500]}" for e in day["journal"]]
+                lines += [f"{e['type']} «{e['element']}»: {e['result']}" for e in day["checks"]]
+                lines += [f"Метрика «{e['metric']}»: {e['value']} {e['unit']}".strip() for e in day["metrics"]]
+                memory.put_summary(conn, f"daily:{date}", day_source, "\n".join(lines))
+            memory.put_summary(conn, f"daily:scan:{date_to}", source, "Последние события обработаны")
+
+        previous = previous_state["text"] if previous_state else ""
         compact_events = {
             "period": f"{date_from} — {date_to}",
             "journal": [{"date": e["date"], "type": e["type"], "tags": e["tags"], "text": e["text"][:500]}
@@ -537,7 +556,6 @@ class Assistant:
         if not reply:
             raise OllamaError("Модель не сформировала ежедневный вывод")
         with db.session(self.cfg) as conn:
-            memory.put_summary(conn, f"daily:{date_to}", source, reply[:1800])
             memory.put_summary(conn, "daily:state", source, reply[:1800])
         return {"updated": True, "reply": reply, "stats": {
             k: r.get(k) for k in ("ms", "loadMs", "promptMs", "promptTokens", "evalTokens", "tokensPerSec")
