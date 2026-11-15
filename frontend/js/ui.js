@@ -62,7 +62,7 @@ const App = {
     if (this.view === 'tree') $$('#tree .tnode').forEach(el => el.classList.toggle('sel', el.dataset.id === id));
   },
   selectEdge(id){ this.sel = {kind:'edge', id}; this.renderChatContext(); this.renderPanel(); },
-  renderPanel(){ $('#panel').innerHTML = Panel.render(); $('#app').classList.toggle('panel-open', !!this.sel); Panel.after(); },
+  renderPanel(){ $('#panel').innerHTML = (this.sel ? '<button class="btn sm ghost panel-close" data-act="panelClose">× Закрыть</button>' : '') + Panel.render(); $('#app').classList.toggle('panel-open', !!this.sel); Panel.after(); },
   renderChatContext(){ const el = $('#chatContext'); if (!el) return; const n = this.sel?.kind === 'node' ? D.node(this.sel.id) : null; el.textContent = (NAV[this.view]?.[1] || 'LifeGraph') + (n ? ' · ' + n.title : ''); },
   renderFoot(){
     $('#saveState').innerHTML = Store.memoryOnly ? '<i class="dot warn"></i><span>Тестовые данные (не сохраняются)</span>'
@@ -406,6 +406,7 @@ const Act = {
   stressEnd: () => { Store.memoryOnly = false; Store.state = stressBackup; stressBackup = null; Store.undoStack = []; Graph.cy.elements().remove(); Store.commit('reset'); Graph.sync({layout: !D.nodes().every(n => n.pos)}); App.setView('settings'); toast('Ваши данные возвращены'); },
   quick: () => UI.quick(), planDay: () => UI.planDay(), chatFocus: () => { Chat.open(true); },
   aiDecompose: d => { Chat.open(true); Chat.send(`разложи цель ${D.node(d.id).title}`); },
+  panelClose: () => App.select(null),
   chatTog: () => Chat.toggleSize(),
   chatExpand: () => Chat.toggleExpand(),
   chatSend: () => Chat.send($('#chatInput').value),
