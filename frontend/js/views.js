@@ -384,7 +384,7 @@ const Views = {
           <div class="muted small" style="margin-bottom:8px">После добавления дневниковой записи, отметки привычки или значения метрики ИИ коротко обновляет накопленную картину и при необходимости предлагает следующий шаг. Данные не меняются автоматически.</div>
           <div class="section-title">Структурные подсказки</div>
           <label class="chk" style="display:flex;margin-bottom:6px"><input type="checkbox" data-ch="aiSrc" data-k="autoSuggest" ${cfg.ai.autoSuggest ? 'checked' : ''}> Автоматически предлагать улучшения модели при запуске (без интернета)</label>
-          <label class="fld"><span>Периодичность анализа</span><select class="inp" data-ch="aiModel" data-k="autoSuggestIntervalDays">
+          <label class="fld"><span>Периодичность структурных подсказок</span><select class="inp" data-ch="aiModel" data-k="autoSuggestIntervalDays">
             ${[[1,'Каждый день'],[3,'Раз в 3 дня'],[7,'Раз в неделю'],[14,'Раз в 2 недели'],[30,'Раз в месяц']].map(([v,l]) => `<option value="${v}" ${Number(cfg.ai.autoSuggestIntervalDays || 1) === v ? 'selected' : ''}>${l}</option>`).join('')}
           </select></label>
           <div class="muted small" style="margin-bottom:8px">ИИ анализирует описания и связи элементов и показывает предложения. Изменения в базе выполняются только после вашего согласия.</div>
