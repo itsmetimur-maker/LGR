@@ -559,8 +559,8 @@ class Assistant:
             s["model"],
             [{"role": "system", "content": prompt("daily")},
              {"role": "user", "content": "\n".join(context)}],
-            think=False, temperature=0.3, num_ctx=min(int(s["numCtx"]), 8192),
-            keep_alive=s["keepAlive"], num_predict=220,
+            think=False, temperature=0.3, num_ctx=min(int(s["numCtx"]), 4096),
+            keep_alive=s["keepAlive"], num_predict=140,
         )
         reply = re.sub(r"<think>.*?</think>", "", r.get("content", ""), flags=re.S).strip()
         if not reply:
@@ -703,8 +703,8 @@ class Assistant:
             ask = text or ("Проанализируй дневник за период." if mode == "journal" else "Проведи обзор периода.")
             messages = [{"role": "system", "content": prompt(mode)}, {"role": "user", "content": body + f"\n\nЗАПРОС: {ask}"}]
             r = self.client().chat(
-                s["model"], messages, think=False, temperature=0.35,
-                num_ctx=min(int(s["numCtx"]), 16384), keep_alive=s["keepAlive"], num_predict=1000,
+                s["model"], messages, think=True, temperature=0.35,
+                num_ctx=min(int(s["numCtx"]), 8192), keep_alive=s["keepAlive"], num_predict=800,
             )
             reply = re.sub(r"<think>.*?</think>", "", r["content"], flags=re.S).strip()
             result = {"mode": mode, "reply": reply, "commands": [], "notes": [], "days": period}
