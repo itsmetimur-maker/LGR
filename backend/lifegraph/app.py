@@ -251,6 +251,11 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         return ok(await ai_call(ai.chat, d.get("mode", "assistant"), d.get("text", ""), d.get("analytics"), d.get("focus"), d.get("days"),
                                 web_queries=wq, use_library=d.get("library")))
 
+    async def ai_daily(request):
+        d = await body(request)
+        d = d if isinstance(d, dict) else {}
+        return ok(await ai_call(ai.daily_insight, d.get("analytics")))
+
     # ---- подсказки
     async def ai_suggestions(request):
         return ok(await run_in_threadpool(ai.suggestions))
@@ -359,6 +364,7 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         Route("/api/edges/{id}", edge_delete, methods=["DELETE"]),
         Route("/api/ai/status", ai_status), Route("/api/ai/config", ai_config_get, methods=["GET"]),
         Route("/api/ai/config", ai_config_put, methods=["PUT"]), Route("/api/ai/chat", ai_chat, methods=["POST"]),
+        Route("/api/ai/daily", ai_daily, methods=["POST"]),
         Route("/api/ai/history", ai_history, methods=["GET"]), Route("/api/ai/history", ai_history_clear, methods=["DELETE"]),
         Route("/api/ai/reindex", ai_reindex, methods=["POST"]),
         Route("/api/ai/suggestions", ai_suggestions), Route("/api/ai/suggest", ai_suggest, methods=["POST"]),
