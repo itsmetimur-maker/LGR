@@ -115,8 +115,16 @@ const Chat = {
     if (!Store.server) return why ? esc(why) : '';
     return `${why ? esc(why) + '<br>' : ''}<button class="btn sm" style="margin-top:6px" data-act="aiQueue" data-mode="${mode}" data-text="${esc(text)}">Поставить в очередь «сделать дома»</button>`;
   },
+  responseTitle(mode){
+    return ({
+      assistant: '⚡ Анализ на лету',
+      journal: 'Анализ дневника',
+      review: 'Обзор периода',
+      audit: 'Аудит модели жизни',
+    })[mode] || 'Ответ ИИ';
+  },
   renderAI(r){
-    let html = AI.md(r.reply);
+    let html = `<div class="small" style="font-weight:700;margin-bottom:7px">${esc(this.responseTitle(r.mode))}</div>` + AI.md(r.reply);
     if (r.commands && r.commands.length) html = this.card(html, r.commands, 'предложено ИИ — проверьте перед применением');
     if (r.notes && r.notes.length) html += `<div class="faint small" style="margin-top:6px">${r.notes.map(esc).join('<br>')}</div>`;
     if (r.sources && r.sources.length) html += `<div class="small" style="margin-top:8px"><span class="muted">Источники:</span>${r.sources.map(x => `<div>[${esc(x.key)}] ${AI.srcLink(x)}</div>`).join('')}</div>`;
