@@ -15,6 +15,7 @@ const stripQ = s => s.trim().replace(/^[«"'“]|[»"'”]$/g, '').trim();
 const Chat = {
   cards: {}, n: 0,
   init(){
+    this.setSize('normal');
     $('#chatSuggest').innerHTML = ['Покажи слабые места', 'Проанализируй вес узла работа и предложи перераспределение', 'Добавь цель повысить выносливость', 'Свяжи навык бег с целью выносливости', 'Что на сегодня?', 'Прогноз по целям', 'Сон 7,5'].map(s => `<button class="btn sm" data-act="chatSug" data-v="${esc(s)}">${esc(s)}</button>`).join('');
     $('#chatInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); this.send(e.target.value); } if (e.key === 'Escape') { e.target.blur(); } });
     $('#chatLog').addEventListener('click', e => {
@@ -30,7 +31,38 @@ const Chat = {
       AI.autoSuggest();
     });
   },
-  open(v){ $('#chat').classList.toggle('open', !!v); $('#chatToggle').textContent = v ? '▾' : '▴'; if (v) setTimeout(() => $('#chatInput').focus(), 30); },
+  open(v){
+    if (v) {
+      if ($('#app').classList.contains('assistant-collapsed')) this.setSize('normal');
+      setTimeout(() => $('#chatInput').focus(), 30);
+    }
+  },
+  setSize(size){
+    const app = $('#app');
+    app.classList.remove('assistant-collapsed','assistant-expanded');
+    if (size === 'collapsed') app.classList.add('assistant-collapsed');
+    if (size === 'expanded') app.classList.add('assistant-expanded');
+    const collapse = $('.chat-collapse');
+    const expand = $('[data-act="chatExpand"]');
+    if (collapse) {
+      collapse.textContent = size === 'collapsed' ? '›' : '‹';
+      collapse.title = size === 'collapsed' ? 'Развернуть панель' : 'Свернуть панель';
+      collapse.setAttribute('aria-label', collapse.title);
+    }
+    if (expand) {
+      expand.textContent = size === 'expanded' ? '↔' : '↔';
+      expand.title = size === 'expanded' ? 'Обычная ширина панели' : 'Расширить панель';
+      expand.setAttribute('aria-label', expand.title);
+    }
+  },
+  toggleSize(){
+    const collapsed = $('#app').classList.contains('assistant-collapsed');
+    this.setSize(collapsed ? 'normal' : 'collapsed');
+  },
+  toggleExpand(){
+    const expanded = $('#app').classList.contains('assistant-expanded');
+    this.setSize(expanded ? 'normal' : 'expanded');
+  },
   push(who, html){
     const el = document.createElement('div');
     el.className = 'msg ' + who;
