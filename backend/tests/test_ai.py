@@ -340,10 +340,10 @@ def test_journal_mode_uses_types_tags_and_summaries(env):
 
 def test_review_mode_uses_fast_generation_and_strips_think(env):
     c, fake, _ = env
-    fake.replies = ["<think>рассуждаю…</think>\\n**1. Итог периода**\\nНеделя ровная."]
+    fake.replies = ["<think>рассуждаю…</think>\n**1. Итог периода**\nНеделя ровная."]
     r = c.post("/api/ai/chat", json={"mode": "review", "days": 30,
                                      "analytics": {"diagnostics": [{"title": "Цель без действий", "text": "…"}]}}).json()
-    assert r["reply"] == "**1. Итог периода**\\nНеделя ровная."
+    assert r["reply"] == "**1. Итог периода**\nНеделя ровная."
     assert len(fake.calls) == 1
     assert fake.calls[-1]["think"] is False
     assert fake.calls[-1]["num_predict"] == 1000
@@ -753,7 +753,7 @@ def test_all_node_descriptions_are_in_assistant_and_suggestion_context(env):
     assert c.post("/api/sync", json={"nodes": {"upsert": nodes}, "edges": {"upsert": edges}}).status_code == 200
     fake.replies = ['{"reply":"Учёл описания.","commands":[]}']
     c.post("/api/ai/chat", json={"text": "Проанализируй мою систему", "library": False})
-    context = "\\n".join(m["content"] for m in fake.calls[-1]["messages"])
+    context = "\n".join(m["content"] for m in fake.calls[-1]["messages"])
     assert "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ" in context
     assert "minutes" in context and "schedule" in context and "capacity" in context
     assert "Пробежка —influences (+0.7)→ Свободное время" in context
@@ -762,7 +762,7 @@ def test_all_node_descriptions_are_in_assistant_and_suggestion_context(env):
 
     fake.replies = ['{"suggestions":[]}']
     c.post("/api/ai/suggest", json={})
-    context = "\\n".join(m["content"] for m in fake.calls[-1]["messages"])
+    context = "\n".join(m["content"] for m in fake.calls[-1]["messages"])
     assert "Пробежка —influences (+0.7)→ Свободное время" in context
     for desc in descriptions.values():
         assert desc in context
