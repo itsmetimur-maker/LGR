@@ -475,15 +475,14 @@ class Assistant:
         self._require()
         s = self.settings()
         today = self._today()
-        date_from = today.isoformat()
-        date_to = today.isoformat()
+        date_key = today.isoformat()
         with db.reader(self.cfg) as conn:
             nodes = {n["id"]: n for n in repo.list_nodes(conn) if not n.get("archived")}
-            journal = memory.journal_entries(conn, date_from, date_to)
+            journal = memory.journal_entries(conn, date_key, date_key)
             checks = []
             for row in conn.execute(
-                "SELECT date, node_id, result FROM checks WHERE date >= ? AND date <= ? ORDER BY date, node_id",
-                (date_from, date_to),
+                "SELECT date, node_id, result FROM checks WHERE date = ? ORDER BY node_id",
+                (date_key,),
             ):
                 node = nodes.get(row["node_id"])
                 if node and node["type"] in ("habit", "action"):
@@ -491,54 +490,66 @@ class Assistant:
                                    "type": TYPE_RU.get(node["type"], node["type"]), "result": row["result"]})
             metrics = []
             for row in conn.execute(
-                "SELECT date, metric_id, value FROM metric_values WHERE date >= ? AND date <= ? ORDER BY date, metric_id",
-                (date_from, date_to),
+                "SELECT date, metric_id, value FROM metric_values WHERE date = ? ORDER BY metric_id",
+                (date_key,),
             ):
                 node = nodes.get(row["metric_id"])
                 if node and node["type"] == "metric":
                     metrics.append({"date": row["date"], "metric": node["title"],
                                     "unit": node.get("unit") or "", "value": row["value"]})
-            previous_scan = memory.get_summary(conn, f"daily:scan:{date_to}")
+            previous_scan = memory.get_summary(conn, f"daily:scan:{date_key}")
+            baseline = memory.get_summary(conn, f"daily:baseline:{date_key}")
             previous_state = memory.get_summary(conn, "daily:state")
 
-        events = {"from": date_from, "to": date_to, "journal": journal, "checks": checks, "metrics": metrics}
-        if not journal and not checks and not metrics:
-            return {"updated": False, "reply": "", "stats": {"model": s["model"]}}
+        events = {"date": date_key, "journal": journal, "checks": checks, "metrics": metrics}
         source = memory.fingerprint(json.dumps(events, ensure_ascii=False, sort_keys=True, default=str))
+        if not journal and not checks and not metrics:
+            # Удалённые за день записи не должны оставаться в хронике и накопительном состоянии.
+            if baseline or previous_scan:
+                with db.session(self.cfg) as conn:
+                    conn.execute("DELETE FROM ai_summaries WHERE key IN (?, ?)", (f"daily:{date_key}", f"daily:scan:{date_key}"))
+                    if baseline:
+                        memory.put_summary(conn, "daily:state", baseline["source"], baseline["text"])
+                    else:
+                        conn.execute("DELETE FROM ai_summaries WHERE key = 'daily:state'")
+            return {"updated": False, "reply": "", "stats": {"model": s["model"]}}
         if previous_scan and previous_scan["source"] == source:
             return {"updated": False, "reply": "", "stats": {"model": s["model"]}}
 
+        # Фиксируем базовое состояние на начало дня. Повторные обновления за день
+        # пересобираются из этой базы и полного набора сегодняшних событий, поэтому
+        # удалённые или исправленные записи не остаются в накопительном выводе.
+        if not baseline:
+            baseline = previous_state or {"source": "", "text": ""}
+            with db.session(self.cfg) as conn:
+                memory.put_summary(conn, f"daily:baseline:{date_key}", baseline["source"], baseline["text"])
+
         # Сохраняем проверяемую ежедневную хронику отдельно от накопительного вывода ИИ.
-        # Благодаря этому обзор периода получает факты по дням, а не повторяющиеся сводки.
-        by_date: dict[str, dict] = {}
-        for date in {e["date"] for e in journal} | {e["date"] for e in checks} | {e["date"] for e in metrics}:
-            by_date[date] = {
-                "journal": [e for e in journal if e["date"] == date],
-                "checks": [e for e in checks if e["date"] == date],
-                "metrics": [e for e in metrics if e["date"] == date],
-            }
+        by_date = {
+            "journal": journal,
+            "checks": checks,
+            "metrics": metrics,
+        }
+        lines = [date_key]
+        lines += [f"Дневник ({e['type']}): {e['text'][:500]}" for e in journal]
+        lines += [f"{e['type']} «{e['element']}»: {e['result']}" for e in checks]
+        lines += [f"Метрика «{e['metric']}»: {e['value']} {e['unit']}".strip() for e in metrics]
+        day_source = memory.fingerprint(json.dumps(by_date, ensure_ascii=False, sort_keys=True, default=str))
         with db.session(self.cfg) as conn:
-            for date, day in by_date.items():
-                day_source = memory.fingerprint(json.dumps(day, ensure_ascii=False, sort_keys=True, default=str))
-                lines = [date]
-                lines += [f"Дневник ({e['type']}): {e['text'][:500]}" for e in day["journal"]]
-                lines += [f"{e['type']} «{e['element']}»: {e['result']}" for e in day["checks"]]
-                lines += [f"Метрика «{e['metric']}»: {e['value']} {e['unit']}".strip() for e in day["metrics"]]
-                memory.put_summary(conn, f"daily:{date}", day_source, "\n".join(lines))
-        
-        previous = previous_state["text"] if previous_state else ""
+            memory.put_summary(conn, f"daily:{date_key}", day_source, "\n".join(lines))
+
         compact_events = {
-            "period": f"{date_from} — {date_to}",
+            "date": date_key,
             "journal": [{"date": e["date"], "type": e["type"], "tags": e["tags"], "text": e["text"][:500]}
                         for e in journal[-12:]],
             "habit_and_action_marks": checks[-24:],
             "metric_values": metrics[-24:],
         }
         context = [
-            "ПРЕДЫДУЩАЯ НАКОПЛЕННАЯ КАРТИНА:",
-            previous[:1400] if previous else "(пока нет предыдущей сводки)",
+            "ПРЕДЫДУЩАЯ НАКОПЛЕННАЯ КАРТИНА ДО НАЧАЛА СЕГОДНЯ:",
+            baseline["text"][:1400] if baseline["text"] else "(пока нет предыдущей сводки)",
             "",
-            "НОВЫЕ И АКТУАЛЬНЫЕ ДАННЫЕ ЗА ТЕКУЩИЕ СУТКИ:",
+            "ВСЕ АКТУАЛЬНЫЕ ДАННЫЕ ЗА СЕГОДНЯ:",
             json.dumps(compact_events, ensure_ascii=False, separators=(",", ":")),
             "",
             "ТЕКУЩИЕ ПОКАЗАТЕЛИ LIFEGRAPH:",
@@ -556,7 +567,7 @@ class Assistant:
             raise OllamaError("Модель не сформировала ежедневный вывод")
         with db.session(self.cfg) as conn:
             memory.put_summary(conn, "daily:state", source, reply[:1800])
-            memory.put_summary(conn, f"daily:scan:{date_to}", source, "Последние события обработаны")
+            memory.put_summary(conn, f"daily:scan:{date_key}", source, "Последние события обработаны")
         return {"updated": True, "reply": reply, "stats": {
             k: r.get(k) for k in ("ms", "loadMs", "promptMs", "promptTokens", "evalTokens", "tokensPerSec")
         } | {"model": s["model"]}}
