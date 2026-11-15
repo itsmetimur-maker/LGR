@@ -669,19 +669,9 @@ class Assistant:
             ctx = [head, f"Период: {d_from.isoformat()} — {today.isoformat()} ({period} дн.)."]
             with db.reader(self.cfg) as conn:
                 graph_nodes, _, _, _ = self._graph(conn)
-                daily_rows = conn.execute(
-                    "SELECT key, text FROM ai_summaries WHERE key >= ? AND key <= ? ORDER BY key",
-                    (f"daily:{d_from.isoformat()}", f"daily:{today.isoformat()}"),
-                ).fetchall()
-                older = [
-                    f"{row['key'].split(':', 1)[1]}: {row['text']}"
-                    for row in daily_rows
-                ]
-                summarized_dates = {row["key"].split(":", 1)[1] for row in daily_rows}
-                all_entries = memory.journal_entries(conn, d_from.isoformat(), today.isoformat())
-                # Если ежедневная сводка уже есть, не дублируем её исходными записями.
-                # Для дней без сводки оставляем первичные записи — факты не теряются.
-                entries = [e for e in all_entries if e["date"] not in summarized_dates]
+                # Периодический обзор всегда читает первичные записи за весь период.
+                # Фоновая сводка нужна для ежедневной беседы, но не заменяет факты.
+                entries = memory.journal_entries(conn, d_from.isoformat(), today.isoformat())
                 metric_lines = self._metric_weeks(conn, d_from, today)
             ctx += ["", "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, приоритетный контекст):",
                     *(self._descriptions_text(graph_nodes) or ["(описаний нет)"])]
@@ -689,10 +679,7 @@ class Assistant:
                 graph_edges = self._relationships_text(conn, graph_nodes)
             ctx += ["", "СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:",
                     *(graph_edges or ["(связей нет)"])]
-            if older:
-                summary_title = "НАКОПЛЕННЫЕ ЕЖЕДНЕВНЫЕ СВОДКИ:" if daily_rows else "РАНЕЕ СОХРАНЁННЫЕ КОНСПЕКТЫ:"
-                ctx += ["", summary_title, *older]
-            ctx += ["", "ДНЕВНИК:" if not older else "ДНЕВНИК (последние дни):", *([self._entry_line(e) for e in entries] or ["(записей нет)"])]
+            ctx += ["", "ДНЕВНИК:", *([self._entry_line(e) for e in entries] or ["(записей нет)"])]
             if metric_lines:
                 ctx += ["", "МЕТРИКИ (средние по неделям):", *metric_lines]
             if mode == "review":
