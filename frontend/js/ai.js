@@ -101,7 +101,7 @@ const AI = {
 
   /* ---------- интернет: запросы всегда показываются перед отправкой ---------- */
   async confirmWeb(text){
-    let qs; try { qs = (await this.post('api/ai/web/plan', {text: text || '', analytics: this.snapshot()})).queries; } catch(e) { toast('Не удалось составить запрос: ' + e.message, 'bad'); return null; }
+    let qs; try { qs = (await this.withLLM(() => this.post('api/ai/web/plan', {text: text || '', analytics: this.snapshot()}))).queries; } catch(e) { toast('Не удалось составить запрос: ' + e.message, 'bad'); return null; }
     if (!qs.length) return null;
     return new Promise(res => {
       UI.open(`<h3>Поиск в интернете</h3>
