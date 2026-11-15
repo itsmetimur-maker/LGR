@@ -23,6 +23,15 @@ const SPHERE_COLORS = ['#2f9e6b','#3b6ef5','#e8823a','#8b5cf6','#d6455d','#0ea5a
 const WD = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 const MONTHS = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
 const STORE_KEY = 'lifegraph.proto.v1';
+const DEFAULT_ASSISTANT_PROMPTS = [
+  'Покажи слабые места',
+  'Проанализируй вес узла работа и предложи перераспределение',
+  'Добавь цель повысить выносливость',
+  'Свяжи навык бег с целью выносливости',
+  'Что на сегодня?',
+  'Прогноз по целям',
+  'Сон 7,5'
+];
 
 /* ================= Утилиты ================= */
 const $ = (s, r=document) => r.querySelector(s);
@@ -100,6 +109,14 @@ function migrate(s){
   s.checks = s.checks || {}; s.metricValues = s.metricValues || {}; s.journal = s.journal || {};
   s.log = s.log || []; s.reviews = s.reviews || {};
   s.settings = Object.assign({theme:'light', wipLimit:7, abandonDays:14, imbalancePp:15, bottleneckShare:30, focusDepth:1}, s.settings || {});
+  if (!Array.isArray(s.settings.assistantPrompts)) {
+    s.settings.assistantPrompts = DEFAULT_ASSISTANT_PROMPTS.map((text, i) => ({id:'assistant-' + (i + 1), text}));
+  } else {
+    s.settings.assistantPrompts = s.settings.assistantPrompts
+      .filter(p => p && typeof p.text === 'string')
+      .map((p, i) => ({id: typeof p.id === 'string' && p.id ? p.id : 'assistant-' + (i + 1), text: p.text.trim().slice(0, 500)}))
+      .filter(p => p.text);
+  }
   s.views = s.views || [];
   return s;
 }
