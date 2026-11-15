@@ -24,8 +24,9 @@ DEFAULTS = {
         "web": False,                         # поиск в интернете (по умолчанию выключен)
         "webProvider": "wikipedia",           # wikipedia | duckduckgo
         "webBase": "",                        # для тестов: адрес вместо настоящего сайта
-        "autoSuggest": True,                  # периодически анализировать модель жизни
+        "autoSuggest": True,                  # периодически предлагать структурные улучшения
         "autoSuggestIntervalDays": 1,          # 1, 3, 7, 14 или 30 дней
+        "autoDaily": True,                     # короткий фоновый анализ новых записей
     },
 }
 
@@ -53,7 +54,7 @@ def save(cfg: Config, data: dict) -> dict:
         raise ValueError("Режим ИИ: auto, on или off")
     if a["webProvider"] not in ("wikipedia", "duckduckgo"):
         raise ValueError("Источник поиска: wikipedia или duckduckgo")
-    for k in ("library", "web", "autoSuggest"):
+    for k in ("library", "web", "autoSuggest", "autoDaily"):
         a[k] = bool(a[k])
     try:
         interval = int(a.get("autoSuggestIntervalDays", 1))

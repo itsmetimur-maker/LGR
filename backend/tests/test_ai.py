@@ -338,12 +338,59 @@ def test_journal_mode_uses_types_tags_and_summaries(env):
     assert len(fake.calls) == n + 1
 
 
-def test_review_mode_thinks_and_strips_think(env):
+def test_review_mode_uses_bounded_deep_generation_and_strips_think(env):
     c, fake, _ = env
     fake.replies = ["<think>рассуждаю…</think>\n**1. Итог периода**\nНеделя ровная."]
-    r = c.post("/api/ai/chat", json={"mode": "review", "analytics": {"diagnostics": [{"title": "Цель без действий", "text": "…"}]}}).json()
+    r = c.post("/api/ai/chat", json={"mode": "review", "days": 30,
+                                     "analytics": {"diagnostics": [{"title": "Цель без действий", "text": "…"}]}}).json()
     assert r["reply"] == "**1. Итог периода**\nНеделя ровная."
-    assert fake.calls[-1]["think"] is True and "Цель без действий" in fake.calls[-1]["messages"][-1]["content"]
+    assert len(fake.calls) == 1
+    assert fake.calls[-1]["think"] is True
+    assert fake.calls[-1]["num_predict"] == 800
+    assert fake.calls[-1]["num_ctx"] <= 8192
+    assert "Цель без действий" in fake.calls[-1]["messages"][-1]["content"]
+
+
+def test_daily_insight_accumulates_recent_events_and_skips_unchanged_snapshot(env):
+    c, fake, _ = env
+    c.post("/api/sync", json={"journal": {"upsert": {
+        "2026-11-10": {"text": "Сегодня удалось спокойно поработать над проектом.", "type": "insight", "tags": ["работа"]}
+    }}})
+    fake.replies = ["Вижу, что сегодня удалось выделить спокойное время для проекта. Попробуй сохранить этот формат."]
+    first = c.post("/api/ai/daily", json={"analytics": {}}).json()
+    assert first["updated"] is True
+    assert "спокойно поработать" in fake.calls[-1]["messages"][-1]["content"]
+    assert fake.calls[-1]["think"] is False
+    assert fake.calls[-1]["num_predict"] == 140
+    assert fake.calls[-1]["num_ctx"] <= 4096
+    calls = len(fake.calls)
+
+    unchanged = c.post("/api/ai/daily", json={"analytics": {}}).json()
+    assert unchanged["updated"] is False
+    assert len(fake.calls) == calls
+
+    c.post("/api/sync", json={
+        "checks": {"upsert": {"2026-11-10|run": {"result": "done"}}},
+        "metricValues": {"upsert": [["sleep", "2026-11-10", 7.5]]},
+    })
+    fake.replies = ["Ты добавил отметку пробежки и значение сна. Это дополняет сегодняшнюю картину."]
+    second = c.post("/api/ai/daily", json={"analytics": {}}).json()
+    assert second["updated"] is True
+    context = fake.calls[-1]["messages"][-1]["content"]
+    assert "ПРЕДЫДУЩАЯ НАКОПЛЕННАЯ КАРТИНА" in context
+    assert "спокойно поработать" in context
+    assert "спокойное время для проекта" not in context
+    assert "Пробежка" in context and "Сон" in context
+
+
+def test_auto_daily_setting_can_be_disabled(env):
+    c, _, _ = env
+    saved = c.put("/api/ai/config", json={"ai": {"autoDaily": False}})
+    assert saved.status_code == 200
+    assert c.get("/api/ai/status").json()["autoDaily"] is False
+    enabled = c.put("/api/ai/config", json={"ai": {"autoDaily": True}})
+    assert enabled.status_code == 200
+    assert c.get("/api/ai/status").json()["autoDaily"] is True
 
 
 # ------------------------------------------------------------- очередь «сделать дома»

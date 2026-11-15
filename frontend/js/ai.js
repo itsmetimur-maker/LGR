@@ -4,7 +4,7 @@
    Если ИИ на этом компьютере выключен или недоступен — чат работает на шаблонах (chat.js),
    а тяжёлые запросы можно поставить в очередь «сделать дома». */
 const AI = {
-  status: null, mode: 'assistant', days: 30, checking: false, modelWatchInstalled: false, reviewTimer: null,
+  status: null, mode: 'assistant', days: 30, checking: false, modelWatchInstalled: false, reviewTimer: null, dailyBusy: false, dailyPending: false, llmBusy: false, llmTail: Promise.resolve(),
 
   get on(){ return !!(Store.server && this.status && this.status.enabled); },
 
@@ -23,13 +23,13 @@ const AI = {
     if (this.modelWatchInstalled || !Store.server || typeof Store.on !== 'function') return;
     this.modelWatchInstalled = true;
     Store.on(() => {
-      if (!Store.server || !this.on || !this.status?.autoSuggest) return;
+      if (!Store.server || !this.on || !this.status?.autoDaily) return;
       clearTimeout(this.reviewTimer);
       this.reviewTimer = setTimeout(async () => {
         this.reviewTimer = null;
         const status = await this.refresh();
-        if (status?.autoSuggest && status?.suggestionDue && this.suggestions.length < 3) this.makeSuggestions(false, true);
-      }, 1800);
+        if (status?.autoDaily) this.makeDailyInsight();
+      }, 4000);
     });
   },
 
@@ -59,14 +59,49 @@ const AI = {
     if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
     return j;
   },
+  async withLLM(task){
+    const previous = this.llmTail;
+    let release;
+    this.llmTail = new Promise(resolve => { release = resolve; });
+    await previous;
+    this.llmBusy = true; this.renderBar();
+    try { return await task(); }
+    finally { this.llmBusy = false; this.renderBar(); release(); }
+  },
   ask(mode, text, webQueries){
-    return this.post('api/ai/chat', {mode, text, analytics: this.snapshot(), focus: App.sel?.kind === 'node' ? App.sel.id : null,
-      days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null});
+    return this.withLLM(() => this.post('api/ai/chat', {mode, text, analytics: this.snapshot(), focus: App.sel?.kind === 'node' ? App.sel.id : null,
+      days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null}));
+  },
+
+  /** Короткий фоновый разбор новых записей; повторные вызовы сворачиваются backend-отпечатком. */
+  async makeDailyInsight(){
+    if (!this.on || !this.status?.autoDaily) return;
+    if (this.dailyBusy) { this.dailyPending = true; return; }
+    this.dailyBusy = true; this.renderBar();
+    try {
+      const r = await this.withLLM(() => this.post('api/ai/daily', {analytics: this.snapshot()}));
+      if (r.updated && r.reply && typeof Chat !== 'undefined') {
+        const message = Chat.bot('<span class="faint small">Ежедневное наблюдение LifeGraph</span><div style="margin-top:5px">' + this.md(r.reply) + '</div>');
+        const bub = message.querySelector('.bub');
+        const st = r.stats || {};
+        if (st.ms) bub.insertAdjacentHTML('beforeend', '<div class="faint small" style="margin-top:6px">Фоновый разбор · ' + fmtNum(st.ms / 1000) + ' с</div>');
+        Chat.addCopyButton(bub);
+        toast('ИИ подготовил новое ежедневное наблюдение — открой чат', null, true);
+      }
+    } catch(e) {
+      console.warn('Ежедневный анализ LifeGraph не выполнен:', e);
+    } finally {
+      this.dailyBusy = false; this.renderBar();
+      if (this.dailyPending) {
+        this.dailyPending = false;
+        setTimeout(() => this.makeDailyInsight(), 1200);
+      }
+    }
   },
 
   /* ---------- интернет: запросы всегда показываются перед отправкой ---------- */
   async confirmWeb(text){
-    let qs; try { qs = (await this.post('api/ai/web/plan', {text: text || '', analytics: this.snapshot()})).queries; } catch(e) { toast('Не удалось составить запрос: ' + e.message, 'bad'); return null; }
+    let qs; try { qs = (await this.withLLM(() => this.post('api/ai/web/plan', {text: text || '', analytics: this.snapshot()}))).queries; } catch(e) { toast('Не удалось составить запрос: ' + e.message, 'bad'); return null; }
     if (!qs.length) return null;
     return new Promise(res => {
       UI.open(`<h3>Поиск в интернете</h3>
@@ -94,7 +129,7 @@ const AI = {
     if (this.suggBusy) return; this.suggBusy = true; this.suggNotes = []; this.renderSuggestions();
     try {
       let wq = null; if (withWeb && this.status?.web) wq = await this.confirmWeb('');
-      const r = await this.post('api/ai/suggest', {analytics: this.snapshot(), webQueries: wq});
+      const r = await this.withLLM(() => this.post('api/ai/suggest', {analytics: this.snapshot(), webQueries: wq}));
       this.suggestions = r.suggestions; this.suggNotes = r.notes || [];
       if (!r.added.length && !this.suggNotes.length) this.suggNotes = ['Новых подсказок нет — ИИ не нашёл, что добавить к уже предложенному.'];
       if (notify && r.added.length) Chat.bot(esc('Я обнаружил изменения в модели жизни и подготовил предложения: ' + r.added.map(x => x.title).join('; ') + '. Посмотри карточки «Подсказки ИИ» и реши, что принять.'));
@@ -147,7 +182,7 @@ const AI = {
     await this.refresh();
   },
   async runQueue(){
-    const r = await fetch('api/ai/queue/run', {method: 'POST'}); const j = await r.json().catch(() => ({}));
+    const r = await this.withLLM(() => fetch('api/ai/queue/run', {method: 'POST'})); const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || 'ошибка');
     const items = await (await fetch('api/ai/queue', {cache: 'no-store'})).json();
     await this.refresh();
@@ -157,7 +192,9 @@ const AI = {
   async config(patch){
     const r = await fetch('api/ai/config', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ai: patch})});
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'ошибка');
-    return this.refresh();
+    const status = await this.refresh();
+    if (patch.autoDaily === true) this.makeDailyInsight();
+    return status;
   },
 
   /** Простой Markdown → HTML: **жирный**, списки «- » и «1.», абзацы */
@@ -180,7 +217,7 @@ const AI = {
     let badge;
     if (!Store.server) badge = '<span class="pill" title="Файл открыт без сервера">ИИ недоступен — шаблоны</span>';
     else if (this.checking && !s) badge = '<span class="pill">проверяю ИИ…</span>';
-    else if (this.on) badge = `<span class="pill good" title="${esc(s.url)}">ИИ: ${esc(s.model)}</span>`;
+    else if (this.on) badge = `<span class="pill good" title="${esc(s.url)}">ИИ: ${esc(s.model)}${this.dailyBusy ? ' · фоновый анализ…' : this.llmBusy ? ' · выполняет запрос…' : ''}</span>`;
     else badge = `<span class="pill" title="${esc(s?.error || '')}">ИИ выключен — шаблоны</span>`;
     const q = s?.queue ? (this.on ? `<button class="btn sm" data-act="aiQueueRun">Очередь: ${s.queue} — выполнить</button>` : `<span class="pill warn" title="Выполнится на компьютере с ИИ">в очереди: ${s.queue}</span>`) : '';
     el.innerHTML = `<div class="seg">${modes.map(([k, l]) => `<button class="${this.mode === k ? 'on' : ''}" data-act="aiMode" data-v="${k}">${l}</button>`).join('')}</div>

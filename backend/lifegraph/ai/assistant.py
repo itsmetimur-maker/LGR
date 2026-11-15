@@ -152,7 +152,8 @@ class Assistant:
         out = {"mode": s["mode"], "model": s["model"], "embedModel": s["embedModel"], "url": s["url"],
                "reachable": False, "enabled": False, "models": [], "loaded": [], "error": ""}
         out.update({"library": s["library"], "web": s["web"], "webProvider": s["webProvider"],
-                    "autoSuggest": s["autoSuggest"], "autoSuggestIntervalDays": s.get("autoSuggestIntervalDays", 1)})
+                    "autoSuggest": s["autoSuggest"], "autoSuggestIntervalDays": s.get("autoSuggestIntervalDays", 1),
+                    "autoDaily": s.get("autoDaily", True)})
         with db.reader(self.cfg) as conn:
             out["queue"] = len(memory.queue_list(conn, "pending"))
             out["index"] = memory.index_size(conn)
@@ -468,6 +469,109 @@ class Assistant:
             w += dt.timedelta(days=7)
         return made
 
+    # ------------------------------------------------------------ короткий ежедневный анализ
+    def daily_insight(self, analytics: dict | None = None) -> dict:
+        """Накопительный фоновый разбор новых записей за текущие сутки."""
+        self._require()
+        s = self.settings()
+        today = self._today()
+        date_key = today.isoformat()
+        with db.reader(self.cfg) as conn:
+            nodes = {n["id"]: n for n in repo.list_nodes(conn) if not n.get("archived")}
+            journal = memory.journal_entries(conn, date_key, date_key)
+            checks = []
+            for row in conn.execute(
+                "SELECT date, node_id, result FROM checks WHERE date = ? ORDER BY node_id",
+                (date_key,),
+            ):
+                node = nodes.get(row["node_id"])
+                if node and node["type"] in ("habit", "action"):
+                    checks.append({"date": row["date"], "element": node["title"],
+                                   "type": TYPE_RU.get(node["type"], node["type"]), "result": row["result"]})
+            metrics = []
+            for row in conn.execute(
+                "SELECT date, metric_id, value FROM metric_values WHERE date = ? ORDER BY metric_id",
+                (date_key,),
+            ):
+                node = nodes.get(row["metric_id"])
+                if node and node["type"] == "metric":
+                    metrics.append({"date": row["date"], "metric": node["title"],
+                                    "unit": node.get("unit") or "", "value": row["value"]})
+            previous_scan = memory.get_summary(conn, f"daily:scan:{date_key}")
+            baseline = memory.get_summary(conn, f"daily:baseline:{date_key}")
+            previous_state = memory.get_summary(conn, "daily:state")
+
+        events = {"date": date_key, "journal": journal, "checks": checks, "metrics": metrics}
+        source = memory.fingerprint(json.dumps(events, ensure_ascii=False, sort_keys=True, default=str))
+        if not journal and not checks and not metrics:
+            # Удалённые за день записи не должны оставаться в хронике и накопительном состоянии.
+            if baseline or previous_scan:
+                with db.session(self.cfg) as conn:
+                    conn.execute("DELETE FROM ai_summaries WHERE key IN (?, ?)", (f"daily:{date_key}", f"daily:scan:{date_key}"))
+                    if baseline:
+                        memory.put_summary(conn, "daily:state", baseline["source"], baseline["text"])
+                    else:
+                        conn.execute("DELETE FROM ai_summaries WHERE key = 'daily:state'")
+            return {"updated": False, "reply": "", "stats": {"model": s["model"]}}
+        if previous_scan and previous_scan["source"] == source:
+            return {"updated": False, "reply": "", "stats": {"model": s["model"]}}
+
+        # Фиксируем базовое состояние на начало дня. Повторные обновления за день
+        # пересобираются из этой базы и полного набора сегодняшних событий, поэтому
+        # удалённые или исправленные записи не остаются в накопительном выводе.
+        if not baseline:
+            baseline = previous_state or {"source": "", "text": ""}
+            with db.session(self.cfg) as conn:
+                memory.put_summary(conn, f"daily:baseline:{date_key}", baseline["source"], baseline["text"])
+
+        # Сохраняем проверяемую ежедневную хронику отдельно от накопительного вывода ИИ.
+        by_date = {
+            "journal": journal,
+            "checks": checks,
+            "metrics": metrics,
+        }
+        lines = [date_key]
+        lines += [f"Дневник ({e['type']}): {e['text'][:500]}" for e in journal]
+        lines += [f"{e['type']} «{e['element']}»: {e['result']}" for e in checks]
+        lines += [f"Метрика «{e['metric']}»: {e['value']} {e['unit']}".strip() for e in metrics]
+        day_source = memory.fingerprint(json.dumps(by_date, ensure_ascii=False, sort_keys=True, default=str))
+        with db.session(self.cfg) as conn:
+            memory.put_summary(conn, f"daily:{date_key}", day_source, "\n".join(lines))
+
+        compact_events = {
+            "date": date_key,
+            "journal": [{"date": e["date"], "type": e["type"], "tags": e["tags"], "text": e["text"][:500]}
+                        for e in journal[-12:]],
+            "habit_and_action_marks": checks[-24:],
+            "metric_values": metrics[-24:],
+        }
+        context = [
+            "ПРЕДЫДУЩАЯ НАКОПЛЕННАЯ КАРТИНА ДО НАЧАЛА СЕГОДНЯ:",
+            baseline["text"][:1400] if baseline["text"] else "(пока нет предыдущей сводки)",
+            "",
+            "ВСЕ АКТУАЛЬНЫЕ ДАННЫЕ ЗА СЕГОДНЯ:",
+            json.dumps(compact_events, ensure_ascii=False, separators=(",", ":")),
+            "",
+            "ТЕКУЩИЕ ПОКАЗАТЕЛИ LIFEGRAPH:",
+            self._analytics_text(analytics or {}, {}),
+        ]
+        r = self.client().chat(
+            s["model"],
+            [{"role": "system", "content": prompt("daily")},
+             {"role": "user", "content": "\n".join(context)}],
+            think=False, temperature=0.3, num_ctx=min(int(s["numCtx"]), 4096),
+            keep_alive=s["keepAlive"], num_predict=140,
+        )
+        reply = re.sub(r"<think>.*?</think>", "", r.get("content", ""), flags=re.S).strip()
+        if not reply:
+            raise OllamaError("Модель не сформировала ежедневный вывод")
+        with db.session(self.cfg) as conn:
+            memory.put_summary(conn, "daily:state", source, reply[:1800])
+            memory.put_summary(conn, f"daily:scan:{date_key}", source, "Последние события обработаны")
+        return {"updated": True, "reply": reply, "stats": {
+            k: r.get(k) for k in ("ms", "loadMs", "promptMs", "promptTokens", "evalTokens", "tokensPerSec")
+        } | {"model": s["model"]}}
+
     # ------------------------------------------------------------ главный вход
     def chat(self, mode: str, text: str, analytics: dict | None = None, focus: str | None = None, days: int | None = None, save: bool = True,
              web_queries: list[str] | None = None, use_library: bool | None = None) -> dict:
@@ -562,19 +666,20 @@ class Assistant:
         else:
             period = days or (30 if mode == "journal" else 7)
             d_from = today - dt.timedelta(days=period - 1)
-            ctx = [head, f"Период: {d_from.isoformat()} — {today.isoformat()} ({period} дн.)."]
-            if mode == "review" or period > 14:
+            if mode == "journal" and period > 14:
                 self.summarize_weeks(d_from, today)
+            raw_from = max(d_from, today - dt.timedelta(days=6)) if mode == "journal" and period > 14 else d_from
+            ctx = [head, f"Период: {d_from.isoformat()} — {today.isoformat()} ({period} дн.)."]
             with db.reader(self.cfg) as conn:
-                raw_from = max(d_from, today - dt.timedelta(days=6)) if period > 14 else d_from
                 graph_nodes, _, _, _ = self._graph(conn)
                 older = []
-                w = memory.week_start(d_from)
-                while w < memory.week_start(raw_from):
-                    sm = memory.get_summary(conn, f"week:{w.isoformat()}")
-                    if sm:
-                        older.append(f"Неделя с {fmt_date(w.isoformat())}:\n{sm['text']}")
-                    w += dt.timedelta(days=7)
+                if mode == "journal" and period > 14:
+                    w = memory.week_start(d_from)
+                    while w < memory.week_start(raw_from):
+                        sm = memory.get_summary(conn, f"week:{w.isoformat()}")
+                        if sm:
+                            older.append(f"Неделя с {fmt_date(w.isoformat())}:\n{sm['text']}")
+                        w += dt.timedelta(days=7)
                 entries = memory.journal_entries(conn, raw_from.isoformat(), today.isoformat())
                 metric_lines = self._metric_weeks(conn, d_from, today)
             ctx += ["", "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, приоритетный контекст):",
@@ -585,17 +690,27 @@ class Assistant:
                     *(graph_edges or ["(связей нет)"])]
             if older:
                 ctx += ["", "КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", *older]
-            ctx += ["", "ДНЕВНИК:" if not older else "ДНЕВНИК (последние дни):", *([self._entry_line(e) for e in entries] or ["(записей нет)"])]
+            ctx += ["", "ДНЕВНИК:" if not older else "ДНЕВНИК (последние дни):",
+                    *([self._entry_line(e) for e in entries] or ["(записей нет)"])]
             if metric_lines:
                 ctx += ["", "МЕТРИКИ (средние по неделям):", *metric_lines]
             if mode == "review":
                 ctx += ["", "АНАЛИТИКА:", self._analytics_text(analytics, {})]
             body = "\n".join(ctx)
-            if len(body) > 24000:
-                body = body[:24000] + "\n…(обрезано)"
+            if len(body) > 16000:
+                body = body[:16000] + "\n…(контекст сокращён для ускорения обзора)"
             ask = text or ("Проанализируй дневник за период." if mode == "journal" else "Проведи обзор периода.")
             messages = [{"role": "system", "content": prompt(mode)}, {"role": "user", "content": body + f"\n\nЗАПРОС: {ask}"}]
-            r = self.client().chat(s["model"], messages, think=(mode == "review"), temperature=0.6, num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
+            if mode == "review":
+                r = self.client().chat(
+                    s["model"], messages, think=True, temperature=0.35,
+                    num_ctx=min(int(s["numCtx"]), 8192), keep_alive=s["keepAlive"], num_predict=800,
+                )
+            else:
+                r = self.client().chat(
+                    s["model"], messages, think=False, temperature=0.6,
+                    num_ctx=s["numCtx"], keep_alive=s["keepAlive"],
+                )
             reply = re.sub(r"<think>.*?</think>", "", r["content"], flags=re.S).strip()
             result = {"mode": mode, "reply": reply, "commands": [], "notes": [], "days": period}
 
