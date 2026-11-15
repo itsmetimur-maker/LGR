@@ -753,7 +753,7 @@ def test_all_node_descriptions_are_in_assistant_and_suggestion_context(env):
     assert c.post("/api/sync", json={"nodes": {"upsert": nodes}, "edges": {"upsert": edges}}).status_code == 200
     fake.replies = ['{"reply":"Учёл описания.","commands":[]}']
     c.post("/api/ai/chat", json={"text": "Проанализируй мою систему", "library": False})
-    context = "\n".join(m["content"] for m in fake.calls[-1]["messages"])
+    context = "\\n".join(m["content"] for m in fake.calls[-1]["messages"])
     assert "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ" in context
     assert "minutes" in context and "schedule" in context and "capacity" in context
     assert "Пробежка —influences (+0.7)→ Свободное время" in context
@@ -762,7 +762,7 @@ def test_all_node_descriptions_are_in_assistant_and_suggestion_context(env):
 
     fake.replies = ['{"suggestions":[]}']
     c.post("/api/ai/suggest", json={})
-    context = "\n".join(m["content"] for m in fake.calls[-1]["messages"])
+    context = "\\n".join(m["content"] for m in fake.calls[-1]["messages"])
     assert "Пробежка —influences (+0.7)→ Свободное время" in context
     for desc in descriptions.values():
         assert desc in context
