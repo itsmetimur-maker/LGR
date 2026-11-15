@@ -382,6 +382,16 @@ def test_daily_insight_accumulates_recent_events_and_skips_unchanged_snapshot(en
     assert "Пробежка" in context and "Сон" in context
 
 
+def test_auto_daily_setting_can_be_disabled(env):
+    c, _, _ = env
+    saved = c.put("/api/ai/config", json={"ai": {"autoDaily": False}})
+    assert saved.status_code == 200
+    assert c.get("/api/ai/status").json()["autoDaily"] is False
+    enabled = c.put("/api/ai/config", json={"ai": {"autoDaily": True}})
+    assert enabled.status_code == 200
+    assert c.get("/api/ai/status").json()["autoDaily"] is True
+
+
 # ------------------------------------------------------------- очередь «сделать дома»
 def test_queue_add_run(env):
     c, fake, _ = env
