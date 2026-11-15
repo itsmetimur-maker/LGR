@@ -163,6 +163,7 @@ svg text{font-family:var(--font)}
 /* ---------- panel ---------- */
 #panel{position:fixed;z-index:25;top:0;right:var(--assistant-width);bottom:0;width:min(340px,calc(100vw - var(--assistant-width) - 230px));display:none;background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow);overflow:auto;padding:16px;min-height:0}
 #app.panel-open #panel{display:block}
+.panel-close{margin-bottom:12px}
 #panel h2{font-size:16px;margin:0 0 4px}
 .ptype{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:10px}
 .ptabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin:10px -16px 12px;padding:0 12px}
@@ -233,7 +234,7 @@ svg text{font-family:var(--font)}
 
 :fullscreen #graphWrap,#graphWrap:fullscreen{background:var(--bg)}
 @media (max-width:1100px){#app{grid-template-columns:64px minmax(0,1fr) var(--assistant-width)}.nav-item .lbl,.nav-item .kbd,.logo span,.save-state span{display:none}}
-@media (max-width:760px){#app{--assistant-width:48px;grid-template-columns:56px minmax(0,1fr) 48px}#app.assistant-expanded{grid-template-columns:56px minmax(0,1fr)}#app.assistant-expanded #chat{position:fixed;z-index:35;top:0;right:0;bottom:0;width:min(560px,calc(100vw - 56px));}#app:not(.assistant-expanded) #chat .chat-heading,#app:not(.assistant-expanded) #chat .chat-controls .chat-expand,#app:not(.assistant-expanded) #chatLog,#app:not(.assistant-expanded) #aiBar,#app:not(.assistant-expanded) #chatSuggest,#app:not(.assistant-expanded) .chat-input{display:none}#app:not(.assistant-expanded) #chat .chat-head{height:100%;padding:10px 3px;justify-content:center}#app:not(.assistant-expanded) #chat .chat-controls{height:100%;align-items:center}#panel{right:48px;width:calc(100vw - 104px)}}
+@media (max-width:760px){#app{--assistant-width:48px;grid-template-columns:56px minmax(0,1fr) 48px}#app.assistant-expanded{grid-template-columns:56px minmax(0,1fr)}#app.assistant-expanded #chat{position:fixed;z-index:35;top:0;right:0;bottom:0;width:min(560px,calc(100vw - 56px));}#app:not(.assistant-expanded) #chat .chat-heading,#app:not(.assistant-expanded) #chat .chat-controls .chat-expand,#app:not(.assistant-expanded) #chatLog,#app:not(.assistant-expanded) #aiBar,#app:not(.assistant-expanded) #chatSuggest,#app:not(.assistant-expanded) .chat-input{display:none}#app:not(.assistant-expanded) #chat .chat-head{height:100%;padding:10px 3px;justify-content:center}#app:not(.assistant-expanded) #chat .chat-controls{height:100%;align-items:center}#panel{right:48px;width:calc(100vw - 104px)}#app.assistant-expanded #panel{display:none}}
 .tbl td.small{white-space:nowrap}
 #toolbar .btn{padding:5px 9px}
 #toolbar .search .inp{width:170px}
