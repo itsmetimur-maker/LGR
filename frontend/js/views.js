@@ -297,11 +297,32 @@ const Views = {
     render(){
       const s = D.s.settings; const arch = D.s.nodes.filter(n => n.archived);
       const kb = JSON.stringify(D.s).length / 1024;
+      const prompts = s.assistantPrompts || [];
       return `<div class="grid2">
         <div class="card"><h3>Внешний вид</h3>
           <div class="row"><span>Тема</span><div class="seg" style="margin-left:auto"><button class="${s.theme==='light'?'on':''}" data-act="theme" data-v="light">Светлая</button><button class="${s.theme==='dark'?'on':''}" data-act="theme" data-v="dark">Тёмная</button></div></div>
           <div class="section-title">Пороги диагностики</div>
           ${[['wipLimit','Лимит активных целей',1,30],['abandonDays','«Сфера заброшена» через, дней',3,90],['imbalancePp','Дисбаланс сфер, п.п.',5,50],['bottleneckShare','Узкое место: доля влияния, %',10,90]].map(([k,l,a,b]) => `<label class="fld row"><span style="flex:1;margin:0">${l}</span><input class="inp sm" type="number" min="${a}" max="${b}" value="${s[k]}" data-ch="setting" data-k="${k}" style="width:80px"></label>`).join('')}
+        </div>
+        <div class="card assistant-prompts-card">
+          <h3>Заготовки запросов помощника <span class="sub">${prompts.length} из 20</span></h3>
+          <div class="small muted" style="margin-bottom:10px">Эти кнопки отображаются в чате помощника. Изменение текста сохраняется автоматически.</div>
+          ${prompts.length ? prompts.map((p, i) => `<div class="assistant-prompt-row">
+            <div class="assistant-prompt-editor"><span class="small faint">${i + 1}.</span><textarea class="inp" rows="2" maxlength="500" aria-label="Текст заготовки ${i + 1}" data-ch="assistantPromptText" data-id="${esc(p.id)}">${esc(p.text)}</textarea></div>
+            <div class="assistant-prompt-actions">
+              <button class="btn sm ghost" data-act="assistantPromptMove" data-id="${esc(p.id)}" data-dir="-1" title="Переместить выше" aria-label="Переместить выше" ${i === 0 ? 'disabled' : ''}>↑</button>
+              <button class="btn sm ghost" data-act="assistantPromptMove" data-id="${esc(p.id)}" data-dir="1" title="Переместить ниже" aria-label="Переместить ниже" ${i === prompts.length - 1 ? 'disabled' : ''}>↓</button>
+              <button class="btn sm ghost danger" data-act="assistantPromptDelete" data-id="${esc(p.id)}" title="Удалить заготовку" aria-label="Удалить заготовку">×</button>
+            </div>
+          </div>`).join('') : '<div class="muted small" style="margin:8px 0">Заготовок пока нет. Добавьте первую ниже.</div>'}
+          <div class="row wrap" style="margin-top:12px">
+            <input class="inp" id="assistantPromptNew" maxlength="500" placeholder="Текст новой заготовки…" style="flex:1;min-width:180px">
+            <button class="btn sm primary" data-act="assistantPromptAdd" ${prompts.length >= 20 ? 'disabled' : ''}>Добавить</button>
+          </div>
+          <div class="row wrap" style="margin-top:8px;justify-content:space-between">
+            <span class="small faint">До 20 заготовок · до 500 символов каждая</span>
+            <button class="btn sm" data-act="assistantPromptDefaults">Вернуть стандартные</button>
+          </div>
         </div>
         <div class="card"><h3>Данные <span class="sub">${D.s.nodes.length} узлов · ${D.s.edges.length} связей · ${Math.round(kb)} КБ</span></h3>
           <div class="small muted" style="margin-bottom:10px">${Store.memoryOnly ? 'Режим теста: изменения не сохраняются.' : Store.server ? 'Данные хранятся в базе SQLite на этом компьютере и сохраняются автоматически после каждого изменения.' : Store.persistOk ? 'Данные сохраняются в хранилище этого браузера (localStorage) автоматически. Сделайте экспорт, чтобы перенести их.' : 'Браузер не даёт сохранять данные — работа только в памяти до закрытия вкладки. Используйте экспорт.'}</div>

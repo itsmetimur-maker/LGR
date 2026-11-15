@@ -248,3 +248,14 @@ svg text{font-family:var(--font)}
 .sugg{border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px;background:var(--surface)}
 .sugg:hover{border-color:var(--accent)}
 #suggCard .pill{flex:none}
+
+.assistant-prompt-row{display:flex;align-items:flex-start;gap:8px;padding:9px 0;border-bottom:1px solid var(--border)}
+.assistant-prompt-row:last-of-type{border-bottom:0}
+.assistant-prompt-editor{display:flex;align-items:flex-start;gap:8px;flex:1;min-width:0}
+.assistant-prompt-editor>span{width:20px;flex:none;padding-top:8px}
+.assistant-prompt-editor textarea{flex:1;min-width:0;resize:vertical;line-height:1.4}
+.assistant-prompt-actions{display:flex;gap:2px;flex:none}
+.assistant-prompt-actions .btn{min-width:28px;padding:4px 6px}
+.assistant-prompt-actions .btn:disabled{opacity:.3;cursor:default}
+.assistant-prompts-card .row input{min-width:0}
+@media (max-width:520px){.assistant-prompt-row{gap:5px}.assistant-prompt-actions{flex-direction:column}.assistant-prompt-actions .btn{min-width:30px}}

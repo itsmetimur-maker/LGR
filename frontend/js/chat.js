@@ -16,7 +16,7 @@ const Chat = {
   cards: {}, n: 0,
   init(){
     this.setSize('normal');
-    $('#chatSuggest').innerHTML = ['Покажи слабые места', 'Проанализируй вес узла работа и предложи перераспределение', 'Добавь цель повысить выносливость', 'Свяжи навык бег с целью выносливости', 'Что на сегодня?', 'Прогноз по целям', 'Сон 7,5'].map(s => `<button class="btn sm" data-act="chatSug" data-v="${esc(s)}">${esc(s)}</button>`).join('');
+    this.renderPrompts();
     $('#chatInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); this.send(e.target.value); } if (e.key === 'Escape') { e.target.blur(); } });
     $('#chatLog').addEventListener('click', e => {
       const button = e.target.closest('[data-chat-copy]');
@@ -30,6 +30,10 @@ const Chat = {
       AI.makeDailyInsight();
       AI.autoSuggest();
     });
+  },
+  renderPrompts(){
+    const prompts = D.s.settings.assistantPrompts || [];
+    $('#chatSuggest').innerHTML = prompts.map(p => `<button class="btn sm" data-act="chatSug" data-v="${esc(p.text)}" title="${esc(p.text)}">${esc(p.text)}</button>`).join('');
   },
   open(v){
     if (v) {

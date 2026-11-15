@@ -32,7 +32,7 @@ const App = {
   },
   applyTheme(){ document.documentElement.dataset.theme = D.s.settings.theme || 'light'; },
   onChange(kind){
-    if (kind === 'reset') { this.applyTheme(); Graph.restyle(); if (this.sel && !(this.sel.kind === 'node' ? D.node(this.sel.id) : D.s.edges.find(e => e.id === this.sel.id))) this.sel = null; }
+    if (kind === 'reset') { this.applyTheme(); Graph.restyle(); if (this.sel && !(this.sel.kind === 'node' ? D.node(this.sel.id) : D.s.edges.find(e => e.id === this.sel.id))) this.sel = null; if (typeof Chat !== 'undefined') Chat.renderPrompts(); }
     Graph.sync();
     if (this.view !== 'graph' && kind !== 'journal') this.renderView();
     if (this.view === 'graph') $('#toolbar').innerHTML = Views.graph.toolbar();
@@ -390,6 +390,35 @@ const Act = {
   treeAll: d => { const c = Views.tree.collapsed; c.clear(); if (d.v === '0') D.nodes().filter(n => ['goal','sphere'].includes(n.type)).forEach(n => c.add(n.id)); App.renderView(); },
   jColor: d => { Views.journal.colorBy = d.v; App.renderView(); }, jDay: d => { App.day = d.d; App.renderView(); },
   mSel: d => { Views.metrics.sel = d.id; App.renderView(); }, mPeriod: d => { Views.metrics.period = +d.v; App.renderView(); },
+  assistantPromptAdd: () => {
+    const input = $('#assistantPromptNew'); const text = input?.value.trim() || '';
+    const prompts = D.s.settings.assistantPrompts || [];
+    if (!text) return toast('Введите текст заготовки', 'bad');
+    if (text.length > 500) return toast('Максимум 500 символов', 'bad');
+    if (prompts.length >= 20) return toast('Можно сохранить не более 20 заготовок', 'bad');
+    Store.change('Добавлена заготовка запроса помощника', s => { s.settings.assistantPrompts.push({id:uid('prompt'), text}); });
+    Chat.renderPrompts();
+  },
+  assistantPromptMove: d => {
+    const prompts = D.s.settings.assistantPrompts || []; const from = prompts.findIndex(p => p.id === d.id);
+    const to = from + Number(d.dir);
+    if (from < 0 || to < 0 || to >= prompts.length) return;
+    Store.change('Изменён порядок заготовок помощника', s => { const list = s.settings.assistantPrompts; const [item] = list.splice(from, 1); list.splice(to, 0, item); });
+    Chat.renderPrompts();
+  },
+  assistantPromptDelete: d => {
+    const prompts = D.s.settings.assistantPrompts || [];
+    if (!prompts.some(p => p.id === d.id)) return;
+    Store.change('Удалена заготовка запроса помощника', s => { s.settings.assistantPrompts = s.settings.assistantPrompts.filter(p => p.id !== d.id); });
+    Chat.renderPrompts();
+  },
+  assistantPromptDefaults: async () => {
+    if (!await UI.confirm('Вернуть семь стандартных заготовок? Текущий список будет заменён.', 'Вернуть стандартные')) return;
+    Store.change('Восстановлены стандартные заготовки помощника', s => {
+      s.settings.assistantPrompts = DEFAULT_ASSISTANT_PROMPTS.map((text, i) => ({id:'assistant-' + (i + 1), text}));
+    });
+    Chat.renderPrompts();
+  },
   theme: d => Store.change('Тема оформления', s => { s.settings.theme = d.v; }, {kind:'reset'}),
   exportJson: () => IO.json(), exportCsv: () => IO.csvMetrics(), exportJournal: () => IO.csvJournal(), exportGraphml: () => IO.graphml(),
   welcomeDemo: () => { UI.close(); Store.replace(makeDemo(), 'Загружены демо-данные'); Graph.needsLayout = true; Graph.sync(); },
@@ -461,6 +490,18 @@ const Ch = {
   depth: t => { D.s.settings.focusDepth = +t.value; Store.save(); Graph.applyView(); },
   treeClosed: t => { Views.tree.showClosed = t.checked; App.renderView(); },
   mCmp: t => { Views.metrics.cmp = t.value; App.renderView(); },
+  assistantPromptText: t => {
+    const prompt = D.s.settings.assistantPrompts.find(p => p.id === t.dataset.id);
+    const text = t.value.trim();
+    if (!prompt) return;
+    if (!text) { toast('Текст заготовки не может быть пустым', 'bad'); App.renderView(); return; }
+    if (prompt.text === text) return;
+    Store.change('Изменён текст заготовки помощника', s => {
+      const item = s.settings.assistantPrompts.find(p => p.id === t.dataset.id);
+      if (item) item.text = text.slice(0, 500);
+    });
+    Chat.renderPrompts();
+  },
   setting: t => Store.change('Настройки диагностики', s => { s.settings[t.dataset.k] = Number(t.value); }),
   importJson: t => { t.files[0] && IO.importJson(t.files[0]); t.value = ''; },
   importMd: t => { t.files[0] && IO.importMd(t.files[0]); t.value = ''; },
