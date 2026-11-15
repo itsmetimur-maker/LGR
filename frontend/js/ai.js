@@ -182,7 +182,7 @@ const AI = {
     await this.refresh();
   },
   async runQueue(){
-    const r = await fetch('api/ai/queue/run', {method: 'POST'}); const j = await r.json().catch(() => ({}));
+    const r = await this.withLLM(() => fetch('api/ai/queue/run', {method: 'POST'})); const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || 'ошибка');
     const items = await (await fetch('api/ai/queue', {cache: 'no-store'})).json();
     await this.refresh();
