@@ -33,7 +33,8 @@ const Chat = {
   },
   open(v){
     if (v) {
-      if ($('#app').classList.contains('assistant-collapsed')) this.setSize('normal');
+      if (window.innerWidth <= 760) this.setSize('expanded');
+      else if ($('#app').classList.contains('assistant-collapsed')) this.setSize('normal');
       setTimeout(() => $('#chatInput').focus(), 30);
     }
   },
@@ -56,6 +57,11 @@ const Chat = {
     }
   },
   toggleSize(){
+    if (window.innerWidth <= 760) {
+      const expanded = $('#app').classList.contains('assistant-expanded');
+      this.setSize(expanded ? 'collapsed' : 'expanded');
+      return;
+    }
     const collapsed = $('#app').classList.contains('assistant-collapsed');
     this.setSize(collapsed ? 'normal' : 'collapsed');
   },
