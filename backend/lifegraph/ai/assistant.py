@@ -653,15 +653,6 @@ class Assistant:
                 # Если ежедневная сводка уже есть, не дублируем её исходными записями.
                 # Для дней без сводки оставляем первичные записи — факты не теряются.
                 entries = [e for e in all_entries if e["date"] not in summarized_dates]
-                if not older:
-                    # Старые недельные конспекты используем только если они уже существуют;
-                    # их генерация во время обзора не запускается.
-                    w = memory.week_start(d_from)
-                    while w < memory.week_start(today + dt.timedelta(days=1)):
-                        sm = memory.get_summary(conn, f"week:{w.isoformat()}")
-                        if sm:
-                            older.append(f"Неделя с {fmt_date(w.isoformat())}:\n{sm['text']}")
-                        w += dt.timedelta(days=7)
                 metric_lines = self._metric_weeks(conn, d_from, today)
             ctx += ["", "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, приоритетный контекст):",
                     *(self._descriptions_text(graph_nodes) or ["(описаний нет)"])]
@@ -670,15 +661,16 @@ class Assistant:
             ctx += ["", "СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:",
                     *(graph_edges or ["(связей нет)"])]
             if older:
-                ctx += ["", "КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", *older]
+                summary_title = "НАКОПЛЕННЫЕ ЕЖЕДНЕВНЫЕ СВОДКИ:" if daily_rows else "РАНЕЕ СОХРАНЁННЫЕ КОНСПЕКТЫ:"
+                ctx += ["", summary_title, *older]
             ctx += ["", "ДНЕВНИК:" if not older else "ДНЕВНИК (последние дни):", *([self._entry_line(e) for e in entries] or ["(записей нет)"])]
             if metric_lines:
                 ctx += ["", "МЕТРИКИ (средние по неделям):", *metric_lines]
             if mode == "review":
                 ctx += ["", "АНАЛИТИКА:", self._analytics_text(analytics, {})]
             body = "\n".join(ctx)
-            if len(body) > 24000:
-                body = body[:24000] + "\n…(обрезано)"
+            if len(body) > 16000:
+                body = body[:16000] + "\n…(контекст сокращён для ускорения обзора)"
             ask = text or ("Проанализируй дневник за период." if mode == "journal" else "Проведи обзор периода.")
             messages = [{"role": "system", "content": prompt(mode)}, {"role": "user", "content": body + f"\n\nЗАПРОС: {ask}"}]
             r = self.client().chat(
