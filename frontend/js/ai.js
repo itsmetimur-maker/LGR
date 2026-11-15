@@ -81,7 +81,7 @@ const AI = {
     try {
       const r = await this.withLLM(() => this.post('api/ai/daily', {analytics: this.snapshot()}));
       if (r.updated && r.reply && typeof Chat !== 'undefined') {
-        const message = Chat.bot('<span class="faint small">Ежедневное наблюдение LifeGraph</span><div style="margin-top:5px">' + this.md(r.reply) + '</div>');
+        const message = Chat.bot('<div class="small" style="font-weight:700;margin-bottom:7px">Ежедневное наблюдение LifeGraph</div><div>' + this.md(r.reply) + '</div>');
         const bub = message.querySelector('.bub');
         const st = r.stats || {};
         if (st.ms) bub.insertAdjacentHTML('beforeend', '<div class="faint small" style="margin-top:6px">Фоновый разбор · ' + fmtNum(st.ms / 1000) + ' с</div>');
@@ -132,7 +132,7 @@ const AI = {
       const r = await this.withLLM(() => this.post('api/ai/suggest', {analytics: this.snapshot(), webQueries: wq}));
       this.suggestions = r.suggestions; this.suggNotes = r.notes || [];
       if (!r.added.length && !this.suggNotes.length) this.suggNotes = ['Новых подсказок нет — ИИ не нашёл, что добавить к уже предложенному.'];
-      if (notify && r.added.length) Chat.bot(esc('Я обнаружил изменения в модели жизни и подготовил предложения: ' + r.added.map(x => x.title).join('; ') + '. Посмотри карточки «Подсказки ИИ» и реши, что принять.'));
+      if (notify && r.added.length) Chat.bot('<div class="small" style="font-weight:700;margin-bottom:7px">Анализ модели жизни</div>' + esc('Я обнаружил изменения в модели жизни и подготовил предложения: ' + r.added.map(x => x.title).join('; ') + '. Посмотри предложения ниже и реши, что принять.'));
     } catch(e) { this.suggNotes = ['Не удалось получить подсказки: ' + e.message]; }
     this.suggBusy = false; await this.refresh(); this.renderSuggestions();
   },
@@ -150,7 +150,7 @@ const AI = {
   suggHtml(){
     const SRC = {data: ['ваши данные', ''], library: ['библиотека', 'acc'], web: ['интернет', 'warn'], general: ['общая рекомендация, без источника', '']};
     const canAsk = this.on;
-    let h = `<h3>Подсказки ИИ <span class="sub">${this.suggestions.length ? this.suggestions.length + ' · вы решаете, что применить' : ''}</span></h3>`;
+    let h = `<h3>Анализ модели жизни <span class="sub">${this.suggestions.length ? this.suggestions.length + ' предложений · решение за вами' : ''}</span></h3>`;
     h += this.suggestions.map(sg => `<div class="sugg">
         <div class="row" style="align-items:flex-start"><b style="flex:1">${esc(sg.title)}</b><span class="pill ${SRC[sg.source]?.[1] || ''}">${SRC[sg.source]?.[0] || sg.source}</span></div>
         <div class="small muted" style="margin:3px 0">${esc(sg.reason)}</div>
