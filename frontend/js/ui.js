@@ -39,7 +39,7 @@ const App = {
     this.renderPanel(); this.renderFoot();
   },
   setView(v){
-    this.view = v; history.replaceState(null, '', '#' + v);
+    this.view = v; history.replaceState(null, '', '#' + v); this.renderChatContext();
     $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.v === v));
     const isG = v === 'graph'; $('#graphWrap').style.display = isG ? 'block' : 'none'; $('#view').style.display = isG ? 'none' : 'block';
     if (isG) { Graph.resize(); if (Graph.needsLayout) { Graph.needsLayout = false; this._fitted = true; setTimeout(() => Graph.layout({randomize: true}), 30); } else if (!this._fitted) { this._fitted = true; setTimeout(() => Graph.cy.fit(undefined, 30), 50); } Graph.selectNode(this.sel?.kind === 'node' ? this.sel.id : null); }
@@ -57,12 +57,13 @@ const App = {
     s.addEventListener('keydown', e => { if (e.key === 'Enter' && list[0]) { this.select(list[0]); Graph.center(list[0]); } if (e.key === 'Escape') { s.value = ''; Graph.highlight(null); } });
   },
   select(id){
-    this.sel = id ? {kind:'node', id} : null; this.panelTab = this.panelTab === 'edge' ? 'props' : this.panelTab;
+    this.sel = id ? {kind:'node', id} : null; this.panelTab = this.panelTab === 'edge' ? 'props' : this.panelTab; this.renderChatContext();
     Graph.selectNode(id); this.renderPanel();
     if (this.view === 'tree') $$('#tree .tnode').forEach(el => el.classList.toggle('sel', el.dataset.id === id));
   },
-  selectEdge(id){ this.sel = {kind:'edge', id}; this.renderPanel(); },
-  renderPanel(){ $('#panel').innerHTML = Panel.render(); Panel.after(); },
+  selectEdge(id){ this.sel = {kind:'edge', id}; this.renderChatContext(); this.renderPanel(); },
+  renderPanel(){ $('#panel').innerHTML = (this.sel ? '<button class="btn sm ghost panel-close" data-act="panelClose">× Закрыть</button>' : '') + Panel.render(); $('#app').classList.toggle('panel-open', !!this.sel); Panel.after(); },
+  renderChatContext(){ const el = $('#chatContext'); if (!el) return; const n = this.sel?.kind === 'node' ? D.node(this.sel.id) : null; el.textContent = (NAV[this.view]?.[1] || 'LifeGraph') + (n ? ' · ' + n.title : ''); },
   renderFoot(){
     $('#saveState').innerHTML = Store.memoryOnly ? '<i class="dot warn"></i><span>Тестовые данные (не сохраняются)</span>'
       : Store.server ? ({ok:'<i class="dot"></i><span>Сохранено на сервере</span>', pending:'<i class="dot"></i><span>Изменения…</span>', saving:'<i class="dot"></i><span>Сохраняю…</span>',
@@ -405,7 +406,9 @@ const Act = {
   stressEnd: () => { Store.memoryOnly = false; Store.state = stressBackup; stressBackup = null; Store.undoStack = []; Graph.cy.elements().remove(); Store.commit('reset'); Graph.sync({layout: !D.nodes().every(n => n.pos)}); App.setView('settings'); toast('Ваши данные возвращены'); },
   quick: () => UI.quick(), planDay: () => UI.planDay(), chatFocus: () => { Chat.open(true); },
   aiDecompose: d => { Chat.open(true); Chat.send(`разложи цель ${D.node(d.id).title}`); },
-  chatTog: () => Chat.open(!$('#chat').classList.contains('open')),
+  panelClose: () => App.select(null),
+  chatTog: () => Chat.toggleSize(),
+  chatExpand: () => Chat.toggleExpand(),
   chatSend: () => Chat.send($('#chatInput').value),
   chatSug: d => Chat.send(d.v),
   cmdApply: d => Chat.apply(d.id), cmdCancel: d => Chat.cancel(d.id), cmdPick: d => Chat.pick(d.id, d.v),
