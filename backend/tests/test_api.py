@@ -69,7 +69,7 @@ def test_sync_roundtrip_all_entities(client):
         "metricValues": {"upsert": [["n3", "2026-11-09", 5.2]]},
         "journal": {"upsert": {"2026-11-09": {"text": "Пробежал 5,2 км", "t": 1}}},
         "reviews": {"upsert": {"2026-11-09": {"wins": "много"}}},
-        "settings": {"theme": "dark", "wipLimit": 5},
+        "settings": {"theme": "dark", "wipLimit": 5, "assistantPrompts": [{"id": "p1", "text": "Проверь противоречия в целях"}]},
         "log": [{"t": 1, "label": "первое"}, {"t": 2, "label": "второе", "ids": ["n2"], "origin": "ai"}],
     }
     r = client.post("/api/sync", json=ops)
@@ -78,6 +78,7 @@ def test_sync_roundtrip_all_entities(client):
     n2 = next(n for n in s["nodes"] if n["id"] == "n2")
     assert n2["deadline"] == "2027-05-01" and n2["targetValue"] == 10 and n2["pos"] == {"x": 10.5, "y": -3}
     assert next(n for n in s["nodes"] if n["id"] == "n1")["color"] == "#2f9e6b"
+    assert s["settings"]["assistantPrompts"] == [{"id": "p1", "text": "Проверь противоречия в целях"}]
     assert next(n for n in s["nodes"] if n["id"] == "n4")["schedule"]["days"] == [1, 3]
     assert {e["id"] for e in s["edges"]} == {"e1", "e2", "e3"}
     assert next(e for e in s["edges"] if e["id"] == "e3")["comment"] == "мешает"
