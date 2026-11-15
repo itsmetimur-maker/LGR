@@ -192,7 +192,9 @@ const AI = {
   async config(patch){
     const r = await fetch('api/ai/config', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ai: patch})});
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'ошибка');
-    return this.refresh();
+    const status = await this.refresh();
+    if (patch.autoDaily === true) this.makeDailyInsight();
+    return status;
   },
 
   /** Простой Markdown → HTML: **жирный**, списки «- » и «1.», абзацы */
