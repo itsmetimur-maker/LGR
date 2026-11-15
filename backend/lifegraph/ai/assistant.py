@@ -525,8 +525,7 @@ class Assistant:
                 lines += [f"{e['type']} «{e['element']}»: {e['result']}" for e in day["checks"]]
                 lines += [f"Метрика «{e['metric']}»: {e['value']} {e['unit']}".strip() for e in day["metrics"]]
                 memory.put_summary(conn, f"daily:{date}", day_source, "\n".join(lines))
-            memory.put_summary(conn, f"daily:scan:{date_to}", source, "Последние события обработаны")
-
+        
         previous = previous_state["text"] if previous_state else ""
         compact_events = {
             "period": f"{date_from} — {date_to}",
@@ -557,6 +556,7 @@ class Assistant:
             raise OllamaError("Модель не сформировала ежедневный вывод")
         with db.session(self.cfg) as conn:
             memory.put_summary(conn, "daily:state", source, reply[:1800])
+            memory.put_summary(conn, f"daily:scan:{date_to}", source, "Последние события обработаны")
         return {"updated": True, "reply": reply, "stats": {
             k: r.get(k) for k in ("ms", "loadMs", "promptMs", "promptTokens", "evalTokens", "tokensPerSec")
         } | {"model": s["model"]}}
