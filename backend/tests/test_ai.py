@@ -338,16 +338,15 @@ def test_journal_mode_uses_types_tags_and_summaries(env):
     assert len(fake.calls) == n + 1
 
 
-def test_review_mode_uses_fast_generation_and_strips_think(env):
+def test_review_mode_uses_bounded_deep_generation_and_strips_think(env):
     c, fake, _ = env
     fake.replies = ["<think>рассуждаю…</think>\n**1. Итог периода**\nНеделя ровная."]
     r = c.post("/api/ai/chat", json={"mode": "review", "days": 30,
                                      "analytics": {"diagnostics": [{"title": "Цель без действий", "text": "…"}]}}).json()
     assert r["reply"] == "**1. Итог периода**\nНеделя ровная."
     assert len(fake.calls) == 1
-    assert fake.calls[-1]["think"] is False
-    assert fake.calls[-1]["num_predict"] == 800
     assert fake.calls[-1]["think"] is True
+    assert fake.calls[-1]["num_predict"] == 800
     assert fake.calls[-1]["num_ctx"] <= 8192
     assert "Цель без действий" in fake.calls[-1]["messages"][-1]["content"]
 
