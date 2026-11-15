@@ -346,8 +346,9 @@ def test_review_mode_uses_fast_generation_and_strips_think(env):
     assert r["reply"] == "**1. Итог периода**\nНеделя ровная."
     assert len(fake.calls) == 1
     assert fake.calls[-1]["think"] is False
-    assert fake.calls[-1]["num_predict"] == 1000
-    assert fake.calls[-1]["num_ctx"] <= 16384
+    assert fake.calls[-1]["num_predict"] == 800
+    assert fake.calls[-1]["think"] is True
+    assert fake.calls[-1]["num_ctx"] <= 8192
     assert "Цель без действий" in fake.calls[-1]["messages"][-1]["content"]
 
 
@@ -361,8 +362,8 @@ def test_daily_insight_accumulates_recent_events_and_skips_unchanged_snapshot(en
     assert first["updated"] is True
     assert "спокойно поработать" in fake.calls[-1]["messages"][-1]["content"]
     assert fake.calls[-1]["think"] is False
-    assert fake.calls[-1]["num_predict"] == 220
-    assert fake.calls[-1]["num_ctx"] <= 8192
+    assert fake.calls[-1]["num_predict"] == 140
+    assert fake.calls[-1]["num_ctx"] <= 4096
     calls = len(fake.calls)
 
     unchanged = c.post("/api/ai/daily", json={"analytics": {}}).json()
