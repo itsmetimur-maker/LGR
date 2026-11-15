@@ -4,7 +4,7 @@
    Если ИИ на этом компьютере выключен или недоступен — чат работает на шаблонах (chat.js),
    а тяжёлые запросы можно поставить в очередь «сделать дома». */
 const AI = {
-  status: null, mode: 'assistant', days: 30, checking: false, modelWatchInstalled: false, reviewTimer: null,
+  status: null, mode: 'assistant', days: 30, checking: false, modelWatchInstalled: false, reviewTimer: null, dailyBusy: false, dailyPending: false,
 
   get on(){ return !!(Store.server && this.status && this.status.enabled); },
 
@@ -23,13 +23,13 @@ const AI = {
     if (this.modelWatchInstalled || !Store.server || typeof Store.on !== 'function') return;
     this.modelWatchInstalled = true;
     Store.on(() => {
-      if (!Store.server || !this.on || !this.status?.autoSuggest) return;
+      if (!Store.server || !this.on || !this.status?.autoDaily) return;
       clearTimeout(this.reviewTimer);
       this.reviewTimer = setTimeout(async () => {
         this.reviewTimer = null;
         const status = await this.refresh();
-        if (status?.autoSuggest && status?.suggestionDue && this.suggestions.length < 3) this.makeSuggestions(false, true);
-      }, 1800);
+        if (status?.autoDaily) this.makeDailyInsight();
+      }, 4000);
     });
   },
 
@@ -62,6 +62,31 @@ const AI = {
   ask(mode, text, webQueries){
     return this.post('api/ai/chat', {mode, text, analytics: this.snapshot(), focus: App.sel?.kind === 'node' ? App.sel.id : null,
       days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null});
+  },
+
+  /** Короткий фоновый разбор новых записей; повторные вызовы сворачиваются backend-отпечатком. */
+  async makeDailyInsight(){
+    if (!this.on || !this.status?.autoDaily) return;
+    if (this.dailyBusy) { this.dailyPending = true; return; }
+    this.dailyBusy = true; this.renderBar();
+    try {
+      const r = await this.post('api/ai/daily', {analytics: this.snapshot()});
+      if (r.updated && r.reply && typeof Chat !== 'undefined') {
+        const message = Chat.bot('<span class="faint small">Ежедневное наблюдение LifeGraph</span><div style="margin-top:5px">' + this.md(r.reply) + '</div>');
+        const bub = message.querySelector('.bub');
+        const st = r.stats || {};
+        if (st.ms) bub.insertAdjacentHTML('beforeend', '<div class="faint small" style="margin-top:6px">Фоновый разбор · ' + fmtNum(st.ms / 1000) + ' с</div>');
+        Chat.addCopyButton(bub);
+      }
+    } catch(e) {
+      console.warn('Ежедневный анализ LifeGraph не выполнен:', e);
+    } finally {
+      this.dailyBusy = false; this.renderBar();
+      if (this.dailyPending) {
+        this.dailyPending = false;
+        setTimeout(() => this.makeDailyInsight(), 1200);
+      }
+    }
   },
 
   /* ---------- интернет: запросы всегда показываются перед отправкой ---------- */
@@ -180,7 +205,7 @@ const AI = {
     let badge;
     if (!Store.server) badge = '<span class="pill" title="Файл открыт без сервера">ИИ недоступен — шаблоны</span>';
     else if (this.checking && !s) badge = '<span class="pill">проверяю ИИ…</span>';
-    else if (this.on) badge = `<span class="pill good" title="${esc(s.url)}">ИИ: ${esc(s.model)}</span>`;
+    else if (this.on) badge = `<span class="pill good" title="${esc(s.url)}">ИИ: ${esc(s.model)}${this.dailyBusy ? ' · фоновый анализ…' : ''}</span>`;
     else badge = `<span class="pill" title="${esc(s?.error || '')}">ИИ выключен — шаблоны</span>`;
     const q = s?.queue ? (this.on ? `<button class="btn sm" data-act="aiQueueRun">Очередь: ${s.queue} — выполнить</button>` : `<span class="pill warn" title="Выполнится на компьютере с ИИ">в очереди: ${s.queue}</span>`) : '';
     el.innerHTML = `<div class="seg">${modes.map(([k, l]) => `<button class="${this.mode === k ? 'on' : ''}" data-act="aiMode" data-v="${k}">${l}</button>`).join('')}</div>
