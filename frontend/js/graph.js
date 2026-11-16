@@ -459,7 +459,7 @@ const Graph = {
     const parent = D.parent(n.id);
     const siblingOk = n.type === 'sphere' || (!!parent && ['sphere','goal'].includes(parent.type));
     if (!childOk && !siblingOk && !hasChildren) { box.style.display = 'none'; return; }
-    box.innerHTML = (childOk ? '<button class="btn sm primary" data-act="graphAddChild" data-id="'+n.id+'" title="Tab — добавить дочерний узел">＋ Ветка</button>' : '') +
+    box.innerHTML = (childOk ? '<button class="btn sm primary" data-act="graphAddChild" data-id="'+n.id+'" title="Ins — добавить дочерний узел">＋ Ветка</button>' : '') +
       (siblingOk ? '<button class="btn sm" data-act="graphAddSibling" data-id="'+n.id+'" title="Enter — добавить соседний узел">＋ Рядом</button>' : '') +
       (hasChildren ? '<button class="btn sm" data-act="graphToggleBranch" data-id="'+n.id+'" title="Двойной щелчок — свернуть или развернуть ветвь">'+(this.collapsed.has(n.id)?'＋ Развернуть':'− Свернуть')+'</button>' : '') +
       (n.type === 'goal' ? '<button class="btn sm" data-act="graphScope" data-v="node" data-id="'+n.id+'" title="Показать только эту цель и её ветви">Внутрь</button>' : '');
