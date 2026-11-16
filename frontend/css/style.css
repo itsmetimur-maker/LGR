@@ -273,3 +273,5 @@ svg text{font-family:var(--font)}
 .graph-node-actions .btn{box-shadow:none}
 @media (max-width:1100px){.graph-layouts button,.graph-scopes button{padding:4px 6px}.graph-sphere{max-width:115px}}
 @media (max-width:760px){#toolbar .graph-layouts,#toolbar .graph-scopes{order:2}.graph-cross{display:none}.graph-node-actions{transform:scale(.92);transform-origin:top left}}
+
+#graphWrap:fullscreen #panel{display:block;right:0;width:min(360px,40vw);top:0;bottom:0;z-index:25}
