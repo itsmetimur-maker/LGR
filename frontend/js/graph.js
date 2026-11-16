@@ -270,7 +270,7 @@ const Graph = {
       return width;
     };
 
-    let roots = root && root.nonempty() && visibleIds.has(root.id())
+    let roots = this.scopeMode !== 'all' && root && root.nonempty() && visibleIds.has(root.id())
       ? [root]
       : nodes.filter(node => {
           const parent = D.parent(node.id());
