@@ -150,6 +150,7 @@ const Graph = {
 
   applyView(){
     const cy = this.cy, f = this.filters;
+    this.applyHierarchyEdgeStyle();
     if (this.scopeMode === 'sphere' && !D.node(this.activeSphere)) this.activeSphere = D.nodes('sphere')[0]?.id || null;
     if (this.scopeMode === 'node' && !D.node(this.activeRoot)) this.scopeMode = 'sphere';
     const local = new Set(), hiddenByCollapse = new Set();
@@ -204,6 +205,11 @@ const Graph = {
     while (cur && !seen.has(cur.id)) { if (cur.type === 'sphere') return cur; seen.add(cur.id); cur = D.parent(cur.id); }
     return null;
   },
+  applyHierarchyEdgeStyle(mode=this.layoutMode){
+    const edges = this.cy?.edges('.part'); if (!edges?.length) return;
+    if (mode === 'map') edges.style({'curve-style':'unbundled-bezier','control-point-distances':58,'control-point-weights':0.5,'taxi-radius':0});
+    else edges.style({'curve-style':'taxi','taxi-direction':mode === 'org' ? 'vertical' : 'horizontal','taxi-turn':'50%','taxi-radius':20,'control-point-distances':0});
+  },
   layout(opts={}){
     const cy = this.cy, mode = opts.name || this.layoutMode, rootId = this.scopeMode === 'node' ? this.activeRoot : this.activeSphere;
     const nodes = cy.nodes().not('.filtered');
@@ -212,8 +218,7 @@ const Graph = {
     const t0 = performance.now();
     const partEdges = cy.edges('.part').filter(e => !e.source().hasClass('filtered') && !e.target().hasClass('filtered'));
     const hierarchy = nodes.union(partEdges);
-    if (mode === 'map') partEdges.style({'curve-style':'unbundled-bezier','control-point-distances':58,'control-point-weights':0.5,'taxi-radius':0});
-    else partEdges.style({'curve-style':'taxi','taxi-direction':mode === 'org' ? 'vertical' : 'horizontal','taxi-turn':'50%','taxi-radius':20,'control-point-distances':0});
+    this.applyHierarchyEdgeStyle(mode);
     const root = this.scopeMode !== 'all' && rootId ? cy.getElementById(rootId) : nodes.filter(n => D.node(n.id())?.type === 'sphere');
     let layout;
     if (mode === 'map' && this.scopeMode === 'all') {
@@ -311,6 +316,7 @@ const Graph = {
   setLayout(mode){
     if (!['map','org','tree'].includes(mode)) return;
     this.layoutMode = mode; D.s.settings.graphLayoutMode = mode; Store.save();
+    this.applyHierarchyEdgeStyle(mode);
     if (!this.restoreLayoutPositions()) this.layout({name:mode, randomize:false});
   },
   updateNodeActions(){
