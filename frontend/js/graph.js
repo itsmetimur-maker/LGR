@@ -76,7 +76,7 @@ const Graph = {
       {selector:'node.external', style:{'border-style':'dashed','border-width':2,'opacity':0.82}},
       {selector:'edge', style:{'width':1.2,'curve-style':'unbundled-bezier','control-point-distances':34,'control-point-weights':0.5,'line-style':'dashed','line-color':muted,'target-arrow-color':muted,'target-arrow-shape':'triangle','arrow-scale':0.7,'opacity':0.32,
         'label':'','font-size':10,'color':muted,'text-background-color':surf,'text-background-opacity':1,'text-background-padding':2}},
-      {selector:'edge.part', style:{'curve-style':'round-taxi','taxi-direction':'auto','taxi-turn':'50%','taxi-radius':18,'line-style':'solid','line-color':border,'target-arrow-color':border,'target-arrow-shape':'triangle-backcurve','width':2,'opacity':0.92}},
+      {selector:'edge.part', style:{'curve-style':'round-taxi','taxi-direction':'auto','taxi-turn':'50%','taxi-radius':11,'line-style':'solid','line-color':border,'target-arrow-color':border,'target-arrow-shape':'triangle-backcurve','width':2,'opacity':0.92}},
       {selector:'edge.neg', style:{'line-color':bad,'target-arrow-color':bad,'line-style':'dashed','target-arrow-shape':'tee'}},
       {selector:'edge.requires', style:{'line-style':'dotted','target-arrow-shape':'chevron','width':2}},
       {selector:'edge.measures', style:{'line-style':'dashed','line-dash-pattern':[2,4],'line-color':acc,'target-arrow-color':acc,'target-arrow-shape':'circle','opacity':0.5,'width':1.3}},
@@ -208,7 +208,7 @@ const Graph = {
   applyHierarchyEdgeStyle(mode=this.layoutMode){
     const edges = this.cy?.edges('.part'); if (!edges?.length) return;
     if (mode === 'map') edges.style({'curve-style':'unbundled-bezier','control-point-distances':58,'control-point-weights':0.5,'taxi-radius':0});
-    else edges.style({'curve-style':'round-taxi','taxi-direction':mode === 'org' ? 'vertical' : 'horizontal','taxi-turn':'50%','taxi-radius':18,'control-point-distances':0});
+    else edges.style({'curve-style':'round-taxi','taxi-direction':mode === 'org' ? 'vertical' : 'horizontal','taxi-turn':'50%','taxi-radius':11,'control-point-distances':0});
   },
   layout(opts={}){
     const cy = this.cy, mode = opts.name || this.layoutMode, rootId = this.scopeMode === 'node' ? this.activeRoot : this.activeSphere;
@@ -237,8 +237,8 @@ const Graph = {
         startAngle: -Math.PI / 2, minNodeSpacing: 48, avoidOverlap: true, equidistant: false,
         spacingFactor: 1.15, animate: true, animationDuration: 450, fit: true, padding: 55, nodeDimensionsIncludeLabels: true});
     } else {
-      layout = hierarchy.layout({name:'breadthfirst', directed: false, roots: root, circle: false,
-        spacingFactor: 1.25, avoidOverlap: true, animate: true, animationDuration: 450,
+      layout = hierarchy.layout({name:'breadthfirst', directed: true, roots: root, circle: false,
+        spacingFactor: 0.85, nodeSep: 34, rankSep: 52, avoidOverlap: true, animate: true, animationDuration: 450,
         fit: true, padding: 55, nodeDimensionsIncludeLabels: true});
     }
     layout.one('layoutstop', () => {
