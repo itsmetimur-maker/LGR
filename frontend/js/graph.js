@@ -268,7 +268,8 @@ const Graph = {
   reparentDragged(id){
     const node = D.node(id); if (!node || node.type === 'sphere') return this.saveLayoutPositions();
     const from = this.cy.getElementById(id).renderedPosition();
-    const candidates = this.cy.nodes().not('.filtered').filter(el => el.id() !== id && ['goal','sphere'].includes(D.node(el.id())?.type));
+    const currentParent = D.parent(id)?.id;
+    const candidates = this.cy.nodes().not('.filtered').filter(el => el.id() !== id && el.id() !== currentParent && ['goal','sphere'].includes(D.node(el.id())?.type));
     let nearest = null, distance = 76;
     candidates.forEach(el => { const p = el.renderedPosition(), d = Math.hypot(p.x - from.x, p.y - from.y); if (d < distance) { distance = d; nearest = el; } });
     if (!nearest || D.parent(id)?.id === nearest.id()) return this.saveLayoutPositions();
