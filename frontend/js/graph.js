@@ -360,12 +360,18 @@ const Graph = {
     if (!this.cy || this.scopeMode === 'all') return;
     const cy = this.cy;
     const locals = localNodes || cy.nodes().not('.filtered').not('.external');
+    if (!locals.length) return;
+    const localBox = locals.boundingBox({includeLabels:true});
+    const cx = (localBox.x1 + localBox.x2) / 2;
+    const cyCenter = (localBox.y1 + localBox.y2) / 2;
+    const halfW = Math.max(1, localBox.w / 2);
+    const halfH = Math.max(1, localBox.h / 2);
     const localIds = new Set(locals.map(el => el.id()));
-    if (!localIds.size) return;
-    let cx = 0, cyCenter = 0, count = 0;
-    locals.forEach(el => { const p = el.position(); cx += p.x; cyCenter += p.y; count++; });
-    cx /= count; cyCenter /= count;
-    cy.nodes('.external').not('.filtered').forEach(el => {
+    const placed = [];
+    const externalNodes = cy.nodes('.external').not('.filtered').toArray()
+      .sort((a, b) => a.id().localeCompare(b.id()));
+
+    externalNodes.forEach(el => {
       const anchors = [];
       D.edges().forEach(edge => {
         if (edge.type === 'part') return;
@@ -373,15 +379,45 @@ const Graph = {
         else if (edge.target === el.id() && localIds.has(edge.source)) anchors.push(cy.getElementById(edge.source));
       });
       if (!anchors.length) return;
+
       let ax = 0, ay = 0;
       anchors.forEach(node => { const p = node.position(); ax += p.x; ay += p.y; });
       ax /= anchors.length; ay /= anchors.length;
-      let dx = ax - cx, dy = ay - cyCenter, len = Math.hypot(dx, dy);
-      if (len < 1) {
-        const angle = [...el.id()].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 360 * Math.PI / 180;
-        dx = Math.cos(angle); dy = Math.sin(angle); len = 1;
+      let preferred = Math.atan2(ay - cyCenter, ax - cx);
+      if (!Number.isFinite(preferred) || Math.hypot(ax - cx, ay - cyCenter) < 1) {
+        const hash = [...el.id()].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
+        preferred = hash % 360 * Math.PI / 180;
       }
-      el.position({x: ax + dx / len * 76, y: ay + dy / len * 76});
+
+      const box = el.boundingBox({includeLabels:true});
+      const w = Math.max(32, box.w || el.outerWidth() || 32);
+      const h = Math.max(32, box.h || el.outerHeight() || 32);
+      let chosen = null;
+      const gap = 48;
+      const angleStep = Math.max(0.28, (Math.max(w, h) + 20) / (Math.max(halfW, halfH) + 100));
+
+      // Сначала ищем свободное место рядом с направлением связи. Если сектор занят,
+      // пробуем соседние углы, затем следующий внешний пояс.
+      for (let ring = 0; ring < 5 && !chosen; ring++) {
+        for (let attempt = 0; attempt < 72; attempt++) {
+          const offset = attempt === 0 ? 0 : Math.ceil(attempt / 2) * angleStep * (attempt % 2 ? 1 : -1);
+          const angle = preferred + offset;
+          const dx = Math.cos(angle), dy = Math.sin(angle);
+          const localSupport = Math.abs(dx) * halfW + Math.abs(dy) * halfH;
+          const nodeSupport = Math.abs(dx) * w / 2 + Math.abs(dy) * h / 2;
+          const distance = localSupport + nodeSupport + gap + ring * (Math.max(w, h) + 36);
+          const candidate = {x: cx + dx * distance, y: cyCenter + dy * distance};
+          const collision = placed.some(other =>
+            Math.abs(candidate.x - other.x) < (w + other.w) / 2 + 18 &&
+            Math.abs(candidate.y - other.y) < (h + other.h) / 2 + 18);
+          if (!collision) { chosen = candidate; break; }
+        }
+      }
+
+      if (chosen) {
+        el.position(chosen);
+        placed.push({x:chosen.x, y:chosen.y, w, h});
+      }
     });
   },
   clampDraggedNode(node){
