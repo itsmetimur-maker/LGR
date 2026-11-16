@@ -31,8 +31,22 @@ const Graph = {
     cy.on('tap', ev => { if (ev.target === cy) { if (this.linkFrom) this.endLink(); else App.select(null); } });
     cy.on('dbltap', ev => { if (ev.target === cy) UI.createDialog({pos: ev.position}); });
     cy.on('cxttap', 'node', ev => UI.ctxMenu(ev.target.id(), ev.originalEvent));
-    cy.on('grab', 'node', ev => { this.reparentDrag = !!ev.originalEvent?.altKey; });
-    cy.on('dragfree', 'node', ev => { const id = ev.target.id(); if (this.reparentDrag) this.reparentDragged(id); else this.saveLayoutPositions(); this.reparentDrag = false; });
+    cy.on('grab', 'node', ev => {
+      this.draggingNode = true;
+      this.reparentDrag = !!ev.originalEvent?.altKey;
+      const actions = $('#graphNodeActions');
+      if (actions) { actions.style.display = 'none'; actions.style.pointerEvents = 'none'; }
+    });
+    cy.on('dragfree', 'node', ev => {
+      const id = ev.target.id();
+      if (this.reparentDrag) this.reparentDragged(id);
+      else { this.clampDraggedNode(ev.target); this.saveLayoutPositions(); }
+      this.reparentDrag = false;
+      this.draggingNode = false;
+      const actions = $('#graphNodeActions');
+      if (actions) actions.style.pointerEvents = 'auto';
+      this.updateNodeActions();
+    });
     cy.on('pan zoom', () => this.updateNodeActions());
     cy.on('position', 'node', () => this.updateNodeActions());
     cy.on('select unselect', 'node', () => this.updateNodeActions());
@@ -60,9 +74,9 @@ const Graph = {
       {selector:'node[status = "idea"], node[status = "paused"]', style:{'border-style':'dashed'}},
       {selector:'node.archived', style:{'opacity':0.35,'border-style':'dotted'}},
       {selector:'node.external', style:{'border-style':'dashed','border-width':2,'opacity':0.82}},
-      {selector:'edge', style:{'width':'data(w)','curve-style':'bezier','line-color':muted,'target-arrow-color':muted,'target-arrow-shape':'triangle','arrow-scale':0.8,'opacity':0.65,
+      {selector:'edge', style:{'width':1.2,'curve-style':'unbundled-bezier','control-point-distances':34,'control-point-weights':0.5,'line-style':'dashed','line-color':muted,'target-arrow-color':muted,'target-arrow-shape':'triangle','arrow-scale':0.7,'opacity':0.32,
         'label':'','font-size':10,'color':muted,'text-background-color':surf,'text-background-opacity':1,'text-background-padding':2}},
-      {selector:'edge.part', style:{'line-color':border,'target-arrow-color':border,'target-arrow-shape':'triangle-backcurve','width':1.6,'opacity':0.9}},
+      {selector:'edge.part', style:{'curve-style':'taxi','taxi-direction':'auto','taxi-turn':'50%','taxi-radius':18,'line-style':'solid','line-color':border,'target-arrow-color':border,'target-arrow-shape':'triangle-backcurve','width':2,'opacity':0.92}},
       {selector:'edge.neg', style:{'line-color':bad,'target-arrow-color':bad,'line-style':'dashed','target-arrow-shape':'tee'}},
       {selector:'edge.requires', style:{'line-style':'dotted','target-arrow-shape':'chevron','width':2}},
       {selector:'edge.measures', style:{'line-style':'dashed','line-dash-pattern':[2,4],'line-color':acc,'target-arrow-color':acc,'target-arrow-shape':'circle','opacity':0.5,'width':1.3}},
@@ -136,6 +150,7 @@ const Graph = {
 
   applyView(){
     const cy = this.cy, f = this.filters;
+    this.applyHierarchyEdgeStyle();
     if (this.scopeMode === 'sphere' && !D.node(this.activeSphere)) this.activeSphere = D.nodes('sphere')[0]?.id || null;
     if (this.scopeMode === 'node' && !D.node(this.activeRoot)) this.scopeMode = 'sphere';
     const local = new Set(), hiddenByCollapse = new Set();
@@ -190,6 +205,11 @@ const Graph = {
     while (cur && !seen.has(cur.id)) { if (cur.type === 'sphere') return cur; seen.add(cur.id); cur = D.parent(cur.id); }
     return null;
   },
+  applyHierarchyEdgeStyle(mode=this.layoutMode){
+    const edges = this.cy?.edges('.part'); if (!edges?.length) return;
+    if (mode === 'map') edges.style({'curve-style':'unbundled-bezier','control-point-distances':58,'control-point-weights':0.5,'taxi-radius':0});
+    else edges.style({'curve-style':'taxi','taxi-direction':mode === 'org' ? 'vertical' : 'horizontal','taxi-turn':'50%','taxi-radius':20,'control-point-distances':0});
+  },
   layout(opts={}){
     const cy = this.cy, mode = opts.name || this.layoutMode, rootId = this.scopeMode === 'node' ? this.activeRoot : this.activeSphere;
     const nodes = cy.nodes().not('.filtered');
@@ -198,6 +218,7 @@ const Graph = {
     const t0 = performance.now();
     const partEdges = cy.edges('.part').filter(e => !e.source().hasClass('filtered') && !e.target().hasClass('filtered'));
     const hierarchy = nodes.union(partEdges);
+    this.applyHierarchyEdgeStyle(mode);
     const root = this.scopeMode !== 'all' && rootId ? cy.getElementById(rootId) : nodes.filter(n => D.node(n.id())?.type === 'sphere');
     let layout;
     if (mode === 'map' && this.scopeMode === 'all') {
@@ -271,6 +292,13 @@ const Graph = {
     if (this.collapsed.has(id)) this.collapsed.delete(id); else if (D.children(id).length) this.collapsed.add(id); else return;
     D.s.settings.graphCollapsed = [...this.collapsed]; Store.save(); this.applyView(); this.fit();
   },
+  clampDraggedNode(node){
+    if (!node || node.empty() || node.isParent()) return;
+    const extent = this.cy.extent(), p = node.position(), margin = Math.max(18, node.outerWidth() / 2 + 8);
+    const minX = extent.x1 + margin, maxX = extent.x2 - margin, minY = extent.y1 + margin, maxY = extent.y2 - margin;
+    node.position({x: minX > maxX ? (extent.x1 + extent.x2) / 2 : Math.max(minX, Math.min(maxX, p.x)),
+      y: minY > maxY ? (extent.y1 + extent.y2) / 2 : Math.max(minY, Math.min(maxY, p.y))});
+  },
   reparentDragged(id){
     const node = D.node(id); if (!node || node.type === 'sphere') return this.saveLayoutPositions();
     const from = this.cy.getElementById(id).renderedPosition();
@@ -288,10 +316,12 @@ const Graph = {
   setLayout(mode){
     if (!['map','org','tree'].includes(mode)) return;
     this.layoutMode = mode; D.s.settings.graphLayoutMode = mode; Store.save();
+    this.applyHierarchyEdgeStyle(mode);
     if (!this.restoreLayoutPositions()) this.layout({name:mode, randomize:false});
   },
   updateNodeActions(){
     const box = $('#graphNodeActions'); if (!box || !this.cy) return;
+    if (this.draggingNode) { box.style.display = 'none'; return; }
     const selected = this.cy.nodes(':selected').first();
     if (selected.empty() || selected.hasClass('filtered')) { box.style.display = 'none'; return; }
     const n = D.node(selected.id()); if (!n) { box.style.display = 'none'; return; }
