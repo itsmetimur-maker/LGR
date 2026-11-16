@@ -200,11 +200,17 @@ const Graph = {
     const hierarchy = nodes.union(partEdges);
     const root = this.scopeMode !== 'all' && rootId ? cy.getElementById(rootId) : nodes.filter(n => D.node(n.id())?.type === 'sphere');
     let layout;
-    if (mode === 'map') {
+    if (mode === 'map' && this.scopeMode === 'all') {
+      layout = hierarchy.layout({name: window.cytoscapeFcose ? 'fcose' : 'cose', quality:'default', randomize:true,
+        nodeRepulsion: () => 5200, idealEdgeLength: () => 65, edgeElasticity: () => 0.45,
+        nodeSeparation: 55, packComponents:true, tile:true, numIter:1800,
+        animate:true, animationDuration:450, fit:true, padding:55, nodeDimensionsIncludeLabels:true});
+    } else if (mode === 'map') {
       const depth = id => {
+        const localRoot = this.scopeMode === 'all' ? this.hierarchySphere(id)?.id : rootId;
         let d = 0, cur = D.node(id), seen = new Set();
-        while (cur && cur.id !== rootId && !seen.has(cur.id)) { seen.add(cur.id); cur = D.parent(cur.id); if (cur) d++; }
-        return cur?.id === rootId ? d : 100;
+        while (cur && cur.id !== localRoot && !seen.has(cur.id)) { seen.add(cur.id); cur = D.parent(cur.id); if (cur) d++; }
+        return cur?.id === localRoot ? d : 100;
       };
       layout = hierarchy.layout({name:'concentric', concentric: n => -depth(n.id()), levelWidth: () => 1,
         startAngle: -Math.PI / 2, minNodeSpacing: 48, avoidOverlap: true, equidistant: false,
