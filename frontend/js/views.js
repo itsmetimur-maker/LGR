@@ -101,7 +101,8 @@ const Views = {
           <button class="${Graph.layoutMode==='tree'?'on':''}" data-act="graphLayout" data-v="tree">Дерево</button>
         </div>
         <div class="seg graph-scopes" aria-label="Область графа">
-          <button class="${Graph.scopeMode==='sphere'?'on':''}" data-act="graphScope" data-v="sphere">Сфера</button>
+          <button class="${Graph.scopeMode==='sphere'?'on':''}" data-act="graphScope" data-v="sphere">${Graph.scopeMode==='node'?'Назад к сфере':'Сфера'}</button>
+          <button class="${Graph.scopeMode==='node'?'on':''}" data-act="graphScope" data-v="node">Внутрь</button>
           <button class="${Graph.scopeMode==='all'?'on':''}" data-act="graphScope" data-v="all">Весь граф</button>
         </div>
         <select class="inp sm graph-sphere" data-ch="graphSphere" title="Выбрать сферу">${spheres.map(s => `<option value="${s.id}" ${Graph.activeSphere===s.id?'selected':''}>${esc(s.title)}</option>`).join('')}</select>
