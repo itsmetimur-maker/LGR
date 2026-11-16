@@ -293,7 +293,7 @@ const Graph = {
   updateNodeActions(){
     const box = $('#graphNodeActions'); if (!box || !this.cy) return;
     const selected = this.cy.nodes(':selected').first();
-    if (selected.empty()) { box.style.display = 'none'; return; }
+    if (selected.empty() || selected.hasClass('filtered')) { box.style.display = 'none'; return; }
     const n = D.node(selected.id()); if (!n) { box.style.display = 'none'; return; }
     const p = selected.renderedPosition(), wrap = $('#graphWrap');
     const childOk = ['sphere','goal'].includes(n.type);
