@@ -502,7 +502,7 @@ const Ch = {
   ftag: t => { Graph.filters.tag = t.value; Graph.applyView(); Graph.stats(); },
   farch: t => { Graph.filters.archived = t.checked; Graph.sync(); },
   graphSphere: t => { Graph.setScope('sphere', t.value); App.renderView(); },
-  graphCrossLinks: t => { Graph.showCrossLinks = t.checked; D.s.settings.graphCrossLinks = t.checked; Store.save(); Graph.applyView(); Graph.fit(); App.renderView(); },
+  graphCrossLinks: t => { Graph.showCrossLinks = t.checked; D.s.settings.graphCrossLinks = t.checked; Store.save(); Graph.applyView(); Graph.positionExternalNodes(); Graph.fit(); App.renderView(); },
   depth: t => { D.s.settings.focusDepth = +t.value; Store.save(); Graph.applyView(); },
   treeClosed: t => { Views.tree.showClosed = t.checked; App.renderView(); },
   mCmp: t => { Views.metrics.cmp = t.value; App.renderView(); },
