@@ -140,7 +140,7 @@ const Graph = {
     const local = new Set(), hiddenByCollapse = new Set();
     const hideChildren = id => D.children(id).forEach(child => { if (!hiddenByCollapse.has(child.id)) { hiddenByCollapse.add(child.id); hideChildren(child.id); } });
     this.collapsed.forEach(hideChildren);
-    if (this.scopeMode === 'all') cy.nodes().forEach(el => { if (!hiddenByCollapse.has(el.id())) local.add(el.id()); });
+    if (this.scopeMode === 'all' || (this.scopeMode === 'sphere' && !this.activeSphere)) cy.nodes().forEach(el => { if (!hiddenByCollapse.has(el.id())) local.add(el.id()); });
     else if (this.scopeMode === 'node') {
       const root = D.node(this.activeRoot); if (root && !hiddenByCollapse.has(root.id)) local.add(root.id);
       const addDescendants = id => D.children(id).forEach(child => { if (!hiddenByCollapse.has(child.id) && !local.has(child.id)) { local.add(child.id); addDescendants(child.id); } });
