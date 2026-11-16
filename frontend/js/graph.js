@@ -235,10 +235,10 @@ const Graph = {
     if (mode === 'map') {
       const layout = hierarchy.layout({name: window.cytoscapeFcose ? 'fcose' : 'cose',
         quality:'default', randomize:true,
-        nodeRepulsion: node => 5200 + Math.max(0, node.outerWidth() * node.outerHeight() - 1600) * 0.35,
-        idealEdgeLength: edge => edge.data('etype') === 'part' ? 92 : 68,
-        edgeElasticity: edge => edge.data('etype') === 'part' ? 0.38 : 0.2,
-        nodeSeparation: 42, packComponents:true, tile:true, numIter:1400,
+        nodeRepulsion: node => 4200 + Math.max(0, node.outerWidth() * node.outerHeight() - 1600) * 0.2,
+        idealEdgeLength: edge => edge.data('etype') === 'part' ? 74 : 60,
+        edgeElasticity: edge => edge.data('etype') === 'part' ? 0.35 : 0.18,
+        nodeSeparation: 36, packComponents:true, tile:true, numIter:1200,
         animate:true, animationDuration:450, fit:false, padding:55, nodeDimensionsIncludeLabels:true});
       layout.one('layoutstop', finish);
       layout.run();
@@ -253,12 +253,8 @@ const Graph = {
       const box = node.boundingBox({includeLabels:true});
       return Math.max(48, box.w || node.outerWidth() || 48);
     };
-    const nodeHeight = node => {
-      const box = node.boundingBox({includeLabels:true});
-      return Math.max(42, box.h || node.outerHeight() || 42);
-    };
     const siblingGap = 42, rootGap = 96, rankGap = 112;
-    const widths = new Map(), heights = new Map(), visiting = new Set();
+    const widths = new Map(), visiting = new Set();
     const measure = node => {
       const id = node.id();
       if (widths.has(id)) return widths.get(id);
@@ -270,7 +266,6 @@ const Graph = {
         sum + measure(child) + (index ? siblingGap : 0), 0);
       const width = Math.max(ownWidth, childWidth);
       widths.set(id, width);
-      heights.set(id, nodeHeight(node));
       visiting.delete(id);
       return width;
     };
