@@ -147,7 +147,7 @@ const Graph = {
       if (root) addDescendants(root.id);
     } else cy.nodes().forEach(el => { const n = D.node(el.id()); if (n && !hiddenByCollapse.has(n.id) && this.hierarchySphere(n.id)?.id === this.activeSphere) local.add(n.id); });
     const external = new Set();
-    if (this.scopeMode === 'sphere' && this.showCrossLinks) {
+    if (this.scopeMode !== 'all' && this.showCrossLinks) {
       D.edges().filter(e => e.type !== 'part' && (local.has(e.source) || local.has(e.target))).forEach(e => {
         if (!local.has(e.source)) external.add(e.source);
         if (!local.has(e.target)) external.add(e.target);
@@ -232,6 +232,12 @@ const Graph = {
     const layouts = D.s.settings.graphLayouts || {};
     return layouts[this.layoutKey()]?.[n.id] || n.pos || null;
   },
+  restoreLayoutPositions(){
+    const cy = this.cy, positions = D.s.settings.graphLayouts?.[this.layoutKey()], nodes = cy.nodes().not('.filtered');
+    if (!positions || !nodes.length || !nodes.every(el => positions[el.id()])) return false;
+    cy.batch(() => nodes.forEach(el => el.position(positions[el.id()])));
+    this.fit(); this.updateNodeActions(); return true;
+  },
   saveLayoutPositions(){
     const cy = this.cy; if (!cy) return;
     D.s.settings.graphLayouts ||= {};
@@ -251,7 +257,7 @@ const Graph = {
     else if (mode === 'node') { const selected = D.node(rootId || App.sel?.id); if (!selected || !['sphere','goal'].includes(selected.type)) return toast('Выберите сферу или цель для перехода внутрь'); this.scopeMode = 'node'; this.activeRoot = selected.id; }
     else { this.scopeMode = 'sphere'; if (rootId) this.activeSphere = rootId; if (!this.activeSphere) this.activeSphere = D.nodes('sphere')[0]?.id || null; }
     D.s.settings.graphScopeMode = this.scopeMode; D.s.settings.graphActiveSphere = this.activeSphere; D.s.settings.graphActiveRoot = this.activeRoot;
-    Store.save(); this.applyView(); this.layout({name:this.layoutMode, randomize:false});
+    Store.save(); this.applyView(); if (!this.restoreLayoutPositions()) this.layout({name:this.layoutMode, randomize:false});
   },
   toggleBranch(id){
     if (this.collapsed.has(id)) this.collapsed.delete(id); else if (D.children(id).length) this.collapsed.add(id); else return;
@@ -273,7 +279,7 @@ const Graph = {
   setLayout(mode){
     if (!['map','org','tree'].includes(mode)) return;
     this.layoutMode = mode; D.s.settings.graphLayoutMode = mode; Store.save();
-    this.layout({name:mode, randomize:false});
+    if (!this.restoreLayoutPositions()) this.layout({name:mode, randomize:false});
   },
   updateNodeActions(){
     const box = $('#graphNodeActions'); if (!box || !this.cy) return;
@@ -285,7 +291,7 @@ const Graph = {
     const hasChildren = D.children(n.id).length > 0 || this.collapsed.has(n.id);
     const parent = D.parent(n.id());
     const siblingOk = n.type === 'sphere' || (!!parent && ['sphere','goal'].includes(parent.type));
-    if (!childOk && !siblingOk) { box.style.display = 'none'; return; }
+    if (!childOk && !siblingOk && !hasChildren) { box.style.display = 'none'; return; }
     box.innerHTML = (childOk ? '<button class="btn sm primary" data-act="graphAddChild" data-id="'+n.id()+'" title="Tab — добавить дочерний узел">＋ Ветка</button>' : '') +
       (siblingOk ? '<button class="btn sm" data-act="graphAddSibling" data-id="'+n.id()+'" title="Enter — добавить соседний узел">＋ Рядом</button>' : '') +
       (hasChildren ? '<button class="btn sm" data-act="graphToggleBranch" data-id="'+n.id()+'" title="Двойной щелчок — свернуть или развернуть ветвь">'+(this.collapsed.has(n.id)?'＋ Развернуть':'− Свернуть')+'</button>' : '') +
