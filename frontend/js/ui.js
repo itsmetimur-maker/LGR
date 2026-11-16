@@ -539,9 +539,12 @@ document.addEventListener('keydown', e => {
   if (typing) return;
   if (App.view === 'graph' && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const selected = App.sel?.kind === 'node' ? D.node(App.sel.id) : null;
-    if (e.key === 'Tab') {
+    if (e.key === 'Insert') {
       const parent = selected || D.node(Graph.scopeMode === 'node' ? Graph.activeRoot : Graph.activeSphere);
-      if (parent && ['sphere','goal'].includes(parent.type)) { e.preventDefault(); return Act.addChild({id:parent.id}); }
+      if (parent && ['sphere','goal'].includes(parent.type)) {
+        e.preventDefault();
+        return Act.addChild({id:parent.id});
+      }
     }
     if (e.key === 'Enter' && selected) {
       e.preventDefault(); return Act.graphAddSibling({id:selected.id});
