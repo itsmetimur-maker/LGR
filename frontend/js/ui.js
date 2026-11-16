@@ -42,7 +42,7 @@ const App = {
     this.view = v; history.replaceState(null, '', '#' + v); this.renderChatContext();
     $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.v === v));
     const isG = v === 'graph'; $('#graphWrap').style.display = isG ? 'block' : 'none'; $('#view').style.display = isG ? 'none' : 'block';
-    if (isG) { Graph.resize(); if (Graph.needsLayout) { Graph.needsLayout = false; this._fitted = true; setTimeout(() => Graph.layout({randomize: true}), 30); } else if (!this._fitted) { this._fitted = true; setTimeout(() => Graph.cy.fit(undefined, 30), 50); } Graph.selectNode(this.sel?.kind === 'node' ? this.sel.id : null); }
+    if (isG) { Graph.resize(); if (Graph.needsLayout) { Graph.needsLayout = false; this._fitted = true; setTimeout(() => Graph.layout({randomize: true}), 30); } else { this._fitted = true; setTimeout(() => Graph.fit(), 50); } Graph.selectNode(this.sel?.kind === 'node' ? this.sel.id : null); }
     this.renderView();
   },
   renderView(){
