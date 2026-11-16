@@ -211,7 +211,8 @@ const Graph = {
     else edges.style({'curve-style':'round-taxi','taxi-direction':mode === 'org' ? 'vertical' : 'horizontal','taxi-turn':'50%','taxi-radius':11,'control-point-distances':0});
   },
   layout(opts={}){
-    const cy = this.cy, mode = opts.name || this.layoutMode, rootId = this.scopeMode === 'node' ? this.activeRoot : this.activeSphere;
+    const cy = this.cy, mode = opts.name || this.layoutMode;
+    const rootId = this.scopeMode === 'node' ? this.activeRoot : this.activeSphere;
     const nodes = this.scopeMode === 'all' ? cy.nodes().not('.filtered') : cy.nodes().not('.filtered').not('.external');
     if (!nodes.length) return;
     if ($('#graphWrap').style.display !== 'block') { this.needsLayout = true; return; }
@@ -220,37 +221,100 @@ const Graph = {
     const hierarchy = nodes.union(partEdges);
     this.applyHierarchyEdgeStyle(mode);
     const root = this.scopeMode !== 'all' && rootId ? cy.getElementById(rootId) : nodes.filter(n => D.node(n.id())?.type === 'sphere');
-    let layout;
-    if (mode === 'map' && this.scopeMode === 'all') {
-      layout = hierarchy.layout({name: window.cytoscapeFcose ? 'fcose' : 'cose', quality:'default', randomize:true,
-        nodeRepulsion: () => 5200, idealEdgeLength: () => 65, edgeElasticity: () => 0.45,
-        nodeSeparation: 55, packComponents:true, tile:true, numIter:1800,
-        animate:true, animationDuration:450, fit:true, padding:55, nodeDimensionsIncludeLabels:true});
-    } else if (mode === 'map') {
-      const depth = id => {
-        const localRoot = this.scopeMode === 'all' ? this.hierarchySphere(id)?.id : rootId;
-        let d = 0, cur = D.node(id), seen = new Set();
-        while (cur && cur.id !== localRoot && !seen.has(cur.id)) { seen.add(cur.id); cur = D.parent(cur.id); if (cur) d++; }
-        return cur?.id === localRoot ? d : 100;
-      };
-      layout = hierarchy.layout({name:'concentric', concentric: n => -depth(n.id()), levelWidth: () => 1,
-        startAngle: -Math.PI / 2, minNodeSpacing: 48, avoidOverlap: true, equidistant: false,
-        spacingFactor: 1.15, animate: true, animationDuration: 450, fit: true, padding: 55, nodeDimensionsIncludeLabels: true});
-    } else {
-      layout = hierarchy.layout({name:'breadthfirst', directed: true, roots: root, circle: false,
-        spacingFactor: 0.85, nodeSep: 34, rankSep: 52, avoidOverlap: true, animate: true, animationDuration: 450,
-        fit: true, padding: 55, nodeDimensionsIncludeLabels: true});
-    }
-    layout.one('layoutstop', () => {
-      if (mode === 'tree') { nodes.forEach(el => { const p = el.position(); el.position({x:p.y, y:p.x}); }); this.fit(); }
+
+    const finish = () => {
       this.layoutMode = mode;
       D.s.settings.graphLayoutMode = mode;
       this.positionExternalNodes(nodes);
-      if (this.scopeMode !== 'all') this.fit();
+      this.fit();
       this.saveLayoutPositions();
-      this.layoutMs = Math.round(performance.now() - t0); this.stats();
+      this.layoutMs = Math.round(performance.now() - t0);
+      this.stats();
+    };
+
+    if (mode === 'map') {
+      const layout = hierarchy.layout({name: window.cytoscapeFcose ? 'fcose' : 'cose',
+        quality:'default', randomize:true,
+        nodeRepulsion: node => 5200 + Math.max(0, node.outerWidth() * node.outerHeight() - 1600) * 0.35,
+        idealEdgeLength: edge => edge.data('etype') === 'part' ? 92 : 68,
+        edgeElasticity: edge => edge.data('etype') === 'part' ? 0.38 : 0.2,
+        nodeSeparation: 42, packComponents:true, tile:true, numIter:1400,
+        animate:true, animationDuration:450, fit:false, padding:55, nodeDimensionsIncludeLabels:true});
+      layout.one('layoutstop', finish);
+      layout.run();
+      return;
+    }
+
+    // Детерминированная иерархическая раскладка. В отличие от breadthfirst,
+    // интервалы между узлами рассчитываются по реальным габаритам подписей.
+    const visibleIds = new Set(nodes.map(n => n.id()));
+    const childrenOf = id => D.children(id).filter(child => visibleIds.has(child.id));
+    const nodeWidth = node => {
+      const box = node.boundingBox({includeLabels:true});
+      return Math.max(48, box.w || node.outerWidth() || 48);
+    };
+    const nodeHeight = node => {
+      const box = node.boundingBox({includeLabels:true});
+      return Math.max(42, box.h || node.outerHeight() || 42);
+    };
+    const siblingGap = 42, rootGap = 96, rankGap = 112;
+    const widths = new Map(), heights = new Map(), visiting = new Set();
+    const measure = node => {
+      const id = node.id();
+      if (widths.has(id)) return widths.get(id);
+      if (visiting.has(id)) return nodeWidth(node);
+      visiting.add(id);
+      const children = childrenOf(id).map(child => cy.getElementById(child.id));
+      const ownWidth = nodeWidth(node);
+      const childWidth = children.reduce((sum, child, index) =>
+        sum + measure(child) + (index ? siblingGap : 0), 0);
+      const width = Math.max(ownWidth, childWidth);
+      widths.set(id, width);
+      heights.set(id, nodeHeight(node));
+      visiting.delete(id);
+      return width;
+    };
+
+    let roots = root && root.nonempty() && visibleIds.has(root.id())
+      ? [root]
+      : nodes.filter(node => {
+          const parent = D.parent(node.id());
+          return !parent || !visibleIds.has(parent.id);
+        });
+    roots = roots.filter(node => !node.hasClass('external'));
+    if (!roots.length) roots = nodes.filter(node => D.node(node.id())?.type === 'sphere');
+    roots.forEach(measure);
+
+    const positions = new Map();
+    const place = (node, left, depth) => {
+      const id = node.id(), width = widths.get(id) || nodeWidth(node);
+      const children = childrenOf(id).map(child => cy.getElementById(child.id));
+      const childTotal = children.reduce((sum, child, index) =>
+        sum + (widths.get(child.id()) || nodeWidth(child)) + (index ? siblingGap : 0), 0);
+      const ownX = left + width / 2;
+      const childLeft = left + (width - childTotal) / 2;
+      let cursor = childLeft;
+      children.forEach(child => {
+        const childWidth = widths.get(child.id()) || nodeWidth(child);
+        place(child, cursor, depth + 1);
+        cursor += childWidth + siblingGap;
+      });
+      if (!node.isParent()) {
+        const y = depth * rankGap;
+        positions.set(id, mode === 'tree' ? {x:y, y:ownX} : {x:ownX, y});
+      }
+    };
+    let cursor = 0;
+    roots.forEach((node, index) => {
+      const width = widths.get(node.id()) || nodeWidth(node);
+      place(node, cursor, 0);
+      cursor += width + (index ? rootGap : 0);
     });
-    layout.run();
+    cy.batch(() => positions.forEach((position, id) => {
+      const node = cy.getElementById(id);
+      if (node.nonempty() && !node.isParent()) node.position(position);
+    }));
+    finish();
   },
   depth(id){
     let d = 0, cur = D.node(id), seen = new Set();
@@ -258,7 +322,7 @@ const Graph = {
     while (cur && cur.id !== rootId && !seen.has(cur.id)) { seen.add(cur.id); cur = D.parent(cur.id); if (cur) d++; }
     return d;
   },
-  layoutKey(){ return (this.scopeMode === 'all' ? 'all' : (this.scopeMode === 'node' ? 'node-' + (this.activeRoot || 'none') : (this.activeSphere || 'all'))) + ':' + this.layoutMode; },
+  layoutKey(){ return (this.scopeMode === 'all' ? 'all' : (this.scopeMode === 'node' ? 'node-' + (this.activeRoot || 'none') : (this.activeSphere || 'all'))) + ':' + this.layoutMode + ':v2'; },
   positionFor(n){
     const layouts = D.s.settings.graphLayouts || {};
     return layouts[this.layoutKey()]?.[n.id] || n.pos || null;
