@@ -470,6 +470,7 @@ const Graph = {
   fit(){ this.cy.animate({fit: {eles: this.cy.elements().not('.filtered').not('.faded'), padding: 40}}, {duration: 350}); },
   center(id){ const el = this.cy.getElementById(id); if (el.nonempty()) this.cy.animate({center: {eles: el}, zoom: Math.max(this.cy.zoom(), 0.9)}, {duration: 350}); },
   selectNode(id){ if (!this.cy) return; this.cy.elements().unselect(); if (id) this.cy.getElementById(id).select(); this.updateNodeActions(); },
+  selectEdge(id){ if (!this.cy) return; this.cy.elements().unselect(); if (id) this.cy.getElementById(id).select(); this.updateNodeActions(); },
   setFocus(id){ this.focusId = id; this.applyView(); if (id) setTimeout(() => this.fit(), 30); },
   highlight(ids){ this.highlighted = ids && ids.length ? new Set(ids) : null; this.applyView(); if (ids?.length) setTimeout(() => this.cy.animate({fit:{eles: this.cy.nodes().filter(n => this.highlighted.has(n.id())), padding: 120}}, {duration: 400}), 30); },
   startLink(id){ this.linkFrom = id; this.cy.getElementById(id).addClass('linksrc'); const h = $('#linkHint'); h.style.display = 'block'; h.textContent = `Связь от «${D.node(id).title}»: щёлкните целевой узел (Esc — отмена)`; },
