@@ -57,6 +57,8 @@ const App = {
     s.addEventListener('keydown', e => { if (e.key === 'Enter' && list[0]) { this.select(list[0]); Graph.center(list[0]); } if (e.key === 'Escape') { s.value = ''; Graph.highlight(null); } });
   },
   select(id){
+    const picked = id ? D.node(id) : null;
+    if (picked?.type === 'sphere' && Graph.scopeMode === 'sphere' && Graph.activeSphere !== id) { Graph.setScope('sphere', id); if (this.view === 'graph') this.renderView(); }
     this.sel = id ? {kind:'node', id} : null; this.panelTab = this.panelTab === 'edge' ? 'props' : this.panelTab; this.renderChatContext();
     Graph.selectNode(id); this.renderPanel();
     if (this.view === 'tree') $$('#tree .tnode').forEach(el => el.classList.toggle('sel', el.dataset.id === id));
@@ -361,12 +363,13 @@ const Act = {
   graphLayout: d => { Graph.setLayout(d.v); App.renderView(); },
   graphScope: d => { Graph.setScope(d.v); App.renderView(); },
   graphAddChild: d => { const n = D.node(d.id); if (n && ['sphere','goal'].includes(n.type)) Act.addChild(d); },
+  graphToggleBranch: d => Graph.toggleBranch(d.id),
   graphAddSibling: d => {
     const n = D.node(d.id); if (!n) return;
     if (n.type === 'sphere') return UI.createDialog({type:'sphere'});
     const p = D.parent(n.id);
     if (!p || !['sphere','goal'].includes(p.type)) return toast('Для этого узла нельзя создать соседний элемент', 'bad');
-    UI.createDialog({type:n.type === 'goal' ? 'goal' : 'action', parent:p.id});
+    UI.createDialog({type:n.type, parent:p.id});
   },
   addStep: d => UI.createDialog({type: 'action', parent: d.id}),
   check: d => Ops.setCheck(App.day, d.id, d.r || null),
