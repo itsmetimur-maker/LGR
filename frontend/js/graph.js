@@ -137,6 +137,7 @@ const Graph = {
   applyView(){
     const cy = this.cy, f = this.filters;
     if (this.scopeMode === 'sphere' && !D.node(this.activeSphere)) this.activeSphere = D.nodes('sphere')[0]?.id || null;
+    if (this.scopeMode === 'node' && !D.node(this.activeRoot)) this.scopeMode = 'sphere';
     const local = new Set(), hiddenByCollapse = new Set();
     const hideChildren = id => D.children(id).forEach(child => { if (!hiddenByCollapse.has(child.id)) { hiddenByCollapse.add(child.id); hideChildren(child.id); } });
     this.collapsed.forEach(hideChildren);
@@ -214,7 +215,7 @@ const Graph = {
         fit: true, padding: 55, nodeDimensionsIncludeLabels: true});
     }
     layout.one('layoutstop', () => {
-      if (mode === 'tree') nodes.forEach(el => { const p = el.position(); el.position({x:p.y, y:p.x}); });
+      if (mode === 'tree') { nodes.forEach(el => { const p = el.position(); el.position({x:p.y, y:p.x}); }); this.fit(); }
       this.layoutMode = mode;
       D.s.settings.graphLayoutMode = mode;
       this.saveLayoutPositions();
@@ -224,7 +225,8 @@ const Graph = {
   },
   depth(id){
     let d = 0, cur = D.node(id), seen = new Set();
-    while (cur && cur.id !== this.activeSphere && !seen.has(cur.id)) { seen.add(cur.id); cur = D.parent(cur.id); if (cur) d++; }
+    const rootId = this.scopeMode === 'node' ? this.activeRoot : this.activeSphere;
+    while (cur && cur.id !== rootId && !seen.has(cur.id)) { seen.add(cur.id); cur = D.parent(cur.id); if (cur) d++; }
     return d;
   },
   layoutKey(){ return (this.scopeMode === 'all' ? 'all' : (this.scopeMode === 'node' ? 'node-' + (this.activeRoot || 'none') : (this.activeSphere || 'all'))) + ':' + this.layoutMode; },
