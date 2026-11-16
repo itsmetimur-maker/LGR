@@ -93,23 +93,28 @@ const Views = {
   graph: {
     title: 'Граф',
     toolbar(){
-      const f = Graph.filters; const spheres = D.nodes('sphere'); const tags = D.allTags();
+      const f = Graph.filters, spheres = D.nodes('sphere');
       return `<div class="search"><input class="inp" id="graphSearch" placeholder="Найти узел…" autocomplete="off"></div>
-        <details class="pop"><summary class="btn">Фильтры${(f.types.size < 8 || f.statuses.size < 5 || f.sphere || f.tag || f.archived) ? ' •' : ''}</summary>
-          <div class="card" style="position:absolute;z-index:20;margin-top:6px;width:330px;box-shadow:var(--shadow)">
+        <div class="seg graph-layouts" aria-label="Компоновка графа">
+          <button class="${Graph.layoutMode==='map'?'on':''}" data-act="graphLayout" data-v="map">Карта</button>
+          <button class="${Graph.layoutMode==='org'?'on':''}" data-act="graphLayout" data-v="org">Оргструктура</button>
+          <button class="${Graph.layoutMode==='tree'?'on':''}" data-act="graphLayout" data-v="tree">Дерево</button>
+        </div>
+        <div class="seg graph-scopes" aria-label="Область графа">
+          <button class="${Graph.scopeMode==='sphere'?'on':''}" data-act="graphScope" data-v="sphere">Сфера</button>
+          <button class="${Graph.scopeMode==='all'?'on':''}" data-act="graphScope" data-v="all">Весь граф</button>
+        </div>
+        <select class="inp sm graph-sphere" data-ch="graphSphere" title="Выбрать сферу">${spheres.map(s => `<option value="${s.id}" ${Graph.activeSphere===s.id?'selected':''}>${esc(s.title)}</option>`).join('')}</select>
+        <label class="chk graph-cross"><input type="checkbox" data-ch="graphCrossLinks" ${Graph.showCrossLinks?'checked':''}> Внешние связи</label>
+        <details class="pop"><summary class="btn">Фильтры${(f.types.size < 8 || f.statuses.size < 5 || f.tag || f.archived) ? ' •' : ''}</summary>
+          <div class="card" style="position:absolute;z-index:20;margin-top:6px;width:310px;box-shadow:var(--shadow)">
             <div class="small muted">Типы узлов</div><div class="row wrap" style="margin:4px 0 10px">${Object.entries(TYPES).map(([k,t]) => `<label class="chk"><input type="checkbox" data-ch="ftype" value="${k}" ${f.types.has(k)?'checked':''}>${t.icon} ${t.short}</label>`).join('')}</div>
             <div class="small muted">Статусы</div><div class="row wrap" style="margin:4px 0 10px">${[...Object.entries(STATUSES).filter(([k])=>k!=='dropped'), ['', 'без статуса']].map(([k,t]) => `<label class="chk"><input type="checkbox" data-ch="fstatus" value="${k}" ${f.statuses.has(k)?'checked':''}>${t}</label>`).join('')}</div>
-            <label class="fld"><span>Сфера</span><select class="inp" data-ch="fsphere"><option value="">Все</option>${spheres.map(s => `<option value="${s.id}" ${f.sphere===s.id?'selected':''}>${esc(s.title)}</option>`).join('')}</select></label>
-            <label class="fld"><span>Тег</span><select class="inp" data-ch="ftag"><option value="">Любой</option>${tags.map(t => `<option ${f.tag===t?'selected':''}>${esc(t)}</option>`).join('')}</select></label>
+            <label class="fld"><span>Тег</span><select class="inp" data-ch="ftag"><option value="">Любой</option>${D.allTags().map(t => `<option ${f.tag===t?'selected':''}>${esc(t)}</option>`).join('')}</select></label>
             <label class="chk"><input type="checkbox" data-ch="farch" ${f.archived?'checked':''}> Показывать архив</label>
             <div style="margin-top:10px"><button class="btn sm" data-act="fReset">Сбросить фильтры</button></div>
           </div></details>
-        <button class="btn ${Graph.clusters?'on':''}" data-act="clusters" title="Группировать узлы по сферам жизни">Кластеры</button>
-        <button class="btn ${Graph.focusId?'on':''}" data-act="focus" title="Фокус на выбранном узле (F)">Фокус${Graph.focusId?': '+esc(D.node(Graph.focusId)?.title||'').slice(0,18):''}</button>
-        <select class="inp sm" data-ch="depth" title="Глубина фокуса">${[1,2,3].map(k => `<option value="${k}" ${D.s.settings.focusDepth==k?'selected':''}>${k} шаг${k>1?'а':''}</option>`).join('')}</select>
         <span style="flex:1"></span>
-        <button class="btn" data-act="layout" title="Пересчитать force-directed раскладку">Раскладка</button>
-        <button class="btn" data-act="hier" title="Иерархическая раскладка от сфер">Иерархия</button>
         <button class="btn" data-act="fit" title="Вписать в экран">⤢</button>
         <button class="btn" data-act="png" title="Сохранить картинку">PNG</button>
         <button class="btn" data-act="full" title="Полный экран">⛶</button>
