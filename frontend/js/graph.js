@@ -201,7 +201,7 @@ const Graph = {
     if (mode === 'map') {
       const depth = id => {
         let d = 0, cur = D.node(id), seen = new Set();
-        while (cur && cur.id !== this.activeSphere && !seen.has(cur.id)) { seen.add(cur.id); cur = D.parent(cur.id); if (cur) d++; }
+        while (cur && cur.id !== rootId && !seen.has(cur.id)) { seen.add(cur.id); cur = D.parent(cur.id); if (cur) d++; }
         return d;
       };
       layout = hierarchy.layout({name:'concentric', concentric: n => -depth(n.id()), levelWidth: () => 1,
