@@ -31,7 +31,8 @@ const Graph = {
     cy.on('tap', ev => { if (ev.target === cy) { if (this.linkFrom) this.endLink(); else App.select(null); } });
     cy.on('dbltap', ev => { if (ev.target === cy) UI.createDialog({pos: ev.position}); });
     cy.on('cxttap', 'node', ev => UI.ctxMenu(ev.target.id(), ev.originalEvent));
-    cy.on('dragfree', 'node', () => this.saveLayoutPositions());
+    cy.on('grab', 'node', ev => { this.reparentDrag = !!ev.originalEvent?.altKey; });
+    cy.on('dragfree', 'node', ev => { const id = ev.target.id(); if (this.reparentDrag) this.reparentDragged(id); else this.saveLayoutPositions(); this.reparentDrag = false; });
     cy.on('pan zoom', () => this.updateNodeActions());
     cy.on('position', 'node', () => this.updateNodeActions());
     cy.on('select unselect', 'node', () => this.updateNodeActions());
@@ -202,7 +203,7 @@ const Graph = {
       const depth = id => {
         let d = 0, cur = D.node(id), seen = new Set();
         while (cur && cur.id !== rootId && !seen.has(cur.id)) { seen.add(cur.id); cur = D.parent(cur.id); if (cur) d++; }
-        return d;
+        return cur?.id === rootId ? d : 100;
       };
       layout = hierarchy.layout({name:'concentric', concentric: n => -depth(n.id()), levelWidth: () => 1,
         startAngle: -Math.PI / 2, minNodeSpacing: 48, avoidOverlap: true, equidistant: false,
@@ -255,6 +256,19 @@ const Graph = {
   toggleBranch(id){
     if (this.collapsed.has(id)) this.collapsed.delete(id); else if (D.children(id).length) this.collapsed.add(id); else return;
     D.s.settings.graphCollapsed = [...this.collapsed]; Store.save(); this.applyView(); this.fit();
+  },
+  reparentDragged(id){
+    const node = D.node(id); if (!node || node.type === 'sphere') return this.saveLayoutPositions();
+    const from = this.cy.getElementById(id).renderedPosition();
+    const candidates = this.cy.nodes().not('.filtered').filter(el => el.id() !== id && ['goal','sphere'].includes(D.node(el.id())?.type));
+    let nearest = null, distance = 76;
+    candidates.forEach(el => { const p = el.renderedPosition(), d = Math.hypot(p.x - from.x, p.y - from.y); if (d < distance) { distance = d; nearest = el; } });
+    if (!nearest || D.parent(id)?.id === nearest.id()) return this.saveLayoutPositions();
+    const error = validateEdge(id, nearest.id(), 'part');
+    if (error) { this.saveLayoutPositions(); return toast('Нельзя переместить узел: ' + error, 'bad'); }
+    Ops.addEdge(id, nearest.id(), 'part');
+    this.layout({name:this.layoutMode, randomize:false});
+    toast('Узел перемещён в новую ветвь');
   },
   setLayout(mode){
     if (!['map','org','tree'].includes(mode)) return;
