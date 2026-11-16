@@ -208,7 +208,7 @@ const Graph = {
   applyHierarchyEdgeStyle(mode=this.layoutMode){
     const edges = this.cy?.edges('.part'); if (!edges?.length) return;
     if (mode === 'map') edges.style({'curve-style':'unbundled-bezier','control-point-distances':58,'control-point-weights':0.5,'taxi-radius':0});
-    else edges.style({'curve-style':'taxi','taxi-direction':mode === 'org' ? 'vertical' : 'horizontal','taxi-turn':'50%','taxi-radius':20,'control-point-distances':0});
+    else edges.style({'curve-style':'taxi','taxi-direction':mode === 'org' ? 'vertical' : 'horizontal','taxi-turn':'50%','taxi-radius':8,'control-point-distances':0});
   },
   layout(opts={}){
     const cy = this.cy, mode = opts.name || this.layoutMode, rootId = this.scopeMode === 'node' ? this.activeRoot : this.activeSphere;
@@ -328,13 +328,13 @@ const Graph = {
     const p = selected.renderedPosition(), wrap = $('#graphWrap');
     const childOk = ['sphere','goal'].includes(n.type);
     const hasChildren = D.children(n.id).length > 0 || this.collapsed.has(n.id);
-    const parent = D.parent(n.id());
+    const parent = D.parent(n.id);
     const siblingOk = n.type === 'sphere' || (!!parent && ['sphere','goal'].includes(parent.type));
     if (!childOk && !siblingOk && !hasChildren) { box.style.display = 'none'; return; }
-    box.innerHTML = (childOk ? '<button class="btn sm primary" data-act="graphAddChild" data-id="'+n.id()+'" title="Tab — добавить дочерний узел">＋ Ветка</button>' : '') +
-      (siblingOk ? '<button class="btn sm" data-act="graphAddSibling" data-id="'+n.id()+'" title="Enter — добавить соседний узел">＋ Рядом</button>' : '') +
-      (hasChildren ? '<button class="btn sm" data-act="graphToggleBranch" data-id="'+n.id()+'" title="Двойной щелчок — свернуть или развернуть ветвь">'+(this.collapsed.has(n.id)?'＋ Развернуть':'− Свернуть')+'</button>' : '') +
-      (n.type === 'goal' ? '<button class="btn sm" data-act="graphScope" data-v="node" data-id="'+n.id()+'" title="Показать только эту цель и её ветви">Внутрь</button>' : '');
+    box.innerHTML = (childOk ? '<button class="btn sm primary" data-act="graphAddChild" data-id="'+n.id+'" title="Tab — добавить дочерний узел">＋ Ветка</button>' : '') +
+      (siblingOk ? '<button class="btn sm" data-act="graphAddSibling" data-id="'+n.id+'" title="Enter — добавить соседний узел">＋ Рядом</button>' : '') +
+      (hasChildren ? '<button class="btn sm" data-act="graphToggleBranch" data-id="'+n.id+'" title="Двойной щелчок — свернуть или развернуть ветвь">'+(this.collapsed.has(n.id)?'＋ Развернуть':'− Свернуть')+'</button>' : '') +
+      (n.type === 'goal' ? '<button class="btn sm" data-act="graphScope" data-v="node" data-id="'+n.id+'" title="Показать только эту цель и её ветви">Внутрь</button>' : '');
     box.style.display = 'flex';
     box.style.left = Math.max(8, Math.min(wrap.clientWidth - box.offsetWidth - 8, p.x + 16)) + 'px';
     box.style.top = Math.max(8, Math.min(wrap.clientHeight - box.offsetHeight - 8, p.y - 12)) + 'px';
