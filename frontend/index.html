@@ -24,6 +24,7 @@
     <section id="view"></section>
     <div id="graphWrap">
       <div id="cy"></div>
+      <div class="graph-node-actions" id="graphNodeActions"></div>
       <div class="link-hint" id="linkHint"></div>
       <div class="graph-stats" id="graphStats"></div>
       <details class="graph-overlay"><summary class="small" style="cursor:pointer">Легенда</summary>
@@ -35,7 +36,7 @@
           <span><svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="var(--bad)" stroke-width="2" stroke-dasharray="4 3"/></svg>ослабляет</span>
           <span><svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="currentColor" stroke-width="2" stroke-dasharray="1 3"/></svg>требует</span>
           <span><svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="2 3"/></svg>измеряет</span>
-          <span class="faint">Двойной клик — новый узел · ПКМ — меню · заливка — прогресс · размер — влияние</span>
+          <span class="faint">Двойной клик по пустому месту — новый узел · двойной клик по ветви — свернуть / развернуть · Alt + перетаскивание на сферу или цель — сменить родителя</span>
         </div>
       </details>
     </div>

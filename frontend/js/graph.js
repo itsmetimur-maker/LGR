@@ -7,10 +7,17 @@ function mix(hex, hex2, t){
 }
 
 const Graph = {
-  cy: null, clusters: true, focusId: null, highlighted: null, linkFrom: null, lastMs: 0, ready: false,
+  cy: null, clusters: false, focusId: null, highlighted: null, linkFrom: null, lastMs: 0, ready: false,
+  scopeMode: 'sphere', activeSphere: null, activeRoot: null, layoutMode: 'map', showCrossLinks: true, collapsed: new Set(),
   filters: {types: new Set(Object.keys(TYPES)), statuses: new Set(['idea','active','paused','done','']), sphere: '', tag: '', archived: false},
 
   init(){
+    this.scopeMode = D.s.settings.graphScopeMode || 'sphere';
+    this.activeSphere = D.s.settings.graphActiveSphere || D.nodes('sphere')[0]?.id || null;
+    this.activeRoot = D.s.settings.graphActiveRoot || this.activeSphere;
+    this.collapsed = new Set(D.s.settings.graphCollapsed || []);
+    this.layoutMode = D.s.settings.graphLayoutMode || 'map';
+    this.showCrossLinks = D.s.settings.graphCrossLinks !== false;
     if (window.cytoscapeFcose && !this._fc) { try { cytoscape.use(cytoscapeFcose); } catch(e){} this._fc = true; }
     this.cy = cytoscape({container: $('#cy'), style: this.style(), minZoom: 0.03, maxZoom: 3, boxSelectionEnabled: true, textureOnViewport: false, hideEdgesOnViewport: false});
     const cy = this.cy;
@@ -20,10 +27,15 @@ const Graph = {
       App.select(id);
     });
     cy.on('tap', 'edge', ev => App.selectEdge(ev.target.id()));
+    cy.on('dbltap', 'node', ev => this.toggleBranch(ev.target.id()));
     cy.on('tap', ev => { if (ev.target === cy) { if (this.linkFrom) this.endLink(); else App.select(null); } });
     cy.on('dbltap', ev => { if (ev.target === cy) UI.createDialog({pos: ev.position}); });
     cy.on('cxttap', 'node', ev => UI.ctxMenu(ev.target.id(), ev.originalEvent));
-    cy.on('dragfree', 'node', ev => { ev.target.forEach(n => { const x = D.node(n.id()); if (x && !n.isParent()) x.pos = {...n.position()}; }); Store.save(); });
+    cy.on('grab', 'node', ev => { this.reparentDrag = !!ev.originalEvent?.altKey; });
+    cy.on('dragfree', 'node', ev => { const id = ev.target.id(); if (this.reparentDrag) this.reparentDragged(id); else this.saveLayoutPositions(); this.reparentDrag = false; });
+    cy.on('pan zoom', () => this.updateNodeActions());
+    cy.on('position', 'node', () => this.updateNodeActions());
+    cy.on('select unselect', 'node', () => this.updateNodeActions());
     cy.on('mouseover', 'node', ev => { $('#cy').style.cursor = 'pointer'; });
     cy.on('mouseout', 'node', () => { $('#cy').style.cursor = ''; });
     this.ready = true;
@@ -47,6 +59,7 @@ const Graph = {
       {selector:'node[status = "done"]', style:{'opacity':0.6}},
       {selector:'node[status = "idea"], node[status = "paused"]', style:{'border-style':'dashed'}},
       {selector:'node.archived', style:{'opacity':0.35,'border-style':'dotted'}},
+      {selector:'node.external', style:{'border-style':'dashed','border-width':2,'opacity':0.82}},
       {selector:'edge', style:{'width':'data(w)','curve-style':'bezier','line-color':muted,'target-arrow-color':muted,'target-arrow-shape':'triangle','arrow-scale':0.8,'opacity':0.65,
         'label':'','font-size':10,'color':muted,'text-background-color':surf,'text-background-opacity':1,'text-background-padding':2}},
       {selector:'edge.part', style:{'line-color':border,'target-arrow-color':border,'target-arrow-shape':'triangle-backcurve','width':1.6,'opacity':0.9}},
@@ -95,8 +108,7 @@ const Graph = {
       for (const n of nodes) {
         want.add(n.id); const {d, par} = this.nodeData(n); const el = cy.getElementById(n.id);
         if (el.empty()) {
-          const pos = n.pos || this.guessPos(n); cy.add({group:'nodes', data: {...d, parent: par || undefined}, position: {...pos}, classes: n.archived ? 'archived' : ''}); added++;
-          if (!n.pos) n.pos = {...pos};
+          const pos = this.positionFor(n) || this.guessPos(n); cy.add({group:'nodes', data: {...d, parent: par || undefined}, position: {...pos}, classes: n.archived ? 'archived' : ''}); added++;
         } else {
           el.data(d); if ((el.data('parent') || null) !== par) el.move({parent: par});
           el.toggleClass('archived', !!n.archived);
@@ -123,16 +135,40 @@ const Graph = {
   },
 
   applyView(){
-    const cy = this.cy; const f = this.filters;
+    const cy = this.cy, f = this.filters;
+    if (this.scopeMode === 'sphere' && !D.node(this.activeSphere)) this.activeSphere = D.nodes('sphere')[0]?.id || null;
+    if (this.scopeMode === 'node' && !D.node(this.activeRoot)) this.scopeMode = 'sphere';
+    const local = new Set(), hiddenByCollapse = new Set();
+    const hideChildren = id => D.children(id).forEach(child => { if (!hiddenByCollapse.has(child.id)) { hiddenByCollapse.add(child.id); hideChildren(child.id); } });
+    this.collapsed.forEach(hideChildren);
+    if (this.scopeMode === 'all' || (this.scopeMode === 'sphere' && !this.activeSphere)) cy.nodes().forEach(el => { if (!hiddenByCollapse.has(el.id())) local.add(el.id()); });
+    else if (this.scopeMode === 'node') {
+      const root = D.node(this.activeRoot); if (root && !hiddenByCollapse.has(root.id)) local.add(root.id);
+      const addDescendants = id => D.children(id).forEach(child => { if (!hiddenByCollapse.has(child.id) && !local.has(child.id)) { local.add(child.id); addDescendants(child.id); } });
+      if (root) addDescendants(root.id);
+    } else cy.nodes().forEach(el => { const n = D.node(el.id()); if (n && !hiddenByCollapse.has(n.id) && this.hierarchySphere(n.id)?.id === this.activeSphere) local.add(n.id); });
+    const external = new Set();
+    if (this.scopeMode !== 'all' && this.showCrossLinks) {
+      D.edges().filter(e => e.type !== 'part' && (local.has(e.source) || local.has(e.target))).forEach(e => {
+        if (!local.has(e.source)) external.add(e.source);
+        if (!local.has(e.target)) external.add(e.target);
+      });
+    }
     cy.batch(() => {
       cy.nodes().forEach(el => {
         const n = D.node(el.id()); if (!n) return;
-        let ok = f.types.has(n.type) || (this.clusters && n.type === 'sphere');
+        let ok = (local.has(n.id) || external.has(n.id)) && (f.types.has(n.type) || n.type === 'sphere');
         if (ok && n.type !== 'sphere' && !f.statuses.has(n.status || '')) ok = false;
         if (ok && f.sphere && n.type !== 'sphere') ok = D.sphereOf(n.id)?.id === f.sphere;
-        if (ok && f.sphere && n.type === 'sphere' && n.id !== f.sphere) ok = false;
+        if (ok && f.sphere && n.type === 'sphere') ok = n.id === f.sphere;
         if (ok && f.tag) ok = (n.tags || []).includes(f.tag) || (n.type === 'sphere' && this.clusters);
         el.toggleClass('filtered', !ok);
+        el.toggleClass('external', ok && external.has(n.id));
+      });
+      cy.edges().forEach(edge => {
+        const source = edge.data('source'), target = edge.data('target');
+        const hierarchyOutside = edge.data('etype') === 'part' && this.scopeMode === 'sphere' && (!local.has(source) || !local.has(target));
+        edge.toggleClass('filtered', hierarchyOutside || cy.getElementById(source).hasClass('filtered') || cy.getElementById(target).hasClass('filtered'));
       });
       cy.elements().removeClass('faded');
       let keep = null;
@@ -146,32 +182,136 @@ const Graph = {
       cy.nodes().removeClass('hl'); if (this.highlighted) cy.nodes().filter(n => this.highlighted.has(n.id())).addClass('hl');
       if (keep) cy.elements().difference(keep).addClass('faded');
     });
-    UI.graphToolbarState?.();
+    this.stats(); this.updateNodeActions();
   },
 
+  hierarchySphere(id){
+    let cur = D.node(id), seen = new Set();
+    while (cur && !seen.has(cur.id)) { if (cur.type === 'sphere') return cur; seen.add(cur.id); cur = D.parent(cur.id); }
+    return null;
+  },
   layout(opts={}){
-    const cy = this.cy; const n = cy.nodes().length; if (!n) return;
+    const cy = this.cy, mode = opts.name || this.layoutMode, rootId = this.scopeMode === 'node' ? this.activeRoot : this.activeSphere;
+    const nodes = cy.nodes().not('.filtered');
+    if (!nodes.length) return;
     if ($('#graphWrap').style.display !== 'block') { this.needsLayout = true; return; }
     const t0 = performance.now();
-    const vis = cy.elements().not('.filtered');
-    let l;
-    if (opts.name === 'hier') {
-      l = vis.layout({name:'breadthfirst', directed:false, roots: cy.nodes('[type = "sphere"]').not('.filtered'), spacingFactor: 0.9, animate: n < 300, animationDuration: 500, nodeDimensionsIncludeLabels: true});
+    const partEdges = cy.edges('.part').filter(e => !e.source().hasClass('filtered') && !e.target().hasClass('filtered'));
+    const hierarchy = nodes.union(partEdges);
+    const root = this.scopeMode !== 'all' && rootId ? cy.getElementById(rootId) : nodes.filter(n => D.node(n.id())?.type === 'sphere');
+    let layout;
+    if (mode === 'map' && this.scopeMode === 'all') {
+      layout = hierarchy.layout({name: window.cytoscapeFcose ? 'fcose' : 'cose', quality:'default', randomize:true,
+        nodeRepulsion: () => 5200, idealEdgeLength: () => 65, edgeElasticity: () => 0.45,
+        nodeSeparation: 55, packComponents:true, tile:true, numIter:1800,
+        animate:true, animationDuration:450, fit:true, padding:55, nodeDimensionsIncludeLabels:true});
+    } else if (mode === 'map') {
+      const depth = id => {
+        const localRoot = this.scopeMode === 'all' ? this.hierarchySphere(id)?.id : rootId;
+        let d = 0, cur = D.node(id), seen = new Set();
+        while (cur && cur.id !== localRoot && !seen.has(cur.id)) { seen.add(cur.id); cur = D.parent(cur.id); if (cur) d++; }
+        return cur?.id === localRoot ? d : 100;
+      };
+      layout = hierarchy.layout({name:'concentric', concentric: n => -depth(n.id()), levelWidth: () => 1,
+        startAngle: -Math.PI / 2, minNodeSpacing: 48, avoidOverlap: true, equidistant: false,
+        spacingFactor: 1.15, animate: true, animationDuration: 450, fit: true, padding: 55, nodeDimensionsIncludeLabels: true});
     } else {
-      const big = n > 600;
-      l = vis.layout({name: window.cytoscapeFcose ? 'fcose' : 'cose', quality: big ? 'draft' : 'default', randomize: opts.randomize ?? true, animate: !big, animationDuration: 600,
-        nodeRepulsion: () => big ? 4500 : 5200, idealEdgeLength: e => e.data('etype') === 'part' ? 55 : 85, edgeElasticity: () => 0.45, nestingFactor: 0.4, gravity: 0.9, gravityCompound: 1.4, gravityRangeCompound: 1.2,
-        nodeSeparation: 55, packComponents: true, tile: true, numIter: big ? 1200 : 2500, fit: true, padding: 30, nodeDimensionsIncludeLabels: !big});
+      layout = hierarchy.layout({name:'breadthfirst', directed: false, roots: root, circle: false,
+        spacingFactor: 1.25, avoidOverlap: true, animate: true, animationDuration: 450,
+        fit: true, padding: 55, nodeDimensionsIncludeLabels: true});
     }
-    l.one('layoutstop', () => {
-      cy.nodes().forEach(el => { if (!el.isParent()) { const x = D.node(el.id()); if (x) x.pos = {...el.position()}; } });
-      Store.save(); this.layoutMs = Math.round(performance.now() - t0); this.stats();
+    layout.one('layoutstop', () => {
+      if (mode === 'tree') { nodes.forEach(el => { const p = el.position(); el.position({x:p.y, y:p.x}); }); this.fit(); }
+      this.layoutMode = mode;
+      D.s.settings.graphLayoutMode = mode;
+      this.saveLayoutPositions();
+      this.layoutMs = Math.round(performance.now() - t0); this.stats();
     });
-    l.run();
+    layout.run();
+  },
+  depth(id){
+    let d = 0, cur = D.node(id), seen = new Set();
+    const rootId = this.scopeMode === 'node' ? this.activeRoot : this.activeSphere;
+    while (cur && cur.id !== rootId && !seen.has(cur.id)) { seen.add(cur.id); cur = D.parent(cur.id); if (cur) d++; }
+    return d;
+  },
+  layoutKey(){ return (this.scopeMode === 'all' ? 'all' : (this.scopeMode === 'node' ? 'node-' + (this.activeRoot || 'none') : (this.activeSphere || 'all'))) + ':' + this.layoutMode; },
+  positionFor(n){
+    const layouts = D.s.settings.graphLayouts || {};
+    return layouts[this.layoutKey()]?.[n.id] || n.pos || null;
+  },
+  restoreLayoutPositions(){
+    const cy = this.cy, positions = D.s.settings.graphLayouts?.[this.layoutKey()], nodes = cy.nodes().not('.filtered');
+    if (!positions || !nodes.length || !nodes.every(el => positions[el.id()])) return false;
+    cy.batch(() => nodes.forEach(el => el.position(positions[el.id()])));
+    this.fit(); this.updateNodeActions(); return true;
+  },
+  saveLayoutPositions(){
+    const cy = this.cy; if (!cy) return;
+    D.s.settings.graphLayouts ||= {};
+    const key = this.layoutKey(), positions = D.s.settings.graphLayouts[key] || {};
+    cy.nodes().not('.filtered').forEach(el => { if (!el.isParent()) positions[el.id()] = {...el.position()}; });
+    D.s.settings.graphLayouts[key] = positions;
+    D.s.settings.graphScopeMode = this.scopeMode;
+    D.s.settings.graphActiveSphere = this.activeSphere;
+    D.s.settings.graphActiveRoot = this.activeRoot;
+    D.s.settings.graphCollapsed = [...this.collapsed];
+    D.s.settings.graphLayoutMode = this.layoutMode;
+    D.s.settings.graphCrossLinks = this.showCrossLinks;
+    Store.save();
+  },
+  setScope(mode, rootId){
+    if (mode === 'all') this.scopeMode = 'all';
+    else if (mode === 'node') { const selected = D.node(rootId || App.sel?.id); if (!selected || !['sphere','goal'].includes(selected.type)) return toast('Выберите сферу или цель для перехода внутрь'); this.scopeMode = 'node'; this.activeRoot = selected.id; }
+    else { this.scopeMode = 'sphere'; if (rootId) this.activeSphere = rootId; if (!this.activeSphere) this.activeSphere = D.nodes('sphere')[0]?.id || null; }
+    D.s.settings.graphScopeMode = this.scopeMode; D.s.settings.graphActiveSphere = this.activeSphere; D.s.settings.graphActiveRoot = this.activeRoot;
+    Store.save(); this.applyView(); if (!this.restoreLayoutPositions()) this.layout({name:this.layoutMode, randomize:false});
+  },
+  toggleBranch(id){
+    if (this.collapsed.has(id)) this.collapsed.delete(id); else if (D.children(id).length) this.collapsed.add(id); else return;
+    D.s.settings.graphCollapsed = [...this.collapsed]; Store.save(); this.applyView(); this.fit();
+  },
+  reparentDragged(id){
+    const node = D.node(id); if (!node || node.type === 'sphere') return this.saveLayoutPositions();
+    const from = this.cy.getElementById(id).renderedPosition();
+    const currentParent = D.parent(id)?.id;
+    const candidates = this.cy.nodes().not('.filtered').filter(el => el.id() !== id && el.id() !== currentParent && ['goal','sphere'].includes(D.node(el.id())?.type));
+    let nearest = null, distance = 76;
+    candidates.forEach(el => { const p = el.renderedPosition(), d = Math.hypot(p.x - from.x, p.y - from.y); if (d < distance) { distance = d; nearest = el; } });
+    if (!nearest || D.parent(id)?.id === nearest.id()) return this.saveLayoutPositions();
+    const error = validateEdge(id, nearest.id(), 'part');
+    if (error) { this.saveLayoutPositions(); return toast('Нельзя переместить узел: ' + error, 'bad'); }
+    Ops.addEdge(id, nearest.id(), 'part');
+    this.layout({name:this.layoutMode, randomize:false});
+    toast('Узел перемещён в новую ветвь');
+  },
+  setLayout(mode){
+    if (!['map','org','tree'].includes(mode)) return;
+    this.layoutMode = mode; D.s.settings.graphLayoutMode = mode; Store.save();
+    if (!this.restoreLayoutPositions()) this.layout({name:mode, randomize:false});
+  },
+  updateNodeActions(){
+    const box = $('#graphNodeActions'); if (!box || !this.cy) return;
+    const selected = this.cy.nodes(':selected').first();
+    if (selected.empty() || selected.hasClass('filtered')) { box.style.display = 'none'; return; }
+    const n = D.node(selected.id()); if (!n) { box.style.display = 'none'; return; }
+    const p = selected.renderedPosition(), wrap = $('#graphWrap');
+    const childOk = ['sphere','goal'].includes(n.type);
+    const hasChildren = D.children(n.id).length > 0 || this.collapsed.has(n.id);
+    const parent = D.parent(n.id());
+    const siblingOk = n.type === 'sphere' || (!!parent && ['sphere','goal'].includes(parent.type));
+    if (!childOk && !siblingOk && !hasChildren) { box.style.display = 'none'; return; }
+    box.innerHTML = (childOk ? '<button class="btn sm primary" data-act="graphAddChild" data-id="'+n.id()+'" title="Tab — добавить дочерний узел">＋ Ветка</button>' : '') +
+      (siblingOk ? '<button class="btn sm" data-act="graphAddSibling" data-id="'+n.id()+'" title="Enter — добавить соседний узел">＋ Рядом</button>' : '') +
+      (hasChildren ? '<button class="btn sm" data-act="graphToggleBranch" data-id="'+n.id()+'" title="Двойной щелчок — свернуть или развернуть ветвь">'+(this.collapsed.has(n.id)?'＋ Развернуть':'− Свернуть')+'</button>' : '') +
+      (n.type === 'goal' ? '<button class="btn sm" data-act="graphScope" data-v="node" data-id="'+n.id()+'" title="Показать только эту цель и её ветви">Внутрь</button>' : '');
+    box.style.display = 'flex';
+    box.style.left = Math.max(8, Math.min(wrap.clientWidth - box.offsetWidth - 8, p.x + 16)) + 'px';
+    box.style.top = Math.max(8, Math.min(wrap.clientHeight - box.offsetHeight - 8, p.y - 12)) + 'px';
   },
   fit(){ this.cy.animate({fit: {eles: this.cy.elements().not('.filtered').not('.faded'), padding: 40}}, {duration: 350}); },
   center(id){ const el = this.cy.getElementById(id); if (el.nonempty()) this.cy.animate({center: {eles: el}, zoom: Math.max(this.cy.zoom(), 0.9)}, {duration: 350}); },
-  selectNode(id){ if (!this.cy) return; this.cy.elements().unselect(); if (id) this.cy.getElementById(id).select(); },
+  selectNode(id){ if (!this.cy) return; this.cy.elements().unselect(); if (id) this.cy.getElementById(id).select(); this.updateNodeActions(); },
   setFocus(id){ this.focusId = id; this.applyView(); if (id) setTimeout(() => this.fit(), 30); },
   highlight(ids){ this.highlighted = ids && ids.length ? new Set(ids) : null; this.applyView(); if (ids?.length) setTimeout(() => this.cy.animate({fit:{eles: this.cy.nodes().filter(n => this.highlighted.has(n.id())), padding: 120}}, {duration: 400}), 30); },
   startLink(id){ this.linkFrom = id; this.cy.getElementById(id).addClass('linksrc'); const h = $('#linkHint'); h.style.display = 'block'; h.textContent = `Связь от «${D.node(id).title}»: щёлкните целевой узел (Esc — отмена)`; },
@@ -185,5 +325,5 @@ const Graph = {
     const data = this.cy.png({full: true, scale: 2, bg: cssVar('--bg'), output: 'blob'});
     download(data, `lifegraph-${todayISO()}.png`);
   },
-  resize(){ if (this.cy) { this.cy.resize(); } },
+  resize(){ if (this.cy) { this.cy.resize(); this.updateNodeActions(); } },
 };
