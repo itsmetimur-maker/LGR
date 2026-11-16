@@ -24,7 +24,7 @@ const App = {
     $('#navItems').innerHTML = VIEW_ORDER.map((v, i) => `<button class="nav-item" data-act="view" data-v="${v}"><span class="ic">${NAV[v][0]}</span><span class="lbl">${NAV[v][1]}</span><span class="kbd">${i+1}</span></button>`).join('');
     Graph.init();
     Store.on(kind => this.onChange(kind));
-    Graph.needsLayout = !D.nodes().every(n => n.pos); Graph.sync();
+    Graph.needsLayout = true; Graph.sync();
     Chat.init();
     const v = location.hash.slice(1); this.setView(VIEW_ORDER.includes(v) ? v : 'today');
     this.renderPanel(); this.renderFoot();
@@ -358,6 +358,16 @@ const Act = {
   view: d => App.setView(d.v), sel: d => App.select(d.id), selEdge: d => App.selectEdge(d.id), ptab: d => { App.panelTab = d.v; App.renderPanel(); },
   new: d => UI.createDialog({type: d.type || 'goal', parent: App.sel?.kind === 'node' && ['goal','sphere'].includes(D.node(App.sel.id)?.type) && d.type !== 'sphere' && d.type !== 'metric' ? App.sel.id : null, due: d.due}),
   addChild: d => UI.createDialog({type: D.node(d.id).type === 'sphere' ? 'goal' : 'action', parent: d.id}),
+  graphLayout: d => { Graph.setLayout(d.v); App.renderView(); },
+  graphScope: d => { Graph.setScope(d.v); App.renderView(); },
+  graphAddChild: d => { const n = D.node(d.id); if (n && ['sphere','goal'].includes(n.type)) Act.addChild(d); },
+  graphAddSibling: d => {
+    const n = D.node(d.id); if (!n) return;
+    if (n.type === 'sphere') return UI.createDialog({type:'sphere'});
+    const p = D.parent(n.id);
+    if (!p || !['sphere','goal'].includes(p.type)) return toast('Для этого узла нельзя создать соседний элемент', 'bad');
+    UI.createDialog({type:n.type === 'goal' ? 'goal' : 'action', parent:p.id});
+  },
   addStep: d => UI.createDialog({type: 'action', parent: d.id}),
   check: d => Ops.setCheck(App.day, d.id, d.r || null),
   metric: d => Ops.setMetric(d.id, App.day, d.v === '' ? '' : Number(d.v)),
@@ -487,6 +497,8 @@ const Ch = {
   fsphere: t => { Graph.filters.sphere = t.value; Graph.applyView(); Graph.fit(); Graph.stats(); },
   ftag: t => { Graph.filters.tag = t.value; Graph.applyView(); Graph.stats(); },
   farch: t => { Graph.filters.archived = t.checked; Graph.sync(); },
+  graphSphere: t => { Graph.setScope('sphere', t.value); App.renderView(); },
+  graphCrossLinks: t => { Graph.showCrossLinks = t.checked; D.s.settings.graphCrossLinks = t.checked; Store.save(); Graph.applyView(); Graph.fit(); App.renderView(); },
   depth: t => { D.s.settings.focusDepth = +t.value; Store.save(); Graph.applyView(); },
   treeClosed: t => { Views.tree.showClosed = t.checked; App.renderView(); },
   mCmp: t => { Views.metrics.cmp = t.value; App.renderView(); },
@@ -521,6 +533,16 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return UI.quick(); }
   if (e.key === 'Escape') { if ($('#modal').classList.contains('open')) return UI.close(); if (Graph.linkFrom) return Graph.endLink(); if (Graph.highlighted || Graph.focusId) { Graph.highlighted = null; Graph.focusId = null; Graph.applyView(); if (App.view === 'graph') App.renderView(); return; } if (typing) return document.activeElement.blur(); return App.select(null); }
   if (typing) return;
+  if (App.view === 'graph' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const selected = App.sel?.kind === 'node' ? D.node(App.sel.id) : null;
+    if (e.key === 'Tab') {
+      const parent = selected || D.node(Graph.activeSphere);
+      if (parent && ['sphere','goal'].includes(parent.type)) { e.preventDefault(); return Act.addChild({id:parent.id}); }
+    }
+    if (e.key === 'Enter' && selected) {
+      e.preventDefault(); return Act.graphAddSibling({id:selected.id});
+    }
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? Store.redo() : Store.undo(); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); return Store.redo(); }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
