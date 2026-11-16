@@ -63,7 +63,7 @@ const App = {
     Graph.selectNode(id); this.renderPanel();
     if (this.view === 'tree') $$('#tree .tnode').forEach(el => el.classList.toggle('sel', el.dataset.id === id));
   },
-  selectEdge(id){ this.sel = {kind:'edge', id}; this.renderChatContext(); this.renderPanel(); },
+  selectEdge(id){ this.sel = {kind:'edge', id}; this.panelTab = 'props'; this.renderChatContext(); Graph.selectEdge(id); this.renderPanel(); },
   renderPanel(){
     const panel = $('#panel'), s = this.sel;
     let heading = '';
