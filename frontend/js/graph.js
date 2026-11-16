@@ -76,7 +76,7 @@ const Graph = {
       {selector:'node.external', style:{'border-style':'dashed','border-width':2,'opacity':0.82}},
       {selector:'edge', style:{'width':1.2,'curve-style':'unbundled-bezier','control-point-distances':34,'control-point-weights':0.5,'line-style':'dashed','line-color':muted,'target-arrow-color':muted,'target-arrow-shape':'triangle','arrow-scale':0.7,'opacity':0.32,
         'label':'','font-size':10,'color':muted,'text-background-color':surf,'text-background-opacity':1,'text-background-padding':2}},
-      {selector:'edge.part', style:{'curve-style':'taxi','taxi-direction':'auto','taxi-turn':'50%','taxi-radius':18,'line-style':'solid','line-color':border,'target-arrow-color':border,'target-arrow-shape':'triangle-backcurve','width':2,'opacity':0.92}},
+      {selector:'edge.part', style:{'curve-style':'round-taxi','taxi-direction':'auto','taxi-turn':'50%','taxi-radius':18,'line-style':'solid','line-color':border,'target-arrow-color':border,'target-arrow-shape':'triangle-backcurve','width':2,'opacity':0.92}},
       {selector:'edge.neg', style:{'line-color':bad,'target-arrow-color':bad,'line-style':'dashed','target-arrow-shape':'tee'}},
       {selector:'edge.requires', style:{'line-style':'dotted','target-arrow-shape':'chevron','width':2}},
       {selector:'edge.measures', style:{'line-style':'dashed','line-dash-pattern':[2,4],'line-color':acc,'target-arrow-color':acc,'target-arrow-shape':'circle','opacity':0.5,'width':1.3}},
@@ -208,11 +208,11 @@ const Graph = {
   applyHierarchyEdgeStyle(mode=this.layoutMode){
     const edges = this.cy?.edges('.part'); if (!edges?.length) return;
     if (mode === 'map') edges.style({'curve-style':'unbundled-bezier','control-point-distances':58,'control-point-weights':0.5,'taxi-radius':0});
-    else edges.style({'curve-style':'taxi','taxi-direction':mode === 'org' ? 'vertical' : 'horizontal','taxi-turn':'50%','taxi-radius':8,'control-point-distances':0});
+    else edges.style({'curve-style':'round-taxi','taxi-direction':mode === 'org' ? 'vertical' : 'horizontal','taxi-turn':'50%','taxi-radius':18,'control-point-distances':0});
   },
   layout(opts={}){
     const cy = this.cy, mode = opts.name || this.layoutMode, rootId = this.scopeMode === 'node' ? this.activeRoot : this.activeSphere;
-    const nodes = cy.nodes().not('.filtered');
+    const nodes = this.scopeMode === 'all' ? cy.nodes().not('.filtered') : cy.nodes().not('.filtered').not('.external');
     if (!nodes.length) return;
     if ($('#graphWrap').style.display !== 'block') { this.needsLayout = true; return; }
     const t0 = performance.now();
@@ -245,6 +245,8 @@ const Graph = {
       if (mode === 'tree') { nodes.forEach(el => { const p = el.position(); el.position({x:p.y, y:p.x}); }); this.fit(); }
       this.layoutMode = mode;
       D.s.settings.graphLayoutMode = mode;
+      this.positionExternalNodes(nodes);
+      if (this.scopeMode !== 'all') this.fit();
       this.saveLayoutPositions();
       this.layoutMs = Math.round(performance.now() - t0); this.stats();
     });
@@ -262,16 +264,19 @@ const Graph = {
     return layouts[this.layoutKey()]?.[n.id] || n.pos || null;
   },
   restoreLayoutPositions(){
-    const cy = this.cy, positions = D.s.settings.graphLayouts?.[this.layoutKey()], nodes = cy.nodes().not('.filtered');
+    const cy = this.cy, positions = D.s.settings.graphLayouts?.[this.layoutKey()];
+    const nodes = this.scopeMode === 'all' ? cy.nodes().not('.filtered') : cy.nodes().not('.filtered').not('.external');
     if (!positions || !nodes.length || !nodes.every(el => positions[el.id()])) return false;
     cy.batch(() => nodes.forEach(el => el.position(positions[el.id()])));
+    this.positionExternalNodes(nodes);
     this.fit(); this.updateNodeActions(); return true;
   },
   saveLayoutPositions(){
     const cy = this.cy; if (!cy) return;
     D.s.settings.graphLayouts ||= {};
     const key = this.layoutKey(), positions = D.s.settings.graphLayouts[key] || {};
-    cy.nodes().not('.filtered').forEach(el => { if (!el.isParent()) positions[el.id()] = {...el.position()}; });
+    const nodes = this.scopeMode === 'all' ? cy.nodes().not('.filtered') : cy.nodes().not('.filtered').not('.external');
+    nodes.forEach(el => { if (!el.isParent()) positions[el.id()] = {...el.position()}; });
     D.s.settings.graphLayouts[key] = positions;
     D.s.settings.graphScopeMode = this.scopeMode;
     D.s.settings.graphActiveSphere = this.activeSphere;
@@ -291,6 +296,34 @@ const Graph = {
   toggleBranch(id){
     if (this.collapsed.has(id)) this.collapsed.delete(id); else if (D.children(id).length) this.collapsed.add(id); else return;
     D.s.settings.graphCollapsed = [...this.collapsed]; Store.save(); this.applyView(); this.fit();
+  },
+  positionExternalNodes(localNodes){
+    if (!this.cy || this.scopeMode === 'all') return;
+    const cy = this.cy;
+    const locals = localNodes || cy.nodes().not('.filtered').not('.external');
+    const localIds = new Set(locals.map(el => el.id()));
+    if (!localIds.size) return;
+    let cx = 0, cyCenter = 0, count = 0;
+    locals.forEach(el => { const p = el.position(); cx += p.x; cyCenter += p.y; count++; });
+    cx /= count; cyCenter /= count;
+    cy.nodes('.external').not('.filtered').forEach(el => {
+      const anchors = [];
+      D.edges().forEach(edge => {
+        if (edge.type === 'part') return;
+        if (edge.source === el.id() && localIds.has(edge.target)) anchors.push(cy.getElementById(edge.target));
+        else if (edge.target === el.id() && localIds.has(edge.source)) anchors.push(cy.getElementById(edge.source));
+      });
+      if (!anchors.length) return;
+      let ax = 0, ay = 0;
+      anchors.forEach(node => { const p = node.position(); ax += p.x; ay += p.y; });
+      ax /= anchors.length; ay /= anchors.length;
+      let dx = ax - cx, dy = ay - cyCenter, len = Math.hypot(dx, dy);
+      if (len < 1) {
+        const angle = [...el.id()].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 360 * Math.PI / 180;
+        dx = Math.cos(angle); dy = Math.sin(angle); len = 1;
+      }
+      el.position({x: ax + dx / len * 76, y: ay + dy / len * 76});
+    });
   },
   clampDraggedNode(node){
     if (!node || node.empty() || node.isParent()) return;
