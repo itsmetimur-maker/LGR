@@ -368,7 +368,8 @@ const Act = {
     const n = D.node(d.id); if (!n) return;
     if (n.type === 'sphere') return UI.createDialog({type:'sphere'});
     const p = D.parent(n.id);
-    if (!p || !['sphere','goal'].includes(p.type)) return toast('Для этого узла нельзя создать соседний элемент', 'bad');
+    if (!p) return UI.createDialog({type:n.type});
+    if (!['sphere','goal'].includes(p.type)) return toast('Для этого узла нельзя создать соседний элемент', 'bad');
     UI.createDialog({type:n.type, parent:p.id});
   },
   addStep: d => UI.createDialog({type: 'action', parent: d.id}),
