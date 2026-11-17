@@ -63,8 +63,24 @@ const App = {
     Graph.selectNode(id); this.renderPanel();
     if (this.view === 'tree') $$('#tree .tnode').forEach(el => el.classList.toggle('sel', el.dataset.id === id));
   },
-  selectEdge(id){ this.sel = {kind:'edge', id}; this.renderChatContext(); this.renderPanel(); },
-  renderPanel(){ $('#panel').innerHTML = (this.sel ? '<button class="btn sm ghost panel-close" data-act="panelClose">× Закрыть</button>' : '') + Panel.render(); $('#app').classList.toggle('panel-open', !!this.sel); Panel.after(); },
+  selectEdge(id){ this.sel = {kind:'edge', id}; this.panelTab = 'props'; this.renderChatContext(); Graph.selectEdge(id); this.renderPanel(); },
+  renderPanel(){
+    const panel = $('#panel'), s = this.sel;
+    let heading = '';
+    if (s?.kind === 'node') {
+      const n = D.node(s.id);
+      if (n) heading = 'Свойства узла: ' + esc(n.title);
+    } else if (s?.kind === 'edge') {
+      const e = D.s.edges.find(x => x.id === s.id);
+      if (e) {
+        const a = D.node(e.source), b = D.node(e.target);
+        heading = 'Свойства связи: ' + esc(a?.title || e.source) + ' — ' + esc(b?.title || e.target);
+      }
+    }
+    panel.innerHTML = (heading ? '<div class="panel-heading"><h2>' + heading + '</h2><button class="btn sm ghost panel-close" data-act="panelClose" aria-label="Закрыть свойства">×</button></div>' : '') + Panel.render();
+    $('#app').classList.toggle('panel-open', !!s);
+    Panel.after();
+  },
   renderChatContext(){ const el = $('#chatContext'); if (!el) return; const n = this.sel?.kind === 'node' ? D.node(this.sel.id) : null; el.textContent = (NAV[this.view]?.[1] || 'LifeGraph') + (n ? ' · ' + n.title : ''); },
   renderFoot(){
     $('#saveState').innerHTML = Store.memoryOnly ? '<i class="dot warn"></i><span>Тестовые данные (не сохраняются)</span>'
@@ -194,7 +210,7 @@ const Panel = {
   },
   edge(e){
     if (!e) return this.overview(); const a = D.node(e.source), b = D.node(e.target);
-    return `<div class="ptype">⟶ Связь</div><h2 style="font-size:15px">${nodeLink(a.id)} → ${nodeLink(b.id)}</h2>
+    return `<div class="ptype">⟶ Связь</div>
       <div style="margin-top:12px">${this.fld('Тип', `<select class="inp" data-ch="etype" data-id="${e.id}">${Object.entries(EDGE_TYPES).map(([k,v]) => `<option value="${k}" ${e.type===k?'selected':''}>${v.label}</option>`).join('')}</select>`)}
       <div class="faint small" style="margin:-6px 0 10px">${esc(EDGE_TYPES[e.type].hint)}</div>
       ${['influences','uses','part'].includes(e.type) ? this.fld(e.type==='influences' ? `Вес: <b>${e.weight > 0 ? '+' : ''}${e.weight}</b> (−1 ослабляет … +1 усиливает)` : 'Вес', e.type === 'influences' ? `<input type="range" min="-1" max="1" step="0.1" value="${e.weight}" data-ch="eweight" data-id="${e.id}" style="width:100%">` : `<input class="inp" type="number" step="any" value="${e.weight}" data-ch="eweight" data-id="${e.id}">`) : ''}
@@ -502,7 +518,7 @@ const Ch = {
   ftag: t => { Graph.filters.tag = t.value; Graph.applyView(); Graph.stats(); },
   farch: t => { Graph.filters.archived = t.checked; Graph.sync(); },
   graphSphere: t => { Graph.setScope('sphere', t.value); App.renderView(); },
-  graphCrossLinks: t => { Graph.showCrossLinks = t.checked; D.s.settings.graphCrossLinks = t.checked; Store.save(); Graph.applyView(); Graph.fit(); App.renderView(); },
+  graphCrossLinks: t => { Graph.showCrossLinks = t.checked; D.s.settings.graphCrossLinks = t.checked; Store.save(); Graph.applyView(); Graph.positionExternalNodes(); Graph.fit(); App.renderView(); },
   depth: t => { D.s.settings.focusDepth = +t.value; Store.save(); Graph.applyView(); },
   treeClosed: t => { Views.tree.showClosed = t.checked; App.renderView(); },
   mCmp: t => { Views.metrics.cmp = t.value; App.renderView(); },
@@ -539,9 +555,12 @@ document.addEventListener('keydown', e => {
   if (typing) return;
   if (App.view === 'graph' && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const selected = App.sel?.kind === 'node' ? D.node(App.sel.id) : null;
-    if (e.key === 'Tab') {
+    if (e.key === 'Insert') {
       const parent = selected || D.node(Graph.scopeMode === 'node' ? Graph.activeRoot : Graph.activeSphere);
-      if (parent && ['sphere','goal'].includes(parent.type)) { e.preventDefault(); return Act.addChild({id:parent.id}); }
+      if (parent && ['sphere','goal'].includes(parent.type)) {
+        e.preventDefault();
+        return Act.addChild({id:parent.id});
+      }
     }
     if (e.key === 'Enter' && selected) {
       e.preventDefault(); return Act.graphAddSibling({id:selected.id});
@@ -556,5 +575,13 @@ document.addEventListener('keydown', e => {
   if ((e.key === 'Delete' || e.key === 'Backspace') && App.sel?.kind === 'node') return Act.archive({id: App.sel.id});
   if ((e.key === 'Delete' || e.key === 'Backspace') && App.sel?.kind === 'edge') return Act.delEdge({id: App.sel.id});
 });
-document.addEventListener('fullscreenchange', () => setTimeout(() => Graph.resize(), 50));
+document.addEventListener('fullscreenchange', () => {
+  const panel = $('#panel'), wrap = $('#graphWrap'), app = $('#app');
+  if (document.fullscreenElement === wrap) {
+    wrap.appendChild(panel);
+  } else if (panel.parentElement === wrap) {
+    app.insertBefore(panel, $('#chat'));
+  }
+  setTimeout(() => { Graph.resize(); if (App.sel) App.renderPanel(); }, 60);
+});
 window.addEventListener('resize', () => Graph.resize());

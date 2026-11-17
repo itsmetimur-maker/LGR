@@ -116,6 +116,7 @@ const Views = {
             <div style="margin-top:10px"><button class="btn sm" data-act="fReset">Сбросить фильтры</button></div>
           </div></details>
         <span style="flex:1"></span>
+        ${Graph.focusId ? '<button class="btn" data-act="focus" title="Снять фокус с узла">◎ Снять фокус</button>' : ''}
         <button class="btn" data-act="fit" title="Вписать в экран">⤢</button>
         <button class="btn" data-act="png" title="Сохранить картинку">PNG</button>
         <button class="btn" data-act="full" title="Полный экран">⛶</button>

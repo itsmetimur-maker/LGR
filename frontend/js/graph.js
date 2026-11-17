@@ -74,15 +74,15 @@ const Graph = {
       {selector:'node[status = "idea"], node[status = "paused"]', style:{'border-style':'dashed'}},
       {selector:'node.archived', style:{'opacity':0.35,'border-style':'dotted'}},
       {selector:'node.external', style:{'border-style':'dashed','border-width':2,'opacity':0.82}},
-      {selector:'edge', style:{'width':1.2,'curve-style':'unbundled-bezier','control-point-distances':34,'control-point-weights':0.5,'line-style':'dashed','line-color':muted,'target-arrow-color':muted,'target-arrow-shape':'triangle','arrow-scale':0.7,'opacity':0.32,
+      {selector:'edge', style:{'width':1.2,'curve-style':'unbundled-bezier','control-point-distances':34,'control-point-weights':0.5,'line-style':'dashed','line-color':muted,'line-opacity':0.32,'target-arrow-color':mix(muted,text,0.28),'target-arrow-opacity':0.82,'target-arrow-shape':'triangle','arrow-scale':0.9,
         'label':'','font-size':10,'color':muted,'text-background-color':surf,'text-background-opacity':1,'text-background-padding':2}},
-      {selector:'edge.part', style:{'curve-style':'taxi','taxi-direction':'auto','taxi-turn':'50%','taxi-radius':18,'line-style':'solid','line-color':border,'target-arrow-color':border,'target-arrow-shape':'triangle-backcurve','width':2,'opacity':0.92}},
-      {selector:'edge.neg', style:{'line-color':bad,'target-arrow-color':bad,'line-style':'dashed','target-arrow-shape':'tee'}},
-      {selector:'edge.requires', style:{'line-style':'dotted','target-arrow-shape':'chevron','width':2}},
-      {selector:'edge.measures', style:{'line-style':'dashed','line-dash-pattern':[2,4],'line-color':acc,'target-arrow-color':acc,'target-arrow-shape':'circle','opacity':0.5,'width':1.3}},
-      {selector:'edge.uses', style:{'line-style':'dotted','target-arrow-shape':'diamond','width':1.2,'opacity':0.5}},
+      {selector:'edge.part', style:{'curve-style':'round-taxi','taxi-direction':'auto','taxi-turn':'50%','taxi-radius':11,'line-style':'solid','line-color':border,'line-opacity':0.92,'target-arrow-color':mix(border,text,0.25),'target-arrow-opacity':0.95,'target-arrow-shape':'triangle-backcurve','arrow-scale':0.9,'width':2,'opacity':0.92}},
+      {selector:'edge.neg', style:{'line-color':bad,'target-arrow-color':mix(bad,text,0.25),'target-arrow-opacity':0.82,'line-style':'dashed','target-arrow-shape':'tee','arrow-scale':0.9}},
+      {selector:'edge.requires', style:{'line-style':'dotted','target-arrow-color':mix(muted,text,0.28),'target-arrow-opacity':0.82,'target-arrow-shape':'chevron','arrow-scale':0.9,'width':2}},
+      {selector:'edge.measures', style:{'line-style':'dashed','line-dash-pattern':[2,4],'line-color':acc,'line-opacity':0.5,'target-arrow-color':mix(acc,text,0.25),'target-arrow-opacity':0.82,'target-arrow-shape':'circle','arrow-scale':0.9,'opacity':0.5,'width':1.3}},
+      {selector:'edge.uses', style:{'line-style':'dotted','target-arrow-color':mix(muted,text,0.28),'target-arrow-opacity':0.82,'target-arrow-shape':'diamond','arrow-scale':0.9,'line-opacity':0.5,'width':1.2,'opacity':0.5}},
       {selector:'edge.hidden-part', style:{'display':'none'}},
-      {selector:'edge:selected, edge.hl', style:{'label':'data(lbl)','opacity':1,'line-color':acc,'target-arrow-color':acc,'width':3}},
+      {selector:'edge:selected, edge.hl', style:{'label':'data(lbl)','opacity':1,'line-opacity':1,'target-arrow-opacity':1,'line-color':acc,'target-arrow-color':acc,'width':3}},
       {selector:'node:selected', style:{'border-width':4,'border-color':acc,'overlay-opacity':0}},
       {selector:'node.hl', style:{'border-width':5,'border-color':acc,'underlay-color':acc,'underlay-opacity':0.18,'underlay-padding':8}},
       {selector:'node.linksrc', style:{'border-width':5,'border-color':acc,'border-style':'double'}},
@@ -208,11 +208,12 @@ const Graph = {
   applyHierarchyEdgeStyle(mode=this.layoutMode){
     const edges = this.cy?.edges('.part'); if (!edges?.length) return;
     if (mode === 'map') edges.style({'curve-style':'unbundled-bezier','control-point-distances':58,'control-point-weights':0.5,'taxi-radius':0});
-    else edges.style({'curve-style':'taxi','taxi-direction':mode === 'org' ? 'vertical' : 'horizontal','taxi-turn':'50%','taxi-radius':8,'control-point-distances':0});
+    else edges.style({'curve-style':'round-taxi','taxi-direction':mode === 'org' ? 'vertical' : 'horizontal','taxi-turn':'50%','taxi-radius':11,'control-point-distances':0});
   },
   layout(opts={}){
-    const cy = this.cy, mode = opts.name || this.layoutMode, rootId = this.scopeMode === 'node' ? this.activeRoot : this.activeSphere;
-    const nodes = cy.nodes().not('.filtered');
+    const cy = this.cy, mode = opts.name || this.layoutMode;
+    const rootId = this.scopeMode === 'node' ? this.activeRoot : this.activeSphere;
+    const nodes = this.scopeMode === 'all' ? cy.nodes().not('.filtered') : cy.nodes().not('.filtered').not('.external');
     if (!nodes.length) return;
     if ($('#graphWrap').style.display !== 'block') { this.needsLayout = true; return; }
     const t0 = performance.now();
@@ -220,35 +221,95 @@ const Graph = {
     const hierarchy = nodes.union(partEdges);
     this.applyHierarchyEdgeStyle(mode);
     const root = this.scopeMode !== 'all' && rootId ? cy.getElementById(rootId) : nodes.filter(n => D.node(n.id())?.type === 'sphere');
-    let layout;
-    if (mode === 'map' && this.scopeMode === 'all') {
-      layout = hierarchy.layout({name: window.cytoscapeFcose ? 'fcose' : 'cose', quality:'default', randomize:true,
-        nodeRepulsion: () => 5200, idealEdgeLength: () => 65, edgeElasticity: () => 0.45,
-        nodeSeparation: 55, packComponents:true, tile:true, numIter:1800,
-        animate:true, animationDuration:450, fit:true, padding:55, nodeDimensionsIncludeLabels:true});
-    } else if (mode === 'map') {
-      const depth = id => {
-        const localRoot = this.scopeMode === 'all' ? this.hierarchySphere(id)?.id : rootId;
-        let d = 0, cur = D.node(id), seen = new Set();
-        while (cur && cur.id !== localRoot && !seen.has(cur.id)) { seen.add(cur.id); cur = D.parent(cur.id); if (cur) d++; }
-        return cur?.id === localRoot ? d : 100;
-      };
-      layout = hierarchy.layout({name:'concentric', concentric: n => -depth(n.id()), levelWidth: () => 1,
-        startAngle: -Math.PI / 2, minNodeSpacing: 48, avoidOverlap: true, equidistant: false,
-        spacingFactor: 1.15, animate: true, animationDuration: 450, fit: true, padding: 55, nodeDimensionsIncludeLabels: true});
-    } else {
-      layout = hierarchy.layout({name:'breadthfirst', directed: false, roots: root, circle: false,
-        spacingFactor: 1.25, avoidOverlap: true, animate: true, animationDuration: 450,
-        fit: true, padding: 55, nodeDimensionsIncludeLabels: true});
-    }
-    layout.one('layoutstop', () => {
-      if (mode === 'tree') { nodes.forEach(el => { const p = el.position(); el.position({x:p.y, y:p.x}); }); this.fit(); }
+
+    const finish = () => {
       this.layoutMode = mode;
       D.s.settings.graphLayoutMode = mode;
+      this.positionExternalNodes(nodes);
+      this.fit();
       this.saveLayoutPositions();
-      this.layoutMs = Math.round(performance.now() - t0); this.stats();
+      this.layoutMs = Math.round(performance.now() - t0);
+      this.stats();
+    };
+
+    if (mode === 'map') {
+      const layout = hierarchy.layout({name: window.cytoscapeFcose ? 'fcose' : 'cose',
+        quality:'default', randomize:true,
+        nodeRepulsion: node => 4200 + Math.max(0, node.outerWidth() * node.outerHeight() - 1600) * 0.2,
+        idealEdgeLength: edge => edge.data('etype') === 'part' ? 74 : 60,
+        edgeElasticity: edge => edge.data('etype') === 'part' ? 0.35 : 0.18,
+        nodeSeparation: 36, packComponents:true, tile:true, numIter:1200,
+        animate:true, animationDuration:450, fit:false, padding:55, nodeDimensionsIncludeLabels:true});
+      layout.one('layoutstop', finish);
+      layout.run();
+      return;
+    }
+
+    // Детерминированная иерархическая раскладка. В отличие от breadthfirst,
+    // интервалы между узлами рассчитываются по реальным габаритам подписей.
+    const visibleIds = new Set(nodes.map(n => n.id()));
+    const childrenOf = id => D.children(id).filter(child => visibleIds.has(child.id));
+    const nodeWidth = node => {
+      const box = node.boundingBox({includeLabels:true});
+      return Math.max(48, box.w || node.outerWidth() || 48);
+    };
+    const siblingGap = 42, rootGap = 96, rankGap = 112;
+    const widths = new Map(), visiting = new Set();
+    const measure = node => {
+      const id = node.id();
+      if (widths.has(id)) return widths.get(id);
+      if (visiting.has(id)) return nodeWidth(node);
+      visiting.add(id);
+      const children = childrenOf(id).map(child => cy.getElementById(child.id));
+      const ownWidth = nodeWidth(node);
+      const childWidth = children.reduce((sum, child, index) =>
+        sum + measure(child) + (index ? siblingGap : 0), 0);
+      const width = Math.max(ownWidth, childWidth);
+      widths.set(id, width);
+      visiting.delete(id);
+      return width;
+    };
+
+    let roots = this.scopeMode !== 'all' && root && root.nonempty() && visibleIds.has(root.id())
+      ? [root]
+      : nodes.filter(node => {
+          const parent = D.parent(node.id());
+          return !parent || !visibleIds.has(parent.id);
+        });
+    roots = roots.filter(node => !node.hasClass('external'));
+    if (!roots.length) roots = nodes.filter(node => D.node(node.id())?.type === 'sphere');
+    roots.forEach(measure);
+
+    const positions = new Map();
+    const place = (node, left, depth) => {
+      const id = node.id(), width = widths.get(id) || nodeWidth(node);
+      const children = childrenOf(id).map(child => cy.getElementById(child.id));
+      const childTotal = children.reduce((sum, child, index) =>
+        sum + (widths.get(child.id()) || nodeWidth(child)) + (index ? siblingGap : 0), 0);
+      const ownX = left + width / 2;
+      const childLeft = left + (width - childTotal) / 2;
+      let cursor = childLeft;
+      children.forEach(child => {
+        const childWidth = widths.get(child.id()) || nodeWidth(child);
+        place(child, cursor, depth + 1);
+        cursor += childWidth + siblingGap;
+      });
+      if (!node.isParent()) {
+        const y = depth * rankGap;
+        positions.set(id, mode === 'tree' ? {x:y, y:ownX} : {x:ownX, y});
+      }
+    };
+    let cursor = 0;
+    roots.forEach((node, index) => {
+      const width = widths.get(node.id()) || nodeWidth(node);
+      place(node, cursor, 0);
+      cursor += width + (index ? rootGap : 0);
     });
-    layout.run();
+    cy.batch(() => positions.forEach((position, id) => {
+      const node = cy.getElementById(id);
+      if (node.nonempty() && !node.isParent()) node.position(position);
+    }));
+    finish();
   },
   depth(id){
     let d = 0, cur = D.node(id), seen = new Set();
@@ -256,22 +317,25 @@ const Graph = {
     while (cur && cur.id !== rootId && !seen.has(cur.id)) { seen.add(cur.id); cur = D.parent(cur.id); if (cur) d++; }
     return d;
   },
-  layoutKey(){ return (this.scopeMode === 'all' ? 'all' : (this.scopeMode === 'node' ? 'node-' + (this.activeRoot || 'none') : (this.activeSphere || 'all'))) + ':' + this.layoutMode; },
+  layoutKey(){ return (this.scopeMode === 'all' ? 'all' : (this.scopeMode === 'node' ? 'node-' + (this.activeRoot || 'none') : (this.activeSphere || 'all'))) + ':' + this.layoutMode + ':v2'; },
   positionFor(n){
     const layouts = D.s.settings.graphLayouts || {};
     return layouts[this.layoutKey()]?.[n.id] || n.pos || null;
   },
   restoreLayoutPositions(){
-    const cy = this.cy, positions = D.s.settings.graphLayouts?.[this.layoutKey()], nodes = cy.nodes().not('.filtered');
+    const cy = this.cy, positions = D.s.settings.graphLayouts?.[this.layoutKey()];
+    const nodes = this.scopeMode === 'all' ? cy.nodes().not('.filtered') : cy.nodes().not('.filtered').not('.external');
     if (!positions || !nodes.length || !nodes.every(el => positions[el.id()])) return false;
     cy.batch(() => nodes.forEach(el => el.position(positions[el.id()])));
+    this.positionExternalNodes(nodes);
     this.fit(); this.updateNodeActions(); return true;
   },
   saveLayoutPositions(){
     const cy = this.cy; if (!cy) return;
     D.s.settings.graphLayouts ||= {};
     const key = this.layoutKey(), positions = D.s.settings.graphLayouts[key] || {};
-    cy.nodes().not('.filtered').forEach(el => { if (!el.isParent()) positions[el.id()] = {...el.position()}; });
+    const nodes = this.scopeMode === 'all' ? cy.nodes().not('.filtered') : cy.nodes().not('.filtered').not('.external');
+    nodes.forEach(el => { if (!el.isParent()) positions[el.id()] = {...el.position()}; });
     D.s.settings.graphLayouts[key] = positions;
     D.s.settings.graphScopeMode = this.scopeMode;
     D.s.settings.graphActiveSphere = this.activeSphere;
@@ -291,6 +355,70 @@ const Graph = {
   toggleBranch(id){
     if (this.collapsed.has(id)) this.collapsed.delete(id); else if (D.children(id).length) this.collapsed.add(id); else return;
     D.s.settings.graphCollapsed = [...this.collapsed]; Store.save(); this.applyView(); this.fit();
+  },
+  positionExternalNodes(localNodes){
+    if (!this.cy || this.scopeMode === 'all') return;
+    const cy = this.cy;
+    const locals = localNodes || cy.nodes().not('.filtered').not('.external');
+    if (!locals.length) return;
+    const localBox = locals.boundingBox({includeLabels:true});
+    const cx = (localBox.x1 + localBox.x2) / 2;
+    const cyCenter = (localBox.y1 + localBox.y2) / 2;
+    const halfW = Math.max(1, localBox.w / 2);
+    const halfH = Math.max(1, localBox.h / 2);
+    const localIds = new Set(locals.map(el => el.id()));
+    const placed = [];
+    const externalNodes = cy.nodes('.external').not('.filtered').toArray()
+      .sort((a, b) => a.id().localeCompare(b.id()));
+
+    externalNodes.forEach(el => {
+      const anchors = [];
+      D.edges().forEach(edge => {
+        if (edge.type === 'part') return;
+        if (edge.source === el.id() && localIds.has(edge.target)) anchors.push(cy.getElementById(edge.target));
+        else if (edge.target === el.id() && localIds.has(edge.source)) anchors.push(cy.getElementById(edge.source));
+      });
+      if (!anchors.length) return;
+
+      let ax = 0, ay = 0;
+      anchors.forEach(node => { const p = node.position(); ax += p.x; ay += p.y; });
+      ax /= anchors.length; ay /= anchors.length;
+      let preferred = Math.atan2(ay - cyCenter, ax - cx);
+      if (!Number.isFinite(preferred) || Math.hypot(ax - cx, ay - cyCenter) < 1) {
+        const hash = [...el.id()].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
+        preferred = hash % 360 * Math.PI / 180;
+      }
+
+      const box = el.boundingBox({includeLabels:true});
+      const w = Math.max(32, box.w || el.outerWidth() || 32);
+      const h = Math.max(32, box.h || el.outerHeight() || 32);
+      let chosen = null;
+      const gap = 48;
+      const angleStep = Math.max(0.28, (Math.max(w, h) + 20) / (Math.max(halfW, halfH) + 100));
+
+      // Сначала ищем свободное место рядом с направлением связи. Если сектор занят,
+      // пробуем соседние углы, затем следующий внешний пояс.
+      for (let ring = 0; ring < 5 && !chosen; ring++) {
+        for (let attempt = 0; attempt < 72; attempt++) {
+          const offset = attempt === 0 ? 0 : Math.ceil(attempt / 2) * angleStep * (attempt % 2 ? 1 : -1);
+          const angle = preferred + offset;
+          const dx = Math.cos(angle), dy = Math.sin(angle);
+          const localSupport = Math.abs(dx) * halfW + Math.abs(dy) * halfH;
+          const nodeSupport = Math.abs(dx) * w / 2 + Math.abs(dy) * h / 2;
+          const distance = localSupport + nodeSupport + gap + ring * (Math.max(w, h) + 36);
+          const candidate = {x: cx + dx * distance, y: cyCenter + dy * distance};
+          const collision = placed.some(other =>
+            Math.abs(candidate.x - other.x) < (w + other.w) / 2 + 18 &&
+            Math.abs(candidate.y - other.y) < (h + other.h) / 2 + 18);
+          if (!collision) { chosen = candidate; break; }
+        }
+      }
+
+      if (chosen) {
+        el.position(chosen);
+        placed.push({x:chosen.x, y:chosen.y, w, h});
+      }
+    });
   },
   clampDraggedNode(node){
     if (!node || node.empty() || node.isParent()) return;
@@ -331,7 +459,7 @@ const Graph = {
     const parent = D.parent(n.id);
     const siblingOk = n.type === 'sphere' || (!!parent && ['sphere','goal'].includes(parent.type));
     if (!childOk && !siblingOk && !hasChildren) { box.style.display = 'none'; return; }
-    box.innerHTML = (childOk ? '<button class="btn sm primary" data-act="graphAddChild" data-id="'+n.id+'" title="Tab — добавить дочерний узел">＋ Ветка</button>' : '') +
+    box.innerHTML = (childOk ? '<button class="btn sm primary" data-act="graphAddChild" data-id="'+n.id+'" title="Ins — добавить дочерний узел">＋ Ветка</button>' : '') +
       (siblingOk ? '<button class="btn sm" data-act="graphAddSibling" data-id="'+n.id+'" title="Enter — добавить соседний узел">＋ Рядом</button>' : '') +
       (hasChildren ? '<button class="btn sm" data-act="graphToggleBranch" data-id="'+n.id+'" title="Двойной щелчок — свернуть или развернуть ветвь">'+(this.collapsed.has(n.id)?'＋ Развернуть':'− Свернуть')+'</button>' : '') +
       (n.type === 'goal' ? '<button class="btn sm" data-act="graphScope" data-v="node" data-id="'+n.id+'" title="Показать только эту цель и её ветви">Внутрь</button>' : '');
@@ -342,6 +470,7 @@ const Graph = {
   fit(){ this.cy.animate({fit: {eles: this.cy.elements().not('.filtered').not('.faded'), padding: 40}}, {duration: 350}); },
   center(id){ const el = this.cy.getElementById(id); if (el.nonempty()) this.cy.animate({center: {eles: el}, zoom: Math.max(this.cy.zoom(), 0.9)}, {duration: 350}); },
   selectNode(id){ if (!this.cy) return; this.cy.elements().unselect(); if (id) this.cy.getElementById(id).select(); this.updateNodeActions(); },
+  selectEdge(id){ if (!this.cy) return; this.cy.elements().unselect(); if (id) this.cy.getElementById(id).select(); this.updateNodeActions(); },
   setFocus(id){ this.focusId = id; this.applyView(); if (id) setTimeout(() => this.fit(), 30); },
   highlight(ids){ this.highlighted = ids && ids.length ? new Set(ids) : null; this.applyView(); if (ids?.length) setTimeout(() => this.cy.animate({fit:{eles: this.cy.nodes().filter(n => this.highlighted.has(n.id())), padding: 120}}, {duration: 400}), 30); },
   startLink(id){ this.linkFrom = id; this.cy.getElementById(id).addClass('linksrc'); const h = $('#linkHint'); h.style.display = 'block'; h.textContent = `Связь от «${D.node(id).title}»: щёлкните целевой узел (Esc — отмена)`; },
