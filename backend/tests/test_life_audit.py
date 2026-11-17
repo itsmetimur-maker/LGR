@@ -175,7 +175,8 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
 
 def test_life_audit_does_not_retry_a_truncated_answer(tmp_path):
     cfg = Config(tmp_path / "data")
-    fake = FakeOllama(["1. Полнота модели\nФАКТ: ответ оборвался."])
+    fake = FakeOllama(["1. Полнота модели\n" + ("А" * 1200)])
+    fake.thinking = "THINKING_SECRET: это поле не должно попадать в диагностику"
     ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
     app = create_app(cfg, static_dir=tmp_path / "no-frontend", assistant=ai)
     with TestClient(app) as client:
@@ -185,7 +186,12 @@ def test_life_audit_does_not_retry_a_truncated_answer(tmp_path):
     assert result["auditComplete"] is False
     assert result["auditParts"] == 0
     assert result["auditDiagnostics"][0]["doneReason"] == "stop"
-    assert result["auditDiagnostics"][0]["contentChars"] > 0
+    diagnostic = result["auditDiagnostics"][0]
+    assert diagnostic["contentChars"] > 600
+    assert diagnostic["validationError"]
+    assert len(diagnostic["responseExcerpt"]) == 600
+    assert diagnostic["responseExcerpt"].startswith("1. Полнота модели")
+    assert "THINKING_SECRET" not in json.dumps(result, ensure_ascii=False)
     assert "причина завершения — stop" in result["reply"]
     assert result["commands"] == []
 
