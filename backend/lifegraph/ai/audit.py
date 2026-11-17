@@ -189,8 +189,8 @@ def _missing_headings(text: str, first: int, last: int) -> list[str]:
     for index in range(first, last + 1):
         heading = HEADINGS[index - 1]
         match = re.search(
-            r"(?:^|\\n)\\s*(?:#{1,3}\\s*)?(?:\\*\\*)?\\s*" + str(index)
-            + r"[.)]\\s*(?:\\*\\*)?" + re.escape(heading.lower()), value,
+            r"(?:^|\n)\s*(?:#{1,3}\s*)?(?:\*\*)?\s*" + str(index)
+            + r"[.)]\s*(?:\*\*)?" + re.escape(heading.lower()), value,
         )
         if not match:
             missing.append(f"{index}. {heading}")
