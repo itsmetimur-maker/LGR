@@ -557,7 +557,9 @@ class Assistant:
             from .audit import run_audit
             r = run_audit(self, days or 30, analytics)
             reply = r["content"].strip()
-            result = {"mode": mode, "reply": reply, "commands": [], "notes": [], "days": days or 30}
+            result = {"mode": mode, "reply": reply, "commands": [], "notes": [], "days": days or 30,
+                      "auditComplete": r.get("auditComplete", False), "auditParts": r.get("auditParts", 0),
+                      "auditDiagnostics": r.get("auditDiagnostics", [])}
         else:
             period = days or (30 if mode == "journal" else 7)
             d_from = today - dt.timedelta(days=period - 1)

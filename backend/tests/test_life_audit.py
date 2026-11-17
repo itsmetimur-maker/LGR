@@ -7,42 +7,45 @@ from pathlib import Path
 from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lifegraph.ai.assistant import Assistant
+from lifegraph.ai.assistant import Assistant, prompt
+from lifegraph.ai.audit import _second_pass_evidence
 from lifegraph.app import create_app
 from lifegraph.config import Config
 
 
 TODAY = dt.date(2026, 11, 14)
-AUDIT = """1. Полнота модели
-ФАКТ: представлены сферы «Здоровье» и цель «Поддерживать энергию».
+AUDIT_PART_1 = """1. Полнота модели
+ФАКТ: представлены сфера «Здоровье» и цель «Поддерживать энергию».
 
 2. Согласованность
-ФАКТ: привычка «Прогулка» входит в цель «Поддерживать энергию».
+ФАКТ: привычка «Прогулка» связана с целью «Поддерживать энергию».
+"""
 
-3. Результативность
-ФАКТ: у привычки есть отметки, а цель связана с метрикой «Сон».
+AUDIT_PART_2 = """3. Результативность
+ФАКТ: у привычки есть отметки, цель связана с метрикой «Сон».
 
 4. Динамика
-ФАКТ: значения сна за период менялись; дневник содержит записи о нагрузке.
+ФАКТ: за период записаны два значения сна и одна запись дневника.
+"""
 
-5. Системные противоречия
+AUDIT_PART_3 = """5. Системные противоречия
 ГИПОТЕЗА: переработки могут конкурировать со временем для прогулок.
 
 6. Пробелы
-ПРОБЕЛ ДАННЫХ: недостаточно измерений, чтобы установить причинную связь.
+ПРОБЕЛ ДАННЫХ: двух измерений недостаточно для вывода о тенденции.
 
 7. Пять наиболее важных наблюдений
-1. Есть цель и поддерживающая привычка — это связывает намерение с поведением.
-2. Метрика сна измеряет цель — появляется проверяемый критерий.
-3. В дневнике отмечена нагрузка — возможен контекст для динамики.
+1. Есть цель и поддерживающая привычка — намерение связано с поведением.
+2. Метрика сна измеряет цель — есть проверяемый критерий.
+3. В дневнике отмечена нагрузка — доступен контекст.
 4. Есть барьер переработок — важно учитывать ограничения.
-5. Часть влияний остаётся гипотезой — нельзя считать корреляцию причиной.
+5. Причинность не доказана — корреляцию нельзя считать причиной.
 """
 
 
 class FakeOllama:
-    def __init__(self, replies):
-        self.replies = list(replies)
+    def __init__(self, reply):
+        self.replies = reply if isinstance(reply, list) else [reply]
         self.calls = []
 
     def models(self):
@@ -53,66 +56,168 @@ class FakeOllama:
 
     def chat(self, model, messages, **kwargs):
         self.calls.append({"model": model, "messages": messages, **kwargs})
-        return {"content": self.replies.pop(0), "ms": 12, "loadMs": 0, "promptMs": 2,
-                "promptTokens": 1500, "evalTokens": 900, "tokensPerSec": 35.0}
+        reply = self.replies[min(len(self.calls) - 1, len(self.replies) - 1)]
+        return {"content": reply, "ms": 12, "loadMs": 0, "promptMs": 2,
+                "promptTokens": 900, "evalTokens": 500, "tokensPerSec": 35.0,
+                "doneReason": "stop", "thinking": getattr(self, "thinking", "")}
 
 
-def test_life_audit_retries_incomplete_answer_and_is_read_only(tmp_path):
+def _seed(client):
+    return client.post("/api/sync", json={
+        "nodes": {"upsert": [
+            {"id": "sphere-health", "type": "sphere", "title": "Здоровье", "desc": "Поддерживать физическое состояние."},
+            {"id": "goal-energy", "type": "goal", "title": "Поддерживать энергию", "status": "active"},
+            {"id": "habit-walk", "type": "habit", "title": "Прогулка", "status": "active", "schedule": {"mode": "days", "days": [1, 2, 3, 4, 5, 6, 7]}},
+            {"id": "action-plan", "type": "action", "title": "Планировать нагрузку", "status": "active"},
+            {"id": "skill-plan", "type": "skill", "title": "Планирование"},
+            {"id": "metric-sleep", "type": "metric", "title": "Сон", "unit": "ч",
+             "target": 7, "agg": "avg", "better": "up"},
+            {"id": "resource-time", "type": "resource", "title": "Свободное время", "capacity": 4},
+            {"id": "barrier-overtime", "type": "barrier", "title": "Переработки"},
+        ]},
+        "edges": {"upsert": [
+            {"id": "e1", "source": "goal-energy", "target": "sphere-health", "type": "part", "weight": 1},
+            {"id": "e2", "source": "habit-walk", "target": "goal-energy", "type": "part", "weight": 1},
+            {"id": "e3", "source": "action-plan", "target": "goal-energy", "type": "part", "weight": 1},
+            {"id": "e4", "source": "metric-sleep", "target": "goal-energy", "type": "measures", "weight": 1},
+            {"id": "e5", "source": "barrier-overtime", "target": "goal-energy", "type": "influences", "weight": -0.5},
+            {"id": "e6", "source": "action-plan", "target": "resource-time", "type": "uses", "weight": 1},
+        ]},
+        "checks": {"upsert": {
+            "2026-11-12|habit-walk": {"result": "done"},
+            "2026-11-13|habit-walk": {"result": "skip"},
+        }},
+        "metricValues": {"upsert": [
+            ["metric-sleep", "2026-11-12", 6.0], ["metric-sleep", "2026-11-13", 7.0],
+        ]},
+        "journal": {"upsert": {
+            "2026-11-13": {"text": "Переработал, не хватило времени на прогулку.", "type": "error", "tags": ["работа", "время"]}
+        }},
+    })
+
+
+def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tmp_path):
     cfg = Config(tmp_path / "data")
-    fake = FakeOllama(["Аудит модели жизни проведён. Ниже — анализ.", AUDIT])
+    cfg.ensure()
+    (cfg.data_dir / "device.json").write_text(
+        json.dumps({"ai": {"numCtx": 32768}}), encoding="utf-8"
+    )
+    fake = FakeOllama([AUDIT_PART_1, AUDIT_PART_2, AUDIT_PART_3])
     ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
     app = create_app(cfg, static_dir=tmp_path / "no-frontend", assistant=ai)
     with TestClient(app) as client:
-        seeded = client.post("/api/sync", json={
-            "nodes": {"upsert": [
-                {"id": "sphere-health", "type": "sphere", "title": "Здоровье", "desc": "Поддерживать физическое состояние."},
-                {"id": "goal-energy", "type": "goal", "title": "Поддерживать энергию", "status": "active"},
-                {"id": "habit-walk", "type": "habit", "title": "Прогулка", "status": "active", "schedule": {"mode": "days", "days": [1, 2, 3, 4, 5, 6, 7]}},
-                {"id": "action-plan", "type": "action", "title": "Планировать нагрузку", "status": "active"},
-                {"id": "skill-plan", "type": "skill", "title": "Планирование"},
-                {"id": "metric-sleep", "type": "metric", "title": "Сон", "unit": "ч"},
-                {"id": "resource-time", "type": "resource", "title": "Свободное время", "capacity": 4},
-                {"id": "barrier-overtime", "type": "barrier", "title": "Переработки"},
-            ]},
-            "edges": {"upsert": [
-                {"id": "e1", "source": "goal-energy", "target": "sphere-health", "type": "part", "weight": 1},
-                {"id": "e2", "source": "habit-walk", "target": "goal-energy", "type": "part", "weight": 1},
-                {"id": "e3", "source": "action-plan", "target": "goal-energy", "type": "part", "weight": 1},
-                {"id": "e4", "source": "metric-sleep", "target": "goal-energy", "type": "measures", "weight": 1},
-                {"id": "e5", "source": "barrier-overtime", "target": "goal-energy", "type": "influences", "weight": -0.5},
-                {"id": "e6", "source": "action-plan", "target": "resource-time", "type": "uses", "weight": 1},
-            ]},
-            "checks": {"upsert": {
-                "2026-11-12|habit-walk": {"result": "done"},
-                "2026-11-13|habit-walk": {"result": "skip"},
-            }},
-            "metricValues": {"upsert": [
-                ["metric-sleep", "2026-11-12", 6.0],
-                ["metric-sleep", "2026-11-13", 7.0],
-            ]},
-            "journal": {"upsert": {
-                "2026-11-13": {"text": "Переработал, не хватило времени на прогулку.", "type": "error", "tags": ["работа", "время"]}
-            }},
-        })
-        assert seeded.status_code == 200
+        assert _seed(client).status_code == 200
         before = client.get("/api/state").json()
         result = client.post("/api/ai/chat", json={"mode": "audit", "days": 30, "analytics": {}}).json()
         after = client.get("/api/state").json()
 
     assert result["mode"] == "audit"
-    assert result["reply"] == AUDIT.strip()
+    audit_prompt = prompt("audit")
+    assert "направление строго от поля from к полю to" in audit_prompt
+    assert "Не называй связь отсутствующей" in audit_prompt
+    assert "first, last и samples" in audit_prompt
+    assert "не заявляй устойчивый тренд" in audit_prompt
+    assert "тестовых/синтетических данных" in audit_prompt
+    assert "isolated_nodes" in audit_prompt
+    assert "metric_target_evaluations" in audit_prompt
+    assert "не доказывает превышение его capacity" in audit_prompt
+    assert "не является системным противоречием автоматически" in audit_prompt
+    assert result["reply"] == (AUDIT_PART_1.strip() + "\n\n" + AUDIT_PART_2.strip() + "\n\n" + AUDIT_PART_3.strip())
     assert result["commands"] == []
-    assert len(fake.calls) == 2
-    first_context = fake.calls[0]["messages"][1]["content"]
-    assert '"Здоровье"' in first_context
-    assert '"Переработки"' in first_context
-    assert '"id":"habit-walk"' in first_context  # ID нужны только для однозначной идентификации узлов
-    assert "2026-11-13" in first_context
-    assert "Прогулка" in first_context and "Переработал" in first_context
-    assert fake.calls[0]["num_predict"] == 1800
-    assert "все семь разделов" in fake.calls[1]["messages"][-1]["content"]
+    assert len(fake.calls) == 3
+    assert result["auditComplete"] is True
+    assert result["auditParts"] == 3
+    assert [x["pass"] for x in result["auditDiagnostics"]] == ["1-2", "3-4", "5-7"]
+    assert all(x["complete"] for x in result["auditDiagnostics"])
+    assert result["auditDiagnostics"][0]["doneReason"] == "stop"
+    for call in fake.calls:
+        assert call["think"] is False
+        assert call["num_ctx"] == 16384
+    assert [call["num_predict"] for call in fake.calls] == [650, 650, 650]
+    context = fake.calls[0]["messages"][1]["content"]
+    payload = json.loads(context[context.index("{"):])
+    assert payload["inventory"] == {
+        "nodes_by_type": {"action": 1, "barrier": 1, "goal": 1, "habit": 1, "metric": 1,
+                          "resource": 1, "skill": 1, "sphere": 1},
+        "nodes_total": 8, "edges_total": 6, "checks_total": 2, "check_elements_total": 1,
+        "metric_series": 1, "metric_samples_total": 2, "journal_entries": 1,
+    }
+    assert payload["metric_statistics"][0]["mean"] == 6.5
+    assert payload["metric_statistics"][0]["target"] == 7
+    assert payload["metric_statistics"][0]["observed_for_target"] == 6.5
+    assert payload["metric_statistics"][0]["target_status"] == "не достигнуто"
+    assert payload["metric_target_evaluations"] == [{
+        "name": "Сон", "unit": "ч", "target": 7, "observed": 6.5,
+        "aggregation": "avg", "samples": 2, "status": "не достигнуто",
+    }]
+    assert payload["structural_facts"]["isolated_nodes"] == ["Планирование"]
+    assert payload["structural_facts"]["isolated_nodes_count"] == 1
+    assert payload["structural_facts"]["edge_type_counts"] == {
+        "influences": 1, "measures": 1, "part": 3, "uses": 1,
+    }
+    assert payload["structural_facts"]["shared_resources"] == []
+    assert payload["habit_action_check_summary"][0]["results"] == {"done": 1, "skip": 1}
+    assert "Переработал" in context and "Прогулка" in context
+    assert "ТОЛЬКО разделы 1–2" in fake.calls[0]["messages"][1]["content"]
+    assert "ТОЛЬКО разделы 3–4" in fake.calls[1]["messages"][1]["content"]
+    second_context = fake.calls[2]["messages"][1]["content"]
+    assert "ТОЛЬКО разделы 5–7" in second_context
+    assert "не более 20 слов каждое" in second_context
+    second_payload = json.loads(second_context[second_context.index("{"):])
+    assert len(second_payload["journal"]) <= 8
+    assert "Переработал" in second_context
     assert before["nodes"] == after["nodes"]
     assert before["edges"] == after["edges"]
     assert before["checks"] == after["checks"]
     assert before["metricValues"] == after["metricValues"]
     assert before["journal"] == after["journal"]
+
+
+def test_life_audit_does_not_retry_a_truncated_answer(tmp_path):
+    cfg = Config(tmp_path / "data")
+    fake = FakeOllama(["1. Полнота модели\n" + ("А" * 1200)])
+    fake.thinking = "THINKING_SECRET: это поле не должно попадать в диагностику"
+    ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
+    app = create_app(cfg, static_dir=tmp_path / "no-frontend", assistant=ai)
+    with TestClient(app) as client:
+        result = client.post("/api/ai/chat", json={"mode": "audit", "days": 7, "analytics": {}}).json()
+    assert len(fake.calls) == 1
+    assert "Аудит не завершён" in result["reply"]
+    assert result["auditComplete"] is False
+    assert result["auditParts"] == 0
+    assert result["auditDiagnostics"][0]["doneReason"] == "stop"
+    diagnostic = result["auditDiagnostics"][0]
+    assert diagnostic["contentChars"] > 600
+    assert diagnostic["validationError"]
+    assert len(diagnostic["responseExcerpt"]) == 600
+    assert diagnostic["responseExcerpt"].startswith("1. Полнота модели")
+    assert "THINKING_SECRET" not in json.dumps(result, ensure_ascii=False)
+    assert "причина завершения — stop" in result["reply"]
+    assert result["commands"] == []
+
+
+
+def test_life_audit_second_pass_evidence_reduces_long_descriptions_and_journal():
+    source = {
+        "period": {"from": "2026-10-16", "to": "2026-11-14", "days": 30},
+        "inventory": {"nodes_total": 1, "edges_total": 0},
+        "nodes": [{"type": "Цель", "title": "Проверить гипотезу",
+                   "description": "Описание " * 80}],
+        "semantic_edges": [],
+        "habit_action_check_summary": [],
+        "metric_statistics": [],
+        "journal": [
+            {"date": f"2026-11-{day:02d}", "type": "entry", "tags": [],
+             "text": "Запись " * 50}
+            for day in range(1, 11)
+        ],
+        "data_quality_rules": ["Использовать только факты."],
+    }
+    compact = json.loads(_second_pass_evidence(json.dumps(source, ensure_ascii=False)))
+
+    assert len(compact["journal"]) == 8
+    assert len(compact["nodes"][0]["description"]) == 180
+    assert "structural_facts" in compact
+    assert "metric_target_evaluations" in compact
+    assert compact["inventory"] == source["inventory"]
+    assert compact["semantic_edges"] == source["semantic_edges"]
