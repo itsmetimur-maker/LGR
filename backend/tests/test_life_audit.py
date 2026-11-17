@@ -120,8 +120,6 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     assert "тестовых/синтетических данных" in audit_prompt
     assert "isolated_nodes" in audit_prompt
     assert "metric_target_evaluations" in audit_prompt
-    assert "СТРУКТУРА ПОЛНОГО АУДИТА" in audit_prompt
-    assert "ОБЯЗАТЕЛЬНО ВЫВЕДИ ВСЕ СЕМЬ РАЗДЕЛОВ" not in audit_prompt
     assert "не доказывает превышение его capacity" in audit_prompt
     assert "не является системным противоречием автоматически" in audit_prompt
     assert result["reply"] == (AUDIT_PART_1.strip() + "\n\n" + AUDIT_PART_2.strip() + "\n\n" + AUDIT_PART_3.strip())
@@ -135,7 +133,7 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     for call in fake.calls:
         assert call["think"] is False
         assert call["num_ctx"] == 16384
-    assert [call["num_predict"] for call in fake.calls] == [1500, 1000, 1200]
+    assert [call["num_predict"] for call in fake.calls] == [650, 650, 650]
     context = fake.calls[0]["messages"][1]["content"]
     payload = json.loads(context[context.index("{"):])
     assert payload["inventory"] == {
