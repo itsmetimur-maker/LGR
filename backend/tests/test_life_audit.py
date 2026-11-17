@@ -135,7 +135,7 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     for call in fake.calls:
         assert call["think"] is False
         assert call["num_ctx"] == 16384
-    assert [call["num_predict"] for call in fake.calls] == [1200, 1000, 1200]
+    assert [call["num_predict"] for call in fake.calls] == [1500, 1000, 1200]
     context = fake.calls[0]["messages"][1]["content"]
     payload = json.loads(context[context.index("{"):])
     assert payload["inventory"] == {
