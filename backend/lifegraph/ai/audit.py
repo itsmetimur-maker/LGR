@@ -181,21 +181,29 @@ def _collect(ai, days: int) -> tuple[str, dt.date, dt.date]:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str), start, today
 
 
-def _section_complete(text: str, first: int, last: int) -> bool:
-    """Check that one bounded generation contains exactly its assigned headings."""
+def _missing_headings(text: str, first: int, last: int) -> list[str]:
+    """Return required headings that are absent from one bounded generation."""
     value = str(text or "").lower()
+    missing = []
     positions = []
     for index in range(first, last + 1):
         heading = HEADINGS[index - 1]
         match = re.search(
-            r"(?:^|\n)\s*(?:#{1,3}\s*)?(?:\*\*)?\s*" + str(index)
-            + r"[.)]\s*(?:\*\*)?" + re.escape(heading.lower()), value,
+            r"(?:^|\\n)\\s*(?:#{1,3}\\s*)?(?:\\*\\*)?\\s*" + str(index)
+            + r"[.)]\\s*(?:\\*\\*)?" + re.escape(heading.lower()), value,
         )
         if not match:
-            return False
-        positions.append(match.start())
-    return positions == sorted(positions)
+            missing.append(f"{index}. {heading}")
+        else:
+            positions.append(match.start())
+    if positions != sorted(positions):
+        missing.append("Нарушен порядок обязательных заголовков")
+    return missing
 
+
+def _section_complete(text: str, first: int, last: int) -> bool:
+    """Check that one bounded generation contains exactly its assigned headings."""
+    return not _missing_headings(text, first, last)
 
 def _complete(text: str) -> bool:
     if not _section_complete(text, 1, 7):
@@ -293,8 +301,9 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
         raw_content = str(result.get("content") or "")
         thinking = str(result.get("thinking") or "")
         content = re.sub(r"<think>.*?</think>", "", raw_content, flags=re.S).strip()
-        section_ok = _section_complete(content, first, last)
-        diagnostics.append({
+        missing_headings = _missing_headings(content, first, last)
+        section_ok = not missing_headings
+        diagnostic = {
             "pass": f"{first}-{last}",
             "complete": section_ok,
             "doneReason": result.get("doneReason"),
@@ -303,7 +312,11 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "promptTokens": int(result.get("promptTokens") or 0),
             "evalTokens": int(result.get("evalTokens") or 0),
             "numPredict": max_tokens,
-        })
+        }
+        if not section_ok:
+            diagnostic["validationError"] = "Не пройдена проверка структуры: " + "; ".join(missing_headings)
+            diagnostic["responseExcerpt"] = content[:600]
+        diagnostics.append(diagnostic)
         if not section_ok:
             break
         parts.append(content)
@@ -312,6 +325,13 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
     combined = "\n\n".join(parts)
     if complete and not _complete(combined):
         complete = False
+        final_text = parts[-1] if parts else ""
+        final_section = final_text.lower().split(HEADINGS[-1].lower(), 1)[-1]
+        finding_count = len(re.findall(r"(?m)^\s*(?:[-*]\s+|\d+[.)]\s+)", final_section))
+        diagnostics[-1]["validationError"] = (
+            f"В заключительном разделе ожидалось ровно 5 наблюдений, найдено: {finding_count}."
+        )
+        diagnostics[-1]["responseExcerpt"] = final_text[:600]
     if not complete:
         prefix = (
             "Аудит не завершён: одна из частей структурированного ответа неполна. "
