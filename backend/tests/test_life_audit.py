@@ -229,6 +229,35 @@ def test_life_audit_does_not_retry_a_truncated_answer(tmp_path):
 
 
 
+def test_life_audit_repairs_content_validation_once(tmp_path):
+    short_answer = json.dumps({
+        "section_1": "Анализ структуры",
+        "section_2": "Оценка действий",
+    }, ensure_ascii=False)
+    fake = FakeOllama([short_answer, AUDIT_JSON_PART_1, AUDIT_JSON_PART_2, AUDIT_JSON_PART_3])
+    cfg = Config(tmp_path / "data")
+    ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
+    app = create_app(cfg, static_dir=tmp_path / "no-frontend", assistant=ai)
+    with TestClient(app) as client:
+        result = client.post("/api/ai/chat", json={"mode": "audit", "days": 7, "analytics": {}}).json()
+
+    assert len(fake.calls) == 4
+    assert result["auditComplete"] is True
+    assert result["auditParts"] == 3
+    assert result["commands"] == []
+    repair_messages = fake.calls[1]["messages"]
+    assert len(repair_messages) == 4
+    assert repair_messages[2]["content"] == short_answer
+    assert "исправь" in repair_messages[3]["content"].lower()
+    first_pass = result["auditDiagnostics"][0]
+    assert first_pass["complete"] is True
+    assert first_pass["repairAttempted"] is True
+    assert "section_1 слишком краткое" in first_pass["initialValidationError"]
+    assert first_pass["repairDoneReason"] == "stop"
+    assert first_pass["promptTokens"] == 1800
+    assert first_pass["evalTokens"] == 1000
+
+
 def test_life_audit_second_pass_evidence_reduces_long_descriptions_and_journal():
     source = {
         "period": {"from": "2026-10-16", "to": "2026-11-14", "days": 30},
