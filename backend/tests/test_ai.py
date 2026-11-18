@@ -357,12 +357,15 @@ def test_review_context_sections_are_bounded_and_keep_both_ends():
 def test_review_reports_missing_weekly_summaries_and_keeps_analytics(env, monkeypatch):
     c, fake, _ = env
     monkeypatch.setattr(Assistant, "summarize_weeks", lambda self, *args, **kwargs: 0)
+    c.post("/api/sync", json={"journal": {"upsert": {
+        "2026-10-11": {"text": "Граничная запись выбранного периода", "type": "idea"}
+    }}})
     fake.replies = ["**1. Итог периода**\\nДанных недостаточно для полной оценки."]
     analytics = {
         "periodComparison": {
-            "days": 30,
-            "current": {"from": "2026-10-12", "to": "2026-11-10"},
-            "previous": {"from": "2026-09-12", "to": "2026-10-11"},
+            "days": 31,
+            "current": {"from": "2026-10-11", "to": "2026-11-10"},
+            "previous": {"from": "2026-09-10", "to": "2026-10-10"},
             "metrics": [{
                 "title": "Сон", "unit": "ч", "aggregation": "avg",
                 "current": {"value": 7.2, "count": 5}, "previous": {"value": 6.4, "count": 4},
@@ -370,11 +373,13 @@ def test_review_reports_missing_weekly_summaries_and_keeps_analytics(env, monkey
             }]
         }
     }
-    c.post("/api/ai/chat", json={"mode": "review", "days": 30, "analytics": analytics})
+    c.post("/api/ai/chat", json={"mode": "review", "days": 31, "analytics": analytics})
     context = fake.calls[-1]["messages"][-1]["content"]
     assert "ПОКРЫТИЕ И ОГРАНИЧЕНИЯ ДАННЫХ" in context
     assert "Недели без конспекта" in context
     assert "2026-10-19" in context
+    assert "Граничные записи начала периода без недельного сжатия: 1" in context
+    assert "Граничная запись выбранного периода" in context
     assert "АНАЛИТИКА:" in context
     assert "метрика «Сон» (среднее за интервал)" in context
     assert "разница 0.8 ч (+12.5%)" in context
