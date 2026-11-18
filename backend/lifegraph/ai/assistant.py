@@ -643,7 +643,7 @@ class Assistant:
             if mode == "review" or period > 14:
                 self.summarize_weeks(d_from, today)
             with db.reader(self.cfg) as conn:
-                raw_from = max(d_from, today - dt.timedelta(days=6)) if period > 14 else d_from
+                raw_from = max(d_from, memory.week_start(today - dt.timedelta(days=6))) if period > 14 else d_from
                 graph_nodes, _, _, _ = self._graph(conn)
                 older = []
                 missing_summaries = []
@@ -675,13 +675,13 @@ class Assistant:
             if missing_summaries:
                 coverage.append("Недели без конспекта (их дневниковые записи не переданы модели): " + ", ".join(missing_summaries[:20]))
             sections = [
-                ("ПОКРЫТИЕ И ОГРАНИЧЕНИЯ ДАННЫХ:", coverage, 1400),
+                ("ПОКРЫТИЕ И ОГРАНИЧЕНИЯ ДАННЫХ:", coverage, 1200),
                 ("АНАЛИТИКА:", [self._analytics_text(analytics, {})] if mode == "review" else [], 6500),
-                ("ДНЕВНИК (последние дни):", [self._entry_line(e) for e in entries] or ["(записей нет)"], 5500),
-                ("КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", older or ["(нет конспектов прошлых недель)"], 4500),
-                ("МЕТРИКИ (средние по неделям):", metric_lines or ["(нет измерений за период)"], 1800),
-                ("ОПИСАНИЯ ЭЛЕМЕНТОВ ГРАФА:", graph_descriptions, 2200),
-                ("СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:", graph_edges, 2200),
+                ("ДНЕВНИК (последние дни):", [self._entry_line(e) for e in entries] or ["(записей нет)"], 5200),
+                ("КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", older or ["(нет конспектов прошлых недель)"], 4200),
+                ("МЕТРИКИ (средние по неделям):", metric_lines or ["(нет измерений за период)"], 1600),
+                ("ОПИСАНИЯ ЭЛЕМЕНТОВ ГРАФА:", graph_descriptions, 2000),
+                ("СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:", graph_edges, 2000),
             ]
             body_parts = [head, f"Период: {d_from.isoformat()} — {today.isoformat()} ({period} дн.)."]
             for title, lines, budget in sections:
