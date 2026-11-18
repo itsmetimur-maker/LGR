@@ -277,6 +277,31 @@ def test_life_audit_validator_requires_five_distinct_numbered_findings():
     assert _complete(AUDIT_PART_1 + AUDIT_PART_2 + AUDIT_PART_3)
 
 
+def test_life_audit_json_schema_and_decoder_require_exact_fields_and_five_findings():
+    schema = _response_schema(5, 7)
+    assert schema["required"] == ["section_5", "section_6", "section_7"]
+    assert schema["properties"]["section_7"]["required"] == [
+        "finding_1", "finding_2", "finding_3", "finding_4", "finding_5",
+    ]
+
+    payload = {
+        "section_5": "ФАКТ: пример структурного противоречия отсутствует.",
+        "section_6": "ПРОБЕЛ ДАННЫХ: нет достаточной истории наблюдений.",
+        "section_7": {
+            f"finding_{i}": f"Наблюдение номер {i} имеет подтверждение в данных."
+            for i in range(1, 6)
+        },
+    }
+    rendered, errors = _decode_sections(json.dumps(payload, ensure_ascii=False), 5, 7)
+    assert not errors
+    assert _complete(AUDIT_PART_1 + AUDIT_PART_2 + rendered)
+
+    del payload["section_7"]["finding_5"]
+    rendered, errors = _decode_sections(json.dumps(payload, ensure_ascii=False), 5, 7)
+    assert not rendered
+    assert any("finding_1–finding_5" in error for error in errors)
+
+
 def test_life_audit_preserves_completed_pass_diagnostics_on_ollama_error(tmp_path):
     class FailingOllama(FakeOllama):
         def chat(self, model, messages, **kwargs):
