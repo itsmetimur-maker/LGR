@@ -282,7 +282,16 @@ class Assistant:
     @staticmethod
     def _bounded_context_block(title: str, lines: list[str], limit: int) -> str:
         """Сокращает раздел, сохраняя начало, конец и явную отметку о пропуске."""
-        content = [str(line) for line in lines if str(line).strip()]
+        content = []
+        for raw in lines:
+            for part in (str(raw).splitlines() or [str(raw)]):
+                if not part.strip():
+                    continue
+                if len(part) > limit:
+                    middle = len(part) // 2
+                    content.extend((part[:middle], part[middle:]))
+                else:
+                    content.append(part)
         full = "\n".join(content)
         if len(full) <= limit:
             return title + "\n" + (full or "(нет данных)")
