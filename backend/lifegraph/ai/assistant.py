@@ -283,22 +283,58 @@ class Assistant:
         a = analytics or {}
         ref = lambda x: key_of.get(x.get("id"), "") if isinstance(x, dict) else ""
         out = []
+        comparison = a.get("periodComparison") if isinstance(a.get("periodComparison"), dict) else {}
+        current = comparison.get("current") or {}
+        previous = comparison.get("previous") or {}
+        if comparison:
+            out.append(
+                f"СРАВНЕНИЕ РАВНЫХ ПЕРИОДОВ ({comparison.get('days', '—')} дн.): "
+                f"текущий {current.get('from', '—')} — {current.get('to', '—')}; "
+                f"предыдущий {previous.get('from', '—')} — {previous.get('to', '—')}."
+            )
+            for m in (comparison.get("metrics") or [])[:20]:
+                c, p = m.get("current"), m.get("previous")
+                def metric_value(v):
+                    return "нет данных" if not v else f"{v.get('value')} ({v.get('count', 0)} измер.)"
+                line = f"- метрика «{m.get('title', '')}»: текущий период {metric_value(c)}; предыдущий {metric_value(p)}"
+                if m.get("delta") is not None:
+                    line += f"; разница {m.get('delta')} {m.get('unit', '')}"
+                    if m.get("deltaPct") is not None:
+                        line += f" ({m.get('deltaPct'):+g}%)"
+                out.append(line)
+            for h in (comparison.get("habits") or [])[:20]:
+                c, p = h.get("current"), h.get("previous")
+                def habit_value(v):
+                    return "нет данных" if not v else f"{round(100 * v.get('rate', 0))}% ({v.get('done', 0)}/{v.get('expected', 0)})"
+                line = f"- привычка «{h.get('title', '')}»: текущий период {habit_value(c)}; предыдущий {habit_value(p)}"
+                if h.get("deltaPp") is not None:
+                    line += f"; изменение {h.get('deltaPp'):+g} п.п."
+                out.append(line)
+            for item in (comparison.get("balance") or [])[:20]:
+                c, p = item.get("current"), item.get("previous")
+                line = f"- сфера «{item.get('sphere', '')}»: доля отметок сейчас {round(100 * (c or {}).get('actual', 0))}%"
+                if p:
+                    line += f", ранее {round(100 * p.get('actual', 0))}%"
+                if item.get("actualDeltaPp") is not None:
+                    line += f"; изменение {item.get('actualDeltaPp'):+g} п.п."
+                out.append(line)
         for g in (a.get("goals") or [])[:15]:
             pr = f"{round(100 * g['progress'])}%" if g.get("progress") is not None else "—"
-            out.append(f"- цель {ref(g)} «{g.get('title', '')}»: прогресс {pr}; прогноз: {g.get('forecast', '—')}")
+            out.append(f"- цель {ref(g)} «{g.get('title', '')}»: текущий прогресс {pr}; прогноз по тренду за 42 дня: {g.get('forecast', '—')}")
         for d in (a.get("diagnostics") or [])[:10]:
-            out.append(f"- проблема: {d.get('title', '')} — {d.get('text', '')}")
+            out.append(f"- структурная диагностика текущей модели: {d.get('title', '')} — {d.get('text', '')}")
+        period_days = comparison.get("days", 28)
         hab = [f"«{h.get('title')}» {round(100 * h['rate'])}%" for h in (a.get("habits") or [])[:12] if h.get("rate") is not None]
         if hab:
-            out.append("- регулярность привычек за 28 дней: " + ", ".join(hab))
-        bal = [f"{b.get('sphere')}: факт {round(100 * b.get('actual', 0))}% / желаемо {round(100 * b.get('desired', 0))}%" for b in (a.get("balance") or [])]
+            out.append(f"- регулярность привычек за выбранный период ({period_days} дней): " + ", ".join(hab))
+        bal = [f"{item.get('sphere')}: факт {round(100 * item.get('actual', 0))}% / желаемо {round(100 * item.get('desired', 0))}%" for item in (a.get("balance") or [])]
         if bal:
-            out.append("- баланс сфер: " + "; ".join(bal))
+            out.append(f"- баланс сфер за выбранный период ({period_days} дней): " + "; ".join(bal))
         inf = [f"«{x.get('title')}» {round(x.get('score', 0))}" for x in (a.get("influence") or [])[:8]]
         if inf:
-            out.append("- сильнее всего двигают цели (влияние 0–100): " + ", ".join(inf))
+            out.append("- структурная значимость узлов в графе (PageRank 0–100; не измерение реального влияния): " + ", ".join(inf))
         for c in (a.get("correlations") or [])[:4]:
-            out.append(f"- связь метрик: {c}")
+            out.append(f"- корреляция метрик в выбранном периоде (не доказывает причинность): {c}")
         return "\n".join(out) or "(нет данных)"
 
     def _changes_text(self, conn) -> str:
