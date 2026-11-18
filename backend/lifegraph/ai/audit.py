@@ -388,3 +388,32 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
         )
         failed = diagnostics[-1] if diagnostics else {}
         if failed.get("failureType") == "ollama_error":
+            reason = f"ошибка Ollama: {failed.get('error', 'подробности не сообщены')}"
+        else:
+            reason = failed.get("doneReason") or "не сообщена Ollama"
+        detail = (
+            f"Диагностика: проход {failed.get('pass', 'неизвестен')}; "
+            f"причина завершения — {reason}; символов ответа — {failed.get('contentChars', 0)}; "
+            f"токенов генерации — {failed.get('evalTokens', 0)}; "
+            f"thinking — {failed.get('thinkingChars', 0)} символов."
+        )
+        combined = prefix + (combined or "Модель не вернула ни одной полной части аудита.") + "\n\n" + detail
+    total_eval = sum(int(x.get("evalTokens") or 0) for x in results)
+    generation_seconds = sum(
+        (int(x.get("evalTokens") or 0) / float(x["tokensPerSec"]))
+        for x in results if x.get("tokensPerSec")
+    )
+    return {
+        "content": combined,
+        "auditComplete": complete,
+        "auditParts": len(parts),
+        "auditPeriod": {"from": start.isoformat(), "to": today.isoformat()},
+        "auditData": json.loads(data)["inventory"],
+        "ms": sum(int(x.get("ms") or 0) for x in results),
+        "loadMs": sum(int(x.get("loadMs") or 0) for x in results),
+        "promptMs": sum(int(x.get("promptMs") or 0) for x in results),
+        "promptTokens": sum(int(x.get("promptTokens") or 0) for x in results),
+        "evalTokens": total_eval,
+        "tokensPerSec": round(total_eval / generation_seconds, 1) if generation_seconds else None,
+        "auditDiagnostics": diagnostics,
+    }
