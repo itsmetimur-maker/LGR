@@ -70,13 +70,15 @@ const Analytics = {
       }).filter(Boolean);
       const currentBalance = this.sphereBalance(days, end);
       const previousBalance = this.sphereBalance(days, previousTo);
+      const currentTotal = currentBalance.reduce((sum, x) => sum + x.count, 0);
+      const previousTotal = previousBalance.reduce((sum, x) => sum + x.count, 0);
       const prevById = new Map(previousBalance.map(x => [x.sphere.id, x]));
       const balance = currentBalance.map(x => {
         const p = prevById.get(x.sphere.id);
         return {id:x.sphere.id, sphere:x.sphere.title,
-          current:{actual:round(x.actual,3), desired:round(x.desired,3), count:round(x.count,1)},
-          previous:p ? {actual:round(p.actual,3), desired:round(p.desired,3), count:round(p.count,1)} : null,
-          actualDeltaPp:p ? round((x.actual - p.actual) * 100,1) : null};
+          current:{actual:currentTotal ? round(x.actual,3) : null, desired:round(x.desired,3), count:round(x.count,1)},
+          previous:p ? {actual:previousTotal ? round(p.actual,3) : null, desired:round(p.desired,3), count:round(p.count,1)} : null,
+          actualDeltaPp:currentTotal && previousTotal && p ? round((x.actual - p.actual) * 100,1) : null};
       });
       return {days, current:{from,to:end}, previous:{from:previousFrom,to:previousTo}, metrics, habits, balance};
     });
