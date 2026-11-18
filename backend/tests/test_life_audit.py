@@ -134,7 +134,7 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     for call in fake.calls:
         assert call["think"] is False
         assert call["num_ctx"] == 16384
-    assert [call["num_predict"] for call in fake.calls] == [650, 650, 650]
+    assert [call["num_predict"] for call in fake.calls] == [1100, 900, 900]
     context = fake.calls[0]["messages"][1]["content"]
     payload = json.loads(context[context.index("{"):])
     assert payload["inventory"] == {
@@ -159,7 +159,8 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     assert payload["structural_facts"]["shared_resources"] == []
     assert payload["habit_action_check_summary"][0]["results"] == {"done": 1, "skip": 1}
     assert "Переработал" in context and "Прогулка" in context
-    assert "ТОЛЬКО разделы 1–2" in fake.calls[0]["messages"][1]["content"]
+    assert "разделы 1–2" in fake.calls[0]["messages"][1]["content"]
+    assert "1. Полнота модели\\n2. Согласованность" in fake.calls[0]["messages"][1]["content"]
     assert "ТОЛЬКО разделы 3–4" in fake.calls[1]["messages"][1]["content"]
     second_context = fake.calls[2]["messages"][1]["content"]
     assert "ТОЛЬКО разделы 5–7" in second_context
@@ -194,6 +195,8 @@ def test_life_audit_does_not_retry_a_truncated_answer(tmp_path):
     assert diagnostic["responseExcerpt"].startswith("1. Полнота модели")
     assert "THINKING_SECRET" not in json.dumps(result, ensure_ascii=False)
     assert "причина завершения — stop" in result["reply"]
+    assert "prompt-токенов — 900" in result["reply"]
+    assert "лимит генерации — 1100" in result["reply"]
     assert result["commands"] == []
 
 
@@ -233,6 +236,8 @@ def test_life_audit_validator_rejects_empty_duplicate_and_out_of_order_sections(
     assert any("Повторяется" in item for item in _missing_headings(duplicate, 1, 2))
     out_of_order = "2. Согласованность\nЕсть содержательный факт.\n\n1. Полнота модели\nЕсть содержательный факт."
     assert any("порядок" in item.lower() for item in _missing_headings(out_of_order, 1, 2))
+    preface = "Ваш LifeGraph представляет собой комплексную модель.\\n\\n" + AUDIT_PART_1
+    assert any("Перед первым разделом" in item for item in _missing_headings(preface, 1, 2))
 
 
 def test_life_audit_validator_requires_five_distinct_numbered_findings():
