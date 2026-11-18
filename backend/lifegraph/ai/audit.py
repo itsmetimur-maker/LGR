@@ -330,7 +330,7 @@ def _decode_sections(raw: str, first: int, last: int) -> tuple[str, list[str]]:
             findings = [value[name].strip() for name in finding_names
                         if isinstance(value[name], str) and len(value[name].strip()) >= 8]
             if len(findings) != 5 or any(len(value[name].strip()) > 180 for name in finding_names):
-                errors.append("Каждое из пяти наблюдений должно содержать от 8 до 180 символов")
+                errors.append("Каждое наблюдение должно содержать не более 20 слов и от 8 до 180 символов")
                 continue
             if any(len(re.findall(r"\b[\wЁё-]+\b", item)) > 20 for item in findings):
                 errors.append("Каждое наблюдение в section_7 должно содержать не более 20 слов")
