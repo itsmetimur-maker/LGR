@@ -308,7 +308,7 @@ def _decode_sections(raw: str, first: int, last: int) -> tuple[str, list[str]]:
             if len(findings) != 5:
                 errors.append("Каждое из пяти наблюдений должно быть непустой строкой не короче 8 символов")
                 continue
-            if any(len(re.findall(r"\\b[\\wЁё-]+\\b", item)) > 20 for item in findings):
+            if any(len(re.findall(r"\b[\wЁё-]+\b", item)) > 20 for item in findings):
                 errors.append("Каждое наблюдение в section_7 должно содержать не более 20 слов")
                 continue
             body = "\n".join(f"{index}. {item}" for index, item in enumerate(findings, 1))
@@ -316,14 +316,14 @@ def _decode_sections(raw: str, first: int, last: int) -> tuple[str, list[str]]:
             if not isinstance(value, str) or len(value.strip()) < 8:
                 errors.append(f"Поле {key} должно содержать содержательный текст")
                 continue
-            word_count = len(re.findall(r"\\b[\\wЁё-]+\\b", value))
+            word_count = len(re.findall(r"\b[\wЁё-]+\b", value))
             if word_count < 8:
                 errors.append(f"Поле {key} слишком краткое: требуется не менее 8 слов с предметным содержанием")
                 continue
             if word_count > 100:
                 errors.append(f"Поле {key} превышает лимит 100 слов")
                 continue
-            if re.search(r"(?m)^\\s*(?:#{1,3}\\s|[-*+]\\s)", value):
+            if re.search(r"(?m)^\s*(?:#{1,3}\s|[-*+]\s), value):
                 errors.append(f"Поле {key} должно быть обычным текстом без Markdown-заголовков и списков")
                 continue
             body = value.strip()
