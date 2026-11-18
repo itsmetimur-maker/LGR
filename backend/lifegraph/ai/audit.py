@@ -323,7 +323,7 @@ def _decode_sections(raw: str, first: int, last: int) -> tuple[str, list[str]]:
             if word_count > 100:
                 errors.append(f"Поле {key} превышает лимит 100 слов")
                 continue
-            if re.search(r"(?m)^\s*(?:#{1,3}\s|[-*+]\s), value):
+            if re.search(r"(?m)^\s*(?:#{1,3}\s|[-*+]\s)", value):
                 errors.append(f"Поле {key} должно быть обычным текстом без Markdown-заголовков и списков")
                 continue
             body = value.strip()
