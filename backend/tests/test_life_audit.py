@@ -155,7 +155,7 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     for call in fake.calls:
         assert call["think"] is False
         assert call["num_ctx"] == 16384
-    assert [call["num_predict"] for call in fake.calls] == [1100, 1200, 900]
+    assert [call["num_predict"] for call in fake.calls] == [1600, 1200, 900]
     assert [call["schema"]["required"] for call in fake.calls] == [
         ["section_1", "section_2"],
         ["section_3", "section_4"],
@@ -358,6 +358,9 @@ def test_life_audit_validator_requires_five_distinct_numbered_findings():
 def test_life_audit_json_schema_and_decoder_require_exact_fields_and_five_findings():
     schema = _response_schema(5, 7)
     assert schema["required"] == ["section_5", "section_6", "section_7"]
+    assert schema["properties"]["section_5"]["maxLength"] == 420
+    assert schema["properties"]["section_5"]["minLength"] == 40
+    assert schema["properties"]["section_7"]["properties"]["finding_1"]["maxLength"] == 180
     assert schema["properties"]["section_7"]["required"] == [
         "finding_1", "finding_2", "finding_3", "finding_4", "finding_5",
     ]
@@ -401,7 +404,7 @@ def test_life_audit_json_schema_and_decoder_require_exact_fields_and_five_findin
     }
     rendered, errors = _decode_sections(json.dumps(too_long, ensure_ascii=False), 5, 7)
     assert not rendered
-    assert any("лимит 60 слов" in error for error in errors)
+    assert any("лимит 40 слов" in error for error in errors)
 
     too_long_finding = {
         "section_5": "ФАКТ: пример структурного противоречия отсутствует в проверенных связях графа LifeGraph.",
