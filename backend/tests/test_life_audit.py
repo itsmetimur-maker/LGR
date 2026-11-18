@@ -229,7 +229,7 @@ def test_life_audit_does_not_retry_a_truncated_answer(tmp_path):
     assert "THINKING_SECRET" not in json.dumps(result, ensure_ascii=False)
     assert "причина завершения — stop" in result["reply"]
     assert "prompt-токенов — 900" in result["reply"]
-    assert "лимит генерации — 1100" in result["reply"]
+    assert "лимит генерации — 1600" in result["reply"]
     assert result["commands"] == []
 
 
