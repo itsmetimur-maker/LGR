@@ -344,8 +344,8 @@ def _decode_sections(raw: str, first: int, last: int) -> tuple[str, list[str]]:
             if word_count < 8:
                 errors.append(f"Поле {key} слишком краткое: требуется не менее 8 слов с предметным содержанием")
                 continue
-            if word_count > 100:
-                errors.append(f"Поле {key} превышает лимит 100 слов")
+            if word_count > 60:
+                errors.append(f"Поле {key} превышает лимит 60 слов")
                 continue
             if re.search(r"(?m)^\s*(?:#{1,3}\s|[-*+]\s)", value):
                 errors.append(f"Поле {key} должно быть обычным текстом без Markdown-заголовков и списков")
@@ -379,6 +379,30 @@ def _request(ai, settings: dict, system: str, user: str, first: int, last: int,
         num_ctx=min(int(settings["numCtx"]), 16384),
         num_predict=max_tokens, keep_alive=settings["keepAlive"],
     )
+
+
+def _first_pass_evidence(data: str) -> str:
+    """Keep only evidence needed for model completeness and graph consistency."""
+    source = json.loads(data)
+    nodes = []
+    for node in source["nodes"]:
+        item = {key: node[key] for key in ("type", "title", "status", "importance", "tags")
+                if key in node}
+        description = node.get("description")
+        if description:
+            item["description"] = description[:180]
+        nodes.append(item)
+    edge_fields = ("from_id", "to_id", "from", "from_type", "relation", "weight", "to", "to_type")
+    edges = [{key: edge[key] for key in edge_fields if key in edge}
+             for edge in source["semantic_edges"]]
+    compact = {
+        "period": source["period"],
+        "inventory": source["inventory"],
+        "nodes": nodes,
+        "semantic_edges": edges,
+        "structural_facts": source.get("structural_facts", {}),
+    }
+    return json.dumps(compact, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
 def _second_pass_evidence(data: str) -> str:
@@ -449,7 +473,7 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
     )
     parts, results, diagnostics = [], [], []
     for first, last, task, max_tokens in tasks:
-        evidence = data if first == 1 else _second_pass_evidence(data)
+        evidence = _first_pass_evidence(data) if first == 1 else _second_pass_evidence(data)
         pass_common = common if first == 1 else (
             f"Период: {start.isoformat()} — {today.isoformat()} ({days} дней).\n"
             "Это сокращённый снимок LifeGraph для назначенных разделов. Числа inventory и статистики — факты backend. "
