@@ -275,6 +275,30 @@ def _response_schema(first: int, last: int) -> dict:
     }
 
 
+def _repairable_response(raw: str, first: int, last: int) -> bool:
+    """Return True only when JSON shape is sound and a retry can address content validation errors."""
+    try:
+        payload = json.loads(str(raw or "").strip())
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    expected = {f"section_{number}" for number in range(first, last + 1)}
+    if set(payload) != expected:
+        return False
+    for number in range(first, last + 1):
+        value = payload.get(f"section_{number}")
+        if number == 7:
+            finding_names = [f"finding_{index}" for index in range(1, 6)]
+            if not isinstance(value, dict) or set(value) != set(finding_names):
+                return False
+            if any(not isinstance(value[name], str) for name in finding_names):
+                return False
+        elif not isinstance(value, str):
+            return False
+    return True
+
+
 def _decode_sections(raw: str, first: int, last: int) -> tuple[str, list[str]]:
     """Decode schema-constrained JSON and render trusted section headings server-side."""
     try:
@@ -335,9 +359,22 @@ def _decode_sections(raw: str, first: int, last: int) -> tuple[str, list[str]]:
 
 
 def _request(ai, settings: dict, system: str, user: str, first: int, last: int,
-             max_tokens: int = 900) -> dict:
+             max_tokens: int = 900, repair: tuple[str, list[str]] | None = None) -> dict:
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    if repair is not None:
+        previous_response, errors = repair
+        messages.extend([
+            {"role": "assistant", "content": previous_response[:4000]},
+            {"role": "user", "content": (
+                "Предыдущий JSON-ответ не прошёл проверку содержательности. "
+                "Исправь его, сохранив все назначенные поля и факты из исходного снимка. "
+                "Ошибки проверки: " + "; ".join(errors) + ". "
+                "Верни заново полный JSON-объект по той же схеме. "
+                "Не повторяй короткие заголовки вместо анализа и не добавляй новых фактов."
+            )},
+        ])
     return ai.client().chat(
-        settings["model"], [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        settings["model"], messages,
         schema=_response_schema(first, last), think=False, temperature=0.15,
         num_ctx=min(int(settings["numCtx"]), 16384),
         num_predict=max_tokens, keep_alive=settings["keepAlive"],
@@ -403,7 +440,7 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
         ),
         (
             5, 7,
-            "Заполни поля section_5, section_6 и section_7. В section_5 и section_6 дай не более двух кратких пунктов. "
+            "Заполни поля section_5, section_6 и section_7. В section_5 и section_6 дай по два коротких предложения без списков и нумерации. "
             "section_7 должен содержать поля finding_1–finding_5; каждое — одно предложение не более 20 слов. "
             "Не включай заголовки разделов и нумерацию в значения finding-полей: сервер добавит нумерацию. "
             "Не повторяй предыдущие разделы и не добавляй вступление или заключение.\n",
@@ -436,8 +473,38 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             break
         results.append(result)
         raw_content = str(result.get("content") or "")
-        thinking = str(result.get("thinking") or "")
+        initial_errors = []
+        repair_result = None
         content, schema_errors = _decode_sections(raw_content, first, last)
+        if schema_errors and _repairable_response(raw_content, first, last):
+            initial_errors = schema_errors
+            try:
+                repair_result = _request(
+                    ai, settings, system, pass_common + task + evidence,
+                    first=first, last=last, max_tokens=max_tokens,
+                    repair=(raw_content, initial_errors),
+                )
+            except OllamaError as exc:
+                diagnostics.append({
+                    "pass": f"{first}-{last}",
+                    "complete": False,
+                    "failureType": "ollama_error",
+                    "error": str(exc)[:400],
+                    "repairAttempted": True,
+                    "validationError": "Первый ответ отклонён: " + "; ".join(initial_errors),
+                    "contentChars": len(raw_content),
+                    "thinkingChars": len(str(result.get("thinking") or "")),
+                    "promptTokens": int(result.get("promptTokens") or 0),
+                    "evalTokens": int(result.get("evalTokens") or 0),
+                    "numPredict": max_tokens,
+                })
+                break
+            results.append(repair_result)
+            result = repair_result
+            raw_content = str(result.get("content") or "")
+            content, schema_errors = _decode_sections(raw_content, first, last)
+
+        thinking = str(result.get("thinking") or "")
         missing_headings = _missing_headings(content, first, last) if not schema_errors else []
         validation_errors = schema_errors + missing_headings
         section_ok = not validation_errors
@@ -447,10 +514,14 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "doneReason": result.get("doneReason"),
             "contentChars": len(raw_content),
             "thinkingChars": len(thinking),
-            "promptTokens": int(result.get("promptTokens") or 0),
-            "evalTokens": int(result.get("evalTokens") or 0),
+            "promptTokens": sum(int(item.get("promptTokens") or 0) for item in (result, repair_result) if item),
+            "evalTokens": sum(int(item.get("evalTokens") or 0) for item in (result, repair_result) if item),
             "numPredict": max_tokens,
         }
+        if repair_result is not None:
+            diagnostic["repairAttempted"] = True
+            diagnostic["initialValidationError"] = "; ".join(initial_errors)
+            diagnostic["repairDoneReason"] = repair_result.get("doneReason")
         if not section_ok:
             diagnostic["validationError"] = "Не пройдена проверка структурированного ответа: " + "; ".join(validation_errors)
             diagnostic["responseExcerpt"] = raw_content[:600]
