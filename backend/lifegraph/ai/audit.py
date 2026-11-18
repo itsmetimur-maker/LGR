@@ -516,7 +516,7 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "contentChars": len(raw_content),
             "thinkingChars": len(thinking),
             "promptTokens": sum(int(item.get("promptTokens") or 0) for item in (initial_result, repair_result) if item),
-            "evalTokens": sum(int(item.get("evalTokens") or 0) for item in (result, repair_result) if item),
+            "evalTokens": sum(int(item.get("evalTokens") or 0) for item in (initial_result, repair_result) if item),
             "numPredict": max_tokens,
         }
         if repair_result is not None:
