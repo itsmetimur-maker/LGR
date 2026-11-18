@@ -320,12 +320,20 @@ class Assistant:
         if comparison:
             corr_info = a.get("correlationInfo") or {}
             if corr_info:
-                out.append(
-                    f"Корреляции: окно {corr_info.get('days', comparison.get('days', '—'))} дней; "
-                    f"минимум {corr_info.get('minMatchedPoints', 30)} совпадающих измерений; "
-                    f"доступно пар: {corr_info.get('availablePairs', 0)}. "
-                    "Отсутствие пары означает недостаточность данных для этого расчёта, а не доказательство отсутствия связи."
-                )
+                corr_days = corr_info.get("days", comparison.get("days", "—"))
+                if corr_info.get("windowCanSupportCorrelation") is False:
+                    out.append(
+                        f"Корреляции не рассчитываются: окно {corr_days} дней короче минимальных "
+                        f"{corr_info.get('minMatchedPoints', 30)} совпадающих измерений. "
+                        "Отсутствие расчёта не доказывает отсутствие связи."
+                    )
+                else:
+                    out.append(
+                        f"Корреляции: окно {corr_days} дней; "
+                        f"минимум {corr_info.get('minMatchedPoints', 30)} совпадающих измерений; "
+                        f"доступно пар: {corr_info.get('availablePairs', 0)}. "
+                        "Отсутствие пары означает недостаточность данных для этого расчёта, а не доказательство отсутствия связи."
+                    )
             out.append(
                 f"СРАВНЕНИЕ РАВНЫХ ПЕРИОДОВ ({comparison.get('days', '—')} дн.): "
                 f"текущий {current.get('from', '—')} — {current.get('to', '—')}; "
@@ -334,7 +342,10 @@ class Assistant:
             for m in (comparison.get("metrics") or [])[:20]:
                 c, p = m.get("current"), m.get("previous")
                 def metric_value(v):
-                    return "нет данных" if not v else f"{v.get('value')} ({v.get('count', 0)} измер.)"
+                    if not v:
+                        return "нет данных"
+                    dates = f"; даты {v.get('first')} — {v.get('last')}" if v.get("first") and v.get("last") else ""
+                    return f"{v.get('value')} ({v.get('count', 0)} измер.{dates})"
                 agg_label = {"last": "последнее измерение", "avg": "среднее за интервал", "sum": "сумма за интервал"}.get(m.get("aggregation"), "агрегат за интервал")
                 line = f"- метрика «{m.get('title', '')}» ({agg_label}): текущий период {metric_value(c)}; предыдущий {metric_value(p)}"
                 if m.get("delta") is not None:
@@ -352,9 +363,11 @@ class Assistant:
                 out.append(line)
             for item in (comparison.get("balance") or [])[:20]:
                 c, p = item.get("current"), item.get("previous")
-                line = f"- сфера «{item.get('sphere', '')}»: доля отметок сейчас {round(100 * (c or {}).get('actual', 0))}%"
+                current_share = "нет отметок" if not c or c.get("actual") is None else f"{round(100 * c.get('actual'))}%"
+                previous_share = "нет отметок" if not p or p.get("actual") is None else f"{round(100 * p.get('actual'))}%"
+                line = f"- сфера «{item.get('sphere', '')}»: доля отметок сейчас {current_share}"
                 if p:
-                    line += f", ранее {round(100 * p.get('actual', 0))}%"
+                    line += f", ранее {previous_share}"
                 if item.get("actualDeltaPp") is not None:
                     line += f"; изменение {item.get('actualDeltaPp'):+g} п.п."
                 out.append(line)
@@ -367,7 +380,10 @@ class Assistant:
         hab = [f"«{h.get('title')}» {round(100 * h['rate'])}%" for h in (a.get("habits") or [])[:12] if h.get("rate") is not None]
         if hab:
             out.append(f"- регулярность привычек за выбранный период ({period_days} дней): " + ", ".join(hab))
-        bal = [f"{item.get('sphere')}: факт {round(100 * item.get('actual', 0))}% / желаемо {round(100 * item.get('desired', 0))}%" for item in (a.get("balance") or [])]
+        bal = []
+        for item in (a.get("balance") or []):
+            actual = "нет отметок" if item.get("actual") is None else f"{round(100 * item.get('actual', 0))}%"
+            bal.append(f"{item.get('sphere')}: факт {actual} / желаемо {round(100 * item.get('desired', 0))}%")
         if bal:
             out.append(f"- баланс сфер за выбранный период ({period_days} дней): " + "; ".join(bal))
         inf = [f"«{x.get('title')}» {round(x.get('score', 0))}" for x in (a.get("influence") or [])[:8]]
