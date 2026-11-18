@@ -181,6 +181,76 @@ def _collect(ai, days: int) -> tuple[str, dt.date, dt.date]:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str), start, today
 
 
+
+def review_evidence(ai, days: int) -> list[str]:
+    """Return compact, deterministic audit facts for the period review.
+
+    Reuses the read-only audit collector so review and audit share the same
+    inventory, edge, check, and metric calculations.
+    """
+    data, start, today = _collect(ai, days)
+    source = json.loads(data)
+    inventory = source["inventory"]
+    facts = source["structural_facts"]
+    lines = [
+        f"Период структурных расчётов: {start.isoformat()} — {today.isoformat()} ({days} дней).",
+        f"Инвентаризация: {inventory['nodes_total']} узлов, {inventory['edges_total']} связей; "
+        f"{inventory['checks_total']} записанных отметок по {inventory['check_elements_total']} действиям/привычкам; "
+        f"{inventory['metric_series']} рядов метрик и {inventory['metric_samples_total']} измерений; "
+        f"{inventory['journal_entries']} записей дневника.",
+    ]
+    type_names = {
+        "sphere": "сферы", "goal": "цели", "action": "действия", "habit": "привычки",
+        "skill": "навыки", "metric": "метрики", "barrier": "барьеры", "resource": "ресурсы",
+    }
+    counts = [f"{type_names.get(kind, kind)}: {count}"
+              for kind, count in sorted(inventory["nodes_by_type"].items())]
+    if counts:
+        lines.append("Состав узлов: " + "; ".join(counts) + ".")
+    spheres = [node["title"] for node in source["nodes"] if node["type"] == "сфера"]
+    if spheres:
+        lines.append("Представленные сферы: " + "; ".join(spheres) + ".")
+    isolated = facts.get("isolated_nodes") or []
+    lines.append(
+        "Изолированные узлы (нет входящих и исходящих связей): "
+        + (", ".join(isolated[:12]) if isolated else "не обнаружены")
+        + ("; показаны первые 12" if len(isolated) > 12 else "")
+        + "."
+    )
+    edge_counts = facts.get("edge_type_counts") or {}
+    if edge_counts:
+        lines.append("Количество связей по типам: " + "; ".join(
+            f"{kind}: {count}" for kind, count in sorted(edge_counts.items())
+        ) + ".")
+    shared = facts.get("shared_resources") or []
+    if shared:
+        lines.append("Общие ресурсы (несколько действий используют один ресурс): " + "; ".join(
+            f"{item['resource']} — {', '.join(item['users'])}" for item in shared[:8]
+        ) + ". Само совместное использование не доказывает перегрузку или конфликт.")
+    checks = source.get("habit_action_check_summary") or []
+    if checks:
+        lines.append("Записанные отметки по действиям и привычкам (это не процент выполнения расписания):")
+        for item in checks[:16]:
+            results = ", ".join(f"{key}: {value}" for key, value in sorted(item["results"].items()))
+            lines.append(f"- {item['element']}: {item['total']} ({results})")
+    metrics = source.get("metric_statistics") or []
+    if metrics:
+        lines.append("Измерения метрик; первая и последняя точки показывают только изменение между ними, не устойчивый тренд:")
+        for item in metrics[:12]:
+            first, last = item.get("first"), item.get("last")
+            if first and last:
+                change = f"{first['date']}: {first['value']} → {last['date']}: {last['value']}"
+            else:
+                change = "нет измерений"
+            status = item.get("target_status") or "не определён"
+            lines.append(
+                f"- {item['name']} ({item.get('unit') or 'без единицы'}): {change}; "
+                f"измерений: {item['samples']}; цель: {status}."
+            )
+        if len(metrics) > 12:
+            lines.append(f"Показаны первые 12 из {len(metrics)} рядов метрик; общее число рядов указано в инвентаризации.")
+    return lines
+
 def _missing_headings(text: str, first: int, last: int) -> list[str]:
     """Return required headings that are absent from one bounded generation."""
     value = str(text or "").lower()
