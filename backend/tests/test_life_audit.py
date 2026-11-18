@@ -194,6 +194,8 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     assert middle_payload["habit_action_check_summary"][0]["results"] == {"done": 1, "skip": 1}
     assert "Переработал" in middle_context
     assert "Заполни поля section_1 и section_2" in fake.calls[0]["messages"][1]["content"]
+    assert "только разделы 1" in fake.calls[0]["messages"][0]["content"]
+    assert "АНАЛИЗ МЕТРИК" not in fake.calls[0]["messages"][0]["content"]
     assert "Заполни поля section_3 и section_4" in fake.calls[1]["messages"][1]["content"]
     second_context = fake.calls[2]["messages"][1]["content"]
     assert "Заполни поля section_5, section_6 и section_7" in second_context
@@ -302,7 +304,8 @@ def test_life_audit_first_pass_evidence_omits_unneeded_time_series_and_journal()
     }
     compact = json.loads(_first_pass_evidence(json.dumps(source, ensure_ascii=False)))
     assert set(compact) == {"period", "inventory", "nodes", "semantic_edges", "structural_facts"}
-    assert len(compact["nodes"][0]["description"]) == 180
+    assert "description" not in compact["nodes"][0]
+    assert "tags" not in compact["nodes"][0]
     assert "attributes" not in compact["nodes"][0]
     assert "comment" not in compact["semantic_edges"][0]
 
