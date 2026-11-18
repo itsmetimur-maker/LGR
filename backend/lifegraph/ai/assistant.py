@@ -287,6 +287,14 @@ class Assistant:
         current = comparison.get("current") or {}
         previous = comparison.get("previous") or {}
         if comparison:
+            corr_info = a.get("correlationInfo") or {}
+            if corr_info:
+                out.append(
+                    f"Корреляции: окно {corr_info.get('days', comparison.get('days', '—'))} дней; "
+                    f"минимум {corr_info.get('minMatchedPoints', 30)} совпадающих измерений; "
+                    f"доступно пар: {corr_info.get('availablePairs', 0)}. "
+                    "Отсутствие пары означает недостаточность данных для этого расчёта, а не доказательство отсутствия связи."
+                )
             out.append(
                 f"СРАВНЕНИЕ РАВНЫХ ПЕРИОДОВ ({comparison.get('days', '—')} дн.): "
                 f"текущий {current.get('from', '—')} — {current.get('to', '—')}; "
