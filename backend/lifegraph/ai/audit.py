@@ -329,16 +329,16 @@ def _decode_sections(raw: str, first: int, last: int) -> tuple[str, list[str]]:
                 continue
             findings = [value[name].strip() for name in finding_names
                         if isinstance(value[name], str) and len(value[name].strip()) >= 8]
-            if len(findings) != 5:
-                errors.append("Каждое из пяти наблюдений должно быть непустой строкой не короче 8 символов")
+            if len(findings) != 5 or any(len(value[name].strip()) > 180 for name in finding_names):
+                errors.append("Каждое из пяти наблюдений должно содержать от 8 до 180 символов")
                 continue
             if any(len(re.findall(r"\b[\wЁё-]+\b", item)) > 20 for item in findings):
                 errors.append("Каждое наблюдение в section_7 должно содержать не более 20 слов")
                 continue
             body = "\n".join(f"{index}. {item}" for index, item in enumerate(findings, 1))
         else:
-            if not isinstance(value, str) or len(value.strip()) < 8:
-                errors.append(f"Поле {key} должно содержать содержательный текст")
+            if not isinstance(value, str) or len(value.strip()) < 40:
+                errors.append(f"Поле {key} должно содержать не менее 40 символов содержательного текста")
                 continue
             word_count = len(re.findall(r"\b[\wЁё-]+\b", value))
             if word_count < 8:
@@ -589,6 +589,9 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             f"prompt-токенов — {failed.get('promptTokens', 0)}; "
             f"токенов генерации — {failed.get('evalTokens', 0)}; "
             f"лимит генерации — {failed.get('numPredict', 0)}; "
+            f"лимит на один запрос — {failed.get('numPredictPerAttempt', failed.get('numPredict', 0))}; "
+            f"передано Ollama — {failed.get('requestedNumPredict', 'не зафиксировано')}; "
+            f"превышение суммарного лимита — {failed.get('evalCountExceedsNumPredict', 'не определено')}; "
             f"thinking — {failed.get('thinkingChars', 0)} символов."
         )
         combined = prefix + (combined or "Модель не вернула ни одной полной части аудита.") + "\n\n" + detail
