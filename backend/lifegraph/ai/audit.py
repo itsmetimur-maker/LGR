@@ -471,6 +471,7 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
                 "numPredict": max_tokens,
             })
             break
+        initial_result = result
         results.append(result)
         raw_content = str(result.get("content") or "")
         initial_errors = []
@@ -514,7 +515,7 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "doneReason": result.get("doneReason"),
             "contentChars": len(raw_content),
             "thinkingChars": len(thinking),
-            "promptTokens": sum(int(item.get("promptTokens") or 0) for item in (result, repair_result) if item),
+            "promptTokens": sum(int(item.get("promptTokens") or 0) for item in (initial_result, repair_result) if item),
             "evalTokens": sum(int(item.get("evalTokens") or 0) for item in (result, repair_result) if item),
             "numPredict": max_tokens,
         }
