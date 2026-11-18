@@ -152,6 +152,9 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     assert [x["pass"] for x in result["auditDiagnostics"]] == ["1-2", "3-4", "5-7"]
     assert all(x["complete"] for x in result["auditDiagnostics"])
     assert result["auditDiagnostics"][0]["doneReason"] == "stop"
+    assert result["auditDiagnostics"][0]["evalTokensPerAttempt"] == [500]
+    assert result["auditDiagnostics"][0]["requestedNumPredictPerAttempt"] == [1600]
+    assert result["auditDiagnostics"][0]["evalCountExceedsNumPredict"] is False
     for call in fake.calls:
         assert call["think"] is False
         assert call["num_ctx"] == 16384
