@@ -297,7 +297,7 @@ class Assistant:
             return title + "\n" + (full or "(нет данных)")
         marker = f"[… раздел сокращён: опущено {len(full)} символов и {len(content)} фрагментов …]"
         available = max(0, limit - len(marker) - 2)
-        left_budget = int(available * 0.65)
+        left_budget = available // 2
         right_budget = available - left_budget
         left, used = [], 0
         for line in content:
