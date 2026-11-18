@@ -386,11 +386,8 @@ def _first_pass_evidence(data: str) -> str:
     source = json.loads(data)
     nodes = []
     for node in source["nodes"]:
-        item = {key: node[key] for key in ("type", "title", "status", "importance", "tags")
+        item = {key: node[key] for key in ("type", "title", "status", "importance")
                 if key in node}
-        description = node.get("description")
-        if description:
-            item["description"] = description[:180]
         nodes.append(item)
     edge_fields = ("from_id", "to_id", "from", "from_type", "relation", "weight", "to", "to_type")
     edges = [{key: edge[key] for key in edge_fields if key in edge}
@@ -441,6 +438,20 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
     data, start, today = _collect(ai, days)
     settings = ai.settings()
     system = prompt("audit")
+    first_pass_system = (
+        "Ты — системный аналитик LifeGraph. Выполни только разделы 1 «Полнота модели» и 2 «Согласованность». "
+        "Используй исключительно переданный снимок; не выдумывай узлы, связи, числа и причины. "
+        "Для semantic_edges направление всегда от from к to: uses — источник использует цель, "
+        "requires — источник требует цель, measures — метрика-источник измеряет цель, "
+        "influences — источник влияет на цель, part — источник является частью цели. "
+        "Изолированными считай только узлы из structural_facts.isolated_nodes. "
+        "Не называй influences противоречием без конкретно несовместимых требований или ограничений. "
+        "Отсутствие элемента в снимке не доказывает его отсутствие в реальной жизни. "
+        "Раздел 1: назови представленные типы и сферы по фактическим узлам. "
+        "Раздел 2: оцени согласованность по конкретным узлам, связям и структурным фактам. "
+        "Верни только JSON по переданной схеме: для каждого поля 1–2 предложения, 8–40 слов, 40–420 символов. "
+        "Не добавляй вступление, Markdown или сведения вне назначенных полей."
+    )
     common = (
         f"Период: {start.isoformat()} — {today.isoformat()} ({days} дней).\n"
         "Ниже компактный снимок LifeGraph. Числа в inventory и статистиках рассчитаны backend "
@@ -480,7 +491,8 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "Не выдумывай причинность и не делай выводов о реальной жизни без подтверждения.\n\n"
         )
         try:
-            result = _request(ai, settings, system, pass_common + task + evidence,
+            pass_system = first_pass_system if first == 1 else system
+            result = _request(ai, settings, pass_system, pass_common + task + evidence,
                               first=first, last=last, max_tokens=max_tokens)
         except OllamaError as exc:
             diagnostics.append({
