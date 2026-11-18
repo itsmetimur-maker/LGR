@@ -160,7 +160,7 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     assert payload["habit_action_check_summary"][0]["results"] == {"done": 1, "skip": 1}
     assert "Переработал" in context and "Прогулка" in context
     assert "разделы 1–2" in fake.calls[0]["messages"][1]["content"]
-    assert "1. Полнота модели\\n2. Согласованность" in fake.calls[0]["messages"][1]["content"]
+    assert "1. Полнота модели\n2. Согласованность" in fake.calls[0]["messages"][1]["content"]
     assert "ТОЛЬКО разделы 3–4" in fake.calls[1]["messages"][1]["content"]
     second_context = fake.calls[2]["messages"][1]["content"]
     assert "ТОЛЬКО разделы 5–7" in second_context
@@ -236,7 +236,7 @@ def test_life_audit_validator_rejects_empty_duplicate_and_out_of_order_sections(
     assert any("Повторяется" in item for item in _missing_headings(duplicate, 1, 2))
     out_of_order = "2. Согласованность\nЕсть содержательный факт.\n\n1. Полнота модели\nЕсть содержательный факт."
     assert any("порядок" in item.lower() for item in _missing_headings(out_of_order, 1, 2))
-    preface = "Ваш LifeGraph представляет собой комплексную модель.\\n\\n" + AUDIT_PART_1
+    preface = "Ваш LifeGraph представляет собой комплексную модель.\n\n" + AUDIT_PART_1
     assert any("Перед первым разделом" in item for item in _missing_headings(preface, 1, 2))
 
 
