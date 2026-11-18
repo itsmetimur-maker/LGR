@@ -364,7 +364,8 @@ def test_review_includes_equal_period_comparison_and_evidence_limits(env):
                 "sphere": "Здоровье", "current": {"actual": 0.35}, "previous": {"actual": 0.2},
                 "actualDeltaPp": 15
             }]
-        }
+        },
+        "correlationInfo": {"days": 7, "minMatchedPoints": 30, "availablePairs": 0}
     }
     fake.replies = ["**1. Итог периода**\\nЕсть изменения."]
     r = c.post("/api/ai/chat", json={"mode": "review", "days": 7, "analytics": analytics}).json()
@@ -376,6 +377,8 @@ def test_review_includes_equal_period_comparison_and_evidence_limits(env):
     assert "метрика «Сон»" in context and "разница 0.8 ч (+12.5%)" in context
     assert "привычка «Пробежка»" in context and "+20 п.п." in context
     assert "сфера «Здоровье»" in context and "+15 п.п." in context
+    assert "минимум 30 совпадающих измерений" in context
+    assert "недостаточность данных для этого расчёта" in context
     assert "Корреляция не доказывает причинность" in system
     assert "ровно пять" in system.lower()
 
