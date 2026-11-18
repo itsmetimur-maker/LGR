@@ -262,7 +262,7 @@ def test_life_audit_repairs_content_validation_once(tmp_path):
     first_pass = result["auditDiagnostics"][0]
     assert first_pass["complete"] is True
     assert first_pass["repairAttempted"] is True
-    assert "section_1 слишком краткое" in first_pass["initialValidationError"]
+    assert "section_1 должно содержать не менее 40 символов" in first_pass["initialValidationError"]
     assert first_pass["repairDoneReason"] == "stop"
     assert first_pass["promptTokens"] == 1800
     assert first_pass["evalTokens"] == 1000
@@ -287,7 +287,7 @@ def test_life_audit_stops_after_one_failed_repair(tmp_path):
     diagnostic = result["auditDiagnostics"][0]
     assert diagnostic["complete"] is False
     assert diagnostic["repairAttempted"] is True
-    assert "слишком краткое" in diagnostic["validationError"]
+    assert "должно содержать не менее 40 символов" in diagnostic["validationError"]
     assert "Данные LifeGraph не изменены" in result["reply"]
 
 
