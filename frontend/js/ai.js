@@ -63,7 +63,8 @@ const AI = {
     return j;
   },
   ask(mode, text, webQueries){
-    return this.post('api/ai/chat', {mode, text, analytics: this.snapshot(this.days), focus: App.sel?.kind === 'node' ? App.sel.id : null,
+    const period = mode === 'review' || mode === 'journal' ? this.days : 30;
+    return this.post('api/ai/chat', {mode, text, analytics: this.snapshot(period), focus: App.sel?.kind === 'node' ? App.sel.id : null,
       days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null});
   },
 
@@ -145,7 +146,8 @@ const AI = {
 
   async queue(mode, text){
     const r = await fetch('api/ai/queue', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({mode, text, days: mode === 'assistant' ? null : this.days, analytics: this.snapshot(this.days)})});
+      const period = mode === 'review' || mode === 'journal' ? this.days : 30;
+      body: JSON.stringify({mode, text, days: mode === 'assistant' ? null : this.days, analytics: this.snapshot(period)})});
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'ошибка');
     await this.refresh();
   },
