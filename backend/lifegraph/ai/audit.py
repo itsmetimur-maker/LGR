@@ -556,10 +556,17 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "numPredict": max_tokens * (2 if repair_result is not None else 1),
             "numPredictPerAttempt": max_tokens,
             "requestedNumPredict": initial_result.get("requestedNumPredict", max_tokens),
+            "requestedNumPredictPerAttempt": [
+                int(item.get("requestedNumPredict", max_tokens) or max_tokens)
+                for item in (initial_result, repair_result) if item
+            ],
+            "evalTokensPerAttempt": [
+                int(item.get("evalTokens") or 0) for item in (initial_result, repair_result) if item
+            ],
             "responseModel": result.get("responseModel"),
-            "evalCountExceedsNumPredict": (
-                sum(int(item.get("evalTokens") or 0) for item in (initial_result, repair_result) if item)
-                > max_tokens * (2 if repair_result is not None else 1)
+            "evalCountExceedsNumPredict": any(
+                int(item.get("evalTokens") or 0) > max_tokens
+                for item in (initial_result, repair_result) if item
             ),
         }
         if repair_result is not None:
