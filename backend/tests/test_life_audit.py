@@ -155,7 +155,7 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     for call in fake.calls:
         assert call["think"] is False
         assert call["num_ctx"] == 16384
-    assert [call["num_predict"] for call in fake.calls] == [1100, 900, 900]
+    assert [call["num_predict"] for call in fake.calls] == [1100, 1200, 900]
     assert [call["schema"]["required"] for call in fake.calls] == [
         ["section_1", "section_2"],
         ["section_3", "section_4"],
@@ -300,6 +300,42 @@ def test_life_audit_json_schema_and_decoder_require_exact_fields_and_five_findin
     rendered, errors = _decode_sections(json.dumps(payload, ensure_ascii=False), 5, 7)
     assert not rendered
     assert any("finding_1–finding_5" in error for error in errors)
+
+    too_short = {
+        "section_5": "Только общий вывод без подтверждающих данных.",
+        "section_6": "ПРОБЕЛ ДАННЫХ: требуется больше записей дневника и измерений метрики сна.",
+        "section_7": {
+            f"finding_{i}": f"Наблюдение {i} подтверждается конкретной записью и связью графа."
+            for i in range(1, 6)
+        },
+    }
+    rendered, errors = _decode_sections(json.dumps(too_short, ensure_ascii=False), 5, 7)
+    assert not rendered
+    assert any("не менее 8 слов" in error for error in errors)
+
+    too_long = {
+        "section_5": " ".join(["ФАКТ"] * 101),
+        "section_6": "ПРОБЕЛ ДАННЫХ: требуется больше записей дневника и измерений метрики сна.",
+        "section_7": {
+            f"finding_{i}": f"Наблюдение {i} подтверждается конкретной записью и связью графа."
+            for i in range(1, 6)
+        },
+    }
+    rendered, errors = _decode_sections(json.dumps(too_long, ensure_ascii=False), 5, 7)
+    assert not rendered
+    assert any("лимит 100 слов" in error for error in errors)
+
+    too_long_finding = {
+        "section_5": "ФАКТ: пример структурного противоречия отсутствует в проверенных связях графа LifeGraph.",
+        "section_6": "ПРОБЕЛ ДАННЫХ: требуется больше записей дневника и измерений метрики сна.",
+        "section_7": {
+            f"finding_{i}": ("Наблюдение подтверждается конкретной записью и связью графа " * 4)
+            for i in range(1, 6)
+        },
+    }
+    rendered, errors = _decode_sections(json.dumps(too_long_finding, ensure_ascii=False), 5, 7)
+    assert not rendered
+    assert any("не более 20 слов" in error for error in errors)
 
 
 def test_life_audit_preserves_completed_pass_diagnostics_on_ollama_error(tmp_path):
