@@ -258,14 +258,15 @@ def _response_schema(first: int, last: int) -> dict:
         key = f"section_{number}"
         required.append(key)
         if number == 7:
+            finding_names = [f"finding_{index}" for index in range(1, 6)]
             properties[key] = {
-                "type": "array",
-                "items": {"type": "string", "minLength": 8},
-                "minItems": 5,
-                "maxItems": 5,
+                "type": "object",
+                "properties": {name: {"type": "string"} for name in finding_names},
+                "required": finding_names,
+                "additionalProperties": False,
             }
         else:
-            properties[key] = {"type": "string", "minLength": 8}
+            properties[key] = {"type": "string"}
     return {
         "type": "object",
         "properties": properties,
@@ -298,10 +299,12 @@ def _decode_sections(raw: str, first: int, last: int) -> tuple[str, list[str]]:
         key = f"section_{number}"
         value = payload.get(key)
         if number == 7:
-            if not isinstance(value, list) or len(value) != 5:
-                errors.append("Поле section_7 должно содержать ровно пять наблюдений")
+            finding_names = [f"finding_{index}" for index in range(1, 6)]
+            if not isinstance(value, dict) or set(value) != set(finding_names):
+                errors.append("Поле section_7 должно содержать ровно пять полей finding_1–finding_5")
                 continue
-            findings = [item.strip() for item in value if isinstance(item, str) and len(item.strip()) >= 8]
+            findings = [value[name].strip() for name in finding_names
+                        if isinstance(value[name], str) and len(value[name].strip()) >= 8]
             if len(findings) != 5:
                 errors.append("Каждое из пяти наблюдений должно быть непустой строкой не короче 8 символов")
                 continue
