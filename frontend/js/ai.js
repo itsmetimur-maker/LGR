@@ -145,8 +145,8 @@ const AI = {
   },
 
   async queue(mode, text){
+    const period = mode === 'review' || mode === 'journal' ? this.days : 30;
     const r = await fetch('api/ai/queue', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      const period = mode === 'review' || mode === 'journal' ? this.days : 30;
       body: JSON.stringify({mode, text, days: mode === 'assistant' ? null : this.days, analytics: this.snapshot(period)})});
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'ошибка');
     await this.refresh();
