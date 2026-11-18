@@ -250,10 +250,80 @@ def _complete(text: str) -> bool:
     return _section_complete(text, 1, 7)
 
 
-def _request(ai, settings: dict, system: str, user: str, max_tokens: int = 900) -> dict:
+def _response_schema(first: int, last: int) -> dict:
+    """Constrain each Ollama pass to exactly its assigned section fields."""
+    properties = {}
+    required = []
+    for number in range(first, last + 1):
+        key = f"section_{number}"
+        required.append(key)
+        if number == 7:
+            properties[key] = {
+                "type": "array",
+                "items": {"type": "string", "minLength": 8},
+                "minItems": 5,
+                "maxItems": 5,
+            }
+        else:
+            properties[key] = {"type": "string", "minLength": 8}
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": False,
+    }
+
+
+def _decode_sections(raw: str, first: int, last: int) -> tuple[str, list[str]]:
+    """Decode schema-constrained JSON and render trusted section headings server-side."""
+    try:
+        payload = json.loads(str(raw or "").strip())
+    except (TypeError, ValueError):
+        return "", ["Ответ модели не является полным корректным JSON"]
+    if not isinstance(payload, dict):
+        return "", ["Корень JSON-ответа должен быть объектом"]
+
+    expected = {f"section_{number}" for number in range(first, last + 1)}
+    errors = []
+    if set(payload) != expected:
+        missing = sorted(expected - set(payload))
+        extra = sorted(set(payload) - expected)
+        if missing:
+            errors.append("Отсутствуют обязательные поля: " + ", ".join(missing))
+        if extra:
+            errors.append("Получены незапрошенные поля: " + ", ".join(extra))
+
+    rendered = []
+    for number in range(first, last + 1):
+        key = f"section_{number}"
+        value = payload.get(key)
+        if number == 7:
+            if not isinstance(value, list) or len(value) != 5:
+                errors.append("Поле section_7 должно содержать ровно пять наблюдений")
+                continue
+            findings = [item.strip() for item in value if isinstance(item, str) and len(item.strip()) >= 8]
+            if len(findings) != 5:
+                errors.append("Каждое из пяти наблюдений должно быть непустой строкой не короче 8 символов")
+                continue
+            body = "\n".join(f"{index}. {item}" for index, item in enumerate(findings, 1))
+        else:
+            if not isinstance(value, str) or len(value.strip()) < 8:
+                errors.append(f"Поле {key} должно содержать содержательный текст")
+                continue
+            body = value.strip()
+        rendered.append(f"{number}. {HEADINGS[number - 1]}\n{body}")
+
+    if errors:
+        return "", errors
+    return "\n\n".join(rendered), []
+
+
+def _request(ai, settings: dict, system: str, user: str, first: int, last: int,
+             max_tokens: int = 900) -> dict:
     return ai.client().chat(
         settings["model"], [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        think=False, temperature=0.15, num_ctx=min(int(settings["numCtx"]), 16384),
+        schema=_response_schema(first, last), think=False, temperature=0.15,
+        num_ctx=min(int(settings["numCtx"]), 16384),
         num_predict=max_tokens, keep_alive=settings["keepAlive"],
     )
 
@@ -303,30 +373,24 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
     tasks = (
         (
             1, 2,
-            "Сформируй ТОЛЬКО разделы 1–2: полнота модели и согласованность. "
-            "Пиши кратко, используй проверяемые названия и факты. Формат ответа обязателен: "
-            "начни сразу с точных заголовков ниже, каждый на отдельной строке; после каждого дай краткий анализ. "
-            "Не добавляй вступление, общий заголовок, эмодзи, переименованные разделы или заключение.\n"
-            "1. Полнота модели\n2. Согласованность\n\n",
+            "Заполни поля section_1 и section_2. В каждом поле дай краткий, предметный анализ с проверяемыми примерами. "
+            "Не включай заголовки разделов в значения полей: заголовки добавит сервер. "
+            "Не добавляй вступление, заключение или сведения вне назначенных полей.\n",
             1100,
         ),
         (
             3, 4,
-            "Сформируй ТОЛЬКО разделы 3–4: результативность и динамика. "
-            "Пиши кратко, используй проверяемые названия и факты. Формат ответа обязателен: "
-            "начни сразу с точных заголовков ниже, каждый на отдельной строке; после каждого дай краткий анализ. "
-            "Не добавляй вступление, общий заголовок, эмодзи, переименованные разделы или заключение.\n"
-            "3. Результативность\n4. Динамика\n\n",
+            "Заполни поля section_3 и section_4. В каждом поле дай краткий, предметный анализ с проверяемыми примерами. "
+            "Не включай заголовки разделов в значения полей: заголовки добавит сервер. "
+            "Не добавляй вступление, заключение или сведения вне назначенных полей.\n",
             900,
         ),
         (
             5, 7,
-            "Сформируй ТОЛЬКО разделы 5–7: системные противоречия, пробелы, пять наиболее важных наблюдений. "
-            "Не повторяй предыдущие разделы. В разделах 5 и 6 дай не более двух кратких пунктов в каждом. "
-            "В разделе 7 дай ровно пять нумерованных наблюдений: по одному предложению, не более 20 слов каждое. "
-            "Формат ответа обязателен: начни сразу с точных заголовков ниже, каждый на отдельной строке. "
-            "Не добавляй вступление, общий заголовок, эмодзи, переименованные разделы или заключение.\n"
-            "5. Системные противоречия\n6. Пробелы\n7. Пять наиболее важных наблюдений\n\n",
+            "Заполни поля section_5, section_6 и section_7. В section_5 и section_6 дай не более двух кратких пунктов. "
+            "section_7 должен быть массивом ровно из пяти отдельных наблюдений; каждое — одно предложение не более 20 слов. "
+            "Не включай заголовки разделов и нумерацию в значения section_7: сервер добавит нумерацию. "
+            "Не повторяй предыдущие разделы и не добавляй вступление или заключение.\n",
             900,
         ),
     )
@@ -340,7 +404,7 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
         )
         try:
             result = _request(ai, settings, system, pass_common + task + evidence,
-                              max_tokens=max_tokens)
+                              first=first, last=last, max_tokens=max_tokens)
         except OllamaError as exc:
             diagnostics.append({
                 "pass": f"{first}-{last}",
@@ -357,22 +421,23 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
         results.append(result)
         raw_content = str(result.get("content") or "")
         thinking = str(result.get("thinking") or "")
-        content = re.sub(r"<think>.*?</think>", "", raw_content, flags=re.S).strip()
-        missing_headings = _missing_headings(content, first, last)
-        section_ok = not missing_headings
+        content, schema_errors = _decode_sections(raw_content, first, last)
+        missing_headings = _missing_headings(content, first, last) if not schema_errors else []
+        validation_errors = schema_errors + missing_headings
+        section_ok = not validation_errors
         diagnostic = {
             "pass": f"{first}-{last}",
             "complete": section_ok,
             "doneReason": result.get("doneReason"),
-            "contentChars": len(content),
+            "contentChars": len(raw_content),
             "thinkingChars": len(thinking),
             "promptTokens": int(result.get("promptTokens") or 0),
             "evalTokens": int(result.get("evalTokens") or 0),
             "numPredict": max_tokens,
         }
         if not section_ok:
-            diagnostic["validationError"] = "Не пройдена проверка структуры: " + "; ".join(missing_headings)
-            diagnostic["responseExcerpt"] = content[:600]
+            diagnostic["validationError"] = "Не пройдена проверка структурированного ответа: " + "; ".join(validation_errors)
+            diagnostic["responseExcerpt"] = raw_content[:600]
         diagnostics.append(diagnostic)
         if not section_ok:
             break
