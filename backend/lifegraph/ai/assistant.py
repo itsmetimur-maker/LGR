@@ -701,6 +701,10 @@ class Assistant:
                     w += dt.timedelta(days=7)
                 entries = boundary_entries + memory.journal_entries(conn, raw_from.isoformat(), today.isoformat())
                 metric_lines = self._metric_weeks(conn, d_from, today)
+                graph_inventory = [
+                    f"- {TYPE_RU[n['type']]} «{n['title']}»; статус: {STATUS_RU.get(n.get('status'), n.get('status') or '—')}; важность: {n.get('importance', '—')}"
+                    for n in sorted(graph_nodes.values(), key=lambda item: (item["type"], item["title"]))
+                ] or ["(узлов нет)"]
                 graph_descriptions = self._descriptions_text(graph_nodes) or ["(описаний нет)"]
                 graph_edges = self._relationships_text(conn, graph_nodes) or ["(связей нет)"]
             coverage = [
@@ -711,13 +715,14 @@ class Assistant:
             if missing_summaries:
                 coverage.append("Недели без конспекта (их дневниковые записи не переданы модели): " + ", ".join(missing_summaries[:20]))
             sections = [
-                ("ПОКРЫТИЕ И ОГРАНИЧЕНИЯ ДАННЫХ:", coverage, 1200),
+                ("ПОКРЫТИЕ И ОГРАНИЧЕНИЯ ДАННЫХ:", coverage, 1100),
                 ("АНАЛИТИКА:", [self._analytics_text(analytics, {})] if mode == "review" else [], 6500),
-                ("ДНЕВНИК (граничные записи начала периода и последние дни):", [self._entry_line(e) for e in entries] or ["(записей нет)"], 5200),
-                ("КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", older or ["(нет конспектов прошлых недель)"], 4200),
-                ("МЕТРИКИ (средние по неделям):", metric_lines or ["(нет измерений за период)"], 1600),
-                ("ОПИСАНИЯ ЭЛЕМЕНТОВ ГРАФА:", graph_descriptions, 2000),
-                ("СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:", graph_edges, 2000),
+                ("ДНЕВНИК (граничные записи начала периода и последние дни):", [self._entry_line(e) for e in entries] or ["(записей нет)"], 5000),
+                ("КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", older or ["(нет конспектов прошлых недель)"], 4000),
+                ("МЕТРИКИ (средние по неделям):", metric_lines or ["(нет измерений за период)"], 1500),
+                ("УЗЛЫ ГРАФА (тип, название, статус, важность):", graph_inventory, 1900),
+                ("ОПИСАНИЯ ЭЛЕМЕНТОВ ГРАФА:", graph_descriptions, 1300),
+                ("СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:", graph_edges, 1600),
             ]
             body_parts = [head, f"Период: {d_from.isoformat()} — {today.isoformat()} ({period} дн.)."]
             for title, lines, budget in sections:
