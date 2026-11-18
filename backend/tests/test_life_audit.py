@@ -54,13 +54,13 @@ AUDIT_JSON_PART_2 = json.dumps({
 AUDIT_JSON_PART_3 = json.dumps({
     "section_5": "ГИПОТЕЗА: переработки могут конкурировать со временем для прогулок.",
     "section_6": "ПРОБЕЛ ДАННЫХ: двух измерений недостаточно для вывода о тенденции.",
-    "section_7": [
-        "Есть цель и поддерживающая привычка — намерение связано с поведением.",
-        "Метрика сна измеряет цель — есть проверяемый критерий.",
-        "В дневнике отмечена нагрузка — доступен контекст.",
-        "Есть барьер переработок — важно учитывать ограничения.",
-        "Причинность не доказана — корреляцию нельзя считать причиной.",
-    ],
+    "section_7": {
+        "finding_1": "Есть цель и поддерживающая привычка — намерение связано с поведением.",
+        "finding_2": "Метрика сна измеряет цель — есть проверяемый критерий.",
+        "finding_3": "В дневнике отмечена нагрузка — доступен контекст.",
+        "finding_4": "Есть барьер переработок — важно учитывать ограничения.",
+        "finding_5": "Причинность не доказана — корреляцию нельзя считать причиной.",
+    },
 }, ensure_ascii=False)
 
 
@@ -161,8 +161,9 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
         ["section_3", "section_4"],
         ["section_5", "section_6", "section_7"],
     ]
-    assert fake.calls[2]["schema"]["properties"]["section_7"]["minItems"] == 5
-    assert fake.calls[2]["schema"]["properties"]["section_7"]["maxItems"] == 5
+    assert fake.calls[2]["schema"]["properties"]["section_7"]["required"] == [
+        "finding_1", "finding_2", "finding_3", "finding_4", "finding_5",
+    ]
     context = fake.calls[0]["messages"][1]["content"]
     payload = json.loads(context[context.index("{"):])
     assert payload["inventory"] == {
