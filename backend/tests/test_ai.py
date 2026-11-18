@@ -345,6 +345,41 @@ def test_review_mode_thinks_and_strips_think(env):
     assert r["reply"] == "**1. Итог периода**\nНеделя ровная."
     assert fake.calls[-1]["think"] is True and "Цель без действий" in fake.calls[-1]["messages"][-1]["content"]
 
+def test_review_includes_equal_period_comparison_and_evidence_limits(env):
+    c, fake, _ = env
+    analytics = {
+        "periodComparison": {
+            "days": 7,
+            "current": {"from": "2026-11-04", "to": "2026-11-10"},
+            "previous": {"from": "2026-10-28", "to": "2026-11-03"},
+            "metrics": [{
+                "title": "Сон", "unit": "ч", "current": {"value": 7.2, "count": 5},
+                "previous": {"value": 6.4, "count": 4}, "delta": 0.8, "deltaPct": 12.5
+            }],
+            "habits": [{
+                "title": "Пробежка", "current": {"rate": 0.6, "done": 3, "expected": 5},
+                "previous": {"rate": 0.4, "done": 2, "expected": 5}, "deltaPp": 20
+            }],
+            "balance": [{
+                "sphere": "Здоровье", "current": {"actual": 0.35}, "previous": {"actual": 0.2},
+                "actualDeltaPp": 15
+            }]
+        }
+    }
+    fake.replies = ["**1. Итог периода**\\nЕсть изменения."]
+    r = c.post("/api/ai/chat", json={"mode": "review", "days": 7, "analytics": analytics}).json()
+    context = fake.calls[-1]["messages"][-1]["content"]
+    system = fake.calls[-1]["messages"][0]["content"]
+    assert r["mode"] == "review"
+    assert "текущий 2026-11-04 — 2026-11-10" in context
+    assert "предыдущий 2026-10-28 — 2026-11-03" in context
+    assert "метрика «Сон»" in context and "разница 0.8 ч (+12.5%)" in context
+    assert "привычка «Пробежка»" in context and "+20 п.п." in context
+    assert "сфера «Здоровье»" in context and "+15 п.п." in context
+    assert "Корреляция не доказывает причинность" in system
+    assert "ровно пять" in system.lower()
+
+
 
 # ------------------------------------------------------------- очередь «сделать дома»
 def test_queue_add_run(env):
