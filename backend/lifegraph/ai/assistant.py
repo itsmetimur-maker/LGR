@@ -384,7 +384,7 @@ class Assistant:
             pr = f"{round(100 * g['progress'])}%" if g.get("progress") is not None else "—"
             out.append(f"- цель {ref(g)} «{g.get('title', '')}»: текущий прогресс {pr}; прогноз по тренду за 42 дня: {g.get('forecast', '—')}")
         for d in (a.get("diagnostics") or [])[:10]:
-            out.append(f"- структурная диагностика текущей модели: {d.get('title', '')} — {d.get('text', '')}")
+            out.append(f"- диагностика текущей модели (проверки регулярности привычек и баланса сфер используют окно 28 дней): {d.get('title', '')} — {d.get('text', '')}")
         period_days = comparison.get("days", 28)
         hab = [f"«{h.get('title')}» {round(100 * h['rate'])}%" for h in (a.get("habits") or [])[:12] if h.get("rate") is not None]
         if hab:
