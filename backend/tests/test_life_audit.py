@@ -8,7 +8,7 @@ from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lifegraph.ai.assistant import Assistant, prompt
-from lifegraph.ai.audit import _second_pass_evidence, _missing_headings, _complete
+from lifegraph.ai.audit import _second_pass_evidence, _missing_headings, _complete, _decode_sections, _response_schema
 from lifegraph.ai.ollama import OllamaError
 from lifegraph.app import create_app
 from lifegraph.config import Config
@@ -42,6 +42,26 @@ AUDIT_PART_3 = """5. Системные противоречия
 4. Есть барьер переработок — важно учитывать ограничения.
 5. Причинность не доказана — корреляцию нельзя считать причиной.
 """
+
+AUDIT_JSON_PART_1 = json.dumps({
+    "section_1": "ФАКТ: представлены сфера «Здоровье» и цель «Поддерживать энергию».",
+    "section_2": "ФАКТ: привычка «Прогулка» связана с целью «Поддерживать энергию».",
+}, ensure_ascii=False)
+AUDIT_JSON_PART_2 = json.dumps({
+    "section_3": "ФАКТ: у привычки есть отметки, цель связана с метрикой «Сон».",
+    "section_4": "ФАКТ: за период записаны два значения сна и одна запись дневника.",
+}, ensure_ascii=False)
+AUDIT_JSON_PART_3 = json.dumps({
+    "section_5": "ГИПОТЕЗА: переработки могут конкурировать со временем для прогулок.",
+    "section_6": "ПРОБЕЛ ДАННЫХ: двух измерений недостаточно для вывода о тенденции.",
+    "section_7": [
+        "Есть цель и поддерживающая привычка — намерение связано с поведением.",
+        "Метрика сна измеряет цель — есть проверяемый критерий.",
+        "В дневнике отмечена нагрузка — доступен контекст.",
+        "Есть барьер переработок — важно учитывать ограничения.",
+        "Причинность не доказана — корреляцию нельзя считать причиной.",
+    ],
+}, ensure_ascii=False)
 
 
 class FakeOllama:
@@ -103,7 +123,7 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     (cfg.data_dir / "device.json").write_text(
         json.dumps({"ai": {"numCtx": 32768}}), encoding="utf-8"
     )
-    fake = FakeOllama([AUDIT_PART_1, AUDIT_PART_2, AUDIT_PART_3])
+    fake = FakeOllama([AUDIT_JSON_PART_1, AUDIT_JSON_PART_2, AUDIT_JSON_PART_3])
     ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
     app = create_app(cfg, static_dir=tmp_path / "no-frontend", assistant=ai)
     with TestClient(app) as client:
@@ -123,6 +143,7 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     assert "metric_target_evaluations" in audit_prompt
     assert "не доказывает превышение его capacity" in audit_prompt
     assert "не является системным противоречием автоматически" in audit_prompt
+    assert "СТРУКТУРИРОВАННЫЙ JSON" in audit_prompt
     assert result["reply"] == (AUDIT_PART_1.strip() + "\n\n" + AUDIT_PART_2.strip() + "\n\n" + AUDIT_PART_3.strip())
     assert result["commands"] == []
     assert len(fake.calls) == 3
@@ -135,6 +156,13 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
         assert call["think"] is False
         assert call["num_ctx"] == 16384
     assert [call["num_predict"] for call in fake.calls] == [1100, 900, 900]
+    assert [call["schema"]["required"] for call in fake.calls] == [
+        ["section_1", "section_2"],
+        ["section_3", "section_4"],
+        ["section_5", "section_6", "section_7"],
+    ]
+    assert fake.calls[2]["schema"]["properties"]["section_7"]["minItems"] == 5
+    assert fake.calls[2]["schema"]["properties"]["section_7"]["maxItems"] == 5
     context = fake.calls[0]["messages"][1]["content"]
     payload = json.loads(context[context.index("{"):])
     assert payload["inventory"] == {
@@ -159,12 +187,11 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
     assert payload["structural_facts"]["shared_resources"] == []
     assert payload["habit_action_check_summary"][0]["results"] == {"done": 1, "skip": 1}
     assert "Переработал" in context and "Прогулка" in context
-    assert "разделы 1–2" in fake.calls[0]["messages"][1]["content"]
-    assert "1. Полнота модели\n2. Согласованность" in fake.calls[0]["messages"][1]["content"]
-    assert "ТОЛЬКО разделы 3–4" in fake.calls[1]["messages"][1]["content"]
+    assert "Заполни поля section_1 и section_2" in fake.calls[0]["messages"][1]["content"]
+    assert "Заполни поля section_3 и section_4" in fake.calls[1]["messages"][1]["content"]
     second_context = fake.calls[2]["messages"][1]["content"]
-    assert "ТОЛЬКО разделы 5–7" in second_context
-    assert "не более 20 слов каждое" in second_context
+    assert "Заполни поля section_5, section_6 и section_7" in second_context
+    assert "не более 20 слов" in second_context
     second_payload = json.loads(second_context[second_context.index("{"):])
     assert len(second_payload["journal"]) <= 8
     assert "Переработал" in second_context
@@ -177,7 +204,7 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
 
 def test_life_audit_does_not_retry_a_truncated_answer(tmp_path):
     cfg = Config(tmp_path / "data")
-    fake = FakeOllama(["1. Полнота модели\n" + ("А" * 1200)])
+    fake = FakeOllama(['{"section_1":"' + ("А" * 1200)])
     fake.thinking = "THINKING_SECRET: это поле не должно попадать в диагностику"
     ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
     app = create_app(cfg, static_dir=tmp_path / "no-frontend", assistant=ai)
@@ -192,7 +219,7 @@ def test_life_audit_does_not_retry_a_truncated_answer(tmp_path):
     assert diagnostic["contentChars"] > 600
     assert diagnostic["validationError"]
     assert len(diagnostic["responseExcerpt"]) == 600
-    assert diagnostic["responseExcerpt"].startswith("1. Полнота модели")
+    assert diagnostic["responseExcerpt"].startswith('{"section_1":')
     assert "THINKING_SECRET" not in json.dumps(result, ensure_ascii=False)
     assert "причина завершения — stop" in result["reply"]
     assert "prompt-токенов — 900" in result["reply"]
@@ -255,7 +282,7 @@ def test_life_audit_preserves_completed_pass_diagnostics_on_ollama_error(tmp_pat
             self.calls.append({"model": model, "messages": messages, **kwargs})
             if len(self.calls) == 2:
                 raise OllamaError("Нет связи с Ollama (http://127.0.0.1:11434): timed out")
-            return {"content": AUDIT_PART_1, "ms": 12, "loadMs": 0, "promptMs": 2,
+            return {"content": AUDIT_JSON_PART_1, "ms": 12, "loadMs": 0, "promptMs": 2,
                     "promptTokens": 900, "evalTokens": 500, "tokensPerSec": 35.0,
                     "doneReason": "stop", "thinking": ""}
 
