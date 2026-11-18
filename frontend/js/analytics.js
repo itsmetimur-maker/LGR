@@ -33,6 +33,55 @@ const Analytics = {
   },
   metricAggLabel(m){ return ({last:'последнее значение', avg:'среднее за 7 дней', sum:'сумма за год'})[m.agg] || ''; },
 
+  /** Сопоставляет два соседних равных периода. Используются только фактические записи внутри окон. */
+  periodComparison(days=30, end=todayISO()){
+    days = Math.max(1, Math.min(365, Number(days) || 30));
+    return this.memo('period|'+days+'|'+end, () => {
+      const from = addDays(end, -(days - 1));
+      const previousTo = addDays(from, -1);
+      const previousFrom = addDays(previousTo, -(days - 1));
+      const metricWindow = (m, start, finish) => {
+        const rows = this.series(m.id).filter(([d]) => d >= start && d <= finish);
+        if (!rows.length) return null;
+        const vals = rows.map(([,v]) => Number(v)).filter(Number.isFinite);
+        if (!vals.length) return null;
+        const value = m.agg === 'sum' ? vals.reduce((x,y)=>x+y,0)
+          : m.agg === 'avg' ? vals.reduce((x,y)=>x+y,0) / vals.length
+          : vals[vals.length - 1];
+        return {value: round(value, 2), count: vals.length, first: rows[0][0], last: rows[rows.length-1][0]};
+      };
+      const metrics = D.nodes('metric').filter(m => !m.archived).map(m => {
+        const current = metricWindow(m, from, end);
+        const previous = metricWindow(m, previousFrom, previousTo);
+        if (!current && !previous) return null;
+        const delta = current && previous ? round(current.value - previous.value, 2) : null;
+        return {id:m.id, title:m.title, unit:m.unit || '', aggregation:m.agg || 'last',
+          current, previous, delta,
+          deltaPct: delta != null && previous.value !== 0 ? round(delta / Math.abs(previous.value) * 100, 1) : null};
+      }).filter(Boolean).slice(0, 20);
+      const habits = D.nodes('habit').filter(h => h.status !== 'dropped' && !h.archived).map(h => {
+        const current = this.adherence(h.id, days, end);
+        const previous = this.adherence(h.id, days, previousTo);
+        if (!current && !previous) return null;
+        return {id:h.id, title:h.title,
+          current: current ? {rate:round(current.rate,3), done:round(current.done,1), expected:current.expected} : null,
+          previous: previous ? {rate:round(previous.rate,3), done:round(previous.done,1), expected:previous.expected} : null,
+          deltaPp: current && previous ? round((current.rate - previous.rate) * 100, 1) : null};
+      }).filter(Boolean);
+      const currentBalance = this.sphereBalance(days, end);
+      const previousBalance = this.sphereBalance(days, previousTo);
+      const prevById = new Map(previousBalance.map(x => [x.sphere.id, x]));
+      const balance = currentBalance.map(x => {
+        const p = prevById.get(x.sphere.id);
+        return {id:x.sphere.id, sphere:x.sphere.title,
+          current:{actual:round(x.actual,3), desired:round(x.desired,3), count:round(x.count,1)},
+          previous:p ? {actual:round(p.actual,3), desired:round(p.desired,3), count:round(p.count,1)} : null,
+          actualDeltaPp:p ? round((x.actual - p.actual) * 100,1) : null};
+      });
+      return {days, current:{from,to:end}, previous:{from:previousFrom,to:previousTo}, metrics, habits, balance};
+    });
+  },
+
   /* ---------- регулярность привычек ---------- */
   adherence(id, days=28, end=todayISO()){
     const h = D.node(id); if (!h || h.type !== 'habit') return null;
@@ -176,15 +225,15 @@ const Analytics = {
   },
 
   /* ---------- баланс сфер ---------- */
-  sphereBalance(days=28){
-    return this.memo('bal|'+days, () => {
-      const T = todayISO(); const from = addDays(T, -days); const spheres = D.nodes('sphere');
+  sphereBalance(days=28, end=todayISO()){
+    return this.memo('bal|'+days+'|'+end, () => {
+      const from = addDays(end, -days); const spheres = D.nodes('sphere');
       const cnt = new Map(spheres.map(s => [s.id, 0])); const last = new Map();
       for (const [k, c] of Object.entries(D.s.checks)) {
         const [d, id] = k.split('|'); const n = D.node(id); if (!n || n.archived) continue;
         const sp = D.sphereOf(id); if (!sp) continue;
         if (!last.has(sp.id) || last.get(sp.id) < d) if (c.result !== 'skip') last.set(sp.id, d);
-        if (d > from && d <= T) cnt.set(sp.id, (cnt.get(sp.id) || 0) + (c.result === 'done' ? 1 : c.result === 'partial' ? 0.5 : 0));
+        if (d > from && d <= end) cnt.set(sp.id, (cnt.get(sp.id) || 0) + (c.result === 'done' ? 1 : c.result === 'partial' ? 0.5 : 0));
       }
       const tot = [...cnt.values()].reduce((a,b)=>a+b,0) || 1; const shareTot = spheres.reduce((a,s)=>a+(s.share||0),0) || 1;
       return spheres.map(s => ({sphere: s, actual: cnt.get(s.id) / tot, desired: (s.share||0) / shareTot, count: cnt.get(s.id), last: last.get(s.id) || null}));
@@ -233,15 +282,21 @@ const Analytics = {
     let num=0, dx=0, dy=0; for (let i=0;i<n;i++){ num+=(rx[i]-mx)*(ry[i]-mx); dx+=(rx[i]-mx)**2; dy+=(ry[i]-mx)**2; }
     return dx && dy ? num / Math.sqrt(dx*dy) : 0;
   },
-  correlations(){
-    return this.memo('corr', () => {
+  correlations(days=null, end=todayISO()){
+    const windowKey = days ? `${days}|${end}` : 'all';
+    return this.memo('corr|'+windowKey, () => {
+      const from = days ? addDays(end, -(days - 1)) : null;
       const ms = D.nodes('metric').filter(m => m.daily !== false && this.series(m.id).length >= 30);
       const res = [];
       for (const a of ms) for (const b of ms) {
         if (a.id === b.id) continue;
         for (const lag of [0,1,2]) {
           const va = D.s.metricValues[a.id], vb = D.s.metricValues[b.id]; const x = [], y = [];
-          for (const d of Object.keys(va)) { const v2 = vb[addDays(d, lag)]; if (v2 !== undefined) { x.push(va[d]); y.push(v2); } }
+          for (const d of Object.keys(va)) {
+            const shifted = addDays(d, lag);
+            if (days && (d < from || d > end || shifted > end)) continue;
+            const v2 = vb[shifted]; if (v2 !== undefined) { x.push(va[d]); y.push(v2); }
+          }
           if (x.length >= 30) res.push({a, b, lag, rho: this.spearman(x, y), n: x.length});
         }
       }
