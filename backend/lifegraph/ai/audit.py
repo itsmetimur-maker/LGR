@@ -261,12 +261,12 @@ def _response_schema(first: int, last: int) -> dict:
             finding_names = [f"finding_{index}" for index in range(1, 6)]
             properties[key] = {
                 "type": "object",
-                "properties": {name: {"type": "string"} for name in finding_names},
+                "properties": {name: {"type": "string", "minLength": 8, "maxLength": 180} for name in finding_names},
                 "required": finding_names,
                 "additionalProperties": False,
             }
         else:
-            properties[key] = {"type": "string"}
+            properties[key] = {"type": "string", "minLength": 40, "maxLength": 420}
     return {
         "type": "object",
         "properties": properties,
@@ -344,8 +344,8 @@ def _decode_sections(raw: str, first: int, last: int) -> tuple[str, list[str]]:
             if word_count < 8:
                 errors.append(f"Поле {key} слишком краткое: требуется не менее 8 слов с предметным содержанием")
                 continue
-            if word_count > 60:
-                errors.append(f"Поле {key} превышает лимит 60 слов")
+            if word_count > 40 or len(value) > 420:
+                errors.append(f"Поле {key} превышает лимит 40 слов или 420 символов")
                 continue
             if re.search(r"(?m)^\s*(?:#{1,3}\s|[-*+]\s)", value):
                 errors.append(f"Поле {key} должно быть обычным текстом без Markdown-заголовков и списков")
@@ -453,7 +453,7 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "Заполни поля section_1 и section_2. В каждом поле дай краткий, предметный анализ с проверяемыми примерами. "
             "Не включай заголовки разделов в значения полей: заголовки добавит сервер. "
             "Не добавляй вступление, заключение или сведения вне назначенных полей.\n",
-            1100,
+            1600,
         ),
         (
             3, 4,
@@ -541,7 +541,12 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "thinkingChars": len(thinking),
             "promptTokens": sum(int(item.get("promptTokens") or 0) for item in (initial_result, repair_result) if item),
             "evalTokens": sum(int(item.get("evalTokens") or 0) for item in (initial_result, repair_result) if item),
-            "numPredict": max_tokens,
+            "numPredict": max_tokens * (2 if repair_result is not None else 1),
+            "numPredictPerAttempt": max_tokens,
+            "evalCountExceedsNumPredict": (
+                sum(int(item.get("evalTokens") or 0) for item in (initial_result, repair_result) if item)
+                > max_tokens * (2 if repair_result is not None else 1)
+            ),
         }
         if repair_result is not None:
             diagnostic["repairAttempted"] = True
