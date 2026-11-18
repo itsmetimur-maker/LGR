@@ -641,20 +641,30 @@ class Assistant:
             d_from = today - dt.timedelta(days=period - 1)
             ctx = [head, f"Период: {d_from.isoformat()} — {today.isoformat()} ({period} дн.)."]
             if mode == "review" or period > 14:
-                self.summarize_weeks(d_from, today)
+                summary_from = memory.week_start(d_from)
+                if summary_from < d_from:
+                    summary_from += dt.timedelta(days=7)
+                self.summarize_weeks(summary_from, today)
             with db.reader(self.cfg) as conn:
                 raw_from = max(d_from, memory.week_start(today - dt.timedelta(days=6))) if period > 14 else d_from
                 graph_nodes, _, _, _ = self._graph(conn)
                 older = []
                 missing_summaries = []
+                first_summary_week = memory.week_start(d_from)
+                if first_summary_week < d_from:
+                    first_summary_week += dt.timedelta(days=7)
+                boundary_entries = []
+                boundary_end = min(first_summary_week - dt.timedelta(days=1), raw_from - dt.timedelta(days=1))
+                if boundary_end >= d_from:
+                    boundary_entries = memory.journal_entries(conn, d_from.isoformat(), boundary_end.isoformat())
                 older_entries = []
-                if raw_from > d_from:
-                    older_entries = memory.journal_entries(conn, d_from.isoformat(), (raw_from - dt.timedelta(days=1)).isoformat())
+                if raw_from > first_summary_week:
+                    older_entries = memory.journal_entries(conn, first_summary_week.isoformat(), (raw_from - dt.timedelta(days=1)).isoformat())
                 weeks_with_entries = {
                     memory.week_start(dt.date.fromisoformat(e["date"])).isoformat()
                     for e in older_entries
                 }
-                w = memory.week_start(d_from)
+                w = first_summary_week
                 while w < memory.week_start(raw_from):
                     week_key = w.isoformat()
                     if week_key in weeks_with_entries:
@@ -664,20 +674,21 @@ class Assistant:
                         else:
                             missing_summaries.append(week_key)
                     w += dt.timedelta(days=7)
-                entries = memory.journal_entries(conn, raw_from.isoformat(), today.isoformat())
+                entries = boundary_entries + memory.journal_entries(conn, raw_from.isoformat(), today.isoformat())
                 metric_lines = self._metric_weeks(conn, d_from, today)
                 graph_descriptions = self._descriptions_text(graph_nodes) or ["(описаний нет)"]
                 graph_edges = self._relationships_text(conn, graph_nodes) or ["(связей нет)"]
             coverage = [
                 f"Старые недели с дневниковыми записями: {len(weeks_with_entries)}; представлены конспектами: {len(older)}; без конспекта: {len(missing_summaries)}.",
-                f"Сырые записи последней части периода: {len(entries)}; даты: {entries[0]['date'] if entries else 'нет'} — {entries[-1]['date'] if entries else 'нет'}.",
+                f"Сырые записи начала/последней части периода: {len(entries)}; даты: {entries[0]['date'] if entries else 'нет'} — {entries[-1]['date'] if entries else 'нет'}.",
+                f"Граничные записи начала периода без недельного сжатия: {len(boundary_entries)}.",
             ]
             if missing_summaries:
                 coverage.append("Недели без конспекта (их дневниковые записи не переданы модели): " + ", ".join(missing_summaries[:20]))
             sections = [
                 ("ПОКРЫТИЕ И ОГРАНИЧЕНИЯ ДАННЫХ:", coverage, 1200),
                 ("АНАЛИТИКА:", [self._analytics_text(analytics, {})] if mode == "review" else [], 6500),
-                ("ДНЕВНИК (последние дни):", [self._entry_line(e) for e in entries] or ["(записей нет)"], 5200),
+                ("ДНЕВНИК (граничные записи начала периода и последние дни):", [self._entry_line(e) for e in entries] or ["(записей нет)"], 5200),
                 ("КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", older or ["(нет конспектов прошлых недель)"], 4200),
                 ("МЕТРИКИ (средние по неделям):", metric_lines or ["(нет измерений за период)"], 1600),
                 ("ОПИСАНИЯ ЭЛЕМЕНТОВ ГРАФА:", graph_descriptions, 2000),
