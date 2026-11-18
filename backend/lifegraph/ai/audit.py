@@ -186,11 +186,11 @@ def _heading_rows(text: str) -> list[tuple[int, int]]:
     """Return (line number, section number) for exact section headings."""
     rows = []
     for line_no, line in enumerate(str(text or "").splitlines()):
-        match = re.match(r"^\\s*(?:#{1,3}\\s*)?(?:\\*\\*)?([1-7])[.)]\\s*(.*?)\\s*$", line)
+        match = re.match(r"^\s*(?:#{1,3}\s*)?(?:\*\*)?([1-7])[.)]\s*(.*?)\s*$", line)
         if not match:
             continue
         number = int(match.group(1))
-        title = match.group(2).strip().strip("*_ \\t")
+        title = match.group(2).strip().strip("*_ \t")
         if title.casefold() == HEADINGS[number - 1].casefold():
             rows.append((line_no, number))
     return rows
@@ -198,8 +198,8 @@ def _heading_rows(text: str) -> list[tuple[int, int]]:
 
 def _section_body_has_content(lines: list[str]) -> bool:
     for line in lines:
-        value = re.sub(r"^\\s*(?:[-*+]\\s+|\\d+[.)]\\s+)", "", line).strip(" *_#\\t")
-        if len(re.sub(r"\\s+", "", value)) >= 5:
+        value = re.sub(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)", "", line).strip(" *_#\t")
+        if len(re.sub(r"\s+", "", value)) >= 5:
             return True
     return False
 
@@ -232,8 +232,8 @@ def _missing_headings(text: str, first: int, last: int) -> list[str]:
         if len(final_rows) == 1:
             findings = []
             for line in lines[final_rows[0] + 1:]:
-                match = re.match(r"^\\s*([1-5])[.)]\\s+(.+?)\\s*$", line)
-                if match and len(re.sub(r"\\s+", "", match.group(2))) >= 8:
+                match = re.match(r"^\s*([1-5])[.)]\s+(.+?)\s*$", line)
+                if match and len(re.sub(r"\s+", "", match.group(2))) >= 8:
                     findings.append(int(match.group(1)))
             if findings != [1, 2, 3, 4, 5]:
                 errors.append("Раздел 7 должен содержать ровно пять содержательных наблюдений с нумерацией 1–5")
@@ -388,32 +388,3 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
         )
         failed = diagnostics[-1] if diagnostics else {}
         if failed.get("failureType") == "ollama_error":
-            reason = f"ошибка Ollama: {failed.get('error', 'подробности не сообщены')}"
-        else:
-            reason = failed.get("doneReason") or "не сообщена Ollama"
-        detail = (
-            f"Диагностика: проход {failed.get('pass', 'неизвестен')}; "
-            f"причина завершения — {reason}; символов ответа — {failed.get('contentChars', 0)}; "
-            f"токенов генерации — {failed.get('evalTokens', 0)}; "
-            f"thinking — {failed.get('thinkingChars', 0)} символов."
-        )
-        combined = prefix + (combined or "Модель не вернула ни одной полной части аудита.") + "\n\n" + detail
-    total_eval = sum(int(x.get("evalTokens") or 0) for x in results)
-    generation_seconds = sum(
-        (int(x.get("evalTokens") or 0) / float(x["tokensPerSec"]))
-        for x in results if x.get("tokensPerSec")
-    )
-    return {
-        "content": combined,
-        "auditComplete": complete,
-        "auditParts": len(parts),
-        "auditPeriod": {"from": start.isoformat(), "to": today.isoformat()},
-        "auditData": json.loads(data)["inventory"],
-        "ms": sum(int(x.get("ms") or 0) for x in results),
-        "loadMs": sum(int(x.get("loadMs") or 0) for x in results),
-        "promptMs": sum(int(x.get("promptMs") or 0) for x in results),
-        "promptTokens": sum(int(x.get("promptTokens") or 0) for x in results),
-        "evalTokens": total_eval,
-        "tokensPerSec": round(total_eval / generation_seconds, 1) if generation_seconds else None,
-        "auditDiagnostics": diagnostics,
-    }
