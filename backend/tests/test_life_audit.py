@@ -8,7 +8,7 @@ from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lifegraph.ai.assistant import Assistant, prompt
-from lifegraph.ai.audit import _second_pass_evidence, _missing_headings, _complete, _decode_sections, _response_schema
+from lifegraph.ai.audit import _first_pass_evidence, _second_pass_evidence, _missing_headings, _complete, _decode_sections, _response_schema
 from lifegraph.ai.ollama import OllamaError
 from lifegraph.app import create_app
 from lifegraph.config import Config
@@ -172,22 +172,27 @@ def test_life_audit_uses_three_compact_non_thinking_requests_and_is_read_only(tm
         "nodes_total": 8, "edges_total": 6, "checks_total": 2, "check_elements_total": 1,
         "metric_series": 1, "metric_samples_total": 2, "journal_entries": 1,
     }
-    assert payload["metric_statistics"][0]["mean"] == 6.5
-    assert payload["metric_statistics"][0]["target"] == 7
-    assert payload["metric_statistics"][0]["observed_for_target"] == 6.5
-    assert payload["metric_statistics"][0]["target_status"] == "не достигнуто"
-    assert payload["metric_target_evaluations"] == [{
-        "name": "Сон", "unit": "ч", "target": 7, "observed": 6.5,
-        "aggregation": "avg", "samples": 2, "status": "не достигнуто",
-    }]
+    assert set(payload) == {"period", "inventory", "nodes", "semantic_edges", "structural_facts"}
     assert payload["structural_facts"]["isolated_nodes"] == ["Планирование"]
     assert payload["structural_facts"]["isolated_nodes_count"] == 1
     assert payload["structural_facts"]["edge_type_counts"] == {
         "influences": 1, "measures": 1, "part": 3, "uses": 1,
     }
     assert payload["structural_facts"]["shared_resources"] == []
-    assert payload["habit_action_check_summary"][0]["results"] == {"done": 1, "skip": 1}
-    assert "Переработал" in context and "Прогулка" in context
+    assert "Переработал" not in context
+    assert "Прогулка" in context
+    middle_context = fake.calls[1]["messages"][1]["content"]
+    middle_payload = json.loads(middle_context[middle_context.index("{"):])
+    assert middle_payload["metric_statistics"][0]["mean"] == 6.5
+    assert middle_payload["metric_statistics"][0]["target"] == 7
+    assert middle_payload["metric_statistics"][0]["observed_for_target"] == 6.5
+    assert middle_payload["metric_statistics"][0]["target_status"] == "не достигнуто"
+    assert middle_payload["metric_target_evaluations"] == [{
+        "name": "Сон", "unit": "ч", "target": 7, "observed": 6.5,
+        "aggregation": "avg", "samples": 2, "status": "не достигнуто",
+    }]
+    assert middle_payload["habit_action_check_summary"][0]["results"] == {"done": 1, "skip": 1}
+    assert "Переработал" in middle_context
     assert "Заполни поля section_1 и section_2" in fake.calls[0]["messages"][1]["content"]
     assert "Заполни поля section_3 и section_4" in fake.calls[1]["messages"][1]["content"]
     second_context = fake.calls[2]["messages"][1]["content"]
@@ -279,6 +284,27 @@ def test_life_audit_stops_after_one_failed_repair(tmp_path):
     assert diagnostic["repairAttempted"] is True
     assert "слишком краткое" in diagnostic["validationError"]
     assert "Данные LifeGraph не изменены" in result["reply"]
+
+
+def test_life_audit_first_pass_evidence_omits_unneeded_time_series_and_journal():
+    source = {
+        "period": {"from": "2026-10-16", "to": "2026-11-14", "days": 30},
+        "inventory": {"nodes_total": 1, "edges_total": 1},
+        "nodes": [{"type": "Цель", "title": "Проверить гипотезу", "description": "Описание " * 80,
+                   "attributes": {"large": "не передавать"}}],
+        "semantic_edges": [{"from_id": "a", "to_id": "b", "from": "Действие", "from_type": "Действие",
+                            "relation": "requires", "weight": 1, "to": "Цель", "to_type": "Цель",
+                            "comment": "лишний комментарий"}],
+        "structural_facts": {"isolated_nodes": [], "edge_type_counts": {"requires": 1}},
+        "metric_statistics": [{"name": "Метрика"}],
+        "habit_action_check_summary": [{"element": "Привычка"}],
+        "journal": [{"text": "Лишняя запись"}],
+    }
+    compact = json.loads(_first_pass_evidence(json.dumps(source, ensure_ascii=False)))
+    assert set(compact) == {"period", "inventory", "nodes", "semantic_edges", "structural_facts"}
+    assert len(compact["nodes"][0]["description"]) == 180
+    assert "attributes" not in compact["nodes"][0]
+    assert "comment" not in compact["semantic_edges"][0]
 
 
 def test_life_audit_second_pass_evidence_reduces_long_descriptions_and_journal():
@@ -375,7 +401,7 @@ def test_life_audit_json_schema_and_decoder_require_exact_fields_and_five_findin
     }
     rendered, errors = _decode_sections(json.dumps(too_long, ensure_ascii=False), 5, 7)
     assert not rendered
-    assert any("лимит 100 слов" in error for error in errors)
+    assert any("лимит 60 слов" in error for error in errors)
 
     too_long_finding = {
         "section_5": "ФАКТ: пример структурного противоречия отсутствует в проверенных связях графа LifeGraph.",
