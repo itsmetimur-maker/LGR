@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from .. import db, repo
 from .assistant import TYPE_RU, prompt
 from . import memory
+from .ollama import OllamaError
 
 HEADINGS = (
     "Полнота модели", "Согласованность", "Результативность", "Динамика",
@@ -181,36 +182,70 @@ def _collect(ai, days: int) -> tuple[str, dt.date, dt.date]:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str), start, today
 
 
-def _missing_headings(text: str, first: int, last: int) -> list[str]:
-    """Return required headings that are absent from one bounded generation."""
-    value = str(text or "").lower()
-    missing = []
-    positions = []
-    for index in range(first, last + 1):
-        heading = HEADINGS[index - 1]
-        match = re.search(
-            r"(?:^|\n)\s*(?:#{1,3}\s*)?(?:\*\*)?\s*" + str(index)
-            + r"[.)]\s*(?:\*\*)?" + re.escape(heading.lower()), value,
-        )
+def _heading_rows(text: str) -> list[tuple[int, int]]:
+    """Return (line number, section number) for exact section headings."""
+    rows = []
+    for line_no, line in enumerate(str(text or "").splitlines()):
+        match = re.match(r"^\\s*(?:#{1,3}\\s*)?(?:\\*\\*)?([1-7])[.)]\\s*(.*?)\\s*$", line)
         if not match:
-            missing.append(f"{index}. {heading}")
-        else:
-            positions.append(match.start())
-    if positions != sorted(positions):
-        missing.append("Нарушен порядок обязательных заголовков")
-    return missing
+            continue
+        number = int(match.group(1))
+        title = match.group(2).strip().strip("*_ \\t")
+        if title.casefold() == HEADINGS[number - 1].casefold():
+            rows.append((line_no, number))
+    return rows
+
+
+def _section_body_has_content(lines: list[str]) -> bool:
+    for line in lines:
+        value = re.sub(r"^\\s*(?:[-*+]\\s+|\\d+[.)]\\s+)", "", line).strip(" *_#\\t")
+        if len(re.sub(r"\\s+", "", value)) >= 5:
+            return True
+    return False
+
+
+def _missing_headings(text: str, first: int, last: int) -> list[str]:
+    """Validate exact, unique, ordered headings and non-empty bodies in the assigned range."""
+    lines = str(text or "").splitlines()
+    rows = _heading_rows(text)
+    errors = []
+    for number in range(first, last + 1):
+        found = [line_no for line_no, section_no in rows if section_no == number]
+        if not found:
+            errors.append(f"Отсутствует раздел {number}. {HEADINGS[number - 1]}")
+        elif len(found) > 1:
+            errors.append(f"Повторяется заголовок раздела {number}. {HEADINGS[number - 1]}")
+    unexpected = [number for _, number in rows if number < first or number > last]
+    if unexpected:
+        errors.append("Получены незапрошенные разделы: " + ", ".join(map(str, unexpected)))
+    ordered = [number for _, number in rows]
+    if ordered != sorted(ordered) or len(ordered) != len(set(ordered)):
+        errors.append("Нарушен порядок или уникальность заголовков")
+    for index, (line_no, number) in enumerate(rows):
+        if number < first or number > last:
+            continue
+        next_line = rows[index + 1][0] if index + 1 < len(rows) else len(lines)
+        if not _section_body_has_content(lines[line_no + 1:next_line]):
+            errors.append(f"Раздел {number} не содержит содержательного текста")
+    if first <= 7 <= last:
+        final_rows = [line_no for line_no, number in rows if number == 7]
+        if len(final_rows) == 1:
+            findings = []
+            for line in lines[final_rows[0] + 1:]:
+                match = re.match(r"^\\s*([1-5])[.)]\\s+(.+?)\\s*$", line)
+                if match and len(re.sub(r"\\s+", "", match.group(2))) >= 8:
+                    findings.append(int(match.group(1)))
+            if findings != [1, 2, 3, 4, 5]:
+                errors.append("Раздел 7 должен содержать ровно пять содержательных наблюдений с нумерацией 1–5")
+    return errors
 
 
 def _section_complete(text: str, first: int, last: int) -> bool:
-    """Check that one bounded generation contains exactly its assigned headings."""
     return not _missing_headings(text, first, last)
 
+
 def _complete(text: str) -> bool:
-    if not _section_complete(text, 1, 7):
-        return False
-    final_section = str(text or "").lower().split(HEADINGS[-1].lower(), 1)[-1]
-    findings = re.findall(r"(?m)^\s*(?:[-*]\s+|\d+[.)]\s+)", final_section)
-    return len(findings) == 5
+    return _section_complete(text, 1, 7)
 
 
 def _request(ai, settings: dict, system: str, user: str, max_tokens: int = 900) -> dict:
@@ -295,8 +330,22 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "Это сокращённый снимок LifeGraph для назначенных разделов. Числа inventory и статистики — факты backend. "
             "Не выдумывай причинность и не делай выводов о реальной жизни без подтверждения.\n\n"
         )
-        result = _request(ai, settings, system, pass_common + task + evidence,
-                          max_tokens=max_tokens)
+        try:
+            result = _request(ai, settings, system, pass_common + task + evidence,
+                              max_tokens=max_tokens)
+        except OllamaError as exc:
+            diagnostics.append({
+                "pass": f"{first}-{last}",
+                "complete": False,
+                "failureType": "ollama_error",
+                "error": str(exc)[:400],
+                "contentChars": 0,
+                "thinkingChars": 0,
+                "promptTokens": 0,
+                "evalTokens": 0,
+                "numPredict": max_tokens,
+            })
+            break
         results.append(result)
         raw_content = str(result.get("content") or "")
         thinking = str(result.get("thinking") or "")
@@ -338,7 +387,10 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             "Данные LifeGraph не изменены.\n\n"
         )
         failed = diagnostics[-1] if diagnostics else {}
-        reason = failed.get("doneReason") or "не сообщена Ollama"
+        if failed.get("failureType") == "ollama_error":
+            reason = f"ошибка Ollama: {failed.get('error', 'подробности не сообщены')}"
+        else:
+            reason = failed.get("doneReason") or "не сообщена Ollama"
         detail = (
             f"Диагностика: проход {failed.get('pass', 'неизвестен')}; "
             f"причина завершения — {reason}; символов ответа — {failed.get('contentChars', 0)}; "
