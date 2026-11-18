@@ -49,9 +49,9 @@ const AI = {
       goals,
       diagnostics: Analytics.diagnostics().slice(0, 10).map(d => ({title: d.title, text: d.text})),
       periodComparison: comparison,
-      correlationInfo: {days, minMatchedPoints: 30, availablePairs: Analytics.correlations(days).pairs.length},
+      correlationInfo: {days, minMatchedPoints: 30, windowCanSupportCorrelation: days >= 30, availablePairs: Analytics.correlations(days).pairs.length},
       habits: D.nodes('habit').map(h => ({id: h.id, title: h.title, rate: Analytics.adherence(h.id, days)?.rate ?? null})),
-      balance: Analytics.sphereBalance(days).map(b => ({sphere: b.sphere.title, actual: round(b.actual, 2), desired: round(b.desired, 2)})),
+      balance: Analytics.sphereBalance(days).map(b => ({sphere: b.sphere.title, actual: b.count ? round(b.actual, 2) : null, desired: round(b.desired, 2), count: b.count})),
       influence, correlations: corr,
     };
   },
