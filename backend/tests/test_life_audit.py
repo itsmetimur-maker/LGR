@@ -8,7 +8,8 @@ from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lifegraph.ai.assistant import Assistant, prompt
-from lifegraph.ai.audit import _second_pass_evidence
+from lifegraph.ai.audit import _second_pass_evidence, _missing_headings, _complete
+from lifegraph.ai.ollama import OllamaError
 from lifegraph.app import create_app
 from lifegraph.config import Config
 
@@ -221,3 +222,51 @@ def test_life_audit_second_pass_evidence_reduces_long_descriptions_and_journal()
     assert "metric_target_evaluations" in compact
     assert compact["inventory"] == source["inventory"]
     assert compact["semantic_edges"] == source["semantic_edges"]
+
+
+def test_life_audit_validator_rejects_empty_duplicate_and_out_of_order_sections():
+    empty = "\\n".join(f"{i}. {heading}" for i, heading in enumerate(
+        ("Полнота модели", "Согласованность", "Результативность", "Динамика",
+         "Системные противоречия", "Пробелы", "Пять наиболее важных наблюдений"), 1))
+    assert _missing_headings(empty, 1, 2)
+    duplicate = AUDIT_PART_1.replace("2. Согласованность", "1. Полнота модели\\nТекст\\n\\n2. Согласованность")
+    assert any("Повторяется" in item for item in _missing_headings(duplicate, 1, 2))
+    out_of_order = "2. Согласованность\\nЕсть содержательный факт.\\n\\n1. Полнота модели\\nЕсть содержательный факт."
+    assert any("порядок" in item.lower() for item in _missing_headings(out_of_order, 1, 2))
+
+
+def test_life_audit_validator_requires_five_distinct_numbered_findings():
+    malformed = AUDIT_PART_3.replace(
+        "2. Метрика сна измеряет цель — есть проверяемый критерий.",
+        "1. Метрика сна измеряет цель — есть проверяемый критерий.",
+    )
+    assert not _complete(AUDIT_PART_1 + AUDIT_PART_2 + malformed)
+    assert _complete(AUDIT_PART_1 + AUDIT_PART_2 + AUDIT_PART_3)
+
+
+def test_life_audit_preserves_completed_pass_diagnostics_on_ollama_error(tmp_path):
+    class FailingOllama(FakeOllama):
+        def chat(self, model, messages, **kwargs):
+            self.calls.append({"model": model, "messages": messages, **kwargs})
+            if len(self.calls) == 2:
+                raise OllamaError("Нет связи с Ollama (http://127.0.0.1:11434): timed out")
+            return {"content": AUDIT_PART_1, "ms": 12, "loadMs": 0, "promptMs": 2,
+                    "promptTokens": 900, "evalTokens": 500, "tokensPerSec": 35.0,
+                    "doneReason": "stop", "thinking": ""}
+
+    cfg = Config(tmp_path / "data")
+    fake = FailingOllama([])
+    ai = Assistant(cfg, client_factory=lambda settings: fake, today=lambda: TODAY)
+    app = create_app(cfg, static_dir=tmp_path / "no-frontend", assistant=ai)
+    with TestClient(app) as client:
+        result = client.post("/api/ai/chat", json={"mode": "audit", "days": 7, "analytics": {}}).json()
+
+    assert len(fake.calls) == 2
+    assert result["auditComplete"] is False
+    assert result["auditParts"] == 1
+    assert [item["pass"] for item in result["auditDiagnostics"]] == ["1-2", "3-4"]
+    assert result["auditDiagnostics"][0]["complete"] is True
+    assert result["auditDiagnostics"][1]["failureType"] == "ollama_error"
+    assert "1. Полнота модели" in result["reply"]
+    assert "timed out" in result["reply"]
+    assert result["commands"] == []
