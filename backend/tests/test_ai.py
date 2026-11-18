@@ -380,6 +380,8 @@ def test_review_reports_missing_weekly_summaries_and_keeps_analytics(env, monkey
     assert "2026-10-19" in context
     assert "Граничные записи начала периода без недельного сжатия: 1" in context
     assert "Граничная запись выбранного периода" in context
+    assert "УЗЛЫ ГРАФА (тип, название, статус, важность)" in context
+    assert "Пробежать 10 км" in context
     assert "АНАЛИТИКА:" in context
     assert "метрика «Сон» (среднее за интервал)" in context
     assert "разница 0.8 ч (+12.5%)" in context
