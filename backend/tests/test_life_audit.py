@@ -225,13 +225,13 @@ def test_life_audit_second_pass_evidence_reduces_long_descriptions_and_journal()
 
 
 def test_life_audit_validator_rejects_empty_duplicate_and_out_of_order_sections():
-    empty = "\\n".join(f"{i}. {heading}" for i, heading in enumerate(
+    empty = "\n".join(f"{i}. {heading}" for i, heading in enumerate(
         ("Полнота модели", "Согласованность", "Результативность", "Динамика",
          "Системные противоречия", "Пробелы", "Пять наиболее важных наблюдений"), 1))
     assert _missing_headings(empty, 1, 2)
-    duplicate = AUDIT_PART_1.replace("2. Согласованность", "1. Полнота модели\\nТекст\\n\\n2. Согласованность")
+    duplicate = AUDIT_PART_1.replace("2. Согласованность", "1. Полнота модели\nТекст\n\n2. Согласованность")
     assert any("Повторяется" in item for item in _missing_headings(duplicate, 1, 2))
-    out_of_order = "2. Согласованность\\nЕсть содержательный факт.\\n\\n1. Полнота модели\\nЕсть содержательный факт."
+    out_of_order = "2. Согласованность\nЕсть содержательный факт.\n\n1. Полнота модели\nЕсть содержательный факт."
     assert any("порядок" in item.lower() for item in _missing_headings(out_of_order, 1, 2))
 
 
