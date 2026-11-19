@@ -96,9 +96,13 @@ const Reasoning = (() => {
     if(!d||d.format!=='lifegraph-reasoning'||d.version!==1||!Array.isArray(d.items))throw new Error('Файл не является экспортом рассуждений LifeGraph версии 1.');
     const imported=d.items.map(normalizeItem);
     if(imported.length>500)throw new Error('Слишком много рассуждений в одном файле (максимум 500).');
-    const next=replace?imported:[...imported,...state.items];
-    const ids=new Set();for(const r of next){if(ids.has(r.id))r.id=uid('reasoning');ids.add(r.id);}
-    state.items=next;state.currentId=state.items[0]?.id||null;state.selectedNodeId=null;persist();
+    const existing=replace?[]:state.items;
+    const ids=new Set(existing.map(item=>item.id));
+    for(const item of imported){
+      while(ids.has(item.id)) item.id=uid('reasoning');
+      ids.add(item.id);
+    }
+    state.items=[...imported,...existing];state.currentId=state.items[0]?.id||null;state.selectedNodeId=null;persist();
   }
   function subscribe(fn){listeners.push(fn);return()=>listeners=listeners.filter(x=>x!==fn);}
   function snapshot(){return clone(state);}
