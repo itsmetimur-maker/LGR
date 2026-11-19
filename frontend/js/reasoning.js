@@ -71,6 +71,7 @@ const Reasoning = (() => {
     state.items.unshift(r);state.currentId=r.id;state.selectedNodeId=null;persist();return r;
   }
   function select(id){if(!state.items.some(x=>x.id===id))return;state.currentId=id;state.selectedNodeId=null;persist();}
+  function showList(){state.currentId=null;state.selectedNodeId=null;notify();}
   function selectNode(id){state.selectedNodeId=current()?.nodes.some(n=>n.id===id)?id:null;notify();}
   function update(patch){const r=current();if(!r)return;Object.assign(r,patch);changed();}
   function remove(id){const i=state.items.findIndex(x=>x.id===id);if(i<0)return;state.items.splice(i,1);if(state.currentId===id){state.currentId=state.items[0]?.id||null;state.selectedNodeId=null;}persist();}
@@ -102,6 +103,6 @@ const Reasoning = (() => {
   function subscribe(fn){listeners.push(fn);return()=>listeners=listeners.filter(x=>x!==fn);}
   function snapshot(){return clone(state);}
   return {MODES,STATUSES,RESULTS,NODE_TYPES,EDGE_TYPES,esc,load,current,selectedNode,items:()=>state.items,
-    create,select,selectNode,update,remove,addNode,updateNode,removeNode,addEdge,updateEdge,removeEdge,
+    create,select,showList,selectNode,update,remove,addNode,updateNode,removeNode,addEdge,updateEdge,removeEdge,
     setViewport,exportJSON,importJSON,subscribe,snapshot,get saveState(){return saveState;}};
 })();
