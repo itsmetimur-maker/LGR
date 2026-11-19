@@ -427,6 +427,10 @@ def test_review_includes_equal_period_comparison_and_evidence_limits(env):
     assert "сфера «Отдых»: доля отметок сейчас нет отметок, ранее нет отметок" in context
     assert "Корреляция не доказывает причинность" in system
     assert "ровно пять" in system.lower()
+    assert "Это не доля времени, усилий, внимания" in system
+    assert "Не смешивай временные окна" in system
+    assert "Не называй метрику стабильной" in system
+    assert "Один эпизод тревоги и низкая регулярность" in system
 
 
 
