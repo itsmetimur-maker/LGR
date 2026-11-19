@@ -25,7 +25,7 @@ const ReasoningGraph = (() => {
     if(r.nodes.length){cy.zoom(vp.zoom||1);cy.pan(vp.pan||{x:0,y:0});}
     const selectedId=Reasoning.snapshot().selectedNodeId;if(selectedId&&cy.$id(selectedId).length)cy.$id(selectedId).select();
     cy.on('tap','node',e=>{Reasoning.selectNode(e.target.id());App.renderView();});
-    cy.on('tap',e=>{if(e.target===cy)Reasoning.selectNode(null);});
+    cy.on('tap',e=>{if(e.target===cy){Reasoning.selectNode(null);App.renderView();}});
     cy.on('dragfree','node',e=>{const n=Reasoning.current()?.nodes.find(x=>x.id===e.target.id());if(n){Reasoning.updateNode(n.id,{x:e.target.position('x'),y:e.target.position('y')});}});
     cy.on('zoom pan',saveViewport);
     resizeObserver=typeof ResizeObserver!=='undefined'?new ResizeObserver(()=>cy&&cy.resize()):null;
@@ -33,7 +33,7 @@ const ReasoningGraph = (() => {
     if(!r.nodes.length){cy.zoom(1);cy.pan({x:80,y:70});}
   }
   function fit(){if(cy&&cy.elements().length)cy.fit(undefined,50);}
-  function addNode(n){if(!cy||!n)return;cy.add({data:{id:n.id,label:n.title,type:n.type},position:{x:n.x,y:n.y}});cy.$id(n.id).select();}
+  function addNode(n){if(!cy||!n)return;cy.add({data:{id:n.id,label:n.title,type:n.type,color:palette[n.type]||'#78869a'},position:{x:n.x,y:n.y}});cy.$id(n.id).select();}
   function refreshNode(n){if(!cy||!n)return;const el=cy.$id(n.id);if(el.length){el.data('label',n.title);el.data('type',n.type);}}
   function select(id){if(!cy)return;cy.nodes().unselect();if(id)cy.$id(id).select();}
   return {mount,destroy,fit,addNode,refreshNode,select,get instance(){return cy;}};
