@@ -24,8 +24,44 @@ const ReasoningGraph = (() => {
     const vp=r.viewport||{zoom:1,pan:{x:0,y:0}};
     if(r.nodes.length){cy.zoom(vp.zoom||1);cy.pan(vp.pan||{x:0,y:0});}
     const selectedId=Reasoning.snapshot().selectedNodeId;if(selectedId&&cy.$id(selectedId).length)cy.$id(selectedId).select();
-    cy.on('tap','node',e=>{Reasoning.selectNode(e.target.id());App.renderView();});
-    cy.on('tap',e=>{if(e.target===cy){Reasoning.selectNode(null);App.renderView();}});
+    const pickButton = document.getElementById('reasoningPickEdge');
+    const hint = document.getElementById('reasoningPickHint');
+    let picking = false, source = null;
+    function setPicking(active){
+      picking = active;
+      source = null;
+      pickButton.setAttribute('aria-pressed', String(active));
+      pickButton.textContent = active ? 'Отмена' : 'Связать мышью';
+      hint.textContent = active ? 'Выберите начало стрелки' : '';
+      cy.nodes().unselect();
+      const selected = Reasoning.snapshot().selectedNodeId;
+      if(!active && selected) cy.$id(selected).select();
+    }
+    pickButton.disabled = r.nodes.length < 2;
+    pickButton.onclick = () => setPicking(!picking);
+    cy.on('tap','node',e=>{
+      const id = e.target.id();
+      if(!picking){
+        Reasoning.selectNode(id);
+        App.renderView();
+        return;
+      }
+      if(!source){
+        source = id;
+        e.target.select();
+        hint.textContent = 'Выберите конец стрелки';
+        return;
+      }
+      if(source === id){
+        hint.textContent = 'Выберите другую карточку для конца стрелки';
+        e.target.select();
+        return;
+      }
+      const from = source;
+      setPicking(false);
+      ReasoningView.addEdgeDialog(from, id);
+    });
+    cy.on('tap',e=>{if(e.target===cy && !picking){Reasoning.selectNode(null);App.renderView();}});
     cy.on('dragfree','node',e=>{const n=Reasoning.current()?.nodes.find(x=>x.id===e.target.id());if(n){Reasoning.updateNode(n.id,{x:e.target.position('x'),y:e.target.position('y')});}});
     cy.on('zoom pan',saveViewport);
     resizeObserver=typeof ResizeObserver!=='undefined'?new ResizeObserver(()=>cy&&cy.resize()):null;
