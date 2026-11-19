@@ -71,7 +71,7 @@ const Reasoning = (() => {
     state.items.unshift(r);state.currentId=r.id;state.selectedNodeId=null;persist();return r;
   }
   function select(id){if(!state.items.some(x=>x.id===id))return;state.currentId=id;state.selectedNodeId=null;persist();}
-  function showList(){state.currentId=null;state.selectedNodeId=null;notify();}
+  function showList(){state.currentId=null;state.selectedNodeId=null;persist();}
   function selectNode(id){state.selectedNodeId=current()?.nodes.some(n=>n.id===id)?id:null;notify();}
   function update(patch){const r=current();if(!r)return;Object.assign(r,patch);changed();}
   function remove(id){const i=state.items.findIndex(x=>x.id===id);if(i<0)return;state.items.splice(i,1);if(state.currentId===id){state.currentId=state.items[0]?.id||null;state.selectedNodeId=null;}persist();}
