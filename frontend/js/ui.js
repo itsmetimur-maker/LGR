@@ -12,13 +12,13 @@ function download(data, name, type='application/octet-stream'){
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 
-const VIEW_ORDER = ['today','graph','tree','journal','metrics','analytics','settings'];
-const NAV = {today:['☀','Сегодня'], graph:['⬡','Граф'], tree:['◆','Цели и навыки'], journal:['✎','Журнал'], metrics:['∿','Метрики'], analytics:['▦','Аналитика'], settings:['⚙','Настройки']};
+const VIEW_ORDER = ['today','graph','tree','journal','metrics','analytics','reasoning','settings'];
+const NAV = {today:['☀','Сегодня'], graph:['⬡','Граф'], tree:['◆','Цели и навыки'], journal:['✎','Журнал'], metrics:['∿','Метрики'], analytics:['▦','Аналитика'], reasoning:['⌘','Рассуждения'], settings:['⚙','Настройки']};
 
 const App = {
   view: 'today', sel: null, day: todayISO(), panelTab: 'props',
   async init(){
-    try { await Store.load(); }
+    try { await Store.load(); Reasoning.load(); }
     catch(e){ document.body.innerHTML = `<div class="empty" style="padding:60px">Не удалось загрузить данные с сервера: ${esc(e.message)}.<br>Проверьте, что окно сервера LifeGraph открыто, и обновите страницу (F5).</div>`; return; }
     this.applyTheme();
     $('#navItems').innerHTML = VIEW_ORDER.map((v, i) => `<button class="nav-item" data-act="view" data-v="${v}"><span class="ic">${NAV[v][0]}</span><span class="lbl">${NAV[v][1]}</span><span class="kbd">${i+1}</span></button>`).join('');
@@ -39,7 +39,7 @@ const App = {
     this.renderPanel(); this.renderFoot();
   },
   setView(v){
-    this.view = v; history.replaceState(null, '', '#' + v);
+    this.view = v; $('#app').classList.toggle('reasoning-mode', v === 'reasoning'); history.replaceState(null, '', '#' + v);
     $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.v === v));
     const isG = v === 'graph'; $('#graphWrap').style.display = isG ? 'block' : 'none'; $('#view').style.display = isG ? 'none' : 'block';
     if (isG) { Graph.resize(); if (Graph.needsLayout) { Graph.needsLayout = false; this._fitted = true; setTimeout(() => Graph.layout({randomize: true}), 30); } else if (!this._fitted) { this._fitted = true; setTimeout(() => Graph.cy.fit(undefined, 30), 50); } Graph.selectNode(this.sel?.kind === 'node' ? this.sel.id : null); }
@@ -425,6 +425,17 @@ const Act = {
   aiReindex: async (d, el) => { el.disabled = true; el.textContent = 'Считаю…'; try { const r = await (await fetch('api/ai/reindex', {method: 'POST'})).json(); toast(r.error ? 'Ошибка: ' + r.error : `Индекс обновлён: ${r.updated}`); } catch(e) { toast(e.message, 'bad'); } await AI.refresh(); App.renderView(); },
   aiClearHist: async () => { if (await UI.confirm('Очистить историю разговоров с ИИ? Конспекты и данные графа не затрагиваются.', 'Очистить')) { await fetch('api/ai/history', {method: 'DELETE'}); toast('История очищена'); } },
   aiQueueDel: async d => { await fetch('api/ai/queue/' + d.id, {method: 'DELETE'}); await AI.refresh(); App.renderView(); },
+  reasoningNew: () => ReasoningView.createDialog(),
+  reasoningOpen: d => { Reasoning.select(d.id); App.renderView(); },
+  reasoningBack: () => { Reasoning.showList(); App.renderView(); },
+  reasoningNewNode: () => { const type=$('#reasoningNewType')?.value || 'question'; const n=Reasoning.addNode(type); if(n)App.renderView(); },
+  reasoningAddEdge: () => ReasoningView.addEdgeDialog(),
+  reasoningFit: () => ReasoningGraph.fit(),
+  reasoningDeleteNode: d => { Reasoning.removeNode(d.id); App.renderView(); },
+  reasoningDeleteEdge: d => { Reasoning.removeEdge(d.id); App.renderView(); },
+  reasoningDelete: () => ReasoningView.removeCurrent(),
+  reasoningExport: () => ReasoningView.exportCurrent(),
+  reasoningFinish: () => ReasoningView.finish(),
 };
 const Ch = {
   title: t => { const v = t.value.trim(); if (v && v !== D.node(t.dataset.id).title) Ops.updateNode(t.dataset.id, {title: v}, `Переименовано в «${v}»`); },
@@ -461,6 +472,7 @@ const Ch = {
   setting: t => Store.change('Настройки диагностики', s => { s.settings[t.dataset.k] = Number(t.value); }),
   importJson: t => { t.files[0] && IO.importJson(t.files[0]); t.value = ''; },
   importMd: t => { t.files[0] && IO.importMd(t.files[0]); t.value = ''; },
+  reasoningImport: t => ReasoningView.importFile(t),
 };
 
 document.addEventListener('click', e => {
@@ -481,7 +493,8 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); return Store.redo(); }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === '/') { e.preventDefault(); return Chat.open(true); }
-  if (/^[1-7]$/.test(e.key)) return App.setView(VIEW_ORDER[+e.key - 1]);
+  if (App.view === 'reasoning') { if (e.key === 'Escape') { e.preventDefault(); Reasoning.selectNode(null); return App.renderView(); } if ((e.ctrlKey || e.metaKey) && ['z','y'].includes(e.key.toLowerCase())) { e.preventDefault(); return; } if (/^[1-8]$/.test(e.key)) return App.setView(VIEW_ORDER[+e.key - 1]); return; }
+  if (/^[1-8]$/.test(e.key)) return App.setView(VIEW_ORDER[+e.key - 1]);
   if (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'а') return Act.focus();
   if ((e.key === 'Delete' || e.key === 'Backspace') && App.sel?.kind === 'node') return Act.archive({id: App.sel.id});
   if ((e.key === 'Delete' || e.key === 'Backspace') && App.sel?.kind === 'edge') return Act.delEdge({id: App.sel.id});
