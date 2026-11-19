@@ -487,6 +487,7 @@ document.addEventListener('input', e => { const t = e.target; if (t.type === 'ra
 document.addEventListener('keydown', e => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return UI.quick(); }
+  if (App.view === 'reasoning' && !typing) { if (e.key === 'Escape') { e.preventDefault(); Reasoning.selectNode(null); return App.renderView(); } if ((e.ctrlKey || e.metaKey) && ['z','y'].includes(e.key.toLowerCase())) { e.preventDefault(); return; } if (/^[1-8]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) return App.setView(VIEW_ORDER[+e.key - 1]); return; }
   if (e.key === 'Escape') { if ($('#modal').classList.contains('open')) return UI.close(); if (Graph.linkFrom) return Graph.endLink(); if (Graph.highlighted || Graph.focusId) { Graph.highlighted = null; Graph.focusId = null; Graph.applyView(); if (App.view === 'graph') App.renderView(); return; } if (typing) return document.activeElement.blur(); return App.select(null); }
   if (typing) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? Store.redo() : Store.undo(); }
