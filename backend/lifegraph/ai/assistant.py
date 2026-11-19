@@ -279,26 +279,127 @@ class Assistant:
             if str(n.get("desc") or "").strip()
         ]
 
+    @staticmethod
+    def _bounded_context_block(title: str, lines: list[str], limit: int) -> str:
+        """Сокращает раздел, сохраняя начало, конец и явную отметку о пропуске."""
+        content = []
+        for raw in lines:
+            for part in (str(raw).splitlines() or [str(raw)]):
+                if not part.strip():
+                    continue
+                if len(part) > limit:
+                    middle = len(part) // 2
+                    content.extend((part[:middle], part[middle:]))
+                else:
+                    content.append(part)
+        full = "\n".join(content)
+        if len(full) <= limit:
+            return title + "\n" + (full or "(нет данных)")
+        marker = f"[… раздел сокращён: опущено {len(full)} символов и {len(content)} фрагментов …]"
+        available = max(0, limit - len(marker) - 2)
+        left_budget = available // 2
+        right_budget = available - left_budget
+        left, used = [], 0
+        for line in content:
+            cost = len(line) + (1 if left else 0)
+            if used + cost > left_budget:
+                if not left and left_budget:
+                    left.append(line[:left_budget])
+                break
+            left.append(line)
+            used += cost
+        right, used = [], 0
+        for line in reversed(content[len(left):]):
+            cost = len(line) + (1 if right else 0)
+            if used + cost > right_budget:
+                if not right and right_budget:
+                    right.insert(0, line[-right_budget:])
+                break
+            right.insert(0, line)
+            used += cost
+        return title + "\n" + "\n".join(left + [marker] + right)
+
     def _analytics_text(self, analytics: dict, key_of: dict) -> str:
         a = analytics or {}
         ref = lambda x: key_of.get(x.get("id"), "") if isinstance(x, dict) else ""
         out = []
+        comparison = a.get("periodComparison") if isinstance(a.get("periodComparison"), dict) else {}
+        current = comparison.get("current") or {}
+        previous = comparison.get("previous") or {}
+        if comparison:
+            corr_info = a.get("correlationInfo") or {}
+            if corr_info:
+                corr_days = corr_info.get("days", comparison.get("days", "—"))
+                if corr_info.get("windowCanSupportCorrelation") is False:
+                    out.append(
+                        f"Корреляции не рассчитываются: окно {corr_days} дней короче минимальных "
+                        f"{corr_info.get('minMatchedPoints', 30)} совпадающих измерений. "
+                        "Отсутствие расчёта не доказывает отсутствие связи."
+                    )
+                else:
+                    out.append(
+                        f"Корреляции: окно {corr_days} дней; "
+                        f"минимум {corr_info.get('minMatchedPoints', 30)} совпадающих измерений; "
+                        f"доступно пар: {corr_info.get('availablePairs', 0)}. "
+                        "Отсутствие пары означает недостаточность данных для этого расчёта, а не доказательство отсутствия связи."
+                    )
+            out.append(
+                f"СРАВНЕНИЕ РАВНЫХ ПЕРИОДОВ ({comparison.get('days', '—')} дн.): "
+                f"текущий {current.get('from', '—')} — {current.get('to', '—')}; "
+                f"предыдущий {previous.get('from', '—')} — {previous.get('to', '—')}."
+            )
+            for m in (comparison.get("metrics") or [])[:20]:
+                c, p = m.get("current"), m.get("previous")
+                def metric_value(v):
+                    if not v:
+                        return "нет данных"
+                    dates = f"; даты {v.get('first')} — {v.get('last')}" if v.get("first") and v.get("last") else ""
+                    return f"{v.get('value')} ({v.get('count', 0)} измер.{dates})"
+                agg_label = {"last": "последнее измерение", "avg": "среднее за интервал", "sum": "сумма за интервал"}.get(m.get("aggregation"), "агрегат за интервал")
+                line = f"- метрика «{m.get('title', '')}» ({agg_label}): текущий период {metric_value(c)}; предыдущий {metric_value(p)}"
+                if m.get("delta") is not None:
+                    line += f"; разница {m.get('delta')} {m.get('unit', '')}"
+                    if m.get("deltaPct") is not None:
+                        line += f" ({m.get('deltaPct'):+g}%)"
+                out.append(line)
+            for h in (comparison.get("habits") or [])[:20]:
+                c, p = h.get("current"), h.get("previous")
+                def habit_value(v):
+                    return "нет данных" if not v else f"{round(100 * v.get('rate', 0))}% ({v.get('done', 0)}/{v.get('expected', 0)})"
+                line = f"- привычка «{h.get('title', '')}»: текущий период {habit_value(c)}; предыдущий {habit_value(p)}"
+                if h.get("deltaPp") is not None:
+                    line += f"; изменение {h.get('deltaPp'):+g} п.п."
+                out.append(line)
+            for item in (comparison.get("balance") or [])[:20]:
+                c, p = item.get("current"), item.get("previous")
+                current_share = "нет отметок" if not c or c.get("actual") is None else f"{round(100 * c.get('actual'))}%"
+                previous_share = "нет отметок" if not p or p.get("actual") is None else f"{round(100 * p.get('actual'))}%"
+                line = f"- сфера «{item.get('sphere', '')}»: доля отметок сейчас {current_share}"
+                if p:
+                    line += f", ранее {previous_share}"
+                if item.get("actualDeltaPp") is not None:
+                    line += f"; изменение {item.get('actualDeltaPp'):+g} п.п."
+                out.append(line)
         for g in (a.get("goals") or [])[:15]:
             pr = f"{round(100 * g['progress'])}%" if g.get("progress") is not None else "—"
-            out.append(f"- цель {ref(g)} «{g.get('title', '')}»: прогресс {pr}; прогноз: {g.get('forecast', '—')}")
+            out.append(f"- цель {ref(g)} «{g.get('title', '')}»: текущий прогресс {pr}; прогноз по тренду за 42 дня: {g.get('forecast', '—')}")
         for d in (a.get("diagnostics") or [])[:10]:
-            out.append(f"- проблема: {d.get('title', '')} — {d.get('text', '')}")
+            out.append(f"- диагностика текущей модели (проверки регулярности привычек и баланса сфер используют окно 28 дней): {d.get('title', '')} — {d.get('text', '')}")
+        period_days = comparison.get("days", 28)
         hab = [f"«{h.get('title')}» {round(100 * h['rate'])}%" for h in (a.get("habits") or [])[:12] if h.get("rate") is not None]
         if hab:
-            out.append("- регулярность привычек за 28 дней: " + ", ".join(hab))
-        bal = [f"{b.get('sphere')}: факт {round(100 * b.get('actual', 0))}% / желаемо {round(100 * b.get('desired', 0))}%" for b in (a.get("balance") or [])]
+            out.append(f"- регулярность привычек за выбранный период ({period_days} дней): " + ", ".join(hab))
+        bal = []
+        for item in (a.get("balance") or []):
+            actual = "нет отметок" if item.get("actual") is None else f"{round(100 * item.get('actual', 0))}%"
+            bal.append(f"{item.get('sphere')}: факт {actual} / желаемо {round(100 * item.get('desired', 0))}%")
         if bal:
-            out.append("- баланс сфер: " + "; ".join(bal))
+            out.append(f"- баланс сфер за выбранный период ({period_days} дней): " + "; ".join(bal))
         inf = [f"«{x.get('title')}» {round(x.get('score', 0))}" for x in (a.get("influence") or [])[:8]]
         if inf:
-            out.append("- сильнее всего двигают цели (влияние 0–100): " + ", ".join(inf))
+            out.append("- структурная значимость узлов в графе (PageRank 0–100; не измерение реального влияния): " + ", ".join(inf))
         for c in (a.get("correlations") or [])[:4]:
-            out.append(f"- связь метрик: {c}")
+            out.append(f"- корреляция метрик в выбранном периоде (не доказывает причинность): {c}")
         return "\n".join(out) or "(нет данных)"
 
     def _changes_text(self, conn) -> str:
@@ -565,35 +666,71 @@ class Assistant:
             d_from = today - dt.timedelta(days=period - 1)
             ctx = [head, f"Период: {d_from.isoformat()} — {today.isoformat()} ({period} дн.)."]
             if mode == "review" or period > 14:
-                self.summarize_weeks(d_from, today)
+                summary_from = memory.week_start(d_from)
+                if summary_from < d_from:
+                    summary_from += dt.timedelta(days=7)
+                self.summarize_weeks(summary_from, today)
             with db.reader(self.cfg) as conn:
-                raw_from = max(d_from, today - dt.timedelta(days=6)) if period > 14 else d_from
+                raw_from = max(d_from, memory.week_start(today - dt.timedelta(days=6))) if period > 14 else d_from
                 graph_nodes, _, _, _ = self._graph(conn)
                 older = []
-                w = memory.week_start(d_from)
+                missing_summaries = []
+                first_summary_week = memory.week_start(d_from)
+                if first_summary_week < d_from:
+                    first_summary_week += dt.timedelta(days=7)
+                boundary_entries = []
+                boundary_end = min(first_summary_week - dt.timedelta(days=1), raw_from - dt.timedelta(days=1))
+                if boundary_end >= d_from:
+                    boundary_entries = memory.journal_entries(conn, d_from.isoformat(), boundary_end.isoformat())
+                older_entries = []
+                if raw_from > first_summary_week:
+                    older_entries = memory.journal_entries(conn, first_summary_week.isoformat(), (raw_from - dt.timedelta(days=1)).isoformat())
+                weeks_with_entries = {
+                    memory.week_start(dt.date.fromisoformat(e["date"])).isoformat()
+                    for e in older_entries
+                }
+                w = first_summary_week
                 while w < memory.week_start(raw_from):
-                    sm = memory.get_summary(conn, f"week:{w.isoformat()}")
-                    if sm:
-                        older.append(f"Неделя с {fmt_date(w.isoformat())}:\n{sm['text']}")
+                    week_key = w.isoformat()
+                    if week_key in weeks_with_entries:
+                        sm = memory.get_summary(conn, f"week:{week_key}")
+                        if sm:
+                            older.append(f"Неделя с {fmt_date(week_key)}:\n{sm['text']}")
+                        else:
+                            missing_summaries.append(week_key)
                     w += dt.timedelta(days=7)
-                entries = memory.journal_entries(conn, raw_from.isoformat(), today.isoformat())
+                entries = boundary_entries + memory.journal_entries(conn, raw_from.isoformat(), today.isoformat())
                 metric_lines = self._metric_weeks(conn, d_from, today)
-            ctx += ["", "ОПИСАНИЯ ВСЕХ ЭЛЕМЕНТОВ (полный текст, приоритетный контекст):",
-                    *(self._descriptions_text(graph_nodes) or ["(описаний нет)"])]
-            with db.reader(self.cfg) as conn:
-                graph_edges = self._relationships_text(conn, graph_nodes)
-            ctx += ["", "СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:",
-                    *(graph_edges or ["(связей нет)"])]
-            if older:
-                ctx += ["", "КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", *older]
-            ctx += ["", "ДНЕВНИК:" if not older else "ДНЕВНИК (последние дни):", *([self._entry_line(e) for e in entries] or ["(записей нет)"])]
-            if metric_lines:
-                ctx += ["", "МЕТРИКИ (средние по неделям):", *metric_lines]
-            if mode == "review":
-                ctx += ["", "АНАЛИТИКА:", self._analytics_text(analytics, {})]
-            body = "\n".join(ctx)
+                graph_inventory = [
+                    f"- {TYPE_RU[n['type']]} «{n['title']}»; статус: {STATUS_RU.get(n.get('status'), n.get('status') or '—')}; важность: {n.get('importance', '—')}"
+                    for n in sorted(graph_nodes.values(), key=lambda item: (item["type"], item["title"]))
+                ] or ["(узлов нет)"]
+                graph_descriptions = self._descriptions_text(graph_nodes) or ["(описаний нет)"]
+                graph_edges = self._relationships_text(conn, graph_nodes) or ["(связей нет)"]
+            coverage = [
+                f"Старые недели с дневниковыми записями: {len(weeks_with_entries)}; представлены конспектами: {len(older)}; без конспекта: {len(missing_summaries)}.",
+                f"Сырые записи начала/последней части периода: {len(entries)}; даты: {entries[0]['date'] if entries else 'нет'} — {entries[-1]['date'] if entries else 'нет'}.",
+                f"Граничные записи начала периода без недельного сжатия: {len(boundary_entries)}.",
+            ]
+            if missing_summaries:
+                coverage.append("Недели без конспекта (их дневниковые записи не переданы модели): " + ", ".join(missing_summaries[:20]))
+            sections = [
+                ("ПОКРЫТИЕ И ОГРАНИЧЕНИЯ ДАННЫХ:", coverage, 1100),
+                ("АНАЛИТИКА:", [self._analytics_text(analytics, {})] if mode == "review" else [], 6500),
+                ("ДНЕВНИК (граничные записи начала периода и последние дни):", [self._entry_line(e) for e in entries] or ["(записей нет)"], 5000),
+                ("КОНСПЕКТЫ ПРОШЛЫХ НЕДЕЛЬ:", older or ["(нет конспектов прошлых недель)"], 4000),
+                ("МЕТРИКИ (средние по неделям):", metric_lines or ["(нет измерений за период)"], 1500),
+                ("УЗЛЫ ГРАФА (тип, название, статус, важность):", graph_inventory, 1900),
+                ("ОПИСАНИЯ ЭЛЕМЕНТОВ ГРАФА:", graph_descriptions, 1300),
+                ("СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:", graph_edges, 1600),
+            ]
+            body_parts = [head, f"Период: {d_from.isoformat()} — {today.isoformat()} ({period} дн.)."]
+            for title, lines, budget in sections:
+                if lines:
+                    body_parts.append(self._bounded_context_block(title, lines, budget))
+            body = "\n\n".join(body_parts)
             if len(body) > 24000:
-                body = body[:24000] + "\n…(обрезано)"
+                body = body[:23900] + "\n[… общий контекст сокращён; часть данных не передана …]"
             ask = text or ("Проанализируй дневник за период." if mode == "journal" else "Проведи обзор периода.")
             messages = [{"role": "system", "content": prompt(mode)}, {"role": "user", "content": body + f"\n\nЗАПРОС: {ask}"}]
             r = self.client().chat(s["model"], messages, think=(mode == "review"), temperature=0.6, num_ctx=s["numCtx"], keep_alive=s["keepAlive"])
