@@ -494,7 +494,6 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); return Store.redo(); }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === '/') { e.preventDefault(); return Chat.open(true); }
-  if (App.view === 'reasoning') { if (e.key === 'Escape') { e.preventDefault(); Reasoning.selectNode(null); return App.renderView(); } if ((e.ctrlKey || e.metaKey) && ['z','y'].includes(e.key.toLowerCase())) { e.preventDefault(); return; } if (/^[1-8]$/.test(e.key)) return App.setView(VIEW_ORDER[+e.key - 1]); return; }
   if (/^[1-8]$/.test(e.key)) return App.setView(VIEW_ORDER[+e.key - 1]);
   if (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'а') return Act.focus();
   if ((e.key === 'Delete' || e.key === 'Backspace') && App.sel?.kind === 'node') return Act.archive({id: App.sel.id});
