@@ -1,0 +1,58 @@
+'use strict';
+
+/* Экран рассуждений. Все операции работают только с автономной моделью Reasoning. */
+const ReasoningView = {
+  title:'Рассуждения',
+  toolbar(){
+    const r=Reasoning.current();
+    if(!r)return '<button class="btn primary" data-act="reasoningNew">+ Новое рассуждение</button><label class="btn">Импорт JSON<input type="file" accept=".json,application/json" data-ch="reasoningImport" hidden></label>';
+    const types=Object.entries(Reasoning.NODE_TYPES).map(x=>'<option value="'+x[0]+'">'+x[1]+'</option>').join('');
+    return '<button class="btn" data-act="reasoningBack">← Все рассуждения</button><select class="inp sm" id="reasoningNewType" title="Тип новой карточки">'+types+'</select><button class="btn primary" data-act="reasoningNewNode">+ Карточка</button><button class="btn" data-act="reasoningAddEdge">+ Связь</button><button class="btn" data-act="reasoningExport">Экспорт</button><label class="btn">Импорт<input type="file" accept=".json,application/json" data-ch="reasoningImport" hidden></label><button class="btn danger" data-act="reasoningDelete">Удалить</button>';
+  },
+  render(){
+    const items=Reasoning.items(),r=Reasoning.current();
+    if(!r){
+      const cards=items.map(x=>'<button class="reasoning-item" data-act="reasoningOpen" data-id="'+Reasoning.esc(x.id)+'"><h3>'+Reasoning.esc(x.title)+'</h3><p>'+Reasoning.esc(x.question||'Исходный вопрос не задан')+'</p><div class="row wrap"><span class="pill">'+Reasoning.MODES[x.mode]+'</span><span class="pill">'+Reasoning.STATUSES[x.status]+'</span><span class="pill">'+x.nodes.length+' карточек · '+x.edges.length+' связей</span></div></button>').join('');
+      return '<div class="reasoning-list"><div class="row" style="margin-bottom:14px"><div><h2 style="margin:0 0 4px">Рабочие рассуждения</h2><div class="muted small">Самостоятельные исследования и решения, отдельно от основного графа LifeGraph</div></div><span style="flex:1"></span><button class="btn primary" data-act="reasoningNew">+ Новое рассуждение</button></div>'+(cards?'<div class="reasoning-list-grid">'+cards+'</div>':'<div class="reasoning-empty"><div><div style="font-size:34px;margin-bottom:8px">⌘</div><b>Пока нет рассуждений</b><p>Создайте первое пространство для исследования вопроса или проработки решения.</p><button class="btn primary" data-act="reasoningNew">Создать рассуждение</button></div></div>')+'</div>';
+    }
+    const n=Reasoning.selectedNode();
+    const edges=n?r.edges.filter(e=>e.source===n.id||e.target===n.id):[];
+    let inspector='';
+    if(n){
+      inspector='<h3>Карточка</h3><label class="fld"><span>Тип</span><select class="inp" data-rnch="type">'+Object.entries(Reasoning.NODE_TYPES).map(x=>'<option value="'+x[0]+'" '+(n.type===x[0]?'selected':'')+'>'+x[1]+'</option>').join('')+'</select></label><label class="fld"><span>Название</span><input class="inp" data-rnch="title" value="'+Reasoning.esc(n.title)+'"></label><label class="fld"><span>Содержание</span><textarea class="inp" rows="7" data-rnch="body">'+Reasoning.esc(n.body)+'</textarea></label><div class="section-title">Связи карточки ('+edges.length+')</div>';
+      inspector+=edges.map(e=>{const other=r.nodes.find(x=>x.id===(e.source===n.id?e.target:e.source));return '<div class="lnk"><span class="nm" style="white-space:normal">'+(e.source===n.id?'→':'←')+' '+Reasoning.esc(Reasoning.EDGE_TYPES[e.type])+' · '+Reasoning.esc(other?.title||'карточка удалена')+'</span><button class="btn sm ghost danger" data-act="reasoningDeleteEdge" data-id="'+Reasoning.esc(e.id)+'">×</button></div><label class="fld"><span>Тип связи</span><select class="inp" data-rech="type" data-id="'+Reasoning.esc(e.id)+'">'+Object.entries(Reasoning.EDGE_TYPES).map(x=>'<option value="'+x[0]+'" '+(e.type===x[0]?'selected':'')+'>'+x[1]+'</option>').join('')+'</select></label><label class="fld"><span>Контекст связи</span><textarea class="inp" rows="2" data-rech="context" data-id="'+Reasoning.esc(e.id)+'">'+Reasoning.esc(e.context)+'</textarea></label>';}).join('')||'<div class="small muted">Связей пока нет</div>';
+      inspector+='<button class="btn sm danger" style="margin-top:14px" data-act="reasoningDeleteNode" data-id="'+Reasoning.esc(n.id)+'">Удалить карточку</button>';
+    }else{
+      const colors=['#5278d8','#9a6bd3','#398b72','#4a9ba8','#b17b3e','#78869a','#3d8c9c','#b46c83','#718b50','#2f9e6b'];
+      inspector='<h3>Рабочая область</h3><p class="muted small">Выберите карточку, чтобы изменить её содержание и просмотреть связи.</p><div class="section-title">Типы карточек</div>'+Object.entries(Reasoning.NODE_TYPES).map((x,i)=>'<div class="small" style="margin:5px 0"><span class="reasoning-type-dot" style="background:'+colors[i]+'"></span>'+x[1]+'</div>').join('')+'<p class="faint small" style="margin-top:16px">Перетаскивайте карточки мышью. Колесо — масштаб, перетаскивание пустого поля — перемещение пространства.</p>';
+    }
+    const options=(obj,val)=>Object.entries(obj).map(x=>'<option value="'+x[0]+'" '+(val===x[0]?'selected':'')+'>'+x[1]+'</option>').join('');
+    return '<div class="reasoning-shell"><div class="reasoning-head"><div class="row wrap"><input class="inp" style="font-size:17px;font-weight:650;max-width:440px" data-rch="title" value="'+Reasoning.esc(r.title)+'" aria-label="Название рассуждения"><span class="pill">'+Reasoning.MODES[r.mode]+'</span><span class="small muted">'+r.nodes.length+' карточек · '+r.edges.length+' связей</span></div><label class="fld" style="margin-top:8px"><span>Исходный вопрос</span><textarea class="inp" rows="2" data-rch="question" placeholder="Какой вопрос исследуем?">'+Reasoning.esc(r.question)+'</textarea></label><div class="reasoning-meta"><label><span>Режим</span><select class="inp" data-rch="mode">'+options(Reasoning.MODES,r.mode)+'</select></label><label><span>Статус процесса</span><select class="inp" data-rch="status">'+options(Reasoning.STATUSES,r.status)+'</select></label><label><span>Результат</span><select class="inp" data-rch="result"><option value="">Пока не определён</option>'+options(Reasoning.RESULTS,r.result)+'</select></label><label><span>Сохранение</span><div class="inp" style="background:var(--surface2)">'+(Reasoning.saveState==='error'?'Ошибка сохранения':'Автоматически')+'</div></label></div></div><div class="reasoning-work"><div class="reasoning-canvas-wrap"><div id="reasoningCy"></div><div class="reasoning-canvas-tools"><button class="btn sm" id="reasoningPickEdge" aria-pressed="false">Связать мышью</button> <span id="reasoningPickHint" role="status"></span> <button class="btn sm" data-act="reasoningFit">Вписать граф</button></div></div><aside class="reasoning-inspector">'+inspector+'</aside></div><div class="reasoning-foot"><span>'+r.nodes.length+' карточек</span><span>·</span><span>'+r.edges.length+' связей</span><span class="spacer"></span><button class="btn sm" data-act="reasoningFinish">Завершить</button><span>Расположение сохраняется автоматически</span></div></div>';
+  },
+  after(){
+    if(!Reasoning.current())return;
+    ReasoningGraph.mount('reasoningCy');
+    document.querySelectorAll('#view [data-rch]').forEach(el=>el.addEventListener('change',()=>{Reasoning.update({[el.dataset.rch]:el.value});App.renderView();}));
+    document.querySelectorAll('#view [data-rnch]').forEach(el=>el.addEventListener('change',()=>{const n=Reasoning.selectedNode();if(!n)return;Reasoning.updateNode(n.id,{[el.dataset.rnch]:el.value});App.renderView();}));
+    document.querySelectorAll('#view [data-rech]').forEach(el=>el.addEventListener('change',()=>{Reasoning.updateEdge(el.dataset.id,{[el.dataset.rech]:el.value});App.renderView();}));
+  },
+  createDialog(){
+    UI.open('<h3>Новое рассуждение</h3><label class="fld"><span>Название</span><input class="inp" id="rTitle" autofocus placeholder="Например: Как организовать мастерскую?"></label><label class="fld"><span>Исходный вопрос</span><textarea class="inp" id="rQuestion" rows="3" placeholder="Что предстоит понять или решить?"></textarea></label><label class="fld"><span>Режим</span><select class="inp" id="rMode"><option value="goal">Целевое</option><option value="research">Исследовательское</option></select></label><div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="rCreate">Создать</button></div>');
+    document.getElementById('rCreate').onclick=()=>{const title=document.getElementById('rTitle').value.trim();if(!title)return document.getElementById('rTitle').focus();Reasoning.create({title,question:document.getElementById('rQuestion').value,mode:document.getElementById('rMode').value});UI.close();App.renderView();};
+  },
+  addEdgeDialog(sourceId, targetId){
+    const r=Reasoning.current();if(!r||r.nodes.length<2)return toast('Добавьте минимум две карточки','bad');
+    const opts=r.nodes.map(n=>'<option value="'+Reasoning.esc(n.id)+'">'+Reasoning.esc(n.title)+'</option>').join('');
+    UI.open('<h3>Новая связь</h3><label class="fld"><span>От карточки</span><select class="inp" id="reSource">'+opts+'</select></label><label class="fld"><span>К карточке</span><select class="inp" id="reTarget">'+opts+'</select></label><label class="fld"><span>Тип связи</span><select class="inp" id="reType">'+Object.entries(Reasoning.EDGE_TYPES).map(x=>'<option value="'+x[0]+'">'+x[1]+'</option>').join('')+'</select></label><label class="fld"><span>Контекст / пояснение</span><textarea class="inp" id="reContext" rows="2"></textarea></label><div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="reCreate">Создать связь</button></div>');
+    if(sourceId && targetId){
+      document.getElementById('reSource').value=sourceId;
+      document.getElementById('reTarget').value=targetId;
+    }
+    document.getElementById('reCreate').onclick=()=>{const ok=Reasoning.addEdge(document.getElementById('reSource').value,document.getElementById('reTarget').value,document.getElementById('reType').value,document.getElementById('reContext').value);if(!ok)return toast('Нельзя создать такую связь: проверьте направление и карточки','bad');UI.close();App.renderView();};
+  },
+  exportCurrent(){const r=Reasoning.current();if(!r)return;download(JSON.stringify({format:'lifegraph-reasoning',version:1,exportedAt:new Date().toISOString(),items:[r]},null,2),'reasoning-'+r.id+'.json','application/json');},
+  importFile(input){const file=input.files&&input.files[0];if(!file)return;const reader=new FileReader();reader.onload=()=>{try{Reasoning.importJSON(reader.result,false);App.renderView();toast('Рассуждения импортированы');}catch(e){toast('Импорт не выполнен: '+e.message,'bad');}};reader.readAsText(file);input.value='';},
+  async removeCurrent(){const r=Reasoning.current();if(r&&await UI.confirm('Удалить рассуждение «'+r.title+'» вместе со всеми карточками и связями?','Удалить')){Reasoning.remove(r.id);App.renderView();}},
+  finish(){Reasoning.update({status:'completed'});App.renderView();}
+};
+Views.reasoning=ReasoningView;
