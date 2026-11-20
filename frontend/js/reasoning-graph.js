@@ -5,12 +5,25 @@ const ReasoningGraph = (() => {
   let cy=null, resizeObserver=null, suppress=false;
   const palette={question:'#5278d8',hypothesis:'#9a6bd3',fact:'#398b72',observation:'#4a9ba8',argument:'#b17b3e',criterion:'#78869a',evidence:'#3d8c9c',alternative:'#b46c83',interim:'#718b50',conclusion:'#2f9e6b'};
   function saveViewport(){if(!cy||suppress)return;Reasoning.setViewport({zoom:cy.zoom(),pan:cy.pan()});}
-  function destroy(){if(resizeObserver){resizeObserver.disconnect();resizeObserver=null;}if(cy){cy.destroy();cy=null;}}
+  function destroy(){if(resizeObserver){resizeObserver.disconnect();resizeObserver=null;}if(cy){cy.container().removeEventListener('wheel', fastWheelZoom, true);cy.destroy();cy=null;}}
+  function fastWheelZoom(event) {
+    if (!cy || !event.ctrlKey || !event.deltaY) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const container = event.currentTarget;
+    const unit = event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? container.clientHeight : 1;
+    const steps = Math.max(-3, Math.min(3, event.deltaY * unit / 100));
+    const level = Math.max(cy.minZoom(), Math.min(cy.maxZoom(), cy.zoom() * 1.35 ** -steps));
+    const rect = container.getBoundingClientRect();
+    cy.zoom({level, renderedPosition:{x:event.clientX - rect.left, y:event.clientY - rect.top}});
+  }
   function mount(containerId){
     const el=document.getElementById(containerId);if(!el)return;
     const cs=getComputedStyle(document.documentElement), textColor=cs.getPropertyValue('--text').trim()||'#1d1d1f', mutedColor=cs.getPropertyValue('--muted').trim()||'#6c6c70', bgColor=cs.getPropertyValue('--bg').trim()||'#f6f6f3', accentColor=cs.getPropertyValue('--accent').trim()||'#3b6ef5', badColor=cs.getPropertyValue('--bad').trim()||'#d6455d';
     destroy();
     const r=Reasoning.current();if(!r)return;
+    // Register before Cytoscape's capture listener so Ctrl+wheel is handled once.
+    el.addEventListener('wheel', fastWheelZoom, {capture:true, passive:false});
     cy=cytoscape({container:el,elements:[
       ...r.nodes.map(n=>({data:{id:n.id,label:n.title,type:n.type,color:palette[n.type]||'#78869a'},position:{x:n.x,y:n.y},selected:n.id===Reasoning.snapshot().selectedNodeId})),
       ...r.edges.map(e=>({data:{id:e.id,source:e.source,target:e.target,label:Reasoning.EDGE_TYPES[e.type]||e.type,type:e.type}}))
