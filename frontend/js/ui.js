@@ -430,6 +430,7 @@ const Act = {
   reasoningBack: () => { Reasoning.showList(); App.renderView(); },
   reasoningNewNode: () => { const type=$('#reasoningNewType')?.value || 'question'; const n=Reasoning.addNode(type); if(n)App.renderView(); },
   reasoningAddEdge: () => ReasoningView.addEdgeDialog(),
+  reasoningArrange: () => ReasoningGraph.arrange(),
   reasoningFit: () => ReasoningGraph.fit(),
   reasoningDeleteNode: d => { Reasoning.removeNode(d.id); App.renderView(); },
   reasoningDeleteEdge: d => { Reasoning.removeEdge(d.id); App.renderView(); },

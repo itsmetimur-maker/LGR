@@ -30,7 +30,7 @@ const ReasoningGraph = (() => {
     ],style:[
       {selector:'node',style:{'shape':'round-rectangle','width':190,'height':86,'background-color':'data(color)','background-opacity':0.13,'border-width':2,'border-color':'data(color)','label':'data(label)','color':textColor,'font-size':12,'font-family':'system-ui, sans-serif','text-wrap':'wrap','text-max-width':164,'text-valign':'center','text-halign':'center','padding':'10px','text-outline-width':0}},
       {selector:'node:selected',style:{'border-width':3,'border-color':accentColor,'background-opacity':0.24}},
-      {selector:'edge',style:{'width':2,'line-color':mutedColor,'target-arrow-color':mutedColor,'target-arrow-shape':'triangle','curve-style':'bezier','label':'data(label)','font-size':10,'color':mutedColor,'text-background-color':bgColor,'text-background-opacity':0.9,'text-background-padding':3}},
+      {selector:'edge',style:{'width':2,'line-color':mutedColor,'target-arrow-color':mutedColor,'target-arrow-shape':'triangle','curve-style':'round-taxi','taxi-radius':16,'taxi-direction':'auto','label':'data(label)','font-size':10,'color':mutedColor,'text-background-color':bgColor,'text-background-opacity':0.9,'text-background-padding':3}},
       {selector:'edge[type="contradicts"]',style:{'line-color':badColor,'target-arrow-color':badColor,'line-style':'dashed'}},
       {selector:'.faded',style:{'opacity':0.18}}
     ],layout:{name:'preset'},minZoom:0.15,maxZoom:2.5,wheelSensitivity:0.18,selectionType:'single',boxSelectionEnabled:false,autoungrabify:false});
@@ -81,9 +81,52 @@ const ReasoningGraph = (() => {
     if(resizeObserver)resizeObserver.observe(el);
     if(!r.nodes.length){cy.zoom(1);cy.pan({x:80,y:70});}
   }
+  function arrange() {
+    const map = Reasoning.current();
+    if (!cy || !map?.nodes.length) return;
+    const positions = new Map();
+    const connected = cy.elements().components();
+    const singles = [];
+    let top = 0;
+    for (const component of connected) {
+      const nodes = component.nodes();
+      if (nodes.length === 1) {
+        singles.push(nodes[0]);
+        continue;
+      }
+      // Follow links in either direction so even cycles and shared evidence stay close.
+      let roots = nodes.filter(n => n.data('type') === 'question');
+      if (!roots.length) roots = nodes.filter(n => n.indegree() === 0);
+      if (!roots.length) roots = nodes.slice(0, 1);
+      const columns = [];
+      component.bfs({roots, directed:false, visit(node, edge, previous, index, depth) {
+        if (!columns[depth]) columns[depth] = [];
+        columns[depth].push(node);
+      }});
+      const height = Math.max(...columns.map(column => column.length)) * 164;
+      columns.forEach((column, depth) => {
+        const startY = top + (height - (column.length - 1) * 164) / 2;
+        column.forEach((node, row) => positions.set(node.id(), {x:120 + depth * 380, y:startY + row * 164}));
+      });
+      top += height + 80;
+    }
+    const width = Math.ceil(Math.sqrt(singles.length));
+    singles.forEach((node, i) => positions.set(node.id(), {
+      x:120 + (i % width) * 380, y:top + 82 + Math.floor(i / width) * 164
+    }));
+    suppress = true;
+    try {
+      cy.nodes().positions(node => positions.get(node.id()));
+      fit();
+      Reasoning.update({
+        nodes:map.nodes.map(node => ({...node, ...positions.get(node.id)})),
+        viewport:{zoom:cy.zoom(), pan:{...cy.pan()}}
+      });
+    } finally { suppress = false; }
+  }
   function fit(){if(cy&&cy.elements().length)cy.fit(undefined,50);}
   function addNode(n){if(!cy||!n)return;cy.add({data:{id:n.id,label:n.title,type:n.type,color:palette[n.type]||'#78869a'},position:{x:n.x,y:n.y}});cy.$id(n.id).select();}
   function refreshNode(n){if(!cy||!n)return;const el=cy.$id(n.id);if(el.length){el.data('label',n.title);el.data('type',n.type);}}
   function select(id){if(!cy)return;cy.nodes().unselect();if(id)cy.$id(id).select();}
-  return {mount,destroy,fit,addNode,refreshNode,select,get instance(){return cy;}};
+  return {mount,destroy,arrange,fit,addNode,refreshNode,select,get instance(){return cy;}};
 })();
