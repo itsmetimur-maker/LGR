@@ -436,6 +436,7 @@ const Act = {
   reasoningDelete: () => ReasoningView.removeCurrent(),
   reasoningSubmitAnswer: () => ReasoningView.submitAnswer(),
   reasoningSaveConclusion: () => ReasoningView.saveConclusion(),
+  reasoningCopyPrompt: () => ReasoningView.copyPrompt(),
   reasoningAnalyze: () => ReasoningView.analyze(),
   reasoningExport: () => ReasoningView.exportCurrent(),
   reasoningFinish: () => ReasoningView.finish(),
