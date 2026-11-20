@@ -4,7 +4,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 let pending = false;
 
 async function waitForEditor(url) {
-  const selectors = [
+  const selectors = location.hostname === 'chat.deepseek.com' ? ['textarea#chat-input', 'textarea[placeholder]'] : [
     '#prompt-textarea',
     '[data-testid*="composer"] [contenteditable="true"], [data-testid*="composer"] textarea',
     'form [contenteditable="true"].ProseMirror, form textarea[name="prompt-textarea"]'
@@ -34,18 +34,37 @@ async function submit({url, prompt, id}) {
   }
   editor.focus();
   if (!document.execCommand('insertText', false, prompt)) throw new Error('Браузер не вставил промпт.');
-  const deadline = Date.now() + 6000;
-  let send;
-  while (!(send = document.querySelector('[data-testid="send-button"]:enabled')) && Date.now() < deadline) await wait(150);
-  if (!send || location.origin + location.pathname !== url ||
-      !(editor.value || editor.innerText || '').includes(id)) {
-    throw new Error('Промпт не отправлен. Проверьте черновик в чате.');
+  const deepseek = location.hostname === 'chat.deepseek.com';
+  if (deepseek) {
+    if (location.origin + location.pathname !== url || !editor.value.includes(id)) throw new Error('Проверьте черновик DeepSeek.');
+    editor.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', code:'Enter', keyCode:13, bubbles:true, cancelable:true}));
+    await wait(1000);
+    if (editor.isConnected && editor.value.includes(id)) throw new Error('DeepSeek оставил промпт в черновике. Проверьте вкладку.');
+  } else {
+    const deadline = Date.now() + 6000;
+    let send;
+    while (!(send = document.querySelector('[data-testid="send-button"]:enabled')) && Date.now() < deadline) await wait(150);
+    if (!send || location.origin + location.pathname !== url ||
+        !(editor.value || editor.innerText || '').includes(id)) {
+      throw new Error('Промпт не отправлен. Проверьте черновик в чате.');
+    }
+    send.click();
   }
-  send.click();
   const until = Date.now() + 180000;
   while (Date.now() < until) {
     await wait(750);
     if (location.origin + location.pathname !== url) throw new Error('Переписка сменилась во время разбора.');
+    if (deepseek) {
+      for (const block of document.querySelectorAll('.ds-markdown')) {
+        const raw = block.querySelector('pre code')?.textContent || block.innerText;
+        if (!raw?.includes(id)) continue;
+        try {
+          const data = JSON.parse(raw.trim());
+          if (data.id === id && data.summary !== '…') return {data};
+        } catch {}
+      }
+      continue;
+    }
     const turns = [...document.querySelectorAll('[data-message-author-role]')];
     const index = turns.findIndex(t => t.dataset.messageAuthorRole === 'user' && t.textContent.includes(id));
     if (index < 0) continue;
@@ -60,7 +79,7 @@ async function submit({url, prompt, id}) {
       } catch {}
     }
   }
-  throw new Error('Ответ нужного формата не получен. Проверьте переписку в ChatGPT.');
+  throw new Error('Ответ нужного формата не получен. Проверьте переписку в выбранном чате.');
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {

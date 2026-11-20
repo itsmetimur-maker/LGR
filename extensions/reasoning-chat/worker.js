@@ -5,10 +5,11 @@ const running = new Set();
 
 async function analyze(message) {
   const url = new URL(message.url);
-  if (url.origin !== 'https://chatgpt.com' || !/^\/c\/[\w-]+$/.test(url.pathname) ||
+  const supported = /^https:\/\/(?:chatgpt\.com\/c|chat\.deepseek\.com\/a\/chat\/s)\/[\w-]+$/.test(url.href);
+  if (!supported ||
       url.href !== url.origin + url.pathname || typeof message.prompt !== 'string' ||
       !message.prompt.trim() || !/^[a-f0-9-]{36}$/.test(message.id)) {
-    throw new Error('Проверьте ссылку на переписку ChatGPT.');
+    throw new Error('Проверьте ссылку на переписку DeepSeek или ChatGPT.');
   }
   if (running.has(url.href)) throw new Error('В этой переписке уже идёт разбор.');
   running.add(url.href);
@@ -24,7 +25,7 @@ async function analyze(message) {
       }
       await wait(500);
     }
-    throw new Error('Откройте указанную переписку, войдите в ChatGPT и обновите вкладку.');
+    throw new Error('Откройте указанную переписку, войдите в выбранный чат и обновите вкладку.');
   } finally { running.delete(url.href); }
 }
 

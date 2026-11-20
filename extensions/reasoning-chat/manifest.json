@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "LifeGraph — разбор в чате",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzWfYY6rwKzh0nN1pU0CfgRobcr5tfYgCY7NEitIXielUGrdNevTIRxKF/xWyJAXo6/skAxphQAc8tDPMLJudzarGZmx+LTwb9aX/GHrn4553ybCgBBKp5PcyHBtEDMV0qyptXaPZ5ZdpHPZPmsTzA2b7tiV3ja17Wa9mzjXIEg5fsvoBsaIe+ky8Sl4ORweEcZ2x4ZxV8a1Colhz+8Fn8FoAi91VPYVOAtlwPxwyw7KWKhBvFl7YoBn+DF1yzm7s///PeIAP55LcPZf2XOtjZPVYZ07Sudteny2551npmRWYMaG5Q6hwtTvZW3qvAaGNQJmPuDdluHcMoBlj7r4o1QIDAQAB",
   "host_permissions": [
-    "https://chatgpt.com/*"
+    "https://chatgpt.com/*",
+    "https://chat.deepseek.com/*"
   ],
   "externally_connectable": {
     "matches": [
@@ -18,7 +19,8 @@
   "content_scripts": [
     {
       "matches": [
-        "https://chatgpt.com/*"
+        "https://chatgpt.com/*",
+        "https://chat.deepseek.com/*"
       ],
       "js": [
         "chat.js"

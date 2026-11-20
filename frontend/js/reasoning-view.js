@@ -87,18 +87,32 @@ const ReasoningView = {
       field.select();
     }
   },
+  chatProvider() {
+    return localStorage.getItem('lgr.reasoning.provider') === 'chatgpt' ? 'chatgpt' : 'deepseek';
+  },
+  chatUrlKey(provider) {
+    return provider === 'chatgpt' ? 'lgr.reasoning.chatUrl' : 'lgr.reasoning.deepseekUrl';
+  },
   chatSettings(start = false) {
-    UI.open('<h3>Переписка ChatGPT</h3><label class="fld"><span>Ссылка на вашу переписку</span><input id="reasoningChatUrl" class="inp" placeholder="https://chatgpt.com/c/…"></label>' +
+    UI.open('<h3>Настройки чата</h3><label class="fld"><span>Сервис</span><select class="inp" id="reasoningProvider"><option value="deepseek">DeepSeek</option><option value="chatgpt">ChatGPT</option></select></label><label class="fld"><span>Ссылка на вашу переписку</span><input id="reasoningChatUrl" class="inp" placeholder="https://chatgpt.com/c/…"></label>' +
       '<label class="fld"><span>Как сформулировать практический вывод</span><textarea id="reasoningChatStyle" class="inp" rows="3" placeholder="Например: решение, причина, одно действие"></textarea></label>' +
       '<button id="reasoningChatSave" class="btn primary">' + (start ? 'Сохранить и отправить карту' : 'Сохранить') + '</button>');
     const url = document.getElementById('reasoningChatUrl');
     const style = document.getElementById('reasoningChatStyle');
-    url.value = localStorage.getItem('lgr.reasoning.chatUrl') || '';
+    const provider = document.getElementById('reasoningProvider');
+    provider.value = this.chatProvider();
+    provider.onchange = () => {
+      url.placeholder = provider.value === 'deepseek' ? 'https://chat.deepseek.com/a/chat/s/…' : 'https://chatgpt.com/c/…';
+      url.value = localStorage.getItem(this.chatUrlKey(provider.value)) || '';
+    };
+    provider.onchange();
     style.value = localStorage.getItem('lgr.reasoning.chatStyle') || '';
     document.getElementById('reasoningChatSave').onclick = () => {
       const link = url.value.trim().replace(/\/$/, '');
-      if (!/^https:\/\/chatgpt\.com\/c\/[\w-]+$/.test(link)) return toast('Нужна ссылка вида https://chatgpt.com/c/…', 'bad');
-      localStorage.setItem('lgr.reasoning.chatUrl', link);
+      const pattern = provider.value === 'deepseek' ? /^https:\/\/chat\.deepseek\.com\/a\/chat\/s\/[\w-]+$/ : /^https:\/\/chatgpt\.com\/c\/[\w-]+$/;
+      if (!pattern.test(link)) return toast('Нужна ссылка вида ' + url.placeholder, 'bad');
+      localStorage.setItem('lgr.reasoning.provider', provider.value);
+      localStorage.setItem(this.chatUrlKey(provider.value), link);
       localStorage.setItem('lgr.reasoning.chatStyle', style.value.trim());
       UI.close();
       if (start) this.analyze(false, link);
@@ -118,7 +132,7 @@ const ReasoningView = {
     const reply = await new Promise((resolve, reject) => {
       chrome.runtime.sendMessage('plfojejpbkkbmdamghbjflbdfpkgnmaj', {type:'reasoningChat', id, url, prompt}, value => {
         const error = chrome.runtime.lastError;
-        if (error) reject(new Error('Нет связи с расширением. Проверьте его установку и вкладку ChatGPT.'));
+        if (error) reject(new Error('Нет связи с расширением. Проверьте его установку и вкладку выбранного чата.'));
         else resolve(value);
       });
     });
@@ -126,12 +140,12 @@ const ReasoningView = {
     const data = reply?.data;
     const ids = new Set(JSON.parse(this.analysisSnapshot(r)).nodes.map(n => n.id));
     if (data?.id !== id || typeof data.summary !== 'string' || !data.summary.trim() ||
-        !['finish','answer','observe'].includes(data.action)) throw new Error('Некорректный ответ ChatGPT.');
+        !['finish','answer','observe'].includes(data.action)) throw new Error('Некорректный ответ чата.');
     const analysis = {};
     for (const key of ['question','basis','gap','next']) {
       const part = data.analysis?.[key];
       if (typeof part?.text !== 'string' || !Array.isArray(part.cards) || !part.cards.every(ref => ids.has(ref)))
-        throw new Error('ChatGPT вернул неверную структуру раздела или ссылку на карточку.');
+        throw new Error('Чат вернул неверную структуру раздела или ссылку на карточку.');
       analysis[key] = {text:part.text, cards:part.cards};
     }
     return {summary:data.summary, action:conclude ? 'finish' : data.action, analysis};

@@ -437,7 +437,7 @@ const Act = {
   reasoningSubmitAnswer: () => ReasoningView.submitAnswer(),
   reasoningSaveConclusion: () => ReasoningView.saveConclusion(),
   reasoningWebChat: () => {
-    const url = localStorage.getItem('lgr.reasoning.chatUrl');
+    const url = localStorage.getItem(ReasoningView.chatUrlKey(ReasoningView.chatProvider()));
     return url ? ReasoningView.analyze(false, url) : ReasoningView.chatSettings(true);
   },
   reasoningChatSettings: () => ReasoningView.chatSettings(),
