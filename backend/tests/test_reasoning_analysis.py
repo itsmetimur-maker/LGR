@@ -189,3 +189,24 @@ class ReasoningAnalysisTest(unittest.TestCase):
         response = analyze_map(ai, snapshot)
         self.assertEqual(response["action"], "finish")
         self.assertEqual(response["summary"], "Причину пока установить нельзя.")
+
+    def test_decisive_goal_does_not_ask_to_repeat_known_measurement(self):
+        nodes = [dict(id=k, type=t, title=n, body=b) for k,t,n,b in [
+            ("block","Альтернатива","Пройти вокруг квартала","Обычно занимает 12 минут."),
+            ("pond","Альтернатива","Дойти до пруда","Туда и обратно 25 минут."),
+            ("limit","Критерий","Успеть к концу обеда","Есть 20 минут.")]]
+        snapshot = dict(title="Обед", question="Куда пойти?", mode="Целевое", status="",
+                        result="", nodes=nodes, edges=[])
+        def chat(model, messages, **kwargs):
+            self.assertEqual(kwargs["schema"]["properties"]["choice"]["enum"], ["", "block", "pond"])
+            out = {k: dict(text="Проверьте повторяемость.", cards=["block","pond","limit"])
+                   for k in ("question","basis","gap","next")}
+            return {"content": json.dumps(dict(out, choice="block", action="observe",
+                                               summary="Пройдите вокруг квартала. Останется около 8 минут."))}
+        ai = SimpleNamespace(settings=lambda: dict(model="test", numCtx=8192, keepAlive="5m"),
+                             _require=lambda: None, client=lambda: SimpleNamespace(chat=chat))
+        response = analyze_map(ai, snapshot)
+        self.assertEqual(response["action"], "finish")
+        self.assertIn("достаточно", response["analysis"]["gap"]["text"])
+        self.assertIn("вокруг квартала", response["analysis"]["next"]["text"])
+        self.assertNotIn("Проверьте", response["analysis"]["next"]["text"])
