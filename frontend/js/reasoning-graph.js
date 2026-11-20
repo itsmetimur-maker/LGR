@@ -5,7 +5,7 @@ const ReasoningGraph = (() => {
   let cy=null, resizeObserver=null, suppress=false;
   const palette={question:'#5278d8',hypothesis:'#9a6bd3',fact:'#398b72',observation:'#4a9ba8',argument:'#b17b3e',criterion:'#78869a',evidence:'#3d8c9c',alternative:'#b46c83',interim:'#718b50',conclusion:'#2f9e6b'};
   function saveViewport(){if(!cy||suppress)return;Reasoning.setViewport({zoom:cy.zoom(),pan:cy.pan()});}
-  function destroy(){if(resizeObserver){resizeObserver.disconnect();resizeObserver=null;}if(cy){cy.container().removeEventListener('wheel', fastWheelZoom, true);cy.destroy();cy=null;}}
+  function destroy(){if(routeFrame != null){cancelAnimationFrame(routeFrame);routeFrame=null;}if(resizeObserver){resizeObserver.disconnect();resizeObserver=null;}if(cy){cy.container().removeEventListener('wheel', fastWheelZoom, true);cy.destroy();cy=null;}}
   function fastWheelZoom(event) {
     if (!cy || !event.ctrlKey || !event.deltaY) return;
     event.preventDefault();
@@ -16,6 +16,96 @@ const ReasoningGraph = (() => {
     const level = Math.max(cy.minZoom(), Math.min(cy.maxZoom(), cy.zoom() * 1.35 ** -steps));
     const rect = container.getBoundingClientRect();
     cy.zoom({level, renderedPosition:{x:event.clientX - rect.left, y:event.clientY - rect.top}});
+  }
+  // Route on the lines through card centres and padded borders. A segment between
+  // neighbouring free grid points cannot cross a box: each box also has a centre line.
+  function routingGrid(nodes) {
+    const boxes = nodes.map(n => {
+      const {x, y} = n.position();
+      const hw = n.outerWidth() / 2 + 16, hh = n.outerHeight() / 2 + 16;
+      return {id:n.id(), x, y, left:x-hw, right:x+hw, top:y-hh, bottom:y+hh};
+    });
+    const sorted = values => [...new Set(values)].sort((a,b) => a-b);
+    const xs = sorted(boxes.flatMap(b => [b.left, b.x, b.right]));
+    const ys = sorted(boxes.flatMap(b => [b.top, b.y, b.bottom]));
+    const width = xs.length, size = width * ys.length;
+    const blocked = new Uint8Array(size);
+    const cell = (x,y) => ys.indexOf(y) * width + xs.indexOf(x);
+    const ports = new Map();
+    for (const b of boxes) {
+      const left = xs.indexOf(b.left), right = xs.indexOf(b.right);
+      const top = ys.indexOf(b.top), bottom = ys.indexOf(b.bottom);
+      for (let row = top+1; row < bottom; row++) {
+        blocked.fill(1, row*width+left+1, row*width+right);
+      }
+      const exits = [[b.left,b.y],[b.right,b.y],[b.x,b.top],[b.x,b.bottom]];
+      ports.set(b.id, exits.filter(([x,y]) => !boxes.some(other => other !== b &&
+        Math.min(x,b.x) < other.right && Math.max(x,b.x) > other.left &&
+        Math.min(y,b.y) < other.bottom && Math.max(y,b.y) > other.top
+      )).map(([x,y]) => cell(x,y)));
+    }
+    return function route(source, target) {
+      const previous = new Int32Array(size).fill(-1);
+      const queue = [];
+      for (const start of ports.get(source.id())) {
+        if (!blocked[start]) { previous[start] = start; queue.push(start); }
+      }
+      const ends = new Set(ports.get(target.id()));
+      for (let head = 0; head < queue.length; head++) {
+        const at = queue[head], col = at % width;
+        if (ends.has(at)) {
+          const path = [target.position()];
+          let index = at;
+          while (true) {
+            path.push({x:xs[index % width], y:ys[Math.floor(index / width)]});
+            if (previous[index] === index) break;
+            index = previous[index];
+          }
+          path.push(source.position());
+          path.reverse();
+          return path.slice(1,-1).filter((p,i) =>
+            !(path[i].x === p.x && p.x === path[i+2].x) &&
+            !(path[i].y === p.y && p.y === path[i+2].y));
+        }
+        const neighbours = [col > 0 ? at-1 : -1, col+1 < width ? at+1 : -1, at-width, at+width];
+        for (const next of neighbours) {
+          if (next >= 0 && next < size && !blocked[next] && previous[next] === -1) {
+            previous[next] = at;
+            queue.push(next);
+          }
+        }
+      }
+      return null;
+    };
+  }
+  function routeEdges() {
+    if (!cy || !cy.edges().length) return;
+    const route = routingGrid(cy.nodes());
+    cy.batch(() => cy.edges().forEach(edge => {
+      const source = edge.source(), target = edge.target();
+      const bends = route(source, target);
+      if (!bends) { edge.style('visibility','hidden'); return; }
+      const start = source.position(), end = target.position();
+      const dx = end.x-start.x, dy = end.y-start.y, length = Math.hypot(dx,dy);
+      if (!length) { edge.style('visibility','hidden'); return; }
+      if (!bends.length) { edge.style({'visibility':'visible','curve-style':'straight'}); return; }
+      // Cytoscape specifies bends in coordinates along and perpendicular to the edge.
+      const weights = [], distances = [];
+      for (const p of bends) {
+        const x = p.x-start.x, y = p.y-start.y;
+        weights.push((x*dx+y*dy)/(length*length));
+        distances.push((y*dx-x*dy)/length);
+      }
+      edge.style({'visibility':'visible','curve-style':'round-segments','edge-distances':'node-position',
+        'segment-weights':weights.join(' '),'segment-distances':distances.join(' '),'segment-radii':8});
+    }));
+  }
+  let routeFrame;
+  function scheduleRoutes() {
+    if (routeFrame == null) routeFrame = requestAnimationFrame(() => {
+      routeFrame = null;
+      routeEdges();
+    });
   }
   function mount(containerId){
     const el=document.getElementById(containerId);if(!el)return;
@@ -76,6 +166,8 @@ const ReasoningGraph = (() => {
     });
     cy.on('tap',e=>{if(e.target===cy && !picking){Reasoning.selectNode(null);App.renderView();}});
     cy.on('dragfree','node',e=>{const n=Reasoning.current()?.nodes.find(x=>x.id===e.target.id());if(n){Reasoning.updateNode(n.id,{x:e.target.position('x'),y:e.target.position('y')});}});
+    routeEdges();
+    cy.on('drag','node',scheduleRoutes);
     cy.on('zoom pan',saveViewport);
     resizeObserver=typeof ResizeObserver!=='undefined'?new ResizeObserver(()=>cy&&cy.resize()):null;
     if(resizeObserver)resizeObserver.observe(el);
@@ -117,6 +209,7 @@ const ReasoningGraph = (() => {
     suppress = true;
     try {
       cy.nodes().positions(node => positions.get(node.id()));
+      routeEdges();
       fit();
       Reasoning.update({
         nodes:map.nodes.map(node => ({...node, ...positions.get(node.id)})),
@@ -125,7 +218,7 @@ const ReasoningGraph = (() => {
     } finally { suppress = false; }
   }
   function fit(){if(cy&&cy.elements().length)cy.fit(undefined,50);}
-  function addNode(n){if(!cy||!n)return;cy.add({data:{id:n.id,label:n.title,type:n.type,color:palette[n.type]||'#78869a'},position:{x:n.x,y:n.y}});cy.$id(n.id).select();}
+  function addNode(n){if(!cy||!n)return;cy.add({data:{id:n.id,label:n.title,type:n.type,color:palette[n.type]||'#78869a'},position:{x:n.x,y:n.y}});cy.$id(n.id).select();routeEdges();}
   function refreshNode(n){if(!cy||!n)return;const el=cy.$id(n.id);if(el.length){el.data('label',n.title);el.data('type',n.type);}}
   function select(id){if(!cy)return;cy.nodes().unselect();if(id)cy.$id(id).select();}
   return {mount,destroy,arrange,fit,addNode,refreshNode,select,get instance(){return cy;}};
