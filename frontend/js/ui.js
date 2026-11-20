@@ -436,6 +436,11 @@ const Act = {
   reasoningDelete: () => ReasoningView.removeCurrent(),
   reasoningSubmitAnswer: () => ReasoningView.submitAnswer(),
   reasoningSaveConclusion: () => ReasoningView.saveConclusion(),
+  reasoningWebChat: () => {
+    const url = localStorage.getItem('lgr.reasoning.chatUrl');
+    return url ? ReasoningView.analyze(false, url) : ReasoningView.chatSettings(true);
+  },
+  reasoningChatSettings: () => ReasoningView.chatSettings(),
   reasoningCopyPrompt: () => ReasoningView.copyPrompt(),
   reasoningAnalyze: () => ReasoningView.analyze(),
   reasoningExport: () => ReasoningView.exportCurrent(),

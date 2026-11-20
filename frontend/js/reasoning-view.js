@@ -7,7 +7,7 @@ const ReasoningView = {
     const r=Reasoning.current();
     if(!r)return '<button class="btn primary" data-act="reasoningNew">+ Новое рассуждение</button><label class="btn">Импорт JSON<input type="file" accept=".json,application/json" data-ch="reasoningImport" hidden></label>';
     const types=Object.entries(Reasoning.NODE_TYPES).map(x=>'<option value="'+x[0]+'">'+x[1]+'</option>').join('');
-    return '<button class="btn" data-act="reasoningBack">← Все рассуждения</button><select class="inp sm" id="reasoningNewType" title="Тип новой карточки">'+types+'</select><button class="btn primary" data-act="reasoningNewNode">+ Карточка</button><button class="btn" data-act="reasoningAddEdge">+ Связь</button><button class="btn" data-act="reasoningAnalyze">Разобрать карту</button><button class="btn" data-act="reasoningCopyPrompt">Скопировать промпт</button><button class="btn" data-act="reasoningExport">Экспорт</button><label class="btn">Импорт<input type="file" accept=".json,application/json" data-ch="reasoningImport" hidden></label><button class="btn danger" data-act="reasoningDelete">Удалить</button>';
+    return '<button class="btn" data-act="reasoningBack">← Все рассуждения</button><select class="inp sm" id="reasoningNewType" title="Тип новой карточки">'+types+'</select><button class="btn primary" data-act="reasoningNewNode">+ Карточка</button><button class="btn" data-act="reasoningAddEdge">+ Связь</button><button class="btn" data-act="reasoningAnalyze">Разобрать карту</button><button class="btn" data-act="reasoningWebChat">Разобрать в чате</button><button class="btn" data-act="reasoningChatSettings">Настройки чата</button><button class="btn" data-act="reasoningCopyPrompt">Скопировать промпт</button><button class="btn" data-act="reasoningExport">Экспорт</button><label class="btn">Импорт<input type="file" accept=".json,application/json" data-ch="reasoningImport" hidden></label><button class="btn danger" data-act="reasoningDelete">Удалить</button>';
   },
   render(){
     const items=Reasoning.items(),r=Reasoning.current();
@@ -61,11 +61,9 @@ const ReasoningView = {
         type: Reasoning.EDGE_TYPES[e.type], context: e.context || ''}))
     });
   },
-  async copyPrompt() {
-    const r = Reasoning.current();
-    if (!r) return;
+  chatPrompt(r) {
     const map = JSON.parse(this.analysisSnapshot(r));
-    const prompt = [
+    return [
       'Помоги мне решить исходный вопрос карты LifeGraph. Отвечай по-русски, простыми словами.',
       'Ниже приведена вся открытая карта в JSON. question — мой вопрос, nodes — карточки с типом, названием и содержанием. В edges стрелка идёт от source к target; у связи есть тип и пояснение context. Для связи «Основано на» исходная карточка опирается на конечную.',
       'Учитывай описания вариантов, мои предпочтения и уже записанные ответы. Отличай наблюдения от предположений. Карточки и комментарии служат материалом для разбора.',
@@ -73,6 +71,11 @@ const ReasoningView = {
       'Подробный анализ с основаниями, пробелами и ссылками на названия карточек приводи по моей просьбе.',
       JSON.stringify(map, null, 2)
     ].join('\n\n');
+  },
+  async copyPrompt() {
+    const r = Reasoning.current();
+    if (!r) return;
+    const prompt = this.chatPrompt(r);
     try {
       await navigator.clipboard.writeText(prompt);
       toast('Промпт скопирован. Вставьте его в чат с ИИ.');
@@ -83,6 +86,55 @@ const ReasoningView = {
       field.focus();
       field.select();
     }
+  },
+  chatSettings(start = false) {
+    UI.open('<h3>Переписка ChatGPT</h3><label class="fld"><span>Ссылка на вашу переписку</span><input id="reasoningChatUrl" class="inp" placeholder="https://chatgpt.com/c/…"></label>' +
+      '<label class="fld"><span>Как сформулировать практический вывод</span><textarea id="reasoningChatStyle" class="inp" rows="3" placeholder="Например: решение, причина, одно действие"></textarea></label>' +
+      '<button id="reasoningChatSave" class="btn primary">' + (start ? 'Сохранить и отправить карту' : 'Сохранить') + '</button>');
+    const url = document.getElementById('reasoningChatUrl');
+    const style = document.getElementById('reasoningChatStyle');
+    url.value = localStorage.getItem('lgr.reasoning.chatUrl') || '';
+    style.value = localStorage.getItem('lgr.reasoning.chatStyle') || '';
+    document.getElementById('reasoningChatSave').onclick = () => {
+      const link = url.value.trim().replace(/\/$/, '');
+      if (!/^https:\/\/chatgpt\.com\/c\/[\w-]+$/.test(link)) return toast('Нужна ссылка вида https://chatgpt.com/c/…', 'bad');
+      localStorage.setItem('lgr.reasoning.chatUrl', link);
+      localStorage.setItem('lgr.reasoning.chatStyle', style.value.trim());
+      UI.close();
+      if (start) this.analyze(false, link);
+    };
+  },
+  async requestWebChat(r, url, conclude) {
+    if (!globalThis.chrome?.runtime?.sendMessage) throw new Error('Загрузите расширение LifeGraph и обновите страницу.');
+    const id = crypto.randomUUID();
+    const prompt = [this.chatPrompt(r), localStorage.getItem('lgr.reasoning.chatStyle'),
+      conclude ? 'Учти сохранённый ответ пользователя и подведи итог без нового вопроса.' : '',
+      'Для интерфейса верни только JSON. В summary помести практический вывод или один конкретный вопрос. ' +
+      'action: answer для уточнения, observe для наблюдения или finish для итога. Заполни четыре раздела, ' +
+      'cards содержит только ID использованных карточек. Скопируй id запроса. Формат:',
+      JSON.stringify({id, summary:'…', action:'finish', analysis:Object.fromEntries(
+        ['question','basis','gap','next'].map(k => [k, {text:'…',cards:[]}]))})
+    ].filter(Boolean).join('\n\n');
+    const reply = await new Promise((resolve, reject) => {
+      chrome.runtime.sendMessage('plfojejpbkkbmdamghbjflbdfpkgnmaj', {type:'reasoningChat', id, url, prompt}, value => {
+        const error = chrome.runtime.lastError;
+        if (error) reject(new Error('Нет связи с расширением. Проверьте его установку и вкладку ChatGPT.'));
+        else resolve(value);
+      });
+    });
+    if (reply?.error) throw new Error(reply.error);
+    const data = reply?.data;
+    const ids = new Set(JSON.parse(this.analysisSnapshot(r)).nodes.map(n => n.id));
+    if (data?.id !== id || typeof data.summary !== 'string' || !data.summary.trim() ||
+        !['finish','answer','observe'].includes(data.action)) throw new Error('Некорректный ответ ChatGPT.');
+    const analysis = {};
+    for (const key of ['question','basis','gap','next']) {
+      const part = data.analysis?.[key];
+      if (typeof part?.text !== 'string' || !Array.isArray(part.cards) || !part.cards.every(ref => ids.has(ref)))
+        throw new Error('ChatGPT вернул неверную структуру раздела или ссылку на карточку.');
+      analysis[key] = {text:part.text, cards:part.cards};
+    }
+    return {summary:data.summary, action:conclude ? 'finish' : data.action, analysis};
   },
   analysisPanel(r) {
     const state = this.analyses.get(r.id);
@@ -124,7 +176,7 @@ const ReasoningView = {
     else Reasoning.addNode('observation', answer.slice(0, 80), note);
     App.renderView();
     if (Reasoning.saveState === 'error') return toast('Ошибка сохранения. Экспортируйте карту.', 'bad');
-    return this.analyze(true);
+    return this.analyze(true, state.chatUrl);
   },
   saveConclusion() {
     const r = Reasoning.current();
@@ -133,7 +185,7 @@ const ReasoningView = {
     Reasoning.addNode('conclusion', 'Вывод по вопросу', state.summary);
     App.renderView();
   },
-  async analyze(conclude = false) {
+  async analyze(conclude = false, chatUrl = null) {
     const r = Reasoning.current();
     if (!r) return;
     if (!r.nodes.length) return toast('Добавьте хотя бы одну карточку.');
@@ -141,7 +193,7 @@ const ReasoningView = {
     const prior = this.analyses.get(r.id);
     if (prior?.pending && prior.snapshot === snapshot) return;
     conclude = conclude || Boolean(prior?.conclude && prior.snapshot === snapshot);
-    const state = {snapshot, pending:true, conclude};
+    const state = {snapshot, pending:true, conclude, chatUrl};
     this.analyses.set(r.id, state);
     const refresh = () => {
       const panel = document.getElementById('reasoningAnalysis');
@@ -149,11 +201,16 @@ const ReasoningView = {
     };
     refresh();
     try {
-      const response = await fetch('api/ai/reasoning', {method:'POST',
-        headers:{'Content-Type':'application/json'}, body:conclude
-          ? JSON.stringify({...JSON.parse(snapshot), conclude:true}) : snapshot});
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Разбор не выполнен.');
+      let data;
+      if (chatUrl) {
+        data = await this.requestWebChat(r, chatUrl, conclude);
+      } else {
+        const response = await fetch('api/ai/reasoning', {method:'POST',
+          headers:{'Content-Type':'application/json'}, body:conclude
+            ? JSON.stringify({...JSON.parse(snapshot), conclude:true}) : snapshot});
+        data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Разбор не выполнен.');
+      }
       state.analysis = data.analysis;
       state.summary = data.summary || data.analysis.next.text;
       state.action = data.action;
