@@ -149,8 +149,17 @@ class ReasoningAnalysisTest(unittest.TestCase):
                                  _require=lambda: None, client=lambda: SimpleNamespace(chat=chat))
             result = analyze_map(ai, snapshot)["analysis"]
             self.assertIn("пачку Б", result["gap"]["text"])
+            self.assertIn("направляющая в исходном положении", result["gap"]["text"])
+            self.assertEqual(result["next"]["text"], "Во второй серии направляющая оставалась "
+                             "в исходном положении? Если её переставили, то в какое положение?")
             for section in ("gap", "next"):
-                self.assertIn("второй серии", result[section]["text"])
-                self.assertIn("направляющая в исходном положении", result[section]["text"])
+                self.assertTrue(result[section]["text"].startswith("Во второй серии"))
                 self.assertNotIn("Оба фактора изменились", result[section]["text"])
                 self.assertNotIn("warning", result[section])
+
+        nodes[2]["body"] = "Пачка А."
+        nodes[3]["body"] += " Направляющая после регулировки."
+        result = analyze_map(ai, snapshot)["analysis"]
+        for section in ("gap", "next"):
+            self.assertTrue(result[section]["text"].startswith("В первой серии"))
+            self.assertIn("Направляющая после регулировки", result[section]["text"])

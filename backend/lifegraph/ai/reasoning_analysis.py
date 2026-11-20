@@ -116,13 +116,17 @@ def _research_sections(result, pair, plan):
             if None in row:
                 j = row.index(None)
                 known = conditions[1 - i][j]
-                series = ("первой", "второй")[i]
+                series = ("В первой серии", "Во второй серии")[i]
                 result["gap"] = {"cards": refs, "text": (
-                    f"В {series} серии записано «{row[1 - j]}». По этой записи нельзя установить, "
-                    f"сохранялось ли условие «{known}» из другой серии.")}
-                result["next"] = {"cards": refs, "text": (
-                    f"Уточните: в {series} серии условие «{known}» сохранялось? "
-                    "Если оно отличалось, запишите, каким оно было.")}
+                    f"{series} записано «{row[1 - j]}». Из этой записи неясно, "
+                    f"сохранялось ли условие из другой серии («{known}»).")}
+                if known.casefold() == "направляющая в исходном положении":
+                    question = (f"{series} направляющая оставалась в исходном положении? "
+                                "Если её переставили, то в какое положение?")
+                else:
+                    question = (f"{series} сохранялось то же условие («{known}»)? "
+                                "Если условие отличалось, укажите, каким оно было.")
+                result["next"] = {"cards": refs, "text": question}
                 return True
     if not isinstance(plan, dict) or plan.get("crossable") is not True:
         return False
