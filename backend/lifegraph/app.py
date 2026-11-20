@@ -23,6 +23,7 @@ from . import VERSION, db, device, repo
 from .ai import kb, memory
 from .ai.assistant import AIUnavailable, Assistant
 from .ai.ollama import OllamaError
+from .ai.reasoning_analysis import analyze_map
 from .catalog import EDGE_TYPES, NODE_TYPES
 from .config import Config, default_data_dir, frontend_dir
 
@@ -243,6 +244,9 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         except (ValueError, TypeError) as e:
             raise HTTPException(400, str(e)) from None
 
+    async def reasoning_analysis(request):
+        return ok(await ai_call(analyze_map, ai, await body(request)))
+
     async def ai_chat(request):
         d = await body(request)
         if not isinstance(d, dict):
@@ -357,6 +361,7 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         Route("/api/nodes/{id}", node_delete, methods=["DELETE"]),
         Route("/api/edges", edges_list, methods=["GET"]), Route("/api/edges", edge_create, methods=["POST"]),
         Route("/api/edges/{id}", edge_delete, methods=["DELETE"]),
+        Route("/api/ai/reasoning", reasoning_analysis, methods=["POST"]),
         Route("/api/ai/status", ai_status), Route("/api/ai/config", ai_config_get, methods=["GET"]),
         Route("/api/ai/config", ai_config_put, methods=["PUT"]), Route("/api/ai/chat", ai_chat, methods=["POST"]),
         Route("/api/ai/history", ai_history, methods=["GET"]), Route("/api/ai/history", ai_history_clear, methods=["DELETE"]),

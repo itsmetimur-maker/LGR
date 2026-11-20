@@ -1,0 +1,102 @@
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lifegraph.ai.reasoning_analysis import analyze_map
+from lifegraph.ai.ollama import OllamaError
+
+
+class ReasoningAnalysisTest(unittest.TestCase):
+    def test_reasoning_uses_only_current_card_snapshot(self):
+        card = dict(id="n1", type="Наблюдение", title="Пример", body="Один эпизод")
+        snapshot = dict(title="Проверка", question="Что известно?", mode="", status="", result="", nodes=[card], edges=[])
+        output = {key: dict(text="Есть одно наблюдение.", cards=["n1"]) for key in ("question", "basis", "gap", "next")}
+
+        def chat(model, messages, **kwargs):
+            assert json.loads(messages[-1]["content"]) == snapshot
+            return {"content": json.dumps(output)}
+
+        ai = SimpleNamespace(settings=lambda: dict(model="test", numCtx=8192, keepAlive="5m"),
+                             _require=lambda: None, client=lambda: SimpleNamespace(chat=chat))
+        self.assertEqual(analyze_map(ai, snapshot)["analysis"], output)
+        output["basis"]["cards"] = ["unknown"]
+        with self.assertRaises(OllamaError):
+            analyze_map(ai, snapshot)
+        with self.assertRaises(ValueError):
+            analyze_map(ai, dict(snapshot, edges=[dict(source="n1", target="n2", type="tests", context="")]))
+
+    def test_missing_criterion_is_retried_and_source_is_kept(self):
+        nodes = [dict(id="n1", type="Альтернатива", title="Вариант", body=""),
+                 dict(id="n2", type="Критерий", title="Доступность", body="Можно подойти")]
+        snapshot = dict(title="Выбор", question="Как выбрать?", mode="", status="", result="",
+                        nodes=nodes, edges=[])
+        calls = []
+
+        def chat(model, messages, **kwargs):
+            calls.append(messages)
+            result = {k: dict(text="Описание.", cards=["n1"]) for k in ("question", "basis", "gap", "next")}
+            return {"content": json.dumps(result)}
+
+        ai = SimpleNamespace(settings=lambda: dict(model="test", numCtx=8192, keepAlive="5m"),
+                             _require=lambda: None, client=lambda: SimpleNamespace(chat=chat))
+        part = analyze_map(ai, snapshot)["analysis"]["question"]
+        self.assertEqual(len(calls), 2)
+        self.assertIn("question:", calls[1][-1]["content"])
+        self.assertIn("warning", part)
+        self.assertEqual(part["evidence"], ["Критерий: Доступность — Можно подойти"])
+
+    def test_comparison_repairs_echo_and_flags_unfounded_timing(self):
+        from lifegraph.ai.reasoning_analysis import _ground_comparison
+        cards = [dict(id=f"n{i}", type=kind, title=title, body="") for i, (kind, title) in enumerate([
+            ("Альтернатива", "Первое место"), ("Альтернатива", "Второе место"),
+            ("Критерий", "Удобный проход"), ("Наблюдение", "Один эпизод")])]
+        question = "Что выбрать?"
+        result = {"question": dict(text=question, cards=["n3"]),
+                  "gap": dict(text="Мало данных", cards=[]),
+                  "next": dict(text="Измерить время подхода", cards=["n2"])}
+        issues = []
+        _ground_comparison(result, cards, question, issues)
+        self.assertEqual(result["question"]["cards"], ["n0", "n1", "n2"])
+        self.assertIn("Удобный проход", result["question"]["text"])
+        self.assertEqual([i.split(":")[0] for i in issues], ["gap", "next"])
+        cards[2]["body"] = "Время доступа в секундах"
+        result["gap"]["cards"] = ["n3"]
+        issues = []
+        _ground_comparison(result, cards, question, issues)
+        self.assertEqual(issues, [])
+
+    def test_paired_research_builds_a_new_series_and_rejects_invented_conditions(self):
+        hypotheses = [dict(id="h1", type="Гипотеза", title="Бумага", body=""),
+                      dict(id="h2", type="Гипотеза", title="Направляющая", body="")]
+        observations = [dict(id="o1", type="Наблюдение", title="4 из 10 с перекосом",
+                             body="Пачка А, направляющая в исходном положении."),
+                        dict(id="o2", type="Наблюдение", title="Все 10 прошли ровно",
+                             body="Пачка Б, направляющая после регулировки.")]
+        links = [dict(source=h["id"], target=o["id"], type="Основано на", context="")
+                 for h in hypotheses for o in observations]
+        data = dict(title="Печать", question="Как различить версии?", mode="Исследовательское",
+                    status="", result="", nodes=hypotheses + observations, edges=links)
+        design = dict(crossable=True, measure="число листов с перекосом из 10", o1h1="Пачка А",
+                      o1h2="направляющая в исходном положении", o2h1="Пачка Б",
+                      o2h2="направляющая после регулировки")
+
+        def chat(model, messages, **kwargs):
+            self.assertIn("design", kwargs["schema"]["required"])
+            out = {k: dict(text="Повторить две прежние серии.", cards=[]) for k in ("question", "basis", "gap", "next")}
+            return {"content": json.dumps(dict(out, design=design))}
+
+        ai = SimpleNamespace(settings=lambda: dict(model="test", numCtx=8192, keepAlive="5m"),
+                             _require=lambda: None, client=lambda: SimpleNamespace(chat=chat))
+        result = analyze_map(ai, data)["analysis"]
+        self.assertEqual(set(result["basis"]["cards"]), {"o1", "o2", "h1", "h2"})
+        self.assertIn("Пачка А", result["next"]["text"])
+        self.assertIn("направляющая после регулировки", result["next"]["text"])
+        self.assertIn("из 10", result["next"]["text"])
+        design["o1h1"] = "Пачка В"
+        result = analyze_map(ai, data)["analysis"]
+        self.assertIn("warning", result["next"])
+        self.assertNotIn("Пачка В", result["next"]["text"])

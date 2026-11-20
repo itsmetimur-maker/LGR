@@ -434,6 +434,7 @@ const Act = {
   reasoningDeleteNode: d => { Reasoning.removeNode(d.id); App.renderView(); },
   reasoningDeleteEdge: d => { Reasoning.removeEdge(d.id); App.renderView(); },
   reasoningDelete: () => ReasoningView.removeCurrent(),
+  reasoningAnalyze: () => ReasoningView.analyze(),
   reasoningExport: () => ReasoningView.exportCurrent(),
   reasoningFinish: () => ReasoningView.finish(),
 };

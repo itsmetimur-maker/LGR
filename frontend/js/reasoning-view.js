@@ -7,7 +7,7 @@ const ReasoningView = {
     const r=Reasoning.current();
     if(!r)return '<button class="btn primary" data-act="reasoningNew">+ Новое рассуждение</button><label class="btn">Импорт JSON<input type="file" accept=".json,application/json" data-ch="reasoningImport" hidden></label>';
     const types=Object.entries(Reasoning.NODE_TYPES).map(x=>'<option value="'+x[0]+'">'+x[1]+'</option>').join('');
-    return '<button class="btn" data-act="reasoningBack">← Все рассуждения</button><select class="inp sm" id="reasoningNewType" title="Тип новой карточки">'+types+'</select><button class="btn primary" data-act="reasoningNewNode">+ Карточка</button><button class="btn" data-act="reasoningAddEdge">+ Связь</button><button class="btn" data-act="reasoningExport">Экспорт</button><label class="btn">Импорт<input type="file" accept=".json,application/json" data-ch="reasoningImport" hidden></label><button class="btn danger" data-act="reasoningDelete">Удалить</button>';
+    return '<button class="btn" data-act="reasoningBack">← Все рассуждения</button><select class="inp sm" id="reasoningNewType" title="Тип новой карточки">'+types+'</select><button class="btn primary" data-act="reasoningNewNode">+ Карточка</button><button class="btn" data-act="reasoningAddEdge">+ Связь</button><button class="btn" data-act="reasoningAnalyze">Разобрать карту</button><button class="btn" data-act="reasoningExport">Экспорт</button><label class="btn">Импорт<input type="file" accept=".json,application/json" data-ch="reasoningImport" hidden></label><button class="btn danger" data-act="reasoningDelete">Удалить</button>';
   },
   render(){
     const items=Reasoning.items(),r=Reasoning.current();
@@ -27,7 +27,7 @@ const ReasoningView = {
       inspector='<h3>Рабочая область</h3><p class="muted small">Выберите карточку, чтобы изменить её содержание и просмотреть связи.</p><div class="section-title">Типы карточек</div>'+Object.entries(Reasoning.NODE_TYPES).map((x,i)=>'<div class="small" style="margin:5px 0"><span class="reasoning-type-dot" style="background:'+colors[i]+'"></span>'+x[1]+'</div>').join('')+'<p class="faint small" style="margin-top:16px">Перетаскивайте карточки мышью. Колесо — масштаб, перетаскивание пустого поля — перемещение пространства.</p>';
     }
     const options=(obj,val)=>Object.entries(obj).map(x=>'<option value="'+x[0]+'" '+(val===x[0]?'selected':'')+'>'+x[1]+'</option>').join('');
-    return '<div class="reasoning-shell"><div class="reasoning-head"><div class="row wrap"><input class="inp" style="font-size:17px;font-weight:650;max-width:440px" data-rch="title" value="'+Reasoning.esc(r.title)+'" aria-label="Название рассуждения"><span class="pill">'+Reasoning.MODES[r.mode]+'</span><span class="small muted">'+r.nodes.length+' карточек · '+r.edges.length+' связей</span></div><label class="fld" style="margin-top:8px"><span>Исходный вопрос</span><textarea class="inp" rows="2" data-rch="question" placeholder="Какой вопрос исследуем?">'+Reasoning.esc(r.question)+'</textarea></label><div class="reasoning-meta"><label><span>Режим</span><select class="inp" data-rch="mode">'+options(Reasoning.MODES,r.mode)+'</select></label><label><span>Статус процесса</span><select class="inp" data-rch="status">'+options(Reasoning.STATUSES,r.status)+'</select></label><label><span>Результат</span><select class="inp" data-rch="result"><option value="">Пока не определён</option>'+options(Reasoning.RESULTS,r.result)+'</select></label><label><span>Сохранение</span><div class="inp" style="background:var(--surface2)">'+(Reasoning.saveState==='error'?'Ошибка сохранения':'Автоматически')+'</div></label></div></div><div class="reasoning-work"><div class="reasoning-canvas-wrap"><div id="reasoningCy"></div><div class="reasoning-canvas-tools"><button class="btn sm" id="reasoningPickEdge" aria-pressed="false">Связать мышью</button> <span id="reasoningPickHint" role="status"></span> <button class="btn sm" data-act="reasoningFit">Вписать граф</button></div></div><aside class="reasoning-inspector">'+inspector+'</aside></div><div class="reasoning-foot"><span>'+r.nodes.length+' карточек</span><span>·</span><span>'+r.edges.length+' связей</span><span class="spacer"></span><button class="btn sm" data-act="reasoningFinish">Завершить</button><span>Расположение сохраняется автоматически</span></div></div>';
+    return '<div class="reasoning-shell"><div class="reasoning-head"><div class="row wrap"><input class="inp" style="font-size:17px;font-weight:650;max-width:440px" data-rch="title" value="'+Reasoning.esc(r.title)+'" aria-label="Название рассуждения"><span class="pill">'+Reasoning.MODES[r.mode]+'</span><span class="small muted">'+r.nodes.length+' карточек · '+r.edges.length+' связей</span></div><label class="fld" style="margin-top:8px"><span>Исходный вопрос</span><textarea class="inp" rows="2" data-rch="question" placeholder="Какой вопрос исследуем?">'+Reasoning.esc(r.question)+'</textarea></label><div class="reasoning-meta"><label><span>Режим</span><select class="inp" data-rch="mode">'+options(Reasoning.MODES,r.mode)+'</select></label><label><span>Статус процесса</span><select class="inp" data-rch="status">'+options(Reasoning.STATUSES,r.status)+'</select></label><label><span>Результат</span><select class="inp" data-rch="result"><option value="">Пока не определён</option>'+options(Reasoning.RESULTS,r.result)+'</select></label><label><span>Сохранение</span><div class="inp" style="background:var(--surface2)">'+(Reasoning.saveState==='error'?'Ошибка сохранения':'Автоматически')+'</div></label></div></div><div class="reasoning-work"><div class="reasoning-canvas-wrap"><div id="reasoningCy"></div><div class="reasoning-canvas-tools"><button class="btn sm" id="reasoningPickEdge" aria-pressed="false">Связать мышью</button> <span id="reasoningPickHint" role="status"></span> <button class="btn sm" data-act="reasoningFit">Вписать граф</button></div></div><aside class="reasoning-inspector"><div id="reasoningAnalysis" aria-live="polite">'+this.analysisPanel(r)+'</div>'+inspector+'</aside></div><div class="reasoning-foot"><span>'+r.nodes.length+' карточек</span><span>·</span><span>'+r.edges.length+' связей</span><span class="spacer"></span><button class="btn sm" data-act="reasoningFinish">Завершить</button><span>Расположение сохраняется автоматически</span></div></div>';
   },
   after(){
     if(!Reasoning.current())return;
@@ -49,6 +49,61 @@ const ReasoningView = {
       document.getElementById('reTarget').value=targetId;
     }
     document.getElementById('reCreate').onclick=()=>{const ok=Reasoning.addEdge(document.getElementById('reSource').value,document.getElementById('reTarget').value,document.getElementById('reType').value,document.getElementById('reContext').value);if(!ok)return toast('Нельзя создать такую связь: проверьте направление и карточки','bad');UI.close();App.renderView();};
+  },
+  analyses: new Map(),
+  analysisSnapshot(r) {
+    const ids = new Map(r.nodes.map((node, i) => [node.id, 'n' + (i + 1)]));
+    return JSON.stringify({
+      title: r.title, question: r.question, mode: Reasoning.MODES[r.mode] || r.mode,
+      status: Reasoning.STATUSES[r.status] || r.status, result: Reasoning.RESULTS[r.result] || '',
+      nodes: r.nodes.map(n => ({id: ids.get(n.id), type: Reasoning.NODE_TYPES[n.type], title: n.title, body: n.body || ''})),
+      edges: r.edges.map(e => ({source: ids.get(e.source), target: ids.get(e.target),
+        type: Reasoning.EDGE_TYPES[e.type], context: e.context || ''}))
+    });
+  },
+  analysisPanel(r) {
+    const state = this.analyses.get(r.id);
+    if (!state) return '';
+    if (state.snapshot !== this.analysisSnapshot(r)) return '<p class="muted small">Карта изменилась. Запустите разбор ещё раз.</p>';
+    if (state.pending) return '<p class="muted">ИИ разбирает карту…</p>';
+    if (state.error) return '<p role="alert">' + Reasoning.esc(state.error) + '</p>';
+    const labels = {question:r.mode === 'research' ? 'Исследовательский вопрос' : 'Вопрос и критерий', basis:r.mode === 'research' ? 'Основания гипотез' : 'Основание гипотезы', gap:'Чего не хватает', next:'Следующая проверка'};
+    const cards = new Map(JSON.parse(state.snapshot).nodes.map(n => [n.id, n.title]));
+    return '<section><h3>ИИ-разбор карты</h3>' + Object.entries(labels).map(([key, label]) => {
+      const part = state.analysis[key];
+      const refs = [...new Set(part.cards)].map(id => Reasoning.esc(cards.get(id))).join(' · ');
+      const evidence = (part.evidence || []).map(note => '<p class="small">' + Reasoning.esc(note) + '</p>').join('');
+      const warning = part.warning ? '<p class="muted small">' + Reasoning.esc(part.warning) + '</p>' : '';
+      return '<h4>' + label + '</h4><p>' + Reasoning.esc(part.text) + '</p>' + evidence + warning +
+        (refs ? '<p class="muted small">Карточки: ' + refs + '</p>' : '');
+    }).join('') + '</section><hr>';
+  },
+  async analyze() {
+    const r = Reasoning.current();
+    if (!r) return;
+    if (!r.nodes.length) return toast('Добавьте хотя бы одну карточку.');
+    const snapshot = this.analysisSnapshot(r);
+    const prior = this.analyses.get(r.id);
+    if (prior?.pending && prior.snapshot === snapshot) return;
+    const state = {snapshot, pending:true};
+    this.analyses.set(r.id, state);
+    const refresh = () => {
+      const panel = document.getElementById('reasoningAnalysis');
+      if (panel && Reasoning.current()?.id === r.id) panel.innerHTML = this.analysisPanel(Reasoning.current());
+    };
+    refresh();
+    try {
+      const response = await fetch('api/ai/reasoning', {method:'POST',
+        headers:{'Content-Type':'application/json'}, body:snapshot});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Разбор не выполнен.');
+      state.analysis = data.analysis;
+    } catch (error) {
+      state.error = error.message || 'Не удалось выполнить разбор.';
+    } finally {
+      state.pending = false;
+      refresh();
+    }
   },
   exportCurrent(){const r=Reasoning.current();if(!r)return;download(JSON.stringify({format:'lifegraph-reasoning',version:1,exportedAt:new Date().toISOString(),items:[r]},null,2),'reasoning-'+r.id+'.json','application/json');},
   importFile(input){const file=input.files&&input.files[0];if(!file)return;const reader=new FileReader();reader.onload=()=>{try{Reasoning.importJSON(reader.result,false);App.renderView();toast('Рассуждения импортированы');}catch(e){toast('Импорт не выполнен: '+e.message,'bad');}};reader.readAsText(file);input.value='';},
