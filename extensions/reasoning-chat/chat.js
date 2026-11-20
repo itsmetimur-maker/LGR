@@ -3,10 +3,30 @@
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 let pending = false;
 
+async function waitForEditor(url) {
+  const selectors = [
+    '#prompt-textarea',
+    '[data-testid*="composer"] [contenteditable="true"], [data-testid*="composer"] textarea',
+    'form [contenteditable="true"].ProseMirror, form textarea[name="prompt-textarea"]'
+  ];
+  const deadline = Date.now() + 30000;
+  do {
+    if (location.origin + location.pathname !== url) throw new Error('Открыта другая переписка.');
+    for (const selector of selectors) {
+      for (const el of document.querySelectorAll(selector)) {
+        if (!(el.isContentEditable || el.tagName === 'TEXTAREA') ||
+            el.disabled || el.readOnly || el.closest('[aria-disabled="true"], [inert]') ||
+            !el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') continue;
+        return el;
+      }
+    }
+    await wait(300);
+  } while (Date.now() < deadline);
+  throw new Error('За 30 секунд расширение не нашло поле сообщения. Откройте выбранную переписку и проверьте, можно ли в ней печатать.');
+}
+
 async function submit({url, prompt, id}) {
-  if (location.origin + location.pathname !== url) throw new Error('Открыта другая переписка.');
-  const editor = document.querySelector('#prompt-textarea');
-  if (!editor) throw new Error('Поле ввода недоступно. Проверьте вход в ChatGPT.');
+  const editor = await waitForEditor(url);
   if (document.querySelector('[data-testid="stop-button"]') ||
       (editor.value || editor.innerText || '').trim() ||
       document.querySelector('[data-testid*="remove-file"], [data-testid="composer-attachment"]')) {
