@@ -73,18 +73,25 @@ class ReasoningAnalysisTest(unittest.TestCase):
         hypotheses = [dict(id="h1", type="Гипотеза", title="Бумага", body=""),
                       dict(id="h2", type="Гипотеза", title="Направляющая", body="")]
         observations = [dict(id="o1", type="Наблюдение", title="4 из 10 с перекосом",
-                             body="Пачка А, направляющая в исходном положении."),
+                             body="Один принтер, тот же лоток и документ. Пачка А, направляющая в исходном положении."),
                         dict(id="o2", type="Наблюдение", title="Все 10 прошли ровно",
-                             body="Пачка Б, направляющая после регулировки.")]
-        links = [dict(source=h["id"], target=o["id"], type="Основано на", context="")
+                             body="Печатали тот же документ. Перед серией поставили пачку Б и поправили боковую направляющую.")]
+        links = [dict(source=h["id"], target=o["id"], type="Основано на", context="Общее основание.")
                  for h in hypotheses for o in observations]
         data = dict(title="Печать", question="Как различить версии?", mode="Исследовательское",
                     status="", result="", nodes=hypotheses + observations, edges=links)
         design = dict(crossable=True, measure="число листов с перекосом из 10", o1h1="Пачка А",
-                      o1h2="направляющая в исходном положении", o2h1="Пачка Б",
-                      o2h2="направляющая после регулировки")
+                      o1h2="направляющая в исходном положении", o2h1="Перед серией поставили пачку Б",
+                      o2h2="поправили боковую направляющую")
+
+        expected_conditions = {key: design[key] for key in ("o1h1", "o1h2", "o2h1", "o2h2")}
 
         def chat(model, messages, **kwargs):
+            fields = kwargs["schema"]["properties"]["design"]["properties"]
+            for key, phrase in expected_conditions.items():
+                self.assertIn(phrase, fields[key]["enum"])
+            self.assertNotIn(expected_conditions["o2h2"], fields["o1h2"]["enum"])
+            self.assertFalse(kwargs["think"])
             self.assertIn("design", kwargs["schema"]["required"])
             out = {k: dict(text="Повторить две прежние серии.", cards=[]) for k in ("question", "basis", "gap", "next")}
             return {"content": json.dumps(dict(out, design=design))}
@@ -93,8 +100,10 @@ class ReasoningAnalysisTest(unittest.TestCase):
                              _require=lambda: None, client=lambda: SimpleNamespace(chat=chat))
         result = analyze_map(ai, data)["analysis"]
         self.assertEqual(set(result["basis"]["cards"]), {"o1", "o2", "h1", "h2"})
+        self.assertEqual(result["basis"]["evidence"], ["Комментарий к связи: Общее основание. (связей: 4)"])
+        self.assertNotIn("warning", result["next"])
         self.assertIn("Пачка А", result["next"]["text"])
-        self.assertIn("направляющая после регулировки", result["next"]["text"])
+        self.assertIn("поправили боковую направляющую", result["next"]["text"])
         self.assertIn("из 10", result["next"]["text"])
         design["o1h1"] = "Пачка В"
         result = analyze_map(ai, data)["analysis"]

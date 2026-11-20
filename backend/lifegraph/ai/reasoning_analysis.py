@@ -1,4 +1,5 @@
 """Read-only analysis of the reasoning map supplied by the browser."""
+from collections import Counter
 import json
 import re
 
@@ -58,6 +59,17 @@ def _paired_research(cards, links):
     return None
 
 
+def _condition_options(observation):
+    # Offer source wording directly so inflection changes cannot break quote matching.
+    options = [""]
+    for field in ("body", "title"):
+        for clause in re.split(r"[.;!?\n]+|,(?!\d)|\s+и\s+", observation[field], flags=re.I):
+            clause = clause.strip()
+            if len(clause) >= 2 and clause not in options:
+                options.append(clause)
+    return options
+
+
 def _research_sections(result, pair, plan):
     hypotheses, observations = pair
     refs = [c["id"] for c in hypotheses + observations]
@@ -91,7 +103,7 @@ def _research_sections(result, pair, plan):
     result["next"] = {"cards": refs, "text": (
         f"Возьмите состояние первого фактора из первой серии («{a1}»), "
         f"а второго — из второй («{b2}»). Остальные условия сохраните. "
-        f"Измерьте: {measure.strip()}. Сравните со второй серией: изменён только первый фактор.")}
+        f"Измерьте: {measure.strip()}. Сопоставьте с первой серией для оценки второго фактора и со второй для оценки первого.")}
     return True
 
 
@@ -161,8 +173,10 @@ def analyze_map(ai, data):
     if pair:
         hs, obs = pair
         fields = {"crossable": {"type": "boolean"}, "measure": {"type": "string"}}
-        for key in ("o1h1", "o1h2", "o2h1", "o2h2"):
-            fields[key] = {"type": "string"}
+        for i, observation in enumerate(obs, 1):
+            options = _condition_options(observation)
+            for j in (1, 2):
+                fields[f"o{i}h{j}"] = {"type": "string", "enum": options}
         schema["properties"]["design"] = {"type": "object", "properties": fields,
                                           "required": list(fields), "additionalProperties": False}
         schema["required"].append("design")
@@ -170,8 +184,8 @@ def analyze_map(ai, data):
             f" Наблюдения o1={obs[0]['id']}, o2={obs[1]['id']}; факторы h1={hs[0]['id']}, "
             f"h2={hs[1]['id']}. В design.crossable укажи true, только если в этих двух сериях "
             "изменились оба независимо задаваемых фактора и их можно сочетать. В o1h1, o1h2, "
-            "o2h1, o2h2 скопируй короткие дословные фрагменты соответствующего наблюдения "
-            "с конкретным состоянием фактора, а в measure назови наблюдаемый исход и размер "
+            "o2h1, o2h2 выбери из разрешённых фрагментов соответствующей записи для каждого фактора фрагмент "
+            "с его конкретным состоянием, а в measure назови наблюдаемый исход и размер "
             "серии, если он указан. При нехватке данных верни false и пустые строки."
         )
     sources = _map_evidence(cards, links)
@@ -202,7 +216,7 @@ def analyze_map(ai, data):
             grounded = _research_sections(result, pair, design)
             if not grounded and not (isinstance(design, dict) and design.get("crossable") is False):
                 issues.append("next: перепроверь design; состояния должны быть дословно в соответствующей записи.")
-                result["next"]["text"] = "Сначала уточните для каждой серии состояние каждого фактора и измерявшийся исход."
+                result["next"]["text"] = "Не удалось однозначно сопоставить условия с гипотезами. Сверьте, какое условие из первой записи можно сочетать с условием из второй, сохранив остальные условия."
 
         for section, items in sources.items():
             if not items:
@@ -214,7 +228,11 @@ def analyze_map(ai, data):
                 issues.append(f"{section}: объясни соответствующий источник и укажи его карточки в cards.")
             # A unique item can be shown as context even if the model overlooked it.
             excerpt_items = matches or (items if len(items) == 1 else [])
-            part["evidence"] = [note for _, note in excerpt_items]
+            notes = [note for _, note in excerpt_items]
+            if section == "basis":
+                notes = [note if count == 1 else f"{note} (связей: {count})"
+                         for note, count in Counter(notes).items()]
+            part["evidence"] = notes
             copied = any(part["text"].strip(" .?!").casefold() == text.strip(" .?!").casefold()
                          for text in [snapshot["question"], *(c["title"] for c in cards)])
             if copied:
