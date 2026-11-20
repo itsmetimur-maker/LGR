@@ -70,6 +70,34 @@ def _condition_options(observation):
     return options
 
 
+def _conditions_from_cards(pair):
+    """Recover distinct factor mentions when the model cannot align its quotes."""
+    hypotheses, observations = pair
+
+    def stems(text):
+        # Short prefixes cover common Russian case endings (пачка / пачку).
+        return {word[:4] for word in re.findall(r"[^\W\d_]{4,}", text.casefold())
+                if word not in {"причина", "гипотеза", "влияние", "может", "зависит"}}
+
+    names = [stems(h["title"]) for h in hypotheses]
+    rows = []
+    for observation in observations:
+        clauses = _condition_options(dict(body=observation["body"], title=""))[1:]
+        row = []
+        for j in (0, 1):
+            words = names[j] - names[1 - j]
+            matches = [c for c in clauses if words & stems(c)]
+            if len(matches) != 1:
+                return None
+            row.append(matches[0])
+        if row[0] == row[1]:
+            return None
+        rows.append(row)
+    if any(rows[0][j].casefold() == rows[1][j].casefold() for j in (0, 1)):
+        return None
+    return rows
+
+
 def _research_sections(result, pair, plan):
     hypotheses, observations = pair
     refs = [c["id"] for c in hypotheses + observations]
@@ -215,8 +243,19 @@ def analyze_map(ai, data):
         if pair:
             grounded = _research_sections(result, pair, design)
             if not grounded and not (isinstance(design, dict) and design.get("crossable") is False):
-                issues.append("next: перепроверь design; состояния должны быть дословно в соответствующей записи.")
-                result["next"]["text"] = "Не удалось однозначно сопоставить условия с гипотезами. Сверьте, какое условие из первой записи можно сочетать с условием из второй, сохранив остальные условия."
+                conditions = _conditions_from_cards(pair)
+                if conditions:
+                    first, second = conditions
+                    observations = pair[1]
+                    result["next"] = {"cards": list(result["basis"]["cards"]), "text": (
+                        f"Если условия можно менять независимо, проведите третью серию: "
+                        f"сочетайте «{first[0]}» из первой записи с условием «{second[1]}» из второй. "
+                        f"Сохраните остальные условия и объём серии. Запишите тот же показатель, "
+                        f"что в исходных наблюдениях («{observations[0]['title']}», "
+                        f"«{observations[1]['title']}»). Сравните результат с каждой серией отдельно.")}
+                else:
+                    issues.append("next: перепроверь design; состояния должны быть дословно в соответствующей записи.")
+                    result["next"]["text"] = "Не удалось однозначно сопоставить условия с гипотезами. Сверьте, какое условие из первой записи можно сочетать с условием из второй, сохранив остальные условия."
 
         for section, items in sources.items():
             if not items:

@@ -109,3 +109,16 @@ class ReasoningAnalysisTest(unittest.TestCase):
         result = analyze_map(ai, data)["analysis"]
         self.assertIn("warning", result["next"])
         self.assertNotIn("Пачка В", result["next"]["text"])
+
+        hypotheses[0]["title"] = "Причина в пачке бумаги"
+        hypotheses[1]["title"] = "Причина в положении направляющей"
+        design.update(o1h1="", o1h2="", o2h1="", o2h2="", measure="")
+        part = analyze_map(ai, data)["analysis"]["next"]
+        self.assertNotIn("warning", part)
+        self.assertIn("Пачка А", part["text"])
+        self.assertIn("поправили боковую направляющую", part["text"])
+        self.assertIn("4 из 10 с перекосом", part["text"])
+        self.assertEqual(set(part["cards"]), {"o1", "o2", "h1", "h2"})
+
+        observations[0]["body"] += " Проверяли ещё одну пачку."
+        self.assertIn("warning", analyze_map(ai, data)["analysis"]["next"])
