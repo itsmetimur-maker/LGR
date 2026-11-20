@@ -153,6 +153,8 @@ class ReasoningAnalysisTest(unittest.TestCase):
                                  _require=lambda: None, client=lambda: SimpleNamespace(chat=chat))
             response = analyze_map(ai, snapshot)
             result = response["analysis"]
+            self.assertEqual(response["action"], "answer")
+            self.assertEqual(response["target"], nodes[3]["id"])
             self.assertEqual(response["summary"], result["next"]["text"])
             self.assertIn("пачку Б", result["gap"]["text"])
             self.assertIn("направляющая в исходном положении", result["gap"]["text"])
@@ -169,3 +171,21 @@ class ReasoningAnalysisTest(unittest.TestCase):
         for section in ("gap", "next"):
             self.assertTrue(result[section]["text"].startswith("В первой серии"))
             self.assertIn("Направляющая после регулировки", result[section]["text"])
+
+    def test_answer_round_finishes_with_observation_in_context(self):
+        card = dict(id="n1", type="Наблюдение", title="Вторая серия",
+                    body="Уточнение разбора: Что сделали?\nОтвет пользователя: Не помню.")
+        snapshot = dict(title="Принтер", question="Что делать?", mode="research", status="",
+                        result="", nodes=[card], edges=[], conclude=True)
+        def chat(model, messages, **kwargs):
+            self.assertEqual(json.loads(messages[-1]["content"])["nodes"], [card])
+            self.assertNotIn("action", kwargs["schema"]["required"])
+            out = {k: dict(text="Данных недостаточно.", cards=["n1"])
+                   for k in ("question", "basis", "gap", "next")}
+            return {"content": json.dumps(dict(out, summary="Причину пока установить нельзя."))}
+
+        ai = SimpleNamespace(settings=lambda: dict(model="test", numCtx=8192, keepAlive="5m"),
+                             _require=lambda: None, client=lambda: SimpleNamespace(chat=chat))
+        response = analyze_map(ai, snapshot)
+        self.assertEqual(response["action"], "finish")
+        self.assertEqual(response["summary"], "Причину пока установить нельзя.")

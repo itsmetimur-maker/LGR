@@ -75,9 +75,9 @@ const Reasoning = (() => {
   function selectNode(id){state.selectedNodeId=current()?.nodes.some(n=>n.id===id)?id:null;notify();}
   function update(patch){const r=current();if(!r)return;Object.assign(r,patch);changed();}
   function remove(id){const i=state.items.findIndex(x=>x.id===id);if(i<0)return;state.items.splice(i,1);if(state.currentId===id){state.currentId=state.items[0]?.id||null;state.selectedNodeId=null;}persist();}
-  function addNode(type='fact') {
+  function addNode(type='fact', title=NODE_TYPES[type], body='') {
     const r=current();if(!r||!NODE_TYPES[type])return null;
-    const i=r.nodes.length, n=normalizeNode({id:uid('node'),type,title:NODE_TYPES[type],x:80+(i%4)*210,y:70+Math.floor(i/4)*150});
+    const i=r.nodes.length, n=normalizeNode({id:uid('node'),type,title,body,x:80+(i%4)*210,y:70+Math.floor(i/4)*150});
     r.nodes.push(n);state.selectedNodeId=n.id;changed();return n;
   }
   function updateNode(id,patch){const r=current(),n=r?.nodes.find(x=>x.id===id);if(!n)return;Object.assign(n,patch);changed();}

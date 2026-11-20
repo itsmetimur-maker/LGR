@@ -70,7 +70,16 @@ const ReasoningView = {
     const labels = {question:r.mode === 'research' ? 'Исследовательский вопрос' : 'Вопрос и критерий', basis:r.mode === 'research' ? 'Анализ гипотез' : 'Основание гипотезы', gap:'Чего не хватает', next:'Следующая проверка'};
     const cards = new Map(JSON.parse(state.snapshot).nodes.map(n => [n.id, n.title]));
     const summary = Reasoning.esc(state.summary || state.analysis.next.text);
-    return '<section><h3>Практический вывод</h3><p>' + summary + '</p>' +
+    let controls = '<button class="btn" data-act="reasoningSaveConclusion">Сохранить вывод в схеме</button>';
+    if (state.action === 'answer' || state.action === 'observe') {
+      const label = state.targetId
+        ? 'Дополните наблюдение «' + Reasoning.esc(r.nodes.find(n => n.id === state.targetId).title) + '»'
+        : 'Добавьте в схему наблюдение';
+      controls = '<label class="fld"><span>' + label + '</span><textarea class="inp" rows="2" ' +
+        'id="reasoningAnswer" placeholder="Запишите своими словами, что вы видели или помните"></textarea></label>' +
+        '<button class="btn primary" data-act="reasoningSubmitAnswer">Записать и получить вывод</button>';
+    }
+    return '<section><h3>Практический вывод</h3><p>' + summary + '</p>' + controls +
       '<details><summary class="btn">Полный анализ</summary>' + Object.entries(labels).map(([key, label]) => {
       const part = state.analysis[key];
       const refs = [...new Set(part.cards)].map(id => Reasoning.esc(cards.get(id))).join(' · ');
@@ -80,14 +89,36 @@ const ReasoningView = {
         (refs ? '<p class="muted small">Карточки: ' + refs + '</p>' : '');
     }).join('') + '</details></section><hr>';
   },
-  async analyze() {
+  submitAnswer() {
+    const r = Reasoning.current();
+    const state = this.analyses.get(r?.id);
+    if (!state || state.snapshot !== this.analysisSnapshot(r)) return;
+    const answer = document.getElementById('reasoningAnswer')?.value.trim();
+    if (!answer) return toast('Введите ответ или напишите «не помню».');
+    const note = 'Уточнение разбора: ' + state.summary + '\nОтвет пользователя: ' + answer;
+    const node = r.nodes.find(n => n.id === state.targetId);
+    if (node) Reasoning.updateNode(node.id, {body:[node.body, note].filter(Boolean).join('\n\n')});
+    else Reasoning.addNode('observation', answer.slice(0, 80), note);
+    App.renderView();
+    if (Reasoning.saveState === 'error') return toast('Ошибка сохранения. Экспортируйте карту.', 'bad');
+    return this.analyze(true);
+  },
+  saveConclusion() {
+    const r = Reasoning.current();
+    const state = this.analyses.get(r?.id);
+    if (!state || state.snapshot !== this.analysisSnapshot(r) || !state.summary) return;
+    Reasoning.addNode('conclusion', 'Вывод по вопросу', state.summary);
+    App.renderView();
+  },
+  async analyze(conclude = false) {
     const r = Reasoning.current();
     if (!r) return;
     if (!r.nodes.length) return toast('Добавьте хотя бы одну карточку.');
     const snapshot = this.analysisSnapshot(r);
     const prior = this.analyses.get(r.id);
     if (prior?.pending && prior.snapshot === snapshot) return;
-    const state = {snapshot, pending:true};
+    conclude = conclude || Boolean(prior?.conclude && prior.snapshot === snapshot);
+    const state = {snapshot, pending:true, conclude};
     this.analyses.set(r.id, state);
     const refresh = () => {
       const panel = document.getElementById('reasoningAnalysis');
@@ -96,11 +127,15 @@ const ReasoningView = {
     refresh();
     try {
       const response = await fetch('api/ai/reasoning', {method:'POST',
-        headers:{'Content-Type':'application/json'}, body:snapshot});
+        headers:{'Content-Type':'application/json'}, body:conclude
+          ? JSON.stringify({...JSON.parse(snapshot), conclude:true}) : snapshot});
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Разбор не выполнен.');
       state.analysis = data.analysis;
-      state.summary = data.summary;
+      state.summary = data.summary || data.analysis.next.text;
+      state.action = data.action;
+      const index = JSON.parse(snapshot).nodes.findIndex(n => n.id === data.target);
+      state.targetId = r.nodes[index]?.id;
     } catch (error) {
       state.error = error.message || 'Не удалось выполнить разбор.';
     } finally {
