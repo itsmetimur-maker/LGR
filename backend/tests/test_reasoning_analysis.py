@@ -210,3 +210,22 @@ class ReasoningAnalysisTest(unittest.TestCase):
         self.assertIn("достаточно", response["analysis"]["gap"]["text"])
         self.assertIn("вокруг квартала", response["analysis"]["next"]["text"])
         self.assertNotIn("Проверьте", response["analysis"]["next"]["text"])
+
+    def test_unknown_preferred_option_prompts_before_accepting_fallback(self):
+        nodes = [dict(id=k, type=t, title=n, body=b) for k,t,n,b in [
+            ("window","Альтернатива","Столик у окна","Здесь мне удобнее."),
+            ("door","Альтернатива","Столик у двери","Рядом есть розетка."),
+            ("power","Критерий","Можно подключить ноутбук","Нужна свободная розетка в пределах шнура.")]]
+        snapshot = dict(title="Кафе", question="Хочу к окну, если можно подключить ноутбук. Где сесть?",
+                        mode="goal", status="", result="", nodes=nodes, edges=[])
+        def chat(model, messages, **kwargs):
+            out = {k: dict(text="Сядьте у двери.", cards=[]) for k in ("question","basis","gap","next")}
+            return {"content": json.dumps(dict(out, choice="door", unconfirmedPreference="window",
+                                               action="finish", summary="Сядьте у двери."))}
+        ai = SimpleNamespace(settings=lambda: dict(model="test", numCtx=8192, keepAlive="5m"),
+                             _require=lambda: None, client=lambda: SimpleNamespace(chat=chat))
+        response = analyze_map(ai, snapshot)
+        self.assertEqual(response["action"], "answer")
+        self.assertIn("Столик у окна", response["summary"])
+        self.assertIn("розетка", response["summary"])
+        self.assertNotIn("двери", response["summary"])

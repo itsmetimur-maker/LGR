@@ -216,11 +216,16 @@ def analyze_map(ai, data):
                      and len(cards) == len(alternatives) + 1)
     if simple_choice:
         schema["properties"]["choice"] = {"type": "string", "enum": ["", *alternatives]}
-        schema["required"].append("choice")
+        schema["properties"]["unconfirmedPreference"] = {"type": "string", "enum": ["", *alternatives]}
+        schema["required"].extend(["choice", "unconfirmedPreference"])
         system += (" Сравни сведения в описаниях вариантов с критерием. Если только один вариант "
                    "подходит, укажи его ID в choice, объясни выбор обычными словами в summary "
                    "и приведи значения из карточек. Для лимита укажи запас, если его можно вычислить. "
-                   "При неопределённости верни пустую строку. Для разового решения не требуй "
+                   "Сначала проверь условное предпочтение из вопроса: если человек предпочитает "
+                   "один вариант, но выполнение критерия для него неизвестно, укажи ID этого варианта "
+                   "в unconfirmedPreference, оставь choice пустым и задай один вопрос. Отсутствие сведений "
+                   "не означает, что вариант не подходит. Иначе оставь unconfirmedPreference пустым. "
+                   "При неопределённости выбора верни в choice пустую строку. Для разового решения не требуй "
                    "повторных наблюдений, если указанных значений достаточно.")
     concluding = data.get("conclude") is True
     pair = _paired_research(cards, links) if research and not concluding else None
@@ -296,6 +301,7 @@ def analyze_map(ai, data):
             summary = summary.strip() if isinstance(summary, str) else ""
             action = result.pop("action", "finish") if isinstance(result, dict) else "finish"
             choice = result.pop("choice", "") if simple_choice and isinstance(result, dict) else ""
+            preference = result.pop("unconfirmedPreference", "") if simple_choice and isinstance(result, dict) else ""
             target = None
             design = result.pop("design", None) if pair and isinstance(result, dict) else None
             if reply.get("doneReason") == "length" or not isinstance(result, dict) or set(result) != set(sections):
@@ -313,7 +319,17 @@ def analyze_map(ai, data):
                                   lambda m: f"«{titles[m[0]]}»" if m[0] in titles else m[0], part["text"])
         if not research:
             _ground_comparison(result, cards, snapshot["question"], issues)
-        if simple_choice and choice in alternatives:
+        if simple_choice and preference in alternatives and not concluding:
+            criterion = next(c for c in cards if c["id"] == criteria[0])
+            condition = criterion["body"].strip() or criterion["title"]
+            refs = [preference, criterion["id"]]
+            summary = f"Подходит ли вариант «{titles[preference]}»? {condition}"
+            result["gap"] = {"text": f"Нужно уточнить, выполняется ли условие для варианта «{titles[preference]}».",
+                             "cards": refs}
+            result["next"] = {"text": summary, "cards": refs}
+            action = "answer"
+            issues = [issue for issue in issues if not issue.startswith("next:")]
+        elif simple_choice and choice in alternatives:
             refs = alternatives + criteria
             result["gap"] = {"text": "Для этого выбора сведений достаточно.", "cards": refs}
             result["next"] = {"text": f"Выберите вариант «{titles[choice]}».", "cards": [choice, *criteria]}
