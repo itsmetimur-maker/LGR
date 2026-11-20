@@ -18,11 +18,14 @@ class ReasoningAnalysisTest(unittest.TestCase):
 
         def chat(model, messages, **kwargs):
             assert json.loads(messages[-1]["content"]) == snapshot
-            return {"content": json.dumps(output)}
+            self.assertIn("summary", kwargs["schema"]["required"])
+            return {"content": json.dumps(dict(output, summary="Запишите, повторится ли случай."))}
 
         ai = SimpleNamespace(settings=lambda: dict(model="test", numCtx=8192, keepAlive="5m"),
                              _require=lambda: None, client=lambda: SimpleNamespace(chat=chat))
-        self.assertEqual(analyze_map(ai, snapshot)["analysis"], output)
+        response = analyze_map(ai, snapshot)
+        self.assertEqual(response["analysis"], output)
+        self.assertEqual(response["summary"], "Запишите, повторится ли случай.")
         output["basis"]["cards"] = ["unknown"]
         with self.assertRaises(OllamaError):
             analyze_map(ai, snapshot)
@@ -140,6 +143,7 @@ class ReasoningAnalysisTest(unittest.TestCase):
             def chat(model, messages, **kwargs):
                 out = {k: dict(text="Оба фактора изменились.", cards=[])
                        for k in ("question", "basis", "gap", "next")}
+                out["summary"] = "Переставьте направляющую."
                 out["design"] = dict(crossable=crossable, o1h1="Пачка А", o1h2="направляющая в исходном положении",
                                      o2h1="Перед серией поставили пачку Б", o2h2="Печатали тот же документ",
                                      measure="число листов с перекосом")
@@ -147,7 +151,9 @@ class ReasoningAnalysisTest(unittest.TestCase):
 
             ai = SimpleNamespace(settings=lambda: dict(model="test", numCtx=8192, keepAlive="5m"),
                                  _require=lambda: None, client=lambda: SimpleNamespace(chat=chat))
-            result = analyze_map(ai, snapshot)["analysis"]
+            response = analyze_map(ai, snapshot)
+            result = response["analysis"]
+            self.assertEqual(response["summary"], result["next"]["text"])
             self.assertIn("пачку Б", result["gap"]["text"])
             self.assertIn("направляющая в исходном положении", result["gap"]["text"])
             self.assertEqual(result["next"]["text"], "Во второй серии направляющая оставалась "

@@ -104,13 +104,12 @@ def _conditions_from_cards(pair):
     return rows
 
 
-def _research_sections(result, pair, plan):
+def _research_sections(result, pair, plan, conditions):
     hypotheses, observations = pair
     refs = [c["id"] for c in hypotheses + observations]
     result["basis"] = {"cards": refs, "text": (
         "На карте обе гипотезы опираются на обе записи; "
         "по одним этим связям установить причину нельзя.")}
-    conditions = _conditions_from_cards(pair)
     if conditions:
         for i, row in enumerate(conditions):
             if None in row:
@@ -241,6 +240,22 @@ def analyze_map(ai, data):
             "с его конкретным состоянием, а в measure назови наблюдаемый исход и размер "
             "серии, если он указан. При нехватке данных верни false и пустые строки."
         )
+    conditions = _conditions_from_cards(pair) if pair else None
+    schema["properties"]["summary"] = {"type": "string"}
+    schema["required"].append("summary")
+    system += (
+        " В summary ответь человеку на его исходный вопрос двумя-тремя короткими фразами. "
+        "Что уже понятно? Что конкретно сделать сейчас и на что посмотреть? Если сначала нужно "
+        "что-то уточнить, задай один понятный вопрос. Используй обычные слова, названия предметов "
+        "и числа из записей. Обходись без номеров карточек и терминов анализа. "
+        "Не выдумывай причину или результат проверки."
+    )
+    if conditions and all(all(row) for row in conditions):
+        system += (
+            " Если эти условия можно менять независимо, для summary предложи попробовать вместе "
+            "первое условие первой серии и второе условие второй серии. Назови сами действия, "
+            "объём и наблюдаемый результат из записей."
+        )
     sources = _map_evidence(cards, links)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": payload}]
     client = ai.client()
@@ -249,6 +264,8 @@ def analyze_map(ai, data):
                             num_ctx=settings["numCtx"], num_predict=1100 if pair else 850, keep_alive=settings["keepAlive"])
         try:
             result = json.loads(reply["content"])
+            summary = result.pop("summary", "") if isinstance(result, dict) else ""
+            summary = summary.strip() if isinstance(summary, str) else ""
             design = result.pop("design", None) if pair and isinstance(result, dict) else None
             if reply.get("doneReason") == "length" or not isinstance(result, dict) or set(result) != set(sections):
                 raise ValueError
@@ -266,9 +283,10 @@ def analyze_map(ai, data):
         if not research:
             _ground_comparison(result, cards, snapshot["question"], issues)
         if pair:
-            grounded = _research_sections(result, pair, design)
+            grounded = _research_sections(result, pair, design, conditions)
+            if conditions and any(None in row for row in conditions):
+                summary = result["next"]["text"]
             if not grounded and not (isinstance(design, dict) and design.get("crossable") is False):
-                conditions = _conditions_from_cards(pair)
                 if conditions:
                     first, second = conditions
                     observations = pair[1]
@@ -302,10 +320,12 @@ def analyze_map(ai, data):
             if copied:
                 issues.append(f"{section}: раскрой смысл, простое повторение заголовка или вопроса недостаточно.")
         if not issues:
-            return {"analysis": result}
+            break
         if attempt == 0:
             messages = [messages[0], {"role": "user", "content": payload + "\nУточни разбор: " + " ".join(issues)}]
     for section in sections:
         if any(message.startswith(section + ":") for message in issues):
             result[section]["warning"] = "Связь текста разбора с основанием требует проверки."
-    return {"analysis": result}
+    if not summary or result["next"].get("warning"):
+        summary = result["next"]["text"]
+    return {"analysis": result, "summary": summary}

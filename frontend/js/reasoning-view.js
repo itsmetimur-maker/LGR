@@ -67,16 +67,18 @@ const ReasoningView = {
     if (state.snapshot !== this.analysisSnapshot(r)) return '<p class="muted small">Карта изменилась. Запустите разбор ещё раз.</p>';
     if (state.pending) return '<p class="muted">ИИ разбирает карту…</p>';
     if (state.error) return '<p role="alert">' + Reasoning.esc(state.error) + '</p>';
-    const labels = {question:r.mode === 'research' ? 'Исследовательский вопрос' : 'Вопрос и критерий', basis:r.mode === 'research' ? 'Основания гипотез' : 'Основание гипотезы', gap:'Чего не хватает', next:'Следующая проверка'};
+    const labels = {question:r.mode === 'research' ? 'Исследовательский вопрос' : 'Вопрос и критерий', basis:r.mode === 'research' ? 'Анализ гипотез' : 'Основание гипотезы', gap:'Чего не хватает', next:'Следующая проверка'};
     const cards = new Map(JSON.parse(state.snapshot).nodes.map(n => [n.id, n.title]));
-    return '<section><h3>ИИ-разбор карты</h3>' + Object.entries(labels).map(([key, label]) => {
+    const summary = Reasoning.esc(state.summary || state.analysis.next.text);
+    return '<section><h3>Практический вывод</h3><p>' + summary + '</p>' +
+      '<details><summary class="btn">Полный анализ</summary>' + Object.entries(labels).map(([key, label]) => {
       const part = state.analysis[key];
       const refs = [...new Set(part.cards)].map(id => Reasoning.esc(cards.get(id))).join(' · ');
       const evidence = (part.evidence || []).map(note => '<p class="small">' + Reasoning.esc(note) + '</p>').join('');
       const warning = part.warning ? '<p class="muted small">' + Reasoning.esc(part.warning) + '</p>' : '';
       return '<h4>' + label + '</h4><p>' + Reasoning.esc(part.text) + '</p>' + evidence + warning +
         (refs ? '<p class="muted small">Карточки: ' + refs + '</p>' : '');
-    }).join('') + '</section><hr>';
+    }).join('') + '</details></section><hr>';
   },
   async analyze() {
     const r = Reasoning.current();
@@ -98,6 +100,7 @@ const ReasoningView = {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Разбор не выполнен.');
       state.analysis = data.analysis;
+      state.summary = data.summary;
     } catch (error) {
       state.error = error.message || 'Не удалось выполнить разбор.';
     } finally {
