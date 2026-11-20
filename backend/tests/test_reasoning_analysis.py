@@ -229,3 +229,19 @@ class ReasoningAnalysisTest(unittest.TestCase):
         self.assertIn("Столик у окна", response["summary"])
         self.assertIn("розетка", response["summary"])
         self.assertNotIn("двери", response["summary"])
+
+        answer = "Да, у окна есть свободная розетка, шнур достаёт"
+        nodes.append(dict(id="reply", type="Наблюдение", title=answer,
+                          body=f'Уточнение разбора: {response["summary"]}\nОтвет пользователя: {answer}'))
+        def final_chat(model, messages, **kwargs):
+            self.assertIn("answerStatus", kwargs["schema"]["required"])
+            out = {k: dict(text="Проверьте розетку у двери.", cards=[])
+                   for k in ("question", "basis", "gap", "next")}
+            return {"content": json.dumps(dict(out, choice="door", unconfirmedPreference="",
+                                               answerStatus="confirmed", summary="Сравните ещё раз."))}
+        ai.client = lambda: SimpleNamespace(chat=final_chat)
+        for conclude in (True, False):
+            response = analyze_map(ai, dict(snapshot, conclude=conclude))
+            self.assertEqual(response["action"], "finish")
+            self.assertIn("Столик у окна", response["summary"])
+            self.assertEqual(response["analysis"]["basis"]["text"], answer)

@@ -212,8 +212,19 @@ def analyze_map(ai, data):
     research = snapshot["mode"] in ("Исследовательское", "research")
     alternatives = [c["id"] for c in cards if c["type"] == "Альтернатива"]
     criteria = [c["id"] for c in cards if c["type"] == "Критерий"]
+    by_id = {c["id"]: c for c in cards}
+    replies = [c for c in cards if c["type"] == "Наблюдение"]
+    answered = None
+    if not research and len(criteria) == 1 and len(replies) == 1 and len(cards) == len(alternatives) + 2:
+        criterion = by_id[criteria[0]]
+        condition = criterion["body"].strip() or criterion["title"]
+        asked, sep, answer = replies[0]["body"].partition("\nОтвет пользователя: ")
+        matches = [a for a in alternatives if asked ==
+                   f"Уточнение разбора: Подходит ли вариант «{titles[a]}»? {condition}"]
+        if sep and answer.strip() and len(matches) == 1:
+            answered = matches[0]
     simple_choice = (not research and len(alternatives) >= 2 and len(criteria) == 1
-                     and len(cards) == len(alternatives) + 1)
+                     and (len(cards) == len(alternatives) + 1 or answered is not None))
     if simple_choice:
         schema["properties"]["choice"] = {"type": "string", "enum": ["", *alternatives]}
         schema["properties"]["unconfirmedPreference"] = {"type": "string", "enum": ["", *alternatives]}
@@ -227,7 +238,14 @@ def analyze_map(ai, data):
                    "не означает, что вариант не подходит. Иначе оставь unconfirmedPreference пустым. "
                    "При неопределённости выбора верни в choice пустую строку. Для разового решения не требуй "
                    "повторных наблюдений, если указанных значений достаточно.")
-    concluding = data.get("conclude") is True
+    if answered:
+        schema["properties"]["answerStatus"] = {"type": "string", "enum": ["confirmed", "denied", "unclear"]}
+        schema["required"].append("answerStatus")
+        system += (f" Для варианта {answered} уже записан ответ. В answerStatus укажи, "
+                   "подтвердил ли ответ пользователя выполнение всего условия для этого варианта. "
+                   "Учитывай оговорки и отрицания. При отрицательном или неясном ответе проверь "
+                   "описания остальных вариантов и предложи подходящий по уже известным сведениям.")
+    concluding = data.get("conclude") is True or answered is not None
     pair = _paired_research(cards, links) if research and not concluding else None
     if pair and any("\nОтвет пользователя: " in obs["body"] for obs in pair[1]):
         # Free-form replies can be "да" or "не помню"; interpret them alongside their question.
@@ -302,6 +320,7 @@ def analyze_map(ai, data):
             action = result.pop("action", "finish") if isinstance(result, dict) else "finish"
             choice = result.pop("choice", "") if simple_choice and isinstance(result, dict) else ""
             preference = result.pop("unconfirmedPreference", "") if simple_choice and isinstance(result, dict) else ""
+            status = result.pop("answerStatus", "") if answered and isinstance(result, dict) else ""
             target = None
             design = result.pop("design", None) if pair and isinstance(result, dict) else None
             if reply.get("doneReason") == "length" or not isinstance(result, dict) or set(result) != set(sections):
@@ -319,7 +338,15 @@ def analyze_map(ai, data):
                                   lambda m: f"«{titles[m[0]]}»" if m[0] in titles else m[0], part["text"])
         if not research:
             _ground_comparison(result, cards, snapshot["question"], issues)
-        if simple_choice and preference in alternatives and not concluding:
+        if answered and status == "confirmed":
+            refs = [answered, criteria[0], replies[0]["id"]]
+            summary = f"Выберите вариант «{titles[answered]}». Вы подтвердили, что он вам подходит."
+            result["basis"] = {"text": answer.strip(), "cards": refs}
+            result["gap"] = {"text": "Вы уточнили решающее условие.", "cards": refs}
+            result["next"] = {"text": summary, "cards": refs}
+            issues = [msg for msg in issues if not msg.startswith(("gap:", "next:"))]
+            action = "finish"
+        elif simple_choice and preference in alternatives and not concluding:
             criterion = next(c for c in cards if c["id"] == criteria[0])
             condition = criterion["body"].strip() or criterion["title"]
             refs = [preference, criterion["id"]]
