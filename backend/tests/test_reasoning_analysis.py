@@ -122,3 +122,35 @@ class ReasoningAnalysisTest(unittest.TestCase):
 
         observations[0]["body"] += " Проверяли ещё одну пачку."
         self.assertIn("warning", analyze_map(ai, data)["analysis"]["next"])
+
+    def test_missing_factor_overrides_claim_that_both_changed(self):
+        nodes = [dict(id=str(i), type=kind, title=title, body=body)
+                 for i, (kind, title, body) in enumerate([
+                     ("Гипотеза", "Причина в пачке бумаги", ""),
+                     ("Гипотеза", "Причина в положении направляющей", ""),
+                     ("Наблюдение", "Первая серия: 4 листа из 10 пошли с перекосом",
+                      "Один принтер, тот же лоток и документ. Пачка А, направляющая в исходном положении."),
+                     ("Наблюдение", "Вторая серия: все 10 листов прошли ровно",
+                      "Печатали тот же документ. Перед серией поставили пачку Б.")])]
+        edges = [dict(source=h["id"], target=o["id"], type="Основано на", context="")
+                 for h in nodes[:2] for o in nodes[2:]]
+        snapshot = dict(title="Проверка", question="Как различить версии?", mode="research",
+                        status="", result="", nodes=nodes, edges=edges)
+        for crossable in (True, False):
+            def chat(model, messages, **kwargs):
+                out = {k: dict(text="Оба фактора изменились.", cards=[])
+                       for k in ("question", "basis", "gap", "next")}
+                out["design"] = dict(crossable=crossable, o1h1="Пачка А", o1h2="направляющая в исходном положении",
+                                     o2h1="Перед серией поставили пачку Б", o2h2="Печатали тот же документ",
+                                     measure="число листов с перекосом")
+                return {"content": json.dumps(out)}
+
+            ai = SimpleNamespace(settings=lambda: dict(model="test", numCtx=8192, keepAlive="5m"),
+                                 _require=lambda: None, client=lambda: SimpleNamespace(chat=chat))
+            result = analyze_map(ai, snapshot)["analysis"]
+            self.assertIn("пачку Б", result["gap"]["text"])
+            for section in ("gap", "next"):
+                self.assertIn("второй серии", result[section]["text"])
+                self.assertIn("направляющая в исходном положении", result[section]["text"])
+                self.assertNotIn("Оба фактора изменились", result[section]["text"])
+                self.assertNotIn("warning", result[section])

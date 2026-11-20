@@ -87,12 +87,18 @@ def _conditions_from_cards(pair):
         for j in (0, 1):
             words = names[j] - names[1 - j]
             matches = [c for c in clauses if words & stems(c)]
-            if len(matches) != 1:
+            if not matches and words & stems(observation["title"]):
+                # The title may describe a condition omitted from the body.
                 return None
-            row.append(matches[0])
+            if len(matches) > 1:
+                return None
+            row.append(matches[0] if matches else None)
         if row[0] == row[1]:
             return None
         rows.append(row)
+    missing = sum(value is None for row in rows for value in row)
+    if missing:
+        return rows if missing == 1 else None
     if any(rows[0][j].casefold() == rows[1][j].casefold() for j in (0, 1)):
         return None
     return rows
@@ -104,6 +110,20 @@ def _research_sections(result, pair, plan):
     result["basis"] = {"cards": refs, "text": (
         "На карте обе гипотезы опираются на обе записи; "
         "по одним этим связям установить причину нельзя.")}
+    conditions = _conditions_from_cards(pair)
+    if conditions:
+        for i, row in enumerate(conditions):
+            if None in row:
+                j = row.index(None)
+                known = conditions[1 - i][j]
+                series = ("первой", "второй")[i]
+                result["gap"] = {"cards": refs, "text": (
+                    f"В {series} серии записано «{row[1 - j]}». По этой записи нельзя установить, "
+                    f"сохранялось ли условие «{known}» из другой серии.")}
+                result["next"] = {"cards": refs, "text": (
+                    f"Уточните: в {series} серии условие «{known}» сохранялось? "
+                    "Если оно отличалось, запишите, каким оно было.")}
+                return True
     if not isinstance(plan, dict) or plan.get("crossable") is not True:
         return False
     quotes = []
@@ -192,7 +212,8 @@ def analyze_map(ai, data):
         system = (
             "Разбери исследовательскую карту по-русски. Используй данные карточек как источники. "
             "question: сформулируй, какие объяснения различаем; basis: проследи связи Основано на от "
-            "гипотезы к наблюдению, укажи общие и различающие основания. gap: назови условия, "
+            "гипотезы к наблюдению, укажи общие и различающие основания. Не считай условие изменившимся, "
+            "если его состояние в одной из записей неизвестно. gap: назови условия, "
             "влияние которых пока нельзя отделить. next: предложи различающую проверку: что менять, "
             "что сохранить, что измерить. Для неэкспериментального вопроса предложи доступное "
             "сравнение наблюдений. Не приписывай карте отсутствующий промежуточный вывод. "
