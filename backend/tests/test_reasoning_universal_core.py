@@ -72,6 +72,9 @@ class UniversalCaseTest(unittest.TestCase):
         case = build_reasoning_case(raw)
         self.assertEqual(case["task"]["method"], "planning")
         self.assertTrue(case["formalPlanningReady"])
+        self.assertEqual(case["formalModel"]["scope"], "task_model")
+        self.assertEqual(case["formalModel"]["status"], "user_defined_premises")
+        self.assertFalse(case["formalModel"]["verifiedInWorld"])
         self.assertEqual(assess_reasoning_state(raw)["phase"], "solve")
 
     def test_planning_next_step_does_not_call_local_model(self):
