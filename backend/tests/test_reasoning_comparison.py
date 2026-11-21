@@ -160,6 +160,21 @@ class ComparisonTest(unittest.TestCase):
         self.assertFalse(matrix["evidence"]["d1"]["verified"])
         self.assertEqual(matrix["rows"][0]["assessments"][0]["status"], "unknown")
 
+    def test_derived_argument_is_not_a_primary_evidence_source(self):
+        # User-approved working links must not become independent proof in a
+        # subsequent AI comparison.
+        data = dict(DATA, nodes=DATA["nodes"] + [{
+            "id": "arg1", "type": "Аргумент", "title": "Рабочее утверждение",
+            "body": "Статус: рабочая связь, не проверено."
+        }])
+        ai, calls = fake_ai(result())
+        matrix = compare_alternatives(ai, data)
+        self.assertFalse(matrix["verified"])
+        schema = calls[0][1]["schema"]
+        refs = schema["properties"]["criteria"]["items"]["properties"]["sourceIds"]["items"]["enum"]
+        self.assertIn("f", refs)
+        self.assertNotIn("arg1", refs)
+
     def test_research_mode_uses_hypotheses(self):
         data = dict(DATA, mode="Исследовательское", nodes=[
             dict(n, type="Гипотеза" if n["type"] == "Альтернатива" else n["type"])
