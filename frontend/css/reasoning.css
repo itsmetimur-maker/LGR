@@ -50,3 +50,10 @@
   .reasoning-head{padding:10px}
   .reasoning-canvas-wrap{min-height:260px}
 }
+
+/* История вопросов не расширяет граф: прокрутка только внутри правой панели. */
+.reasoning-dialogue{margin-top:12px;border-top:1px solid var(--border);padding-top:10px}
+.reasoning-dialogue summary{cursor:pointer;font-weight:600;font-size:12px}
+.reasoning-dialogue-entry{padding:9px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.reasoning-dialogue-entry .small{margin:4px 0}
+.reasoning-guidance input[type=checkbox]{width:auto;vertical-align:middle}
