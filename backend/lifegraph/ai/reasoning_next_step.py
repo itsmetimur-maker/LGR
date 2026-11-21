@@ -91,7 +91,7 @@ def _unsupported_pipe_spacing(explanation, dialogue, nodes):
     ]
     for node in nodes:
         body = node.get("body", "")
-        match = re.search(r"Вопрос ИИ:\\s*(.+?)\\nОтвет пользователя:\\s*(.+)", body, re.S)
+        match = re.search(r"Вопрос ИИ:\s*(.+?)\nОтвет пользователя:\s*(.+)", body, re.S)
         if match:
             answered.append((match.group(1), match.group(2)))
     for asked, answer in answered:
