@@ -111,6 +111,13 @@ def build_reasoning_case(data):
         "claims": claims, "sources": source_list, "constraints": constraints,
         "candidates": candidates, "relations": relations,
         "formalPlanningReady": ready,
+        "formalModel": {
+            "scope": "task_model" if data.get("formalPlan") is not None else "not_declared",
+            "status": ("user_defined_premises" if ready else
+                       "pending_explicit_selection" if data.get("formalPlan") is not None else "absent"),
+            "verifiedInWorld": False,
+            "validated": False,  # validation happens in the deterministic solver
+        },
         "warnings": [
             "Тип карточки «Факт» и слова пользователя не подтверждают техническую достоверность.",
             "Смысловые связи карты не считаются доказанными автоматически.",
