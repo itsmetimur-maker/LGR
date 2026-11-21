@@ -613,6 +613,9 @@ const ReasoningView = {
     return JSON.stringify({
       title: r.title, question: r.question, mode: Reasoning.MODES[r.mode] || r.mode,
       taskKind:r.taskKind||'auto',formalPlan:r.formalPlan||null,
+      dialogue:(r.dialogue||[]).map(d=>({id:d.id,question:d.question,
+        answer:d.answer||'',outcome:d.outcome||'dialogue',cardId:d.cardId||'',
+        cardType:d.cardType||'',reason:d.reason||''})),
       status: Reasoning.STATUSES[r.status] || r.status, result: Reasoning.RESULTS[r.result] || '',
       nodes: r.nodes.map(n => ({id: ids.get(n.id), type: Reasoning.NODE_TYPES[n.type], title: n.title, body: n.body || ''})),
       edges: r.edges.map(e => ({source: ids.get(e.source), target: ids.get(e.target),
