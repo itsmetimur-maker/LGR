@@ -186,6 +186,10 @@ class GuidedNextStepTest(unittest.TestCase):
         from lifegraph.ai.reasoning_next_step import _invalid_user_question
         q = "Где лучше расположить выхлопную трубу для дизельного отопителя в мастерской?"
         self.assertIn("перекладывать", _invalid_user_question(q, MAP["question"], []))
+        self.assertIn("перекладывать", _invalid_user_question(
+            "Как оптимально разместить отопитель?", MAP["question"], []))
+        self.assertEqual(_invalid_user_question(
+            "Какие размеры у мастерской?", MAP["question"], []), "")
 
     def test_unverified_zero_wall_clearance_is_not_safety_conclusion(self):
         from lifegraph.ai.reasoning_next_step import _unverified_safety_claim
