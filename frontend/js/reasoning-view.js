@@ -225,8 +225,11 @@ const ReasoningView = {
             group.map(x=>'<li>'+Reasoning.esc(x.text)+
               (x.modelKind?'<div class="muted">Предложенный ИИ тип: '+
                 Reasoning.esc(workKinds[x.modelKind]||x.modelKind)+'</div>':'')+
+              (x.status==='user_classified'?'<div class="muted">Категория выбрана пользователем</div>':'')+
               (x.reviewNote?'<div class="muted">'+Reasoning.esc(x.reviewNote)+
-                '</div>':'')+'</li>').join('')+
+                '</div>':'')+
+              '<button class="btn sm" data-act="reasoningClassifyWork" data-index="'+
+                d.workItems.indexOf(x)+'">Изменить категорию</button></li>').join('')+
             '</ul></div>':'';
         }).join(''):
         (d.missing.length?
@@ -269,6 +272,50 @@ const ReasoningView = {
       s.data=data;
     }catch(e){s.error=e.message||'Ошибка формализации.';}
     finally{s.pending=false;refresh();}
+  },
+  classifyWorkItem(index) {
+    const r=Reasoning.current(),s=this.formalizations.get(r?.id);
+    if(!r||!s?.data||s.snapshot!==this.analysisSnapshot(r))return toast(
+      'Черновик устарел. Сформируйте модель заново.','bad');
+    const idx=Number(index),items=s.data.workItems||[];
+    if(!Number.isInteger(idx)||idx<0||idx>=items.length)return;
+    const item=items[idx],kinds={
+      input_needed:'Недостающие исходные сведения',
+      verification_needed:'Что необходимо проверить',
+      design_variable:'Что предстоит определить при проектировании',
+      analysis_needed:'Что необходимо рассчитать или оценить',
+      unclear:'Не классифицировано'
+    };
+    const opts=Object.entries(kinds).map(([value,label])=>
+      '<option value="'+value+'"'+(value===item.kind?' selected':'')+'>'+
+        Reasoning.esc(label)+'</option>').join('');
+    const snapshot=s.snapshot;
+    UI.open('<h3>Уточнить назначение пункта</h3>'+
+      '<p>'+Reasoning.esc(item.text)+'</p>'+
+      '<p class="small muted">Исправляется только тип следующего действия, '+
+      'не его истинность и не безопасность решения.</p>'+
+      '<select class="inp" id="reasoningWorkKind">'+opts+'</select>'+
+      '<div class="actions"><button class="btn" data-close>Отмена</button>'+
+      '<button class="btn primary" id="reasoningConfirmWorkKind">Сохранить категорию</button></div>');
+    document.getElementById('reasoningConfirmWorkKind').onclick=()=>{
+      if(Reasoning.current()?.id!==r.id||this.analysisSnapshot(r)!==snapshot)
+        return toast('Карта изменилась; проверьте черновик заново.','bad');
+      const kind=document.getElementById('reasoningWorkKind').value;
+      if(!Object.hasOwn(kinds,kind))return toast('Неизвестная категория.','bad');
+      const updated=Object.fromEntries([
+        ...Object.entries(r.formalizationReviews||{}).filter(([text])=>text!==item.text),
+        [item.text,kind]
+      ].slice(-100));
+      Reasoning.update({formalizationReviews:updated});
+      for(const entry of items)if(entry.text===item.text){
+        entry.modelKind=entry.modelKind||entry.kind;
+        entry.kind=kind;entry.status='user_classified';
+        entry.reviewNote='Категория выбрана пользователем. Содержание не подтверждено.';
+      }
+      s.snapshot=this.analysisSnapshot(Reasoning.current());
+      UI.close();App.renderView();
+      toast('Классификация сохранена в карте как пользовательская поправка.');
+    };
   },
   reviewDraftPlan() {
     const r=Reasoning.current(),s=this.formalizations.get(r?.id);
@@ -744,6 +791,7 @@ const ReasoningView = {
       title: r.title, question: r.question, mode: Reasoning.MODES[r.mode] || r.mode,
       taskKind:r.taskKind||'auto',taskScope:r.taskScope||'auto',
       formalPlan:r.formalPlan||null,
+      formalizationReviews:r.formalizationReviews||{},
       dialogue:(r.dialogue||[]).map(d=>({id:d.id,question:d.question,
         answer:d.answer||'',outcome:d.outcome||'dialogue',cardId:d.cardId||'',
         cardType:d.cardType||'',reason:d.reason||''})),
