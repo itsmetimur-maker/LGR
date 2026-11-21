@@ -83,6 +83,23 @@ class UniversalCaseTest(unittest.TestCase):
         raw = dict(RIVER, formalPlan=None)
         self.assertEqual(suggest_next_step(NotCalled(), raw)["action"], "formalize")
 
+    def test_diagnosis_method_does_not_turn_into_alternative_comparison(self):
+        raw = dict(HEATER, taskKind="diagnosis")
+        self.assertEqual(build_reasoning_case(raw)["task"]["method"], "diagnosis")
+        self.assertEqual(assess_reasoning_state(raw)["phase"], "inspect_structure")
+        class NotCalled:
+            def settings(self):
+                raise AssertionError("Local model should not run during routing")
+        self.assertEqual(suggest_next_step(NotCalled(), raw)["action"], "inspect_structure")
+
+    def test_legacy_map_without_new_fields_is_accepted(self):
+        raw = {key: copy.deepcopy(value) for key, value in HEATER.items()
+               if key not in ("taskKind", "formalPlan")}
+        case = build_reasoning_case(raw)
+        self.assertEqual(case["task"]["method"], "decision")
+        self.assertEqual(case["task"]["methodStatus"], "provisional")
+        self.assertFalse(case["formalPlanningReady"])
+
     def test_sources_are_never_inferred_as_real_world_truth(self):
         case = build_reasoning_case(HEATER)
         source = next(s for s in case["sources"] if s["id"] == "d1")
