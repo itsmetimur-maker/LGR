@@ -289,6 +289,18 @@ def _classify_work_items(missing, kinds):
     ], True
 
 
+def _validate_work_reviews(data):
+    """Only user-picked category labels, never evidence or factual approval."""
+    reviews = data.get("formalizationReviews", {})
+    if not isinstance(reviews, dict) or len(reviews) > 100:
+        raise ValueError("Некорректные пользовательские классификации.")
+    if any(not isinstance(text, str) or not text or len(text) > 250
+           or kind not in WORK_ITEM_KINDS
+           for text, kind in reviews.items()):
+        raise ValueError("Неизвестная категория или некорректная запись классификации.")
+    return reviews
+
+
 def _validate_proposed_plan(plan):
     """Do not use permissive solver defaults for AI-generated rules."""
     if not isinstance(plan, dict):
@@ -312,6 +324,7 @@ def propose_formalization(ai, data):
     task_scope = data.get("taskScope", "auto")
     if task_scope not in TASK_SCOPES:
         raise ValueError("Недопустимая область применимости задачи.")
+    work_reviews = _validate_work_reviews(data)
     settings = ai.settings()
     # Never truncate a map silently; send concise but complete source bodies.
     payload = json.dumps({
@@ -325,6 +338,7 @@ def propose_formalization(ai, data):
                    "type": e.get("type", ""), "context": e.get("context", "")}
                   for e in data.get("edges", [])],
         "existingFormalPlan": data.get("formalPlan") is not None,
+        "reviewedWorkItemKinds": work_reviews,
     }, ensure_ascii=False, separators=(",", ":"))
     estimate = max((len(payload) + 1) // 2, (len(payload.encode("utf-8")) + 2) // 3)
     if estimate + 2900 > settings["numCtx"]:
@@ -405,6 +419,9 @@ def propose_formalization(ai, data):
         "определить система или проектировщик; analysis_needed — "
         "требуется расчёт или оценка по имеющимся вариантам; unclear — сомнение. "
         "Проектные переменные и расчёты не являются вопросами к пользователю. "
+        "reviewedWorkItemKinds — категории, которые пользователь исправил "
+        "в предыдущем черновике. Сохраняй их для ТОЧНО таких же пунктов; "
+        "это лишь тип следующего действия, не доказательство факта. "
         "В missing помещай только конкретные неизвестные данные, измерения "
         "или внешние проверки. Не копируй туда ни одного утверждения из "
         "claims/constraints и не называй недостающим уже известное «отверстия нет». "
@@ -514,6 +531,16 @@ def propose_formalization(ai, data):
                     "ИИ не классифицировал необходимые действия: "
                     "их нельзя считать автоматически вопросами к пользователю."
                 )
+            for item in work_items:
+                reviewed = work_reviews.get(item["text"])
+                if reviewed is not None:
+                    item["modelKind"] = item.get("modelKind", item["kind"])
+                    item["kind"] = reviewed
+                    item["status"] = "user_classified"
+                    item["reviewNote"] = (
+                        "Эту категорию ранее выбрал пользователь. "
+                        "Это не подтверждает содержание утверждения."
+                    )
             dubious = sum(
                 not item["quoteFound"]
                 for item in (answer["claims"] + answer["constraints"] +
