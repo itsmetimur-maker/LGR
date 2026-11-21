@@ -116,9 +116,10 @@ def _audit_draft(answer, source_index, chosen_method, task_scope, case):
         for item in answer[field]:
             refs = item["sourceIds"]
             matched = item["quoteSourceIds"]
-            candidate_only = bool(refs) and all(
+            actual_quote_sources = matched or refs
+            candidate_only = bool(actual_quote_sources) and all(
                 source_index[sid].get("cardType") in ("Альтернатива", "Гипотеза")
-                for sid in refs
+                for sid in actual_quote_sources
             )
             if candidate_only:
                 item["role"] = "inference"
@@ -151,6 +152,16 @@ def _audit_draft(answer, source_index, chosen_method, task_scope, case):
             if len(refs) > len(matched):
                 item["reviewNote"] += (
                     " Не для всех указанных источников найдена именно эта цитата."
+                )
+            if field == "constraints":
+                item["authority"] = (
+                    "unconfirmed_model_premise" if item["role"] == "task_rule"
+                    else "unverified_real_world"
+                )
+                item["reviewNote"] += (
+                    " Обязательность технического требования не подтверждена."
+                    if item["authority"] == "unverified_real_world"
+                    else " Допустимость правила ограничена принятой моделью задачи."
                 )
     known = answer["claims"] + answer["constraints"]
     missing_clean = []
