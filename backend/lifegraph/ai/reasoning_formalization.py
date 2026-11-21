@@ -28,16 +28,16 @@ def _meaningful_words(text):
 
 def _near_repeat(text, known):
     words = _meaningful_words(text)
-    if len(words) < 4:
+    if len(words) < 3:
         return None
     for item in known:
         other = _meaningful_words(item["text"])
-        if len(other) < 4:
+        if len(other) < 3:
             continue
         overlap = len(words & other)
-        if overlap >= 4 and (
-                overlap / len(words | other) >= 0.72 or
-                overlap / min(len(words), len(other)) >= 0.89):
+        if overlap >= 3 and (
+                overlap / len(words | other) >= 0.80 or
+                overlap / min(len(words), len(other)) >= 0.94):
             return item["text"]
     return None
 
