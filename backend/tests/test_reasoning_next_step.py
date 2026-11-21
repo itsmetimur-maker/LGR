@@ -94,5 +94,26 @@ class GuidedNextStepTest(unittest.TestCase):
         self.assertEqual(suggest_next_step(fake_ai(d), snapshot)["action"], "ask")
 
 
+    def test_invalid_reply_is_retried_with_format_instruction(self):
+        valid = dict(action="finish", explanation="Без новых сведений нельзя сделать надёжный вывод; нужно сверить инструкцию.",
+                     cardType="", title="", question="", linkSourceId="", linkType="")
+        responses = iter(['{"action":', json.dumps(valid, ensure_ascii=False)])
+        calls = []
+        def chat(model, messages, **kwargs):
+            calls.append(list(messages))
+            return {"content": next(responses)}
+        ai = fake_ai(valid)
+        ai.client = lambda: SimpleNamespace(chat=chat)
+        result = suggest_next_step(ai, MAP)
+        self.assertEqual(result["action"], "finish")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("нельзя обработать", calls[1][-1]["content"])
+
+    def test_permanently_invalid_reply_has_diagnostic_error(self):
+        ai = fake_ai({})
+        with self.assertRaisesRegex(OllamaError, "трижды"):
+            suggest_next_step(ai, MAP)
+
+
 if __name__ == "__main__":
     unittest.main()
