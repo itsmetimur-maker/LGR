@@ -26,6 +26,9 @@ def build_reasoning_case(data):
     chosen = data.get("taskKind", "auto")
     if chosen not in TASK_KINDS:
         raise ValueError("Неизвестный метод рассуждения.")
+    task_scope = data.get("taskScope", "auto")
+    if task_scope not in ("auto", "actual", "task_model"):
+        raise ValueError("Неизвестная область применимости задачи.")
     node_ids = set()
     source_list, claims, constraints, candidates = [], [], [], []
     for n in nodes:
@@ -105,7 +108,7 @@ def build_reasoning_case(data):
     return {
         "task": {"question": question.strip(), "method": method,
                  "methodStatus": method_status, "methodReason": method_reason,
-                 "goal": "resolve_question"},
+                 "scope": task_scope, "goal": "resolve_question"},
         "counts": {"cards": len(nodes), "edges": len(edges), "answers": len(dialogue),
                    "candidates": len(candidates), "constraints": len(constraints)},
         "claims": claims, "sources": source_list, "constraints": constraints,
