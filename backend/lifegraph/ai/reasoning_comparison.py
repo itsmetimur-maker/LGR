@@ -41,7 +41,7 @@ def compare_alternatives(ai, data):
     dialogue_ids = [d.get("id") for d in dialogue if isinstance(d.get("id"), str) and d["id"]]
     if len(set(dialogue_ids)) != len(dialogue_ids):
         raise ValueError("История содержит повторяющиеся идентификаторы ответов.")
-    source_ids = [n["id"] for n in nodes if n["type"] not in ("Альтернатива", "Гипотеза")]
+    source_ids = [n["id"] for n in nodes if n["type"] in ("Факт", "Наблюдение", "Критерий", "Доказательство")]
     source_ids.extend(dialogue_ids)
     if len(source_ids) != len(set(source_ids)):
         raise ValueError("Неоднозначные идентификаторы источников.")
@@ -120,6 +120,7 @@ def compare_alternatives(ai, data):
         "У каждого критерия и каждой оценки обязательно поле sourceIds: список ID "
         "конкретных карточек или ответов из карты, поддерживающих утверждение. "
         "Если подходящих источников нет, укажи пустой список [] и status unknown. "
+        "Доводы и промежуточные выводы не могут служить первичными источниками без проверки. "
         "ID альтернатив не являются доказательствами. Нельзя ссылаться на выдуманные ID. "
         "Не превращай предложения пользователя или ИИ в проверенное требование производителя. "
         "status: satisfied = есть основания предполагать выполнение; "
