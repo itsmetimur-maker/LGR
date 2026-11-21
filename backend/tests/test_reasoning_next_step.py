@@ -182,5 +182,28 @@ class GuidedNextStepTest(unittest.TestCase):
         self.assertEqual(response["question"], updated["question"])
 
 
+    def test_exhaust_pipe_location_is_a_design_question_not_user_input(self):
+        from lifegraph.ai.reasoning_next_step import _invalid_user_question
+        q = "Где лучше расположить выхлопную трубу для дизельного отопителя в мастерской?"
+        self.assertIn("перекладывать", _invalid_user_question(q, MAP["question"], []))
+
+    def test_unverified_zero_wall_clearance_is_not_safety_conclusion(self):
+        from lifegraph.ai.reasoning_next_step import _unverified_safety_claim
+        message = ("Информация позволяет сделать обоснованный вывод, что дизельный "
+                   "отопитель можно установить вплотную к стенам.")
+        self.assertIn("инструкции", _unverified_safety_claim(message, MAP["question"]))
+        result = dict(action="finish", explanation=message, cardType="", title="",
+                      question="", linkSourceId="", linkType="")
+        response = suggest_next_step(fake_ai(result), MAP)
+        self.assertNotIn("можно установить вплотную", response["explanation"])
+        self.assertIn("не готовое решение", response["explanation"])
+
+    def test_heater_reference_manual_remains_unknown_not_made_up(self):
+        from lifegraph.ai.reasoning_next_step import _unverified_safety_claim
+        message = ("Для проверки безопасности установки необходима инструкция "
+                   "конкретного отопителя; зазор до стены не подтверждён.")
+        self.assertEqual(_unverified_safety_claim(message, MAP["question"]), "")
+
+
 if __name__ == "__main__":
     unittest.main()
