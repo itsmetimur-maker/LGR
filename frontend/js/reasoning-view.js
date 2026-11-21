@@ -169,14 +169,16 @@ const ReasoningView = {
     if(s.pending)return '<p class="small muted">ИИ составляет черновик по источникам…</p>';
     if(s.error)return '<p class="small" role="alert">'+Reasoning.esc(s.error)+'</p>';
     const d=s.data;if(!d)return '';
-    const roles={reported:'Сообщённое сведение',task_rule:'Условие задачи',
+    const roles={reported:'Сообщённое сведение',task_rule:'Правило условной модели',
       inference:'Предполагаемый вывод',assumption:'Допущение'};
+    const scopes={actual:'Реальная ситуация',task_model:'Условная модель',
+      unknown:'Не установлена'};
     const cite=ids=>ids.map(id=>Reasoning.esc(d.sources?.[id]?.title||id)).join('; ')||'Нет ссылки';
     const items=(heading,entries)=>'<h5 style="margin:10px 0 6px">'+heading+' ('+entries.length+')</h5>'+
       (entries.length?entries.map(x=>'<div class="small" style="margin:8px 0;border-left:2px solid var(--border);padding-left:8px">'+
         '<b>'+Reasoning.esc(x.text)+'</b>'+
         '<div class="muted">'+Reasoning.esc(roles[x.role]||x.role)+
-        ', область: '+Reasoning.esc(x.scope)+'</div>'+
+        ', область: '+Reasoning.esc(scopes[x.scope]||x.scope)+'</div>'+
         '<div>Источник: '+cite(x.sourceIds)+'</div>'+
         (x.quoteSourceIds?.length?'<div class="muted">Цитата найдена в: '+
           cite(x.quoteSourceIds)+'</div>':'')+
