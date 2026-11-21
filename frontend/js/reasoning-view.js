@@ -51,6 +51,20 @@ const ReasoningView = {
     document.getElementById('reCreate').onclick=()=>{const ok=Reasoning.addEdge(document.getElementById('reSource').value,document.getElementById('reTarget').value,document.getElementById('reType').value,document.getElementById('reContext').value);if(!ok)return toast('Нельзя создать такую связь: проверьте направление и карточки','bad');UI.close();App.renderView();};
   },
   nextSteps: new Map(),
+  rejectedQuestions(r) {
+    try {
+      const all = JSON.parse(localStorage.getItem('lgr.reasoning.rejected.v1') || '{}');
+      return Array.isArray(all[r.id]) ? all[r.id].slice(-50) : [];
+    } catch { return []; }
+  },
+  rememberRejected(r, question, reason) {
+    try {
+      const all = JSON.parse(localStorage.getItem('lgr.reasoning.rejected.v1') || '{}');
+      const existing = Array.isArray(all[r.id]) ? all[r.id] : [];
+      all[r.id] = [...existing, {question, reason}].slice(-50);
+      localStorage.setItem('lgr.reasoning.rejected.v1', JSON.stringify(all));
+    } catch { toast('Не удалось сохранить историю отклонений.', 'bad'); }
+  },
   nextStepPanel(r) {
     const s = this.nextSteps.get(r.id);
     if (!s) return '<div class="small muted" style="padding:10px 16px">Нажмите «Продолжить рассуждение», чтобы ИИ предложил необходимое уточнение либо объяснил, почему дальнейшие вопросы не нужны.</div>';
@@ -65,6 +79,7 @@ const ReasoningView = {
       '<label class="fld"><span>Название карточки</span><input class="inp" id="reasoningNextTitle" value="' + Reasoning.esc(d.title) + '"></label>' +
       '<label class="fld"><span>Ваш ответ</span><textarea class="inp" id="reasoningNextAnswer" rows="3" placeholder="Опишите то, что известно."></textarea></label>' +
       (d.linkSourceId ? '<p class="small muted">После подтверждения будет создана связь от «' + Reasoning.esc(r.nodes.find(n => n.id === d.linkSourceId)?.title || '') + '» к новой карточке: ' + Reasoning.esc(d.linkType) + '</p>' : '') +
+      '<label class="fld"><span>Почему вопрос не подходит? (необязательно)</span><input class="inp" id="reasoningRejectReason" placeholder="Например: требует расчёта или уже обсуждалось"></label>' +
       '<div class="row wrap"><button class="btn primary" data-act="reasoningAcceptNextStep">Подтвердить карточку</button><button class="btn" data-act="reasoningRejectNextStep">Отклонить</button></div></section>';
   },
   async nextStep() {
@@ -79,7 +94,7 @@ const ReasoningView = {
     refresh();
     try {
       const response = await fetch('api/ai/reasoning/next-step', {
-        method:'POST', headers:{'Content-Type':'application/json'}, body:snapshot
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({...JSON.parse(snapshot), rejectedQuestions:this.rejectedQuestions(r)})
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Не удалось получить следующий шаг.');
@@ -115,7 +130,12 @@ const ReasoningView = {
   },
   rejectNextStep() {
     const r = Reasoning.current(); if (!r) return;
-    this.nextSteps.delete(r.id); App.renderView(); toast('Предложение отклонено, карта не изменена.');
+    const s = this.nextSteps.get(r.id);
+    if (s?.data?.action === 'ask') {
+      const reason = document.getElementById('reasoningRejectReason')?.value.trim() || 'Пользователь отклонил запрос';
+      this.rememberRejected(r, s.data.question, reason);
+    }
+    this.nextSteps.delete(r.id); App.renderView(); toast('Отклонение запомнено. Граф не изменён.');
   },
   analyses: new Map(),
   analysisSnapshot(r) {
