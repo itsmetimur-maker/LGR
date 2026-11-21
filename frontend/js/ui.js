@@ -428,6 +428,7 @@ const Act = {
   reasoningNew: () => ReasoningView.createDialog(),
   reasoningOpen: d => { Reasoning.select(d.id); App.renderView(); },
   reasoningBack: () => { Reasoning.showList(); App.renderView(); },
+  reasoningCompare: () => ReasoningView.compareAlternatives(),
   reasoningProposeVariants: () => ReasoningView.proposeVariants(),
   reasoningAcceptVariant: d => ReasoningView.acceptVariant(Number(d.id)),
   reasoningRejectVariant: d => ReasoningView.rejectVariant(Number(d.id)),
