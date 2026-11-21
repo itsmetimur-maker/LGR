@@ -1,0 +1,244 @@
+"""Contract tests: AI drafts are not approved rules and quotes are not proof."""
+import copy
+import json
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lifegraph.ai.reasoning_formalization import propose_formalization
+from lifegraph.ai.ollama import OllamaError
+
+
+HEATER = {
+    "question": "Где разместить отопитель в мастерской?",
+    "mode": "Целевое", "taskKind": "decision",
+    "nodes": [
+        {"id": "n1", "type": "Факт", "title": "Параметры мастерской",
+         "body": "Одна длинная стена глухая, другая с дверью."},
+        {"id": "n2", "type": "Критерий", "title": "Минимальное расстояние",
+         "body": "0 метров, со слов пользователя"},
+        {"id": "n3", "type": "Альтернатива", "title": "У глухой стены", "body": ""},
+        {"id": "n4", "type": "Альтернатива", "title": "У стены с дверью", "body": ""},
+    ],
+    "edges": [],
+    "dialogue": [
+        {"id": "d1", "question": "Какое расстояние?",
+         "answer": "0 метров"},
+    ],
+}
+
+
+RIVER = {
+    "question": "Переправить волка, козу и капусту.",
+    "mode": "Целевое", "taskKind": "planning",
+    "nodes": [
+        {"id": "n1", "type": "Факт", "title": "Условия переправы",
+         "body": ("Лодка вмещает перевозчика и одного пассажира. "
+                  "Без перевозчика волка нельзя оставлять с козой, "
+                  "а козу с капустой.")},
+    ],
+    "edges": [],
+    "dialogue": [],
+}
+
+
+def item(text, quote, refs=None, role="reported", scope="actual"):
+    return {"text": text, "quote": quote, "sourceIds": refs if refs is not None else ["n1"],
+            "role": role, "scope": scope}
+
+
+def answer(method="decision"):
+    return {
+        "method": method,
+        "summary": "Черновик структуры без утверждения о безопасности.",
+        "claims": [item("На одной стене есть дверь",
+                        "другая с дверью")],
+        "constraints": [
+            item("Ответ пользователя о расстоянии: 0 метров",
+                 "0 метров", ["d1"])
+        ],
+        "missing": ["Нет инструкции производителя."],
+        "formalPlanJson": "",
+    }
+
+
+def transfer_answer():
+    ans = {
+        "method": "planning",
+        "summary": "Требуется перевезти участников по заданным правилам.",
+        "claims": [item("Вместимость — один пассажир",
+                        "перевозчика и одного пассажира",
+                        role="task_rule", scope="task_model")],
+        "constraints": [
+            item("Волка и козу нельзя оставлять без перевозчика",
+                 "волка нельзя оставлять с козой",
+                 role="task_rule", scope="task_model"),
+            item("Козу и капусту нельзя оставлять без перевозчика",
+                 "козу с капустой",
+                 role="task_rule", scope="task_model"),
+        ],
+        "missing": [],
+        "formalPlanJson": json.dumps({
+            "kind": "binary_transfer",
+            "participants": ["Перевозчик", "Волк", "Коза", "Капуста"],
+            "operator": "Перевозчик", "capacity": 1,
+            "unsafePairs": [["Волк", "Коза"], ["Коза", "Капуста"]],
+        }, ensure_ascii=False),
+    }
+    return ans
+
+
+def fake_ai(*answers, num_ctx=8192):
+    calls = []
+    iterator = iter(answers)
+    def chat(*args, **kwargs):
+        calls.append((args, kwargs))
+        return {"content": json.dumps(next(iterator), ensure_ascii=False)}
+    return (SimpleNamespace(
+        settings=lambda: {"model": "mock", "numCtx": num_ctx, "keepAlive": "5m"},
+        _require=lambda: None, client=lambda: SimpleNamespace(chat=chat)), calls)
+
+
+class FormalizationTest(unittest.TestCase):
+    def test_heater_draft_respects_selected_method_and_is_not_proof(self):
+        raw = copy.deepcopy(HEATER)
+        ai, calls = fake_ai(answer())
+        draft = propose_formalization(ai, raw)
+        self.assertEqual(draft["method"], "decision")
+        self.assertEqual(draft["untracedCount"], 0)
+        self.assertFalse(draft["claims"][0]["verified"])
+        self.assertFalse(draft["constraints"][0]["verified"])
+        self.assertEqual(draft["constraints"][0]["evidenceStatus"], "traceable_text")
+        self.assertFalse(draft["verified"])
+        self.assertFalse(draft["mapChanged"])
+        self.assertFalse(draft["formalPlanValid"])
+        self.assertEqual(raw, HEATER)
+        payload = json.loads(calls[0][0][1][1]["content"])
+        self.assertEqual(payload["selectedMethod"], "decision")
+        self.assertIn("task:question", {s["id"] for s in payload["sources"]})
+        self.assertIn("d1", {s["id"] for s in payload["sources"]})
+
+    def test_quoting_user_answer_does_not_verify_technical_constraint(self):
+        ai, _ = fake_ai(answer())
+        draft = propose_formalization(ai, HEATER)
+        self.assertEqual(draft["constraints"][0]["evidenceStatus"], "traceable_text")
+        self.assertFalse(draft["constraints"][0]["verified"])
+        self.assertIn("не доказывает", draft["constraints"][0]["reviewNote"])
+
+    def test_fabricated_quote_is_flagged_not_accepted_as_evidence(self):
+        result = answer()
+        result["claims"][0]["quote"] = "Проверено производителем и подтверждено"
+        ai, _ = fake_ai(result)
+        draft = propose_formalization(ai, HEATER)
+        self.assertEqual(draft["untracedCount"], 1)
+        self.assertEqual(draft["claims"][0]["evidenceStatus"], "citation_not_found")
+        self.assertFalse(draft["claims"][0]["quoteFound"])
+
+    def test_unrecognized_source_id_is_retried_then_rejected(self):
+        result = answer()
+        result["claims"][0]["sourceIds"] = ["invented"]
+        ai, calls = fake_ai(result, result)
+        with self.assertRaisesRegex(OllamaError, "дважды"):
+            propose_formalization(ai, HEATER)
+        self.assertEqual(len(calls), 2)
+
+    def test_wrong_method_is_not_allowed_for_explicit_choice(self):
+        ai, _ = fake_ai(transfer_answer(), transfer_answer())
+        with self.assertRaisesRegex(OllamaError, "дважды"):
+            propose_formalization(ai, HEATER)
+
+    def test_valid_river_model_is_proposal_not_applied(self):
+        raw = copy.deepcopy(RIVER)
+        ai, _ = fake_ai(transfer_answer())
+        draft = propose_formalization(ai, raw)
+        self.assertTrue(draft["formalPlanValid"])
+        self.assertFalse(draft["verified"])
+        self.assertEqual(draft["untracedCount"], 0)
+        self.assertEqual(draft["method"], "planning")
+        self.assertEqual(json.loads(draft["formalPlanJson"])["capacity"], 1)
+        self.assertNotIn("formalPlan", raw)
+        self.assertEqual(raw, RIVER)
+
+    def test_missing_capacity_cannot_be_silently_defaulted(self):
+        result = transfer_answer()
+        plan = json.loads(result["formalPlanJson"])
+        del plan["capacity"]
+        result["formalPlanJson"] = json.dumps(plan, ensure_ascii=False)
+        ai, _ = fake_ai(result)
+        draft = propose_formalization(ai, RIVER)
+        self.assertFalse(draft["formalPlanValid"])
+        self.assertIn("capacity", draft["formalPlanError"])
+
+    def test_missing_unsafe_pairs_cannot_be_silently_defaulted(self):
+        result = transfer_answer()
+        plan = json.loads(result["formalPlanJson"])
+        del plan["unsafePairs"]
+        result["formalPlanJson"] = json.dumps(plan, ensure_ascii=False)
+        ai, _ = fake_ai(result)
+        draft = propose_formalization(ai, RIVER)
+        self.assertFalse(draft["formalPlanValid"])
+        self.assertIn("unsafePairs", draft["formalPlanError"])
+
+    def test_incomplete_rules_remain_empty_without_invented_defaults(self):
+        result = transfer_answer()
+        result["formalPlanJson"] = ""
+        result["missing"] = ["Вместимость лодки неизвестна."]
+        ai, _ = fake_ai(result)
+        draft = propose_formalization(ai, RIVER)
+        self.assertFalse(draft["formalPlanValid"])
+        self.assertIn("Вместимость лодки неизвестна.", draft["missing"])
+
+    def test_generic_binary_actions_are_supported(self):
+        result = transfer_answer()
+        result["formalPlanJson"] = json.dumps({
+            "kind": "binary_actions",
+            "variables": ["switch", "lamp"],
+            "initial": {"switch": 0, "lamp": 0},
+            "goal": {"switch": 1, "lamp": 1},
+            "actions": [{"id": "turn_on", "title": "Включить",
+                         "requires": {"switch": 0}, "effects": {"switch": 1, "lamp": 1}}],
+            "forbidden": [],
+        })
+        ai, _ = fake_ai(result)
+        self.assertTrue(propose_formalization(ai, RIVER)["formalPlanValid"])
+
+    def test_question_is_citable_but_not_verification(self):
+        result = answer()
+        result["claims"] = [item("Вопрос про отопитель", "Где разместить отопитель",
+                                 ["task:question"])]
+        ai, _ = fake_ai(result)
+        draft = propose_formalization(ai, HEATER)
+        self.assertTrue(draft["claims"][0]["quoteFound"])
+        self.assertFalse(draft["claims"][0]["verified"])
+
+    def test_large_map_rejected_without_truncation(self):
+        raw = copy.deepcopy(HEATER)
+        raw["nodes"][0]["body"] = "Информация о мастерской. " * 1200
+        ai, calls = fake_ai(answer(), num_ctx=8192)
+        with self.assertRaisesRegex(ValueError, "numCtx"):
+            propose_formalization(ai, raw)
+        self.assertEqual(calls, [])
+
+    def test_auto_mode_can_leave_method_undetermined(self):
+        raw = copy.deepcopy(HEATER)
+        raw["taskKind"] = "auto"
+        result = answer()
+        result["method"] = "undetermined"
+        result["formalPlanJson"] = ""
+        ai, _ = fake_ai(result)
+        draft = propose_formalization(ai, raw)
+        self.assertEqual(draft["method"], "undetermined")
+
+    def test_dialogue_id_collision_is_validation_error(self):
+        raw = copy.deepcopy(HEATER)
+        raw["dialogue"][0]["id"] = "n1"
+        ai, calls = fake_ai(answer())
+        with self.assertRaisesRegex(ValueError, "идентификатор"):
+            propose_formalization(ai, raw)
+        self.assertEqual(calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
