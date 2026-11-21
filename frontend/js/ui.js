@@ -445,6 +445,7 @@ const Act = {
   reasoningCopyPrompt: () => ReasoningView.copyPrompt(),
   reasoningNextStep: () => ReasoningView.nextStep(),
   reasoningAcceptNextStep: () => ReasoningView.acceptNextStep(),
+  reasoningSaveDialogueOnly: () => ReasoningView.saveDialogueOnly(),
   reasoningRejectNextStep: () => ReasoningView.rejectNextStep(),
   reasoningAnalyze: () => ReasoningView.analyze(),
   reasoningExport: () => ReasoningView.exportCurrent(),
