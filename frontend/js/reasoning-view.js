@@ -69,6 +69,97 @@ const ReasoningView = {
     }
     document.getElementById('reCreate').onclick=()=>{const ok=Reasoning.addEdge(document.getElementById('reSource').value,document.getElementById('reTarget').value,document.getElementById('reType').value,document.getElementById('reContext').value);if(!ok)return toast('Нельзя создать такую связь: проверьте направление и карточки','bad');UI.close();App.renderView();};
   },
+  inspectionHtml(r, s, key) {
+    const info=s.inspections?.[key];
+    if (!info) return '';
+    if (info.pending) return '<p class="small muted">Проверяются выдержки источников…</p>';
+    if (info.error) return '<p class="small" role="alert">'+Reasoning.esc(info.error)+'</p>';
+    const d=info.data;
+    if (!d) return '';
+    const names={supports:'Предположительно поддерживает',contradicts:'Предположительно противоречит',
+      irrelevant:'Не относится',unclear:'Недостаточно оснований'};
+    return '<div class="reasoning-claim-inspection" style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px">'+
+      '<b class="small">Проверка фрагментов источников</b>'+
+      d.assessments.map(a=>'<div class="small" style="margin:8px 0">'+
+        '<b>'+Reasoning.esc(a.sourceTitle)+'</b>: '+Reasoning.esc(names[a.relation])+
+        (a.quote ? '<p class="small">«'+Reasoning.esc(a.quote)+'»</p>' : '')+
+        '<p class="small">'+Reasoning.esc(a.explanation)+'</p>'+
+        '<p class="small muted">'+Reasoning.esc(a.auditNote)+'</p>'+
+        (a.quoteFound && ['supports','contradicts'].includes(a.relation) &&
+          a.sourceType!=='Ответ пользователя' ?
+          '<button class="btn sm" data-act="reasoningRecordClaimLink" data-key="'+Reasoning.esc(key)+
+          '" data-source="'+Reasoning.esc(a.sourceId)+'">'+
+          'Записать как рабочую связь</button>' : '')+
+        '</div>').join('')+
+      '<p class="small muted">'+Reasoning.esc(d.warning)+'</p></div>';
+  },
+  async inspectClaim(kind, criterionId, optionId='') {
+    const r=Reasoning.current(),s=this.comparison.get(r?.id);
+    if(!r||!s?.data||s.snapshot!==this.analysisSnapshot(r)) return;
+    const criterion=s.data.criteria.find(x=>x.id===criterionId);
+    if(!criterion)return;
+    let claim,refs;
+    let key='criterion:'+criterionId;
+    if(kind==='criterion'){
+      claim='Критерий: '+criterion.name+'. Обоснование: '+criterion.reason;
+      refs=criterion.sourceIds;
+    }else if(kind==='cell'){
+      const row=s.data.rows.find(x=>x.optionId===optionId);
+      const cell=row?.assessments.find(x=>x.criterionId===criterionId);
+      const option=s.data.options.find(x=>x.id===optionId);
+      if(!cell||!option)return;
+      claim='Вариант: '+option.title+'. Критерий: '+criterion.name+
+        '. Предварительная оценка: '+cell.modelStatus+'. Основание: '+cell.basis;
+      refs=cell.sourceIds;
+      key='cell:'+optionId+':'+criterionId;
+    }else return;
+    if(!refs?.length)return toast('У оценки нет ссылок на источники. Проверять нечего.','bad');
+    s.inspections=s.inspections||{};
+    if(s.inspections[key]?.pending)return;
+    s.inspections[key]={pending:true,claim};
+    const refresh=()=>{
+      const panel=document.getElementById('reasoningComparisonPanel');
+      if(panel && Reasoning.current()?.id===r.id) panel.innerHTML=this.comparisonPanel(r);
+    };
+    refresh();
+    try {
+      const response=await fetch('api/ai/reasoning/inspect-claim',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({claim,sourceIds:refs,
+          ...JSON.parse(s.snapshot),dialogue:r.dialogue||[]})
+      });
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.error||'Не удалось проверить источники.');
+      if(!data||!Array.isArray(data.assessments)||data.verified!==false)
+        throw new Error('Некорректный результат проверки источников.');
+      s.inspections[key]={claim,data};
+    }catch(e){s.inspections[key]={claim,error:e.message||'Ошибка проверки.'};}
+    refresh();
+  },
+  recordClaimLink(key, sourceRef) {
+    const r=Reasoning.current(),s=this.comparison.get(r?.id);
+    if(!r||!s||s.snapshot!==this.analysisSnapshot(r))return toast('Матрица устарела. Повторите сравнение.','bad');
+    const inspection=s.inspections?.[key],entry=inspection?.data?.assessments?.find(x=>x.sourceId===sourceRef);
+    if(!entry||!entry.quoteFound||!['supports','contradicts'].includes(entry.relation)||
+       entry.sourceType==='Ответ пользователя')
+      return toast('Нельзя записать неподтверждённую цитатой связь.','bad');
+    const refs=JSON.parse(s.snapshot).nodes;
+    const index=refs.findIndex(n=>n.id===sourceRef);
+    const source=r.nodes[index];
+    if(!source||source.id!==r.nodes[index]?.id)return toast('Исходная карточка не найдена.','bad');
+    const title='Утверждение для проверки: '+inspection.claim.slice(0,80);
+    const body='Утверждение: '+inspection.claim+'\n\n'+
+      'Статус: рабочая связь, смысловая достоверность не подтверждена.\n'+
+      'Источник: '+entry.sourceTitle+'\nЦитата: '+entry.quote+'\n'+
+      'Объяснение ИИ: '+entry.explanation;
+    const node=Reasoning.addNode('argument',title,body);
+    if(!node)return toast('Не удалось создать карточку утверждения.','bad');
+    const relation=entry.relation==='supports'?'supports':'contradicts';
+    Reasoning.addEdge(source.id,node.id,relation,
+      'Предложенная ИИ связь, принята пользователем как рабочая; не доказана.');
+    App.renderView();
+    toast('Рабочее утверждение и связь добавлены. Достоверность не подтверждена.');
+  },
   comparison: new Map(),
   comparisonPanel(r) {
     const state=this.comparison.get(r.id);
@@ -100,7 +191,9 @@ const ReasoningView = {
             '<div class="small">'+Reasoning.esc(cell.basis)+'</div>'+
             '<div class="small muted"><b>Основания:</b> '+sourceLabels(cell.sourceIds)+'</div>'+
             '<div class="small muted">'+Reasoning.esc(cell.auditNote||'')+'</div>'+
-            '<div class="small muted">Проверить: '+Reasoning.esc(cell.check)+'</div></td>';
+            '<div class="small muted">Проверить: '+Reasoning.esc(cell.check)+'</div>'+
+            (cell.sourceIds?.length?'<button class="btn sm" data-act="reasoningInspectClaim" data-kind="cell" data-criterion="'+Reasoning.esc(criterion.id)+'" data-option="'+Reasoning.esc(row.optionId)+'">Проверить основания</button>':'')+
+            this.inspectionHtml(r,state,'cell:'+row.optionId+':'+criterion.id)+'</td>';
         }).join('')+'</tr>';
     }).join('');
     return '<section class="reasoning-comparison" style="margin-top:14px"><h3>Матрица сравнения</h3>'+
@@ -111,7 +204,9 @@ const ReasoningView = {
         '<div class="small muted">'+Reasoning.esc(types[x.kind])+'</div>'+
         '<div class="small muted">Основание: '+Reasoning.esc(x.reason)+'</div>'+
         '<div class="small muted"><b>Ссылки:</b> '+sourceLabels(x.sourceIds)+'</div>'+
-        '<div class="small muted">'+Reasoning.esc(x.verificationNote||'')+'</div></th>').join('')+
+        '<div class="small muted">'+Reasoning.esc(x.verificationNote||'')+'</div>'+
+        (x.sourceIds?.length?'<button class="btn sm" data-act="reasoningInspectClaim" data-kind="criterion" data-criterion="'+Reasoning.esc(x.id)+'">Проверить основания</button>':'')+
+        this.inspectionHtml(r,state,'criterion:'+x.id)+'</th>').join('')+
       '</tr></thead><tbody>'+rows+'</tbody></table></div>'+
       (d.auditWarnings?.length ?
         '<p class="small"><b>Требуют проверки:</b> '+d.auditWarnings.map(Reasoning.esc).join('; ')+'</p>' : '')+
