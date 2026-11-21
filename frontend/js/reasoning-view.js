@@ -267,6 +267,8 @@ const ReasoningView = {
     return '<p class="small"><b>Способ:</b> '+Reasoning.esc(names[d.task.method]||d.task.method)+
       ' ('+Reasoning.esc(d.task.methodStatus)+')</p>'+
       '<p class="small">'+Reasoning.esc(d.task.methodReason)+'</p>'+
+      '<p class="small muted">Область задачи: '+
+      Reasoning.esc(Reasoning.TASK_SCOPES[d.task.scope]||'Не определена')+'</p>'+
       '<p class="small muted">Карточек: '+d.counts.cards+
       '; источников: '+d.sources.length+'; ограничений-кандидатов: '+d.counts.constraints+
       '; вариантов: '+d.counts.candidates+'.</p>'+
