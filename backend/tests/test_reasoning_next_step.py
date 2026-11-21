@@ -35,7 +35,9 @@ class GuidedNextStepTest(unittest.TestCase):
     def test_stop_must_explain(self):
         d = dict(action="finish", explanation="Данных пока недостаточно, а уточнения без замеров бесполезны. Следующий шаг — измерить расстояние.",
                  cardType="", title="", question="", linkSourceId="", linkType="")
-        self.assertEqual(suggest_next_step(fake_ai(d), MAP), d)
+        response = suggest_next_step(fake_ai(d), MAP)
+        self.assertEqual(response["action"], "finish")
+        self.assertIn(d["explanation"], response["explanation"])
         with self.assertRaises(OllamaError):
             suggest_next_step(fake_ai(dict(d, explanation="")), MAP)
 
@@ -144,6 +146,40 @@ class GuidedNextStepTest(unittest.TestCase):
         })
         result = suggest_next_step(ai, MAP)
         self.assertEqual(result["question"], new["question"])
+
+
+    def test_ungrounded_central_placement_is_not_presented_as_solution(self):
+        unsupported = dict(action="finish", explanation=(
+            "Информация позволяет сделать обоснованный вывод: наиболее подходящее место "
+            "для установки дизельного отопителя — центральная часть помещения, "
+            "рядом не должно быть окна или двери. Дальнейший шаг — установка."),
+            cardType="", title="", question="", linkSourceId="", linkType="")
+        result = suggest_next_step(fake_ai(unsupported), MAP)
+        self.assertEqual(result["action"], "finish")
+        self.assertIn("без достаточных оснований", result["explanation"])
+        self.assertNotIn("наиболее подходящее", result["explanation"])
+
+    def test_question_stop_is_not_claim_of_solved_problem(self):
+        d = dict(action="finish", explanation="Нужных измерений пока нет. Следующий шаг — получить план помещения.",
+                 cardType="", title="", question="", linkSourceId="", linkType="")
+        result = suggest_next_step(fake_ai(d), MAP)
+        self.assertIn("не подтверждает правильность решения", result["explanation"])
+        self.assertIn("Нужных измерений", result["explanation"])
+
+    def test_unsupported_finish_can_be_replaced_by_real_input_question(self):
+        old = dict(action="finish", explanation="Наиболее подходящее место — центральная часть помещения.",
+                   cardType="", title="", question="", linkSourceId="", linkType="")
+        updated = dict(action="ask", explanation="Нужно понять, какие места доступны",
+                       cardType="Наблюдение", title="Свободные зоны", question="Какие зоны помещения доступны для монтажа?",
+                       linkSourceId="", linkType="")
+        answers = iter([old, updated])
+        ai = fake_ai(old)
+        ai.client = lambda: SimpleNamespace(chat=lambda *args, **kwargs: {
+            "content": json.dumps(next(answers), ensure_ascii=False)
+        })
+        response = suggest_next_step(ai, MAP)
+        self.assertEqual(response["action"], "ask")
+        self.assertEqual(response["question"], updated["question"])
 
 
 if __name__ == "__main__":
