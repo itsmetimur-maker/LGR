@@ -48,8 +48,8 @@ def _invalid_user_question(candidate, original, rejected):
         return "Вопрос фактически повторяет исходную задачу вместо запроса входных данных."
     # These phrasings request a design decision, not observations/constraints.
     if re.search(r"(?:какое|каким|какая|где|как)\s+(?:расположение|размещение|место установки|установить|разместить|расположить)", q):
-        if re.search(r"отопител|обогрев|мастерск|помещени", q):
-            return "Нельзя перекладывать выбор места установки на пользователя."
+        if re.search(r"отопител|обогрев|мастерск|помещени|выхлопн", q):
+            return "Нельзя перекладывать выбор расположения оборудования или его элементов на пользователя."
     if re.search(r"(?:какова|какая|какой|сколько)\s+(?:должн[а-я]*\s+быть\s+)?(?:необходимая|требуемая|оптимальная|расчётная)?\s*(?:мощность|производительность)", q):
         return "Нельзя требовать расчётного параметра, который пользователь может не знать; запрашивай доступные исходные данные."
     for item in rejected:
@@ -57,6 +57,20 @@ def _invalid_user_question(candidate, original, rejected):
         prev = _question_terms(prior)
         if prev and q_words and (prev == q_words or len(prev & q_words) / len(prev | q_words) >= 0.65):
             return "Этот запрос уже отклонён пользователем."
+    return ""
+
+
+def _unverified_safety_claim(explanation, question):
+    """Never turn an unsupported installation claim into an approved safety rule."""
+    topic = (question + " " + explanation).casefold()
+    if not re.search(r"отопител|дизельн|выхлоп", topic):
+        return ""
+    claim = explanation.casefold()
+    if (re.search(r"(?:можно|допустим|разрешен|безопасн)[^.\\n]{0,105}(?:вплотную|без зазор|не требуется расстояни)", claim)
+            or re.search(r"(?:вплотную|без зазор)[^.\\n]{0,70}(?:допустим|безопасн|можно)", claim)):
+        return "Без инструкции к конкретной модели нельзя подтверждать установку отопителя вплотную к стене."
+    if re.search(r"нет выхлопн|отсутствует выхлопн", claim) and re.search(r"обоснованн|оптимальн|безопасн", claim):
+        return "Не подтверждена схема отвода продуктов сгорания; безопасное размещение не установлено."
     return ""
 
 
@@ -148,6 +162,12 @@ def suggest_next_step(ai, data):
         "оснований. Не выдумывай расположение объектов, окон, ворот, выхлопных труб. "
         "Если не определён безопасный отвод продуктов сгорания, нельзя рекомендовать "
         "эксплуатацию дизельного отопителя до проверки инструкции и монтажа. "
+        "Утверждение пользователя о допустимости монтажа вплотную к стене — "
+        "не подтверждённое правило безопасности: запроси руководство конкретной "
+        "модели либо отметь отсутствие проверки. Не придумывай обязательный зазор "
+        "до потолка, стены или выхлопной трубы без документации. "
+        "План отвода продуктов сгорания — ограничение выбора места, а не готовое "
+        "решение, которое обязан выдать пользователь. "
         "Пиши честно о неопределённости и отличай следующий шаг от готового решения. "
         "Никогда не молчи и не выдавай недостаток данных за доказательство. "
         "При ask ОБЯЗАТЕЛЬНО объясни, зачем нужен ответ, задай один понятный конкретный "
@@ -220,7 +240,8 @@ def suggest_next_step(ai, data):
                         "cardType": "", "title": "", "question": "",
                         "linkSourceId": "", "linkType": ""}
             if result["action"] == "finish":
-                unsupported = _unsupported_finish(result["explanation"], question, nodes)
+                unsupported = (_unverified_safety_claim(result["explanation"], question)
+                               or _unsupported_finish(result["explanation"], question, nodes))
                 if unsupported:
                     if attempt < 2:
                         messages.append({"role": "assistant", "content": reply["content"]})
