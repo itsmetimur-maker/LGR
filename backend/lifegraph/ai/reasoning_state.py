@@ -12,6 +12,26 @@ def assess_reasoning_state(data):
     Phase names are stable API values. They describe workflow progression,
     not technical correctness or the readiness of a final decision.
     """
+    # Explicit choice takes precedence over card-count heuristics.
+    # A formal plan is not evidence that a real-world statement is true.
+    if data.get("taskKind") == "planning":
+        formal = isinstance(data.get("formalPlan"), dict)
+        return {
+            "phase": "solve" if formal else "formalize",
+            "reason": ("Правила планирования заданы. Можно выполнить детерминированный поиск."
+                       if formal else "Нужно явно задать состояния, действия и ограничения."),
+            "stats": {"answered": len([d for d in data.get("dialogue", [])
+                                      if isinstance(d, dict) and d.get("answer")]),
+                      "alternatives": len([n for n in data.get("nodes", [])
+                                            if isinstance(n, dict) and n.get("type") == "Альтернатива"])},
+            "verified": False,
+        }
+    if data.get("taskKind") == "auto" and isinstance(data.get("formalPlan"), dict):
+        return {
+            "phase": "formalize",
+            "reason": "Есть формальная модель, но необходимо явно выбрать метод «Планирование».",
+            "stats": {}, "verified": False,
+        }
     nodes = data.get("nodes", [])
     dialogue = data.get("dialogue", [])
     mode = data.get("mode", "")
@@ -31,7 +51,7 @@ def assess_reasoning_state(data):
     alternatives = counts.get("Альтернатива", 0)
     hypotheses = counts.get("Гипотеза", 0)
     evidence = counts.get("Факт", 0) + counts.get("Наблюдение", 0) + counts.get("Доказательство", 0)
-    is_research = mode in ("Исследовательское", "research")
+    is_research = data.get("taskKind") == "investigation" or (data.get("taskKind", "auto") == "auto" and mode in ("Исследовательское", "research"))
     if is_research:
         if hypotheses >= 2 and evidence:
             phase = "evaluate"
