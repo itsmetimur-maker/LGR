@@ -178,7 +178,8 @@ const ReasoningView = {
       process_dependency:'Зависимость проектных действий',
       preference:'Критерий предпочтения',
       reported_parameter:'Сообщённый параметр',
-      unclear:'Назначение не определено'
+      unclear:'Назначение не определено',
+      not_constraint:'Описание варианта — не требование'
     };
     const workKinds={
       input_needed:'Недостающие исходные сведения',
@@ -206,7 +207,13 @@ const ReasoningView = {
       '<h4>Черновик модели задачи</h4><p class="small">'+Reasoning.esc(d.summary)+'</p>'+
       '<p class="small"><b>Предложенный метод:</b> '+
       Reasoning.esc(Reasoning.TASK_KINDS[d.method]||(d.method==='undetermined'?'Не определён':d.method))+'</p>'+
+      '<div class="small muted"><b>Исходная цель:</b> '+
+      Reasoning.esc(r.question)+'</div>'+
+      (d.taskPrompts?.length?'<p class="small muted">'+d.taskPrompts.length+
+        ' повторных формулировок вопроса исключено из утверждений.</p>':'')+
       items('Утверждения',d.claims)+items('Ограничения и правила',d.constraints)+
+      (d.candidateNotes?.length?
+        items('Описания вариантов (не требования)',d.candidateNotes):'')+
       (d.auditWarnings?.length?'<h5>Замечания проверки структуры</h5><ul class="small">'+
         d.auditWarnings.map(x=>'<li>'+Reasoning.esc(x)+'</li>').join('')+'</ul>':'')+
       '<h5>Неопределённости и дальнейшая работа</h5>'+
@@ -215,7 +222,11 @@ const ReasoningView = {
           const group=d.workItems.filter(x=>x.kind===kind);
           return group.length?'<div class="small" style="margin-top:10px"><b>'+
             Reasoning.esc(label)+'</b><ul>'+
-            group.map(x=>'<li>'+Reasoning.esc(x.text)+'</li>').join('')+
+            group.map(x=>'<li>'+Reasoning.esc(x.text)+
+              (x.modelKind?'<div class="muted">Предложенный ИИ тип: '+
+                Reasoning.esc(workKinds[x.modelKind]||x.modelKind)+'</div>':'')+
+              (x.reviewNote?'<div class="muted">'+Reasoning.esc(x.reviewNote)+
+                '</div>':'')+'</li>').join('')+
             '</ul></div>':'';
         }).join(''):
         (d.missing.length?
