@@ -80,6 +80,11 @@ const ReasoningView = {
       '<button class="btn" data-act="reasoningCompare">Повторить сравнение</button></section>';
     const d=state.data;
     if(!d) return '';
+    const sourceLabels=(ids=[])=>ids.map(id=>{
+      const source=d.evidence?.[id];
+      return source ? Reasoning.esc(source.kind==='dialogue'?'Ответ: '+source.title:
+        source.type+': '+source.title) : 'Неизвестный источник';
+    }).join('; ')||'Нет ссылок на основания';
     const labels={satisfied:'Предположительно выполнено',conflict:'Возможное противоречие',
       unknown:'Недостаточно данных'};
     const types={hard:'Обязательное ограничение',soft:'Критерий предпочтения'};
@@ -93,6 +98,8 @@ const ReasoningView = {
           return '<td style="min-width:180px;vertical-align:top"><strong>'+
             Reasoning.esc(labels[cell.status]||'Неизвестно')+'</strong>'+
             '<div class="small">'+Reasoning.esc(cell.basis)+'</div>'+
+            '<div class="small muted"><b>Основания:</b> '+sourceLabels(cell.sourceIds)+'</div>'+
+            '<div class="small muted">'+Reasoning.esc(cell.auditNote||'')+'</div>'+
             '<div class="small muted">Проверить: '+Reasoning.esc(cell.check)+'</div></td>';
         }).join('')+'</tr>';
     }).join('');
@@ -102,8 +109,12 @@ const ReasoningView = {
       '<div style="overflow-x:auto"><table class="table" style="min-width:530px;width:100%"><thead><tr>'+
       '<th>Вариант</th>'+criteria.map(x=>'<th style="min-width:180px">'+Reasoning.esc(x.name)+
         '<div class="small muted">'+Reasoning.esc(types[x.kind])+'</div>'+
-        '<div class="small muted">Основание: '+Reasoning.esc(x.reason)+'</div></th>').join('')+
+        '<div class="small muted">Основание: '+Reasoning.esc(x.reason)+'</div>'+
+        '<div class="small muted"><b>Ссылки:</b> '+sourceLabels(x.sourceIds)+'</div>'+
+        '<div class="small muted">'+Reasoning.esc(x.verificationNote||'')+'</div></th>').join('')+
       '</tr></thead><tbody>'+rows+'</tbody></table></div>'+
+      (d.auditWarnings?.length ?
+        '<p class="small"><b>Требуют проверки:</b> '+d.auditWarnings.map(Reasoning.esc).join('; ')+'</p>' : '')+
       '<p class="small"><strong>Следующий шаг:</strong> '+Reasoning.esc(d.nextStep)+'</p>'+
       '<p class="small muted">Предварительные оценки ИИ не являются проверенными фактами. '+
       'Сравнение не изменяет карточки и связи.</p></section>';
