@@ -225,8 +225,10 @@ def _audit_draft(answer, source_index, chosen_method, task_scope, case):
             elif field == "constraints" and item["evidenceStatus"] == "candidate_only":
                 item["kind"] = "not_constraint"
                 item["kindStatus"] = "structural_rejection"
-                item["reviewNote"] += (
-                    " Описание альтернативы не может само собой становиться обязательным требованием."
+                item["reviewNote"] = (
+                    "Текст взят из предлагаемой альтернативы. Это описание "
+                    "возможного решения, а не независимое требование или норматив. "
+                    "Даже найденная цитата не подтверждает пригодность варианта."
                 )
                 candidate_notes.append(item)
             else:
@@ -514,7 +516,8 @@ def propose_formalization(ai, data):
                 )
             dubious = sum(
                 item["evidenceStatus"] != "traceable_text"
-                for item in answer["claims"] + answer["constraints"]
+                for item in (answer["claims"] + answer["constraints"] +
+                             candidate_notes + task_prompts)
             )
             return {
                 "method": answer["method"], "summary": answer["summary"],
