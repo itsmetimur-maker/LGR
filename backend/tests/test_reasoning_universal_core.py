@@ -103,6 +103,18 @@ class UniversalCaseTest(unittest.TestCase):
         self.assertEqual(case["task"]["methodStatus"], "provisional")
         self.assertFalse(case["formalPlanningReady"])
 
+    def test_case_includes_history_as_sources_without_promoting_answers(self):
+        raw = copy.deepcopy(HEATER)
+        raw["dialogue"] = [
+            {"id": "d"+str(i), "question": "Вопрос "+str(i), "answer": "Ответ "+str(i)}
+            for i in range(1, 7)
+        ]
+        case = build_reasoning_case(raw)
+        self.assertEqual(case["counts"]["answers"], 6)
+        self.assertEqual(len(case["sources"]), 8)
+        self.assertEqual(len([s for s in case["sources"] if s["origin"] == "user_answer"]), 6)
+        self.assertTrue(all(not s["verifiedInWorld"] for s in case["sources"]))
+
     def test_sources_are_never_inferred_as_real_world_truth(self):
         case = build_reasoning_case(HEATER)
         source = next(s for s in case["sources"] if s["id"] == "d1")
