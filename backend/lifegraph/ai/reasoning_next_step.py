@@ -83,6 +83,33 @@ def _unverified_safety_claim(explanation, question):
     return ""
 
 
+def _unsupported_pipe_spacing(explanation, dialogue, nodes):
+    """Don't demand a heater-to-exhaust-pipe gap when user describes an integrated outlet."""
+    answered = [
+        (str(item.get("question", "")), str(item.get("answer", "")))
+        for item in dialogue if isinstance(item, dict)
+    ]
+    for node in nodes:
+        body = node.get("body", "")
+        match = re.search(r"Вопрос ИИ:\\s*(.+?)\\nОтвет пользователя:\\s*(.+)", body, re.S)
+        if match:
+            answered.append((match.group(1), match.group(2)))
+    for asked, answer in answered:
+        if not (re.search(r"расстоян|зазор", asked.casefold()) and
+                re.search(r"выхлопн.*труб|труб.*выхлопн", asked.casefold()) and
+                re.search(r"выхлопн.*труб.*(?:выход|ид[её]т|выходит|подсоедин)|"
+                          r"(?:выход|ид[её]т|выходит).*выхлопн.*труб", answer.casefold())):
+            continue
+        conclusion = explanation.casefold()
+        if re.search(r"(?:без|неизвест|нет|недостат)[^.]{0,130}"
+                     r"(?:расстоян|зазор)[^.]{0,110}(?:отопител|выхлопн|труб)|"
+                     r"(?:расстоян|зазор)[^.]{0,120}(?:неизвест|недостат|невозможн)", conclusion):
+            return ("Пользователь уже пояснил, что выхлопная труба выходит из отопителя. "
+                    "Нельзя требовать отдельный зазор между этими элементами как "
+                    "условие выбора места без документации на конкретную модель.")
+    return ""
+
+
 def _unsupported_finish(explanation, question, nodes):
     """Conservative safeguard: don't present an ungrounded place choice as a conclusion."""
     text = explanation.casefold()
@@ -264,7 +291,8 @@ def suggest_next_step(ai, data):
                         "cardType": "", "title": "", "question": "",
                         "linkSourceId": "", "linkType": ""}
             if result["action"] == "finish":
-                unsupported = (_unverified_safety_claim(result["explanation"], question)
+                unsupported = (_unsupported_pipe_spacing(result["explanation"], dialogue, nodes)
+                               or _unverified_safety_claim(result["explanation"], question)
                                or _unsupported_finish(result["explanation"], question, nodes))
                 if unsupported:
                     if attempt < 2:
