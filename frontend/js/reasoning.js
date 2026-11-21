@@ -47,6 +47,13 @@ const Reasoning = (() => {
       taskScope:TASK_SCOPES[r.taskScope]?r.taskScope:'auto',
       formalPlan:(r.formalPlan && typeof r.formalPlan==='object' &&
         !Array.isArray(r.formalPlan))?clone(r.formalPlan):null,
+      formalizationReviews:(r.formalizationReviews &&
+        typeof r.formalizationReviews==='object' &&
+        !Array.isArray(r.formalizationReviews))?
+        Object.fromEntries(Object.entries(r.formalizationReviews).slice(0,100).filter(
+          ([text,kind])=>text.length>0&&text.length<=250&&
+            ['input_needed','verification_needed','design_variable',
+              'analysis_needed','unclear'].includes(kind))):{},
       status:STATUSES[r.status]?r.status:'open', result:RESULTS[r.result]?r.result:'',
       createdAt:r.createdAt || now(), updatedAt:r.updatedAt || now(),
       dialogue:(Array.isArray(r.dialogue)?r.dialogue:[]).filter(x=>x && typeof x.question==='string')
