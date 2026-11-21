@@ -181,6 +181,42 @@ class FormalizationTest(unittest.TestCase):
         self.assertIn("альтернатива", claim["reviewNote"])
         self.assertFalse(claim["verified"])
 
+    def test_six_repeated_heater_claims_do_not_become_six_new_questions(self):
+        statements = [
+            "Место расположения отверстия для выхлопной трубы не определено.",
+            "Минимальное расстояние между отопителем и потолком — 1 метр.",
+            "Минимальное расстояние между дизельным отопителем и выхлопной трубой — 0 метров.",
+            "Отверстие для выхлопной трубы ещё не создано.",
+            "Установка у глухой стены позволяет избежать дверного проёма.",
+            "Установка у стены с дверью требует учитывать проход.",
+        ]
+        ans = answer()
+        ans["claims"] = [
+            item(statement, "", ["n1"], role="task_rule", scope="task_model")
+            for statement in statements
+        ]
+        ans["constraints"] = []
+        ans["missing"] = [
+            statements[0], statements[1],
+            "Минимальное расстояние между отопителем и выхлопной трубой — 0 метров.",
+            statements[3], statements[4], statements[5],
+        ]
+        ai, _ = fake_ai(ans)
+        result = propose_formalization(ai, HEATER)
+        self.assertEqual(result["missing"], [])
+        self.assertEqual(len(result["repeatedMissing"]), 6)
+        self.assertEqual({x["role"] for x in result["claims"]}, {"reported"})
+        self.assertEqual({x["scope"] for x in result["claims"]}, {"unknown"})
+
+    def test_default_scope_does_not_allow_decision_as_puzzle_axiom(self):
+        draft_answer = answer()
+        draft_answer["claims"][0]["role"] = "task_rule"
+        draft_answer["claims"][0]["scope"] = "task_model"
+        ai, _ = fake_ai(draft_answer)
+        result = propose_formalization(ai, HEATER)
+        self.assertEqual(result["claims"][0]["role"], "reported")
+        self.assertEqual(result["claims"][0]["scope"], "unknown")
+
     def test_missing_repeated_assertions_are_separated_from_real_unknowns(self):
         draft_answer = answer()
         draft_answer["missing"] = [
