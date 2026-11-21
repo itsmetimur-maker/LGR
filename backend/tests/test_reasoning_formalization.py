@@ -151,6 +151,79 @@ class FormalizationTest(unittest.TestCase):
         with self.assertRaisesRegex(OllamaError, "дважды"):
             propose_formalization(ai, HEATER)
 
+    def test_real_world_decision_does_not_turn_answers_into_puzzle_rules(self):
+        raw = copy.deepcopy(HEATER)
+        raw["taskScope"] = "actual"
+        draft_answer = answer()
+        draft_answer["claims"][0]["role"] = "task_rule"
+        draft_answer["claims"][0]["scope"] = "task_model"
+        draft_answer["constraints"][0]["role"] = "task_rule"
+        draft_answer["constraints"][0]["scope"] = "task_model"
+        ai, _ = fake_ai(draft_answer)
+        draft = propose_formalization(ai, raw)
+        self.assertEqual(draft["claims"][0]["role"], "reported")
+        self.assertEqual(draft["claims"][0]["scope"], "actual")
+        self.assertEqual(draft["constraints"][0]["role"], "reported")
+        self.assertEqual(draft["constraints"][0]["scope"], "actual")
+        self.assertTrue(draft["auditWarnings"])
+        self.assertFalse(draft["verified"])
+
+    def test_candidate_source_is_not_independent_evidence(self):
+        draft_answer = answer()
+        draft_answer["claims"] = [
+            item("Глухая стена безопасна",
+                 "У глухой стены", ["n3"], role="task_rule", scope="task_model")]
+        ai, _ = fake_ai(draft_answer)
+        draft = propose_formalization(ai, HEATER)
+        claim = draft["claims"][0]
+        self.assertEqual(claim["role"], "inference")
+        self.assertEqual(claim["evidenceStatus"], "candidate_only")
+        self.assertIn("альтернатива", claim["reviewNote"])
+        self.assertFalse(claim["verified"])
+
+    def test_missing_repeated_assertions_are_separated_from_real_unknowns(self):
+        draft_answer = answer()
+        draft_answer["missing"] = [
+            "На одной стене есть дверь",
+            "Ответ пользователя о расстоянии: 0 метров",
+            "Нужна инструкция производителя и проверка монтажных зазоров.",
+        ]
+        ai, _ = fake_ai(draft_answer)
+        draft = propose_formalization(ai, HEATER)
+        self.assertEqual(draft["missing"], [
+            "Нужна инструкция производителя и проверка монтажных зазоров."
+        ])
+        self.assertEqual(len(draft["repeatedMissing"]), 2)
+        self.assertIn("повторяет", "; ".join(draft["auditWarnings"]))
+
+    def test_empty_constraints_when_criterion_card_exists_is_flagged(self):
+        draft_answer = answer()
+        draft_answer["constraints"] = []
+        ai, _ = fake_ai(draft_answer)
+        draft = propose_formalization(ai, HEATER)
+        self.assertEqual(draft["constraints"], [])
+        self.assertTrue(any("Критерий" in x for x in draft["auditWarnings"]))
+
+    def test_quote_matches_only_the_actual_referenced_source(self):
+        draft_answer = answer()
+        draft_answer["constraints"][0]["sourceIds"] = ["d1", "n1"]
+        ai, _ = fake_ai(draft_answer)
+        draft = propose_formalization(ai, HEATER)
+        self.assertEqual(draft["constraints"][0]["quoteSourceIds"], ["d1"])
+        self.assertIn("Не для всех", draft["constraints"][0]["reviewNote"])
+
+    def test_explicit_model_scope_can_keep_puzzle_rules(self):
+        raw = copy.deepcopy(HEATER)
+        raw["taskScope"] = "task_model"
+        draft_answer = answer()
+        draft_answer["claims"][0]["role"] = "task_rule"
+        draft_answer["claims"][0]["scope"] = "task_model"
+        ai, _ = fake_ai(draft_answer)
+        draft = propose_formalization(ai, raw)
+        self.assertEqual(draft["claims"][0]["role"], "task_rule")
+        self.assertEqual(draft["claims"][0]["scope"], "task_model")
+        self.assertFalse(draft["claims"][0]["verified"])
+
     def test_valid_river_model_is_proposal_not_applied(self):
         raw = copy.deepcopy(RIVER)
         ai, _ = fake_ai(transfer_answer())
