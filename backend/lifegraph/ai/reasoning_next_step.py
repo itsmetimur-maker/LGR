@@ -4,6 +4,7 @@ The AI may suggest one new input card, or explain why it should stop asking.
 This module never mutates a graph.
 """
 import json
+import re
 from .ollama import OllamaError
 
 NODE_TYPES = ("Вопрос", "Гипотеза", "Факт", "Наблюдение", "Аргумент",
@@ -11,6 +12,28 @@ NODE_TYPES = ("Вопрос", "Гипотеза", "Факт", "Наблюден�
               "Промежуточный вывод", "Итоговый вывод / решение")
 EDGE_TYPES = ("Основано на", "Рассматривает", "Проверяет", "Обосновывает",
               "Приводит к", "Противоречит")
+
+
+def _question_terms(value):
+    """Conservative token match: repeated questions with different punctuation or word order."""
+    return set(re.findall(r"[^\\W\\d_]{3,}", value.casefold()))
+
+
+def _asked_before(new_question, nodes):
+    new = _question_terms(new_question)
+    if not new:
+        return False
+    for node in nodes:
+        # A recorded user answer is required. Merely proposing a question is not an answer.
+        body = node.get("body", "")
+        match = re.search(r"(?:^|\\n)Вопрос ИИ:\\s*(.+?)(?:\\n|$)", body)
+        if not match or not re.search(r"(?:^|\\n)Ответ пользователя:\\s*\\S", body):
+            continue
+        previous = _question_terms(match.group(1))
+        if previous and (previous == new or
+                         len(previous & new) / len(previous | new) >= 0.72):
+            return True
+    return False
 
 
 def suggest_next_step(ai, data):
@@ -69,7 +92,13 @@ def suggest_next_step(ai, data):
         "При ask ОБЯЗАТЕЛЬНО объясни, зачем нужен ответ, задай один понятный конкретный "
         "вопрос и предложи одну новую карточку типа Факт, Наблюдение, Критерий, "
         "Гипотеза или другого подходящего типа. Не проси повторить уже известное "
-        "и не дроби описание на лишние карточки. title — короткий заголовок предлагаемой карточки; "
+        "и не дроби описание на лишние карточки. Если пользователь уже ответил, что " 
+        "параметр не задаётся, не применяется или неизвестен, считай это состоявшимся " 
+        "ответом; не спрашивай повторно и не придумывай числовое значение. " 
+        "Ранее заданные вопросы отмечены в карточках как Вопрос ИИ / Ответ пользователя. " 
+        "Не повторяй их, даже если ответ не даёт числа. " 
+        "Не предполагай наличие требований к расстояниям без документации конкретного устройства. " 
+        "title — короткий заголовок предлагаемой карточки; "
         "question — вопрос пользователю, ответ на который станет её содержанием. "
         "linkSourceId — ID существующей карточки, если предлагаемая связь действительно "
         "обоснована; иначе пустая строка. linkType — тип связи ОТ указанной существующей "
@@ -77,29 +106,44 @@ def suggest_next_step(ai, data):
         "При finish заполни cardType, title, question, linkSourceId, linkType пустыми строками. "
         "Пользователь должен подтвердить добавление — сам карту не меняй."
     )
-    reply = ai.client().chat(
-        settings["model"],
-        [{"role": "system", "content": system}, {"role": "user", "content": payload}],
-        schema=schema, think=False, temperature=0.2,
-        num_ctx=settings["numCtx"], num_predict=550, keep_alive=settings["keepAlive"]
-    )
-    try:
-        result = json.loads(reply["content"])
-        if reply.get("doneReason") == "length" or not isinstance(result, dict) or set(result) != set(schema["required"]):
-            raise ValueError("Неполный ответ")
-        if any(not isinstance(v, str) for v in result.values()):
-            raise ValueError("Неверные типы")
-        if result["action"] not in ("ask", "finish") or not result["explanation"].strip():
-            raise ValueError("Не объяснено действие")
-        if result["action"] == "ask":
-            if result["cardType"] not in NODE_TYPES or not result["title"].strip() or not result["question"].strip():
-                raise ValueError("Не сформулирован запрос сведений")
-            if result["linkSourceId"] not in ids or result["linkType"] not in EDGE_TYPES:
-                result["linkSourceId"] = ""
-                result["linkType"] = ""
-        else:
-            for key in ("cardType", "title", "question", "linkSourceId", "linkType"):
-                result[key] = ""
-        return result
-    except (KeyError, ValueError, TypeError) as exc:
-        raise OllamaError("ИИ не смог сформулировать следующий шаг с объяснением. Повторите запрос.") from exc
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": payload}]
+    for attempt in range(2):
+        reply = ai.client().chat(
+            settings["model"], messages, schema=schema, think=False, temperature=0.2,
+            num_ctx=settings["numCtx"], num_predict=550, keep_alive=settings["keepAlive"]
+        )
+        try:
+            result = json.loads(reply["content"])
+            if reply.get("doneReason") == "length" or not isinstance(result, dict) or set(result) != set(schema["required"]):
+                raise ValueError("Неполный ответ")
+            if any(not isinstance(v, str) for v in result.values()):
+                raise ValueError("Неверные типы")
+            if result["action"] not in ("ask", "finish") or not result["explanation"].strip():
+                raise ValueError("Не объяснено действие")
+            if result["action"] == "ask":
+                if result["cardType"] not in NODE_TYPES or not result["title"].strip() or not result["question"].strip():
+                    raise ValueError("Не сформулирован запрос сведений")
+                if result["linkSourceId"] not in ids or result["linkType"] not in EDGE_TYPES:
+                    result["linkSourceId"] = ""
+                    result["linkType"] = ""
+            else:
+                for key in ("cardType", "title", "question", "linkSourceId", "linkType"):
+                    result[key] = ""
+            if result["action"] == "ask" and _asked_before(result["question"], nodes):
+                if attempt == 0:
+                    messages.append({"role": "assistant", "content": reply["content"]})
+                    messages.append({"role": "user", "content":
+                        "Этот вопрос УЖЕ задавался, а ответ пользователя сохранён в карточке. "
+                        "Не повторяй вопрос и не требуй числового значения для неприменимого параметра. "
+                        "Предложи действительно другой необходимый вопрос или finish с объяснением."})
+                    continue
+                return {"action": "finish",
+                        "explanation": "ИИ снова предложил уже заданный вопрос, хотя ответ пользователя "
+                                       "сохранён в карте. Повторять его не нужно. "
+                                       "Проверьте имеющиеся сведения и решите, какое иное уточнение "
+                                       "действительно необходимо; пока автоматический опрос остановлен.",
+                        "cardType": "", "title": "", "question": "",
+                        "linkSourceId": "", "linkType": ""}
+            return result
+        except (KeyError, ValueError, TypeError) as exc:
+            raise OllamaError("ИИ не смог сформулировать следующий шаг с объяснением. Повторите запрос.") from exc
