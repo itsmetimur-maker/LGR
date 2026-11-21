@@ -372,6 +372,9 @@ class FormalizationTest(unittest.TestCase):
         draft = propose_formalization(ai, HEATER)
         self.assertEqual(draft["constraints"], [])
         self.assertEqual(len(draft["candidateNotes"]), 2)
+        self.assertEqual(draft["candidateOnlyCount"], 2)
+        self.assertEqual(draft["untracedCount"], 0,
+                         "Quoted alternatives are not evidence, but their citations do exist")
         self.assertTrue(all(n["kind"] == "not_constraint"
                             for n in draft["candidateNotes"]))
         self.assertTrue(all("не независимое требование" in n["reviewNote"]
