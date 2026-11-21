@@ -379,7 +379,8 @@ class FormalizationTest(unittest.TestCase):
                             for n in draft["candidateNotes"]))
         self.assertTrue(all("не независимое требование" in n["reviewNote"]
                             for n in draft["candidateNotes"]))
-        self.assertTrue(any("вариантов" in s for s in draft["auditWarnings"]))
+        self.assertTrue(any("Описания альтернатив исключены из обязательных требований" in s
+                            for s in draft["auditWarnings"]))
         self.assertFalse(draft["verified"])
 
     def test_six_unrelated_checks_all_classified_as_verification_are_reviewed(self):
