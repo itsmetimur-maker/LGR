@@ -17,6 +17,7 @@
 .reasoning-inspector{overflow:auto;min-height:0;border-left:1px solid var(--border);background:var(--surface);padding:14px}
 .reasoning-guidance{border-bottom:1px solid var(--border);padding-bottom:14px;margin-bottom:14px}
 .reasoning-guidance-title{font-size:13px;font-weight:700;margin-bottom:8px}
+.reasoning-guidance-action{display:block;width:100%;margin:0 0 12px;text-align:center}
 .reasoning-guidance .card{padding:12px}
 .reasoning-guidance .card p{overflow-wrap:anywhere}
 .reasoning-guidance textarea{width:100%;min-width:0}
