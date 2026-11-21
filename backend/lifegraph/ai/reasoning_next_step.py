@@ -36,6 +36,30 @@ def _asked_before(new_question, nodes):
     return False
 
 
+def _invalid_user_question(candidate, original, rejected):
+    """Reject prompts asking users to solve the task or supply expert calculations."""
+    q = candidate.casefold().strip()
+    root = original.casefold().strip()
+    q_words = _question_terms(q)
+    root_words = _question_terms(root)
+    # Compare only substantive overlaps, to avoid blocking related factual questions.
+    if root_words and q_words and len(root_words & q_words) >= 4 and (
+            len(root_words & q_words) / len(root_words) >= 0.70):
+        return "Вопрос фактически повторяет исходную задачу вместо запроса входных данных."
+    # These phrasings request a design decision, not observations/constraints.
+    if re.search(r"(?:какое|каким|какая|где|как)\\s+(?:расположение|размещение|место установки|установить|разместить|расположить)", q):
+        if re.search(r"отопител|обогрев|мастерск|помещени", q):
+            return "Нельзя перекладывать выбор места установки на пользователя."
+    if re.search(r"(?:какова|какая|какой|сколько)\\s+(?:должн[а-я]*\\s+быть\\s+)?(?:необходимая|требуемая|оптимальная|расчётная)?\\s*(?:мощность|производительность)", q):
+        return "Нельзя требовать расчётного параметра, который пользователь может не знать; запрашивай доступные исходные данные."
+    for item in rejected:
+        prior = item["question"]
+        prev = _question_terms(prior)
+        if prev and q_words and (prev == q_words or len(prev & q_words) / len(prev | q_words) >= 0.65):
+            return "Этот запрос уже отклонён пользователем."
+    return ""
+
+
 def suggest_next_step(ai, data):
     """Return a single proposed clarification, or an explained stop."""
     if not isinstance(data, dict) or not isinstance(data.get("nodes"), list) or not isinstance(data.get("edges"), list):
@@ -45,6 +69,13 @@ def suggest_next_step(ai, data):
         raise ValueError("Сначала сформулируйте исходный вопрос.")
     nodes = data["nodes"]
     edges = data["edges"]
+    rejected = data.get("rejectedQuestions", [])
+    if not isinstance(rejected, list) or len(rejected) > 100 or any(
+            not isinstance(row, dict) or not isinstance(row.get("question"), str)
+            or not isinstance(row.get("reason", ""), str)
+            or len(row["question"]) > 1000 or len(row.get("reason", "")) > 1000
+            for row in rejected):
+        raise ValueError("Некорректная история отклонённых вопросов.")
     if len(nodes) > 300 or len(edges) > 1000:
         raise ValueError("Карта слишком велика для пошагового разбора.")
     ids = set()
@@ -62,7 +93,7 @@ def suggest_next_step(ai, data):
     settings = ai.settings()
     payload = json.dumps({
         "question": question, "mode": data.get("mode", ""),
-        "nodes": nodes, "edges": edges
+        "nodes": nodes, "edges": edges, "rejectedQuestions": rejected
     }, ensure_ascii=False, separators=(",", ":"))
     if len(payload.encode("utf-8")) > max(0, settings["numCtx"] - 1400):
         raise ValueError("Карта слишком велика для контекста модели.")
@@ -97,7 +128,15 @@ def suggest_next_step(ai, data):
         "ответом; не спрашивай повторно и не придумывай числовое значение. " 
         "Ранее заданные вопросы отмечены в карточках как Вопрос ИИ / Ответ пользователя. " 
         "Не повторяй их, даже если ответ не даёт числа. " 
-        "Не предполагай наличие требований к расстояниям без документации конкретного устройства. " 
+        "Не предполагай наличие требований к расстояниям без документации конкретного устройства. "
+        "Запрашивай только то, что пользователь может непосредственно наблюдать, "
+        "измерить, сообщить о предпочтениях либо найти в имеющихся документах. "
+        "Не спрашивай, какую мощность или другое расчётное значение следует выбрать; "
+        "сначала уточни доступные исходные условия, а при необходимости расчёта "
+        "предложи его как дальнейший шаг. Не спрашивай, как лучше расположить отопитель: "
+        "это и есть исходная задача для твоего анализа. "
+        "Отклонённые вопросы находятся в rejectedQuestions — не повторяй их, "
+        "учитывай пояснение пользователя о причине отклонения. " 
         "title — короткий заголовок предлагаемой карточки; "
         "question — вопрос пользователю, ответ на который станет её содержанием. "
         "linkSourceId — ID существующей карточки, если предлагаемая связь действительно "
@@ -132,19 +171,22 @@ def suggest_next_step(ai, data):
             else:
                 for key in ("cardType", "title", "question", "linkSourceId", "linkType"):
                     result[key] = ""
-            if result["action"] == "ask" and _asked_before(result["question"], nodes):
+            problem = (_invalid_user_question(result["question"], question, rejected)
+                       if result["action"] == "ask" else "")
+            if result["action"] == "ask" and (problem or _asked_before(result["question"], nodes)):
                 if attempt < 2:
                     messages.append({"role": "assistant", "content": reply["content"]})
                     messages.append({"role": "user", "content":
-                        "Этот вопрос УЖЕ задавался, а ответ пользователя сохранён в карточке. "
-                        "Не повторяй вопрос и не требуй числового значения для неприменимого параметра. "
-                        "Предложи действительно другой необходимый вопрос или finish с объяснением."})
+                        "Этот вопрос не подходит: " + (problem or "УЖЕ задавался, ответ сохранён в карточке") + ". "
+                        "Не перекладывай на пользователя решение исходной задачи и не требуй экспертных расчётов. "
+                        "Предложи реально доступное новое исходное сведение или finish с объяснением."})
                     continue
                 return {"action": "finish",
-                        "explanation": "ИИ снова предложил уже заданный вопрос, хотя ответ пользователя "
-                                       "сохранён в карте. Повторять его не нужно. "
-                                       "Проверьте имеющиеся сведения и решите, какое иное уточнение "
-                                       "действительно необходимо; пока автоматический опрос остановлен.",
+                        "explanation": "ИИ трижды предложил вопрос, не подходящий для сбора исходных данных. "
+                                       "Причина: " + (problem or "ранее получен ответ на этот вопрос") + ". "
+                                       "Автоматические уточнения приостановлены, чтобы не повторяться. "
+                                       "Пока нельзя считать задачу решённой: следует проверить карту "
+                                       "и выбрать другой доступный источник исходных сведений.",
                         "cardType": "", "title": "", "question": "",
                         "linkSourceId": "", "linkType": ""}
             return result
