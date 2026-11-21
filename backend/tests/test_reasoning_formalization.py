@@ -85,6 +85,8 @@ def transfer_answer():
             "participants": ["Перевозчик", "Волк", "Коза", "Капуста"],
             "operator": "Перевозчик", "capacity": 1,
             "unsafePairs": [["Волк", "Коза"], ["Коза", "Капуста"]],
+            "initial": dict.fromkeys(["Перевозчик", "Волк", "Коза", "Капуста"], 0),
+            "goal": dict.fromkeys(["Перевозчик", "Волк", "Коза", "Капуста"], 1),
         }, ensure_ascii=False),
     }
     return ans
@@ -170,6 +172,17 @@ class FormalizationTest(unittest.TestCase):
         draft = propose_formalization(ai, RIVER)
         self.assertFalse(draft["formalPlanValid"])
         self.assertIn("capacity", draft["formalPlanError"])
+
+    def test_missing_initial_or_goal_cannot_be_silently_defaulted(self):
+        for field in ("initial", "goal"):
+            result = transfer_answer()
+            plan = json.loads(result["formalPlanJson"])
+            del plan[field]
+            result["formalPlanJson"] = json.dumps(plan, ensure_ascii=False)
+            ai, _ = fake_ai(result)
+            draft = propose_formalization(ai, RIVER)
+            self.assertFalse(draft["formalPlanValid"])
+            self.assertIn(field, draft["formalPlanError"])
 
     def test_missing_unsafe_pairs_cannot_be_silently_defaulted(self):
         result = transfer_answer()
