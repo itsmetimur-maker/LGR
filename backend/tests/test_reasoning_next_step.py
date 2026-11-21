@@ -266,5 +266,57 @@ class GuidedNextStepTest(unittest.TestCase):
         self.assertIn("сверить инструкцию", result["explanation"])
 
 
+    def test_workflow_moves_from_questions_to_alternatives(self):
+        from lifegraph.ai.reasoning_state import assess_reasoning_state
+        data = dict(MAP, nodes=[
+            CARD, dict(id="n2", type="Наблюдение", title="Дверь",
+                       body="Дверь на длинной стене")],
+            dialogue=[
+                dict(question="Есть ли план?", answer="Да", outcome="dialogue"),
+                dict(question="Есть отверстие?", answer="Пока нет", outcome="dialogue")])
+        stage = assess_reasoning_state(data)
+        self.assertEqual(stage["phase"], "explore")
+        ai = fake_ai({})
+        ai.settings = lambda: (_ for _ in ()).throw(AssertionError(
+            "LLM must not be called to select a workflow stage"))
+        result = suggest_next_step(ai, data)
+        self.assertEqual(result["action"], "explore")
+        self.assertIn("варианты", result["explanation"])
+        self.assertFalse(result["workflow"]["verified"])
+
+    def test_workflow_uses_comparison_with_two_alternatives(self):
+        from lifegraph.ai.reasoning_state import assess_reasoning_state
+        data = dict(MAP, nodes=[
+            CARD,
+            dict(id="n2", type="Альтернатива", title="Вариант А", body=""),
+            dict(id="n3", type="Альтернатива", title="Вариант Б", body="")])
+        self.assertEqual(assess_reasoning_state(data)["phase"], "compare")
+        self.assertEqual(suggest_next_step(fake_ai({}), data)["action"], "compare")
+
+    def test_workflow_does_not_require_alternatives_for_research(self):
+        from lifegraph.ai.reasoning_state import assess_reasoning_state
+        data = dict(MAP, mode="Исследовательское", nodes=[
+            CARD, dict(id="n2", type="Гипотеза", title="Причина А", body="А"),
+            dict(id="n3", type="Гипотеза", title="Причина Б", body="Б")])
+        self.assertEqual(assess_reasoning_state(data)["phase"], "evaluate")
+        self.assertEqual(suggest_next_step(fake_ai({}), data)["action"], "evaluate")
+
+    def test_workflow_does_not_short_circuit_sparse_map(self):
+        from lifegraph.ai.reasoning_state import assess_reasoning_state
+        self.assertEqual(assess_reasoning_state(MAP)["phase"], "collect")
+        proposal = dict(action="ask", explanation="Неизвестна высота.",
+                        cardType="Наблюдение", title="Высота помещения",
+                        question="Какова высота помещения?", linkSourceId="",
+                        linkType="")
+        self.assertEqual(suggest_next_step(fake_ai(proposal), MAP)["action"], "ask")
+
+    def test_workflow_no_structural_proof_of_correctness(self):
+        from lifegraph.ai.reasoning_state import assess_reasoning_state
+        data = dict(MAP, nodes=[
+            CARD, dict(id="n2", type="Альтернатива", title="А", body=""),
+            dict(id="n3", type="Альтернатива", title="Б", body="")])
+        self.assertFalse(assess_reasoning_state(data)["verified"])
+
+
 if __name__ == "__main__":
     unittest.main()
