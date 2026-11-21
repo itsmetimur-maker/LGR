@@ -40,6 +40,25 @@ const ReasoningView = {
     UI.open('<h3>Новое рассуждение</h3><label class="fld"><span>Название</span><input class="inp" id="rTitle" autofocus placeholder="Например: Как организовать мастерскую?"></label><label class="fld"><span>Исходный вопрос</span><textarea class="inp" id="rQuestion" rows="3" placeholder="Что предстоит понять или решить?"></textarea></label><label class="fld"><span>Режим</span><select class="inp" id="rMode"><option value="goal">Целевое</option><option value="research">Исследовательское</option></select></label><div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="rCreate">Создать</button></div>');
     document.getElementById('rCreate').onclick=()=>{const title=document.getElementById('rTitle').value.trim();if(!title)return document.getElementById('rTitle').focus();Reasoning.create({title,question:document.getElementById('rQuestion').value,mode:document.getElementById('rMode').value});UI.close();App.renderView();};
   },
+  addSemanticCandidate(type) {
+    if (!['alternative','hypothesis'].includes(type)) return;
+    const label=type==='alternative'?'вариант':'гипотезу';
+    UI.open('<h3>Добавить '+label+'</h3><label class="fld"><span>Название</span>'+
+      '<input class="inp" id="reasoningCandidateTitle" placeholder="Кратко назовите '+label+'"></label>'+
+      '<label class="fld"><span>Описание и основания</span>'+
+      '<textarea class="inp" id="reasoningCandidateBody" rows="4" '+
+      'placeholder="Что именно предлагается и что ещё требуется проверить?"></textarea></label>'+
+      '<div class="actions"><button class="btn" data-close>Отмена</button>'+
+      '<button class="btn primary" id="reasoningCandidateSave">Добавить в карту</button></div>');
+    document.getElementById('reasoningCandidateSave').onclick=()=>{
+      const title=document.getElementById('reasoningCandidateTitle').value.trim();
+      const body=document.getElementById('reasoningCandidateBody').value.trim();
+      if (!title) return toast('Укажите название.', 'bad');
+      const n=Reasoning.addNode(type,title,body);
+      if (!n) return toast('Не удалось создать карточку.', 'bad');
+      UI.close();App.renderView();
+    };
+  },
   addEdgeDialog(sourceId, targetId){
     const r=Reasoning.current();if(!r||r.nodes.length<2)return toast('Добавьте минимум две карточки','bad');
     const opts=r.nodes.map(n=>'<option value="'+Reasoning.esc(n.id)+'">'+Reasoning.esc(n.title)+'</option>').join('');
@@ -89,7 +108,10 @@ const ReasoningView = {
         '<p>'+Reasoning.esc(d.explanation)+'</p>'+
         '<p class="small muted">Этап определён по структуре карты и истории ответов. Это не готовый вывод. '+
         'Новые карточки и связи автоматически не создаются.</p>'+
-        '<div class="row wrap"><button class="btn" data-act="reasoningAnalyze">Разобрать карту</button>'+
+        '<div class="row wrap">'+
+        (d.action==='explore' ? '<button class="btn primary" data-act="'+(r.mode==='research'?'reasoningAddHypothesis':'reasoningAddAlternative')+'">'+
+          (r.mode==='research'?'Добавить гипотезу':'Добавить вариант')+'</button>' : '')+
+        '<button class="btn" data-act="reasoningAnalyze">Разобрать карту</button>'+
         '<button class="btn" data-act="reasoningCopyPrompt">Промпт для внешнего чата</button></div></section>';
     }
     if (d.action === 'finish') return '<section class="card" style="margin:10px 0"><h3>ИИ предлагает остановить уточнения</h3><p>' + Reasoning.esc(d.explanation) + '</p><p class="small muted">Рассуждение автоматически не закрывается. Вы можете продолжить его позднее.</p></section>';
