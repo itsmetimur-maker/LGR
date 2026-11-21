@@ -27,7 +27,7 @@ const ReasoningView = {
       inspector='<h3>Рабочая область</h3><p class="muted small">Выберите карточку, чтобы изменить её содержание и просмотреть связи.</p><div class="section-title">Типы карточек</div>'+Object.entries(Reasoning.NODE_TYPES).map((x,i)=>'<div class="small" style="margin:5px 0"><span class="reasoning-type-dot" style="background:'+colors[i]+'"></span>'+x[1]+'</div>').join('')+'<p class="faint small" style="margin-top:16px">Перетаскивайте карточки мышью. Колесо — масштаб, Ctrl + колесо — быстрый масштаб под курсором, перетаскивание пустого поля — перемещение пространства.</p>';
     }
     const options=(obj,val)=>Object.entries(obj).map(x=>'<option value="'+x[0]+'" '+(val===x[0]?'selected':'')+'>'+x[1]+'</option>').join('');
-    return '<div class="reasoning-shell"><div class="reasoning-head"><div class="row wrap"><input class="inp" style="font-size:17px;font-weight:650;max-width:440px" data-rch="title" value="'+Reasoning.esc(r.title)+'" aria-label="Название рассуждения"><span class="pill">'+Reasoning.MODES[r.mode]+'</span><span class="small muted">'+r.nodes.length+' карточек · '+r.edges.length+' связей</span></div><label class="fld" style="margin-top:8px"><span>Исходный вопрос</span><textarea class="inp" rows="2" data-rch="question" placeholder="Какой вопрос исследуем?">'+Reasoning.esc(r.question)+'</textarea></label><div class="reasoning-meta"><label><span>Режим</span><select class="inp" data-rch="mode">'+options(Reasoning.MODES,r.mode)+'</select></label><label><span>Статус процесса</span><select class="inp" data-rch="status">'+options(Reasoning.STATUSES,r.status)+'</select></label><label><span>Результат</span><select class="inp" data-rch="result"><option value="">Пока не определён</option>'+options(Reasoning.RESULTS,r.result)+'</select></label><label><span>Сохранение</span><div class="inp" style="background:var(--surface2)">'+(Reasoning.saveState==='error'?'Ошибка сохранения':'Автоматически')+'</div></label></div></div><div class="reasoning-work"><div class="reasoning-canvas-wrap"><div id="reasoningCy"></div><div class="reasoning-canvas-tools"><button class="btn sm" id="reasoningPickEdge" aria-pressed="false">Связать мышью</button> <span id="reasoningPickHint" role="status"></span> <button class="btn sm" data-act="reasoningArrange"'+(r.nodes.length?'':' disabled')+'>Перестроить схему</button> <button class="btn sm" data-act="reasoningFit">Вписать граф</button></div></div><aside class="reasoning-inspector"><section class="reasoning-guidance" aria-label="Помощник рассуждения"><div class="reasoning-guidance-title">Помощник рассуждения</div><button class="btn primary reasoning-guidance-action" data-act="reasoningNextStep">Продолжить рассуждение</button><div id="reasoningNextStepPanel" aria-live="polite">'+this.nextStepPanel(r)+'</div><div id="reasoningVariantsPanel" aria-live="polite">'+this.variantsPanel(r)+'</div><details class="reasoning-dialogue"><summary>История уточнений ('+(r.dialogue||[]).length+')</summary>'+this.dialoguePanel(r)+'</details></section><div id="reasoningAnalysis" aria-live="polite">'+this.analysisPanel(r)+'</div>'+inspector+'</aside></div><div class="reasoning-foot"><span>'+r.nodes.length+' карточек</span><span>·</span><span>'+r.edges.length+' связей</span><span class="spacer"></span><button class="btn sm" data-act="reasoningFinish">Завершить</button><span>Расположение сохраняется автоматически</span></div></div>';
+    return '<div class="reasoning-shell"><div class="reasoning-head"><div class="row wrap"><input class="inp" style="font-size:17px;font-weight:650;max-width:440px" data-rch="title" value="'+Reasoning.esc(r.title)+'" aria-label="Название рассуждения"><span class="pill">'+Reasoning.MODES[r.mode]+'</span><span class="small muted">'+r.nodes.length+' карточек · '+r.edges.length+' связей</span></div><label class="fld" style="margin-top:8px"><span>Исходный вопрос</span><textarea class="inp" rows="2" data-rch="question" placeholder="Какой вопрос исследуем?">'+Reasoning.esc(r.question)+'</textarea></label><div class="reasoning-meta"><label><span>Режим</span><select class="inp" data-rch="mode">'+options(Reasoning.MODES,r.mode)+'</select></label><label><span>Статус процесса</span><select class="inp" data-rch="status">'+options(Reasoning.STATUSES,r.status)+'</select></label><label><span>Результат</span><select class="inp" data-rch="result"><option value="">Пока не определён</option>'+options(Reasoning.RESULTS,r.result)+'</select></label><label><span>Сохранение</span><div class="inp" style="background:var(--surface2)">'+(Reasoning.saveState==='error'?'Ошибка сохранения':'Автоматически')+'</div></label></div></div><div class="reasoning-work"><div class="reasoning-canvas-wrap"><div id="reasoningCy"></div><div class="reasoning-canvas-tools"><button class="btn sm" id="reasoningPickEdge" aria-pressed="false">Связать мышью</button> <span id="reasoningPickHint" role="status"></span> <button class="btn sm" data-act="reasoningArrange"'+(r.nodes.length?'':' disabled')+'>Перестроить схему</button> <button class="btn sm" data-act="reasoningFit">Вписать граф</button></div></div><aside class="reasoning-inspector"><section class="reasoning-guidance" aria-label="Помощник рассуждения"><div class="reasoning-guidance-title">Помощник рассуждения</div><button class="btn primary reasoning-guidance-action" data-act="reasoningNextStep">Продолжить рассуждение</button><div id="reasoningNextStepPanel" aria-live="polite">'+this.nextStepPanel(r)+'</div><div id="reasoningVariantsPanel" aria-live="polite">'+this.variantsPanel(r)+'</div><div id="reasoningComparisonPanel" aria-live="polite">'+this.comparisonPanel(r)+'</div><details class="reasoning-dialogue"><summary>История уточнений ('+(r.dialogue||[]).length+')</summary>'+this.dialoguePanel(r)+'</details></section><div id="reasoningAnalysis" aria-live="polite">'+this.analysisPanel(r)+'</div>'+inspector+'</aside></div><div class="reasoning-foot"><span>'+r.nodes.length+' карточек</span><span>·</span><span>'+r.edges.length+' связей</span><span class="spacer"></span><button class="btn sm" data-act="reasoningFinish">Завершить</button><span>Расположение сохраняется автоматически</span></div></div>';
   },
   after(){
     if(!Reasoning.current())return;
@@ -68,6 +68,72 @@ const ReasoningView = {
       document.getElementById('reTarget').value=targetId;
     }
     document.getElementById('reCreate').onclick=()=>{const ok=Reasoning.addEdge(document.getElementById('reSource').value,document.getElementById('reTarget').value,document.getElementById('reType').value,document.getElementById('reContext').value);if(!ok)return toast('Нельзя создать такую связь: проверьте направление и карточки','bad');UI.close();App.renderView();};
+  },
+  comparison: new Map(),
+  comparisonPanel(r) {
+    const state=this.comparison.get(r.id);
+    if(!state) return '';
+    if(state.snapshot!==this.analysisSnapshot(r))
+      return '<p class="small muted">Карта изменилась. Сравните альтернативы заново.</p>';
+    if(state.pending) return '<p class="small muted">ИИ составляет предварительную матрицу критериев…</p>';
+    if(state.error) return '<section class="card"><p role="alert">'+Reasoning.esc(state.error)+'</p>'+
+      '<button class="btn" data-act="reasoningCompare">Повторить сравнение</button></section>';
+    const d=state.data;
+    if(!d) return '';
+    const labels={satisfied:'Предположительно выполнено',conflict:'Возможное противоречие',
+      unknown:'Недостаточно данных'};
+    const types={hard:'Обязательное ограничение',soft:'Критерий предпочтения'};
+    const criteria=d.criteria;
+    const rows=d.rows.map(row=>{
+      const option=d.options.find(o=>o.id===row.optionId);
+      return '<tr><th style="text-align:left;min-width:140px">'+Reasoning.esc(option?.title||row.optionId)+'</th>'+
+        criteria.map(criterion=>{
+          const cell=row.assessments.find(x=>x.criterionId===criterion.id);
+          if(!cell)return '<td>Нет оценки</td>';
+          return '<td style="min-width:180px;vertical-align:top"><strong>'+
+            Reasoning.esc(labels[cell.status]||'Неизвестно')+'</strong>'+
+            '<div class="small">'+Reasoning.esc(cell.basis)+'</div>'+
+            '<div class="small muted">Проверить: '+Reasoning.esc(cell.check)+'</div></td>';
+        }).join('')+'</tr>';
+    }).join('');
+    return '<section class="reasoning-comparison" style="margin-top:14px"><h3>Матрица сравнения</h3>'+
+      '<p class="small">'+Reasoning.esc(d.explanation)+'</p>'+
+      '<p class="small"><strong>Решение не установлено.</strong> '+Reasoning.esc(d.warning)+'</p>'+
+      '<div style="overflow-x:auto"><table class="table" style="min-width:530px;width:100%"><thead><tr>'+
+      '<th>Вариант</th>'+criteria.map(x=>'<th style="min-width:180px">'+Reasoning.esc(x.name)+
+        '<div class="small muted">'+Reasoning.esc(types[x.kind])+'</div>'+
+        '<div class="small muted">Основание: '+Reasoning.esc(x.reason)+'</div></th>').join('')+
+      '</tr></thead><tbody>'+rows+'</tbody></table></div>'+
+      '<p class="small"><strong>Следующий шаг:</strong> '+Reasoning.esc(d.nextStep)+'</p>'+
+      '<p class="small muted">Предварительные оценки ИИ не являются проверенными фактами. '+
+      'Сравнение не изменяет карточки и связи.</p></section>';
+  },
+  async compareAlternatives() {
+    const r=Reasoning.current();
+    if(!r || this.comparison.get(r.id)?.pending) return;
+    const snapshot=this.analysisSnapshot(r);
+    const s={snapshot,pending:true};
+    this.comparison.set(r.id,s);
+    const refresh=()=>{
+      const panel=document.getElementById('reasoningComparisonPanel');
+      if(panel && Reasoning.current()?.id===r.id)
+        panel.innerHTML=this.comparisonPanel(r);
+    };
+    refresh();
+    try {
+      const response=await fetch('api/ai/reasoning/compare',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({...JSON.parse(snapshot),dialogue:r.dialogue||[]})
+      });
+      const data=await response.json();
+      if(!response.ok) throw new Error(data.error||'Не удалось выполнить сравнение.');
+      if(!data || !Array.isArray(data.criteria)||!Array.isArray(data.rows)||
+          !Array.isArray(data.options)||data.decision!=='not_established'||
+          data.verified!==false)
+        throw new Error('Получена некорректная матрица сравнения.');
+      s.data=data;
+    }catch(e){s.error=e.message||'Ошибка сравнительного анализа.';}
+    finally{s.pending=false;refresh();}
   },
   variants: new Map(),
   variantsPanel(r) {
@@ -207,6 +273,8 @@ const ReasoningView = {
           '<button class="btn primary" data-act="reasoningProposeVariants">ИИ, предложи варианты</button>' : '')+
         (d.action==='explore' ? '<button class="btn" data-act="'+(r.mode==='research'?'reasoningAddHypothesis':'reasoningAddAlternative')+'">'+
           (r.mode==='research'?'Добавить гипотезу вручную':'Добавить вариант вручную')+'</button>' : '')+
+        (['compare','evaluate'].includes(d.action) ?
+          '<button class="btn primary" data-act="reasoningCompare">Сравнить по критериям</button>' : '')+
         '<button class="btn" data-act="reasoningAnalyze">Разобрать карту</button>'+
         '<button class="btn" data-act="reasoningCopyPrompt">Промпт для внешнего чата</button></div></section>';
     }
