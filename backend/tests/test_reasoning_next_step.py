@@ -54,5 +54,45 @@ class GuidedNextStepTest(unittest.TestCase):
                 "source":"n1", "target":"missing", "type":"Основано на", "context":""}]))
 
 
+    def test_repeat_answered_question_triggers_new_question(self):
+        original = "Какое расстояние рекомендуется между дизельным отопителем и выхлопной трубой?"
+        answered = dict(id="n2", type="Факт", title="Расстояние",
+                        body="Вопрос ИИ: " + original + "\\nОтвет пользователя: Это расстояние не задаётся.")
+        snapshot = dict(MAP, nodes=[CARD, answered])
+        repeated = dict(action="ask", explanation="Нужно расстояние", cardType="Факт",
+                        title="Расстояние", question=original,
+                        linkSourceId="", linkType="")
+        different = dict(repeated, question="Как организован вывод выхлопных газов наружу?",
+                         title="Отвод выхлопа", explanation="Нужно проверить трассу.")
+        answers = iter([repeated, different])
+        calls = []
+        def chat(model, messages, **kwargs):
+            calls.append(messages)
+            return {"content": json.dumps(next(answers), ensure_ascii=False)}
+        ai = fake_ai(repeated)
+        ai.client = lambda: SimpleNamespace(chat=chat)
+        result = suggest_next_step(ai, snapshot)
+        self.assertEqual(result["question"], different["question"])
+        self.assertEqual(len(calls), 2)
+        self.assertIn("УЖЕ задавался", calls[1][-1]["content"])
+
+    def test_repeated_answered_question_stops_with_explanation(self):
+        original = "Какое расстояние рекомендуется между дизельным отопителем и выхлопной трубой?"
+        snapshot = dict(MAP, nodes=[CARD, dict(id="n2", type="Факт", title="Уточнение",
+                   body="Вопрос ИИ: " + original + "\\nОтвет пользователя: Не задаётся.")])
+        repeated = dict(action="ask", explanation="Нужен размер", cardType="Факт",
+                        title="Размер", question=original, linkSourceId="", linkType="")
+        result = suggest_next_step(fake_ai(repeated), snapshot)
+        self.assertEqual(result["action"], "finish")
+        self.assertIn("сохранён", result["explanation"])
+
+    def test_answer_without_recorded_question_does_not_trigger_false_repeat(self):
+        d = dict(action="ask", explanation="Требуется уточнение", cardType="Факт",
+                 title="Отвод", question="Как выполнен выхлоп?", linkSourceId="", linkType="")
+        snapshot = dict(MAP, nodes=[CARD, dict(id="n2", type="Факт",
+                   title="Похожий вопрос", body="Ответ пользователя: нет данных")])
+        self.assertEqual(suggest_next_step(fake_ai(d), snapshot)["action"], "ask")
+
+
 if __name__ == "__main__":
     unittest.main()
