@@ -39,7 +39,7 @@ def inspect_claim(ai, data):
         if not n["id"] or n["id"] in all_node_ids:
             raise ValueError("Повторяющиеся или пустые идентификаторы карточек.")
         all_node_ids.add(n["id"])
-        if n["type"] not in ("Альтернатива", "Гипотеза"):
+        if n["type"] in ("Факт", "Наблюдение", "Критерий", "Доказательство"):
             source_index[n["id"]] = {"sourceId": n["id"], "type": n["type"],
                                       "title": n["title"], "text": n["body"]}
     for d in dialogue:
