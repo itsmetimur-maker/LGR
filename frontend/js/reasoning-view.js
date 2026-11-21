@@ -82,7 +82,8 @@ const ReasoningView = {
     const entries=s.data.candidates.map((v,i)=>{
       if(s.reviewed.has(i)) return '';
       const prefix='reasoningVariant'+i;
-      const body=[v.description,'Основания: '+v.basis,'Допущения: '+v.assumptions,
+      const draft=s.drafts?.[i];
+      const body=draft?.body ?? [v.description,'Основания: '+v.basis,'Допущения: '+v.assumptions,
         'Проверить: '+v.checks].join('\n\n');
       return '<section class="card reasoning-variant-card"><h4>'+Reasoning.esc(kind)+' '+(i+1)+'</h4>'+
         '<label class="fld"><span>Название</span><input class="inp" id="'+prefix+'Title" value="'+Reasoning.esc(v.title)+'"></label>'+
@@ -123,13 +124,23 @@ const ReasoningView = {
     } catch(e) {s.error=e.message||'Ошибка генерации вариантов.';}
     finally {s.pending=false;refresh();}
   },
+  rememberVariantEdits(s) {
+    s.drafts=s.drafts||{};
+    s.data?.candidates?.forEach((candidate,i)=>{
+      if(s.reviewed.has(i)) return;
+      const title=document.getElementById('reasoningVariant'+i+'Title');
+      const body=document.getElementById('reasoningVariant'+i+'Body');
+      if(title&&body) s.drafts[i]={title:title.value,body:body.value};
+    });
+  },
   acceptVariant(index) {
     const r=Reasoning.current(),s=this.variants.get(r?.id);
     if(!r||!s||s.pending||s.snapshot!==this.analysisSnapshot(r)||
        !s.data?.candidates?.[index]||s.reviewed.has(index))
       return toast('Предложение устарело. Запросите варианты заново.','bad');
-    const title=document.getElementById('reasoningVariant'+index+'Title')?.value.trim();
-    const body=document.getElementById('reasoningVariant'+index+'Body')?.value.trim();
+    this.rememberVariantEdits(s);
+    const title=s.drafts?.[index]?.title.trim();
+    const body=s.drafts?.[index]?.body.trim();
     if(!title||!body) return toast('Введите название и описание.','bad');
     const type=s.data.kind==='Гипотеза'?'hypothesis':'alternative';
     if(r.nodes.some(n=>n.type===type&&n.title.toLocaleLowerCase()===title.toLocaleLowerCase()))
@@ -146,6 +157,7 @@ const ReasoningView = {
     const r=Reasoning.current(),s=this.variants.get(r?.id);
     if(!r||!s||s.snapshot!==this.analysisSnapshot(r)||!s.data?.candidates?.[index])
       return toast('Предложение устарело.','bad');
+    this.rememberVariantEdits(s);
     s.reviewed.add(index);
     const panel=document.getElementById('reasoningVariantsPanel');
     if(panel) panel.innerHTML=this.variantsPanel(r);
