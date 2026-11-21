@@ -277,7 +277,9 @@ const ReasoningView = {
     if (!state) return '';
     if (state.snapshot !== this.analysisSnapshot(r)) return '<p class="muted small">Карта изменилась. Запустите разбор ещё раз.</p>';
     if (state.pending) return '<p class="muted">ИИ разбирает карту…</p>';
-    if (state.error) return '<p role="alert">' + Reasoning.esc(state.error) + '</p>';
+    if (state.error) return '<div role="alert"><p>' + Reasoning.esc(state.error) + '</p>' +
+      (state.chatUrl ? '<p class="small muted">Для ручного разбора можно скопировать весь промпт вместе с историей уточнений и вставить его в выбранный внешний чат.</p>' +
+      '<button class="btn primary" data-act="reasoningCopyPrompt">Скопировать промпт для чата</button>' : '') + '</div>';
     const labels = {question:r.mode === 'research' ? 'Исследовательский вопрос' : 'Вопрос и критерий', basis:r.mode === 'research' ? 'Анализ гипотез' : 'Основание гипотезы', gap:'Чего не хватает', next:'Следующая проверка'};
     const cards = new Map(JSON.parse(state.snapshot).nodes.map(n => [n.id, n.title]));
     const summary = Reasoning.esc(state.summary || state.analysis.next.text);
