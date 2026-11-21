@@ -6,6 +6,7 @@ matrix integrity, and never converts model claims into verified hard constraints
 import json
 
 from .ollama import OllamaError
+from .reasoning_evidence import audit_matrix
 
 
 ALLOWED = ("satisfied", "conflict", "unknown")
@@ -37,6 +38,13 @@ def compare_alternatives(ai, data):
     if len(options) > 5:
         raise ValueError("Для одного сравнения поддерживается до пяти вариантов.")
     ids = [n["id"] for n in options]
+    dialogue_ids = [d.get("id") for d in dialogue if isinstance(d.get("id"), str) and d["id"]]
+    if len(set(dialogue_ids)) != len(dialogue_ids):
+        raise ValueError("История содержит повторяющиеся идентификаторы ответов.")
+    source_ids = [n["id"] for n in nodes if n["type"] not in ("Альтернатива", "Гипотеза")]
+    source_ids.extend(dialogue_ids)
+    if len(source_ids) != len(set(source_ids)):
+        raise ValueError("Неоднозначные идентификаторы источников.")
     settings = ai.settings()
     # Options already occur among nodes. Send only stable IDs here, not full
     # option bodies twice. Keep all source nodes/edges/dialogue intact.
@@ -48,8 +56,8 @@ def compare_alternatives(ai, data):
         "edges": [{"source": e.get("source", ""), "target": e.get("target", ""),
                    "type": e.get("type", ""), "context": e.get("context", "")}
                   for e in edges],
-        "dialogue": [{"question": d["question"], "answer": d.get("answer", "")}
-                     for d in dialogue],
+        "dialogue": [{"id": d.get("id", ""), "question": d["question"],
+                      "answer": d.get("answer", "")} for d in dialogue],
     }, ensure_ascii=False, separators=(",", ":"))
     # numCtx is in model tokens, not UTF-8 bytes. The old byte-count check
     # rejected ordinary Cyrillic maps (a Cyrillic character uses two bytes).
@@ -74,12 +82,14 @@ def compare_alternatives(ai, data):
             "nextStep": {"type": "string"},
             "criteria": {"type": "array", "minItems": 2, "maxItems": 4,
                 "items": {"type": "object", "additionalProperties": False,
-                    "required": ["id", "name", "kind", "reason"],
+                    "required": ["id", "name", "kind", "reason", "sourceIds"],
                     "properties": {
                         "id": {"type": "string", "enum": ["c1", "c2", "c3", "c4"]},
                         "name": {"type": "string"},
                         "kind": {"type": "string", "enum": ["hard", "soft"]},
                         "reason": {"type": "string"},
+                        "sourceIds": {"type": "array", "maxItems": 5,
+                                      "items": {"type": "string", "enum": source_ids}},
                     }}},
             "rows": {"type": "array", "minItems": 2, "maxItems": 5,
                 "items": {"type": "object", "additionalProperties": False,
@@ -88,12 +98,14 @@ def compare_alternatives(ai, data):
                         "optionId": {"type": "string", "enum": ids},
                         "assessments": {"type": "array", "minItems": 2, "maxItems": 4,
                             "items": {"type": "object", "additionalProperties": False,
-                                "required": ["criterionId", "status", "basis", "check"],
+                                "required": ["criterionId", "status", "basis", "check", "sourceIds"],
                                 "properties": {
                                     "criterionId": {"type": "string", "enum": ["c1", "c2", "c3", "c4"]},
                                     "status": {"type": "string", "enum": list(ALLOWED)},
                                     "basis": {"type": "string"},
                                     "check": {"type": "string"},
+                                    "sourceIds": {"type": "array", "maxItems": 5,
+                                                  "items": {"type": "string", "enum": source_ids}},
                                 }}},
                     }}},
         },
@@ -105,6 +117,10 @@ def compare_alternatives(ai, data):
         "Критерии: hard = обязательное ограничение (без выполнения нельзя принять решение), "
         "soft = предпочтение. Общие для ВСЕХ вариантов. "
         "Укажи конкретное основание критерия reason. Не выдумывай нормы или числовые величины. "
+        "У каждого критерия и каждой оценки обязательно поле sourceIds: список ID "
+        "конкретных карточек или ответов из карты, поддерживающих утверждение. "
+        "Если подходящих источников нет, укажи пустой список [] и status unknown. "
+        "ID альтернатив не являются доказательствами. Нельзя ссылаться на выдуманные ID. "
         "Не превращай предложения пользователя или ИИ в проверенное требование производителя. "
         "status: satisfied = есть основания предполагать выполнение; "
         "conflict = обнаружено потенциальное противоречие; "
@@ -144,13 +160,17 @@ def compare_alternatives(ai, data):
                 raise ValueError("Нет строки для каждого варианта")
             criterion_ids = []
             for criterion in criteria:
-                if not isinstance(criterion, dict) or set(criterion) != {"id", "name", "kind", "reason"}:
+                if not isinstance(criterion, dict) or set(criterion) != {"id", "name", "kind", "reason", "sourceIds"}:
                     raise ValueError("Неверный формат критерия")
                 if criterion["id"] not in ("c1", "c2", "c3", "c4") or criterion["kind"] not in ("hard", "soft"):
                     raise ValueError("Некорректные идентификатор или тип критерия")
                 if any(not isinstance(criterion[k], str) or not criterion[k].strip()
                        or len(criterion[k]) > 1000 for k in ("name", "reason")):
                     raise ValueError("Не указан критерий или его основание")
+                if not isinstance(criterion["sourceIds"], list) or len(criterion["sourceIds"]) > 5 or any(
+                        not isinstance(sid, str) or sid not in source_ids
+                        for sid in criterion["sourceIds"]) or len(set(criterion["sourceIds"])) != len(criterion["sourceIds"]):
+                    raise ValueError("Неизвестные или повторные ссылки критерия")
                 criterion_ids.append(criterion["id"])
             if len(set(criterion_ids)) != len(criterion_ids):
                 raise ValueError("Критерии дублируются")
@@ -171,18 +191,25 @@ def compare_alternatives(ai, data):
                 used = set()
                 for cell in cells:
                     if not isinstance(cell, dict) or set(cell) != {
-                            "criterionId", "status", "basis", "check"}:
+                            "criterionId", "status", "basis", "check", "sourceIds"}:
                         raise ValueError("Неверный формат оценки")
                     cid = cell["criterionId"]
                     if cid not in criterion_ids or cid in used or cell["status"] not in ALLOWED:
                         raise ValueError("Неверная или повторная оценка критерия")
+                    if not isinstance(cell["sourceIds"], list) or len(cell["sourceIds"]) > 5 or any(
+                            not isinstance(sid, str) or sid not in source_ids
+                            for sid in cell["sourceIds"]) or len(set(cell["sourceIds"])) != len(cell["sourceIds"]):
+                        raise ValueError("Неизвестные или повторные ссылки оценки")
                     used.add(cid)
                     if any(not isinstance(cell[k], str) or not cell[k].strip()
                            or len(cell[k]) > 1500 for k in ("basis", "check")):
                         raise ValueError("Отсутствует основание или проверка")
-            # Explicitly separate unverified model judgements from established facts.
+            # References are checked by deterministic code; no model claim
+            # can confirm mandatory constraints without separately verified evidence.
+            audit = audit_matrix(answer, nodes, dialogue)
             return {
-                "criteria": criteria, "rows": rows,
+                "criteria": criteria, "rows": rows, "evidence": audit["sources"],
+                "auditWarnings": audit["warnings"],
                 "options": [{"id": n["id"], "title": n["title"]} for n in options],
                 "explanation": answer["explanation"], "nextStep": answer["nextStep"],
                 "verified": False,
