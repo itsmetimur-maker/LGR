@@ -15,6 +15,32 @@ from .reasoning_planner import _normalize_spec
 METHODS = ("decision", "planning", "investigation", "diagnosis", "undetermined")
 ROLES = ("reported", "task_rule", "inference", "assumption")
 SCOPES = ("actual", "task_model", "unknown")
+TASK_SCOPES = ("auto", "actual", "task_model")
+
+
+def _meaningful_words(text):
+    # Diagnostic duplicate detector, not proof of semantic equivalence.
+    stop = {"и", "а", "в", "на", "с", "со", "по", "до", "для", "что",
+            "это", "из", "от", "как", "у", "или", "не", "при", "то",
+            "быть", "может", "нужно", "есть"}
+    return set(re.findall(r"[^\\W_]+", text.casefold())) - stop
+
+
+def _near_repeat(text, known):
+    words = _meaningful_words(text)
+    if len(words) < 4:
+        return None
+    for item in known:
+        other = _meaningful_words(item["text"])
+        if len(other) < 4:
+            continue
+        overlap = len(words & other)
+        if overlap >= 4 and (
+                overlap / len(words | other) >= 0.72 or
+                overlap / min(len(words), len(other)) >= 0.89):
+            return item["text"]
+    return None
+
 
 
 def _space(value):
@@ -65,16 +91,86 @@ def _check_claim(item, source_index):
     if not isinstance(quote, str) or len(quote) > 350:
         raise ValueError("Некорректная цитата из источника.")
     quote = quote.strip()
-    found = bool(quote and any(_space(quote) in _space(source_index[sid]["text"]) for sid in refs))
+    matched = [sid for sid in refs if quote and _space(quote) in _space(source_index[sid]["text"])]
+    found = bool(matched)
     item["quoteFound"] = found
+    item["quoteSourceIds"] = matched
     item["evidenceStatus"] = ("traceable_text" if found else
                               "citation_not_found" if quote else "no_quote")
     item["verified"] = False
     item["reviewNote"] = (
-        "Цитата совпадает с текстом источника, но не доказывает утверждение."
+        "Цитата найдена только в перечисленных совпавших источниках; смысловая связь не доказана."
         if found else "Нет подтверждённой дословной цитаты; проверьте формулировку и источник."
     )
 
+
+
+def _audit_draft(answer, source_index, chosen_method, task_scope, case):
+    """Only promote explicitly model-scoped stipulations to task rules.
+
+    Candidate alternatives are proposals, not independent evidence.
+    Repeated statements are not additional missing information.
+    """
+    warnings = []
+    for field in ("claims", "constraints"):
+        for item in answer[field]:
+            refs = item["sourceIds"]
+            matched = item["quoteSourceIds"]
+            candidate_only = bool(refs) and all(
+                source_index[sid].get("cardType") in ("Альтернатива", "Гипотеза")
+                for sid in refs
+            )
+            if candidate_only:
+                item["role"] = "inference"
+                item["evidenceStatus"] = "candidate_only"
+                item["reviewNote"] = (
+                    "Источник — предложенная альтернатива или гипотеза, "
+                    "не независимое подтверждение. Цитата описывает вариант."
+                )
+            if item["role"] == "task_rule" and chosen_method != "planning" and task_scope != "task_model":
+                item["role"] = "inference" if candidate_only else "reported"
+                item["scope"] = task_scope if task_scope != "auto" else "unknown"
+                item["reviewNote"] += (
+                    " Правило формальной модели не задано: утверждение "
+                    "переклассифицировано как сообщение или предположение."
+                )
+                warnings.append("Нельзя считать исходные сведения автоматически принятыми правилами модели.")
+            elif item["role"] == "task_rule":
+                if item["scope"] != "task_model":
+                    item["scope"] = "task_model"
+                item["reviewNote"] += " Условие модели требует принятия пользователем."
+            elif task_scope in ("actual", "task_model") and item["scope"] != task_scope:
+                item["scope"] = task_scope
+                item["reviewNote"] += " Область уточнена по явному выбору пользователя."
+            if len(refs) > len(matched):
+                item["reviewNote"] += (
+                    " Не для всех указанных источников найдена именно эта цитата."
+                )
+    known = answer["claims"] + answer["constraints"]
+    missing_clean = []
+    repeated = []
+    for text in answer["missing"]:
+        near = _near_repeat(text, known)
+        if near is not None:
+            repeated.append({
+                "text": text, "similarTo": near,
+                "note": "Похоже на уже записанное утверждение. "
+                        "Это не новая недостающая информация; требуется проверка содержания."
+            })
+        elif text not in missing_clean:
+            missing_clean.append(text)
+    if repeated:
+        warnings.append(
+            "Часть «недостающих сведений» повторяет утверждения черновика "
+            "и перенесена в замечания."
+        )
+    if not answer["constraints"] and case["counts"]["constraints"]:
+        warnings.append(
+            "Модель не выделила ни одного ограничения, хотя карта содержит "
+            "карточки «Критерий». Их применимость и обязательность надо проверить."
+        )
+    answer["missing"] = missing_clean
+    return repeated, list(dict.fromkeys(warnings))
 
 
 def _validate_proposed_plan(plan):
@@ -97,10 +193,14 @@ def propose_formalization(ai, data):
     case = build_reasoning_case(data)
     source_index = _sources(data)
     choice = data.get("taskKind", "auto")
+    task_scope = data.get("taskScope", "auto")
+    if task_scope not in TASK_SCOPES:
+        raise ValueError("Недопустимая область применимости задачи.")
     settings = ai.settings()
     # Never truncate a map silently; send concise but complete source bodies.
     payload = json.dumps({
         "question": data["question"], "selectedMethod": choice,
+        "selectedScope": task_scope,
         "mode": data.get("mode", ""),
         "sources": [{"id": s["id"], "origin": s["origin"],
                      "title": s["title"], "text": s["text"]}
@@ -155,6 +255,11 @@ def propose_formalization(ai, data):
         "Ты преобразуешь текст задачи и карту в ЧЕРНОВИК формальной модели, "
         "а не решаешь задачу и не доказываешь требования. JSON строго по схеме. "
         "selectedMethod != auto означает явно выбранный пользователем метод: соблюдай его. "
+        "selectedScope=actual означает реальную задачу: НЕ маркируй её факты "
+        "как task_rule/task_model. При selectedScope=auto не считай "
+        "данные реального мира условиями условной головоломки. "
+        "task_rule применимо к явно заданной формальной модели, "
+        "но не к словам пользователя о технических нормах. "
         "Для каждого пункта claims/constraints указывай sourceIds и одну ДОСЛОВНУЮ "
         "непрерывную цитату из соответствующего текста; если источника нет, [] и quote=''. "
         "role=reported: содержание слов пользователя или карточки, а не проверенный факт; "
@@ -163,7 +268,11 @@ def propose_formalization(ai, data):
         "scope=actual: утверждение о реальном мире; task_model: внутреннее правило "
         "формальной задачи; unknown: область не установлена. "
         "Не выдумывай нормативы, количественные значения, правила, документы. "
-        "Отдельно сохраняй неизвестные сведения в missing. "
+        "В missing помещай только конкретные неизвестные данные, измерения "
+        "или внешние проверки. Не копируй туда ни одного утверждения из "
+        "claims/constraints и не называй недостающим уже известное «отверстия нет». "
+        "Отличай неизвестные технические требования от параметров, которые "
+        "предстоит определить в ходе проектирования. "
         "Если метод planning и из источников возможно точно составить ВСЮ модель "
         "binary_transfer (participants/operator/capacity/unsafePairs) или binary_actions "
         "(variables/initial/goal/actions/forbidden), запиши компактный JSON как СТРОКУ "
@@ -224,6 +333,9 @@ def propose_formalization(ai, data):
                 except (ValueError, TypeError, KeyError, AttributeError) as exc:
                     plan = None
                     plan_error = "Предложенная модель требует исправления: " + str(exc)[:240]
+            repeated, audit_warnings = _audit_draft(
+                answer, source_index, answer["method"], task_scope, case
+            )
             dubious = sum(
                 item["evidenceStatus"] != "traceable_text"
                 for item in answer["claims"] + answer["constraints"]
@@ -231,7 +343,9 @@ def propose_formalization(ai, data):
             return {
                 "method": answer["method"], "summary": answer["summary"],
                 "claims": answer["claims"], "constraints": answer["constraints"],
-                "missing": missing, "formalPlanJson": plan_json,
+                "missing": answer["missing"],
+                "repeatedMissing": repeated, "auditWarnings": audit_warnings,
+                "formalPlanJson": plan_json,
                 "formalPlanValid": plan is not None,
                 "formalPlanError": plan_error,
                 "sources": {k: {"title": v["title"], "origin": v["origin"]}
