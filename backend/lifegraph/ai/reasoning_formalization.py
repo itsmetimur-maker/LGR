@@ -82,7 +82,7 @@ def _validate_proposed_plan(plan):
     if not isinstance(plan, dict):
         raise ValueError("Модель плана должна быть объектом.")
     if plan.get("kind") == "binary_transfer":
-        required = {"participants", "operator", "capacity", "unsafePairs"}
+        required = {"participants", "operator", "capacity", "unsafePairs", "initial", "goal"}
     elif plan.get("kind") == "binary_actions":
         required = {"variables", "initial", "goal", "actions", "forbidden"}
     else:
@@ -167,7 +167,9 @@ def propose_formalization(ai, data):
         "Если метод planning и из источников возможно точно составить ВСЮ модель "
         "binary_transfer (participants/operator/capacity/unsafePairs) или binary_actions "
         "(variables/initial/goal/actions/forbidden), запиши компактный JSON как СТРОКУ "
-        "в formalPlanJson. Не заменяй отсутствие явно заданной вместимости "
+        "в formalPlanJson. Для binary_transfer обязательно явно укажи initial и goal "
+        "для каждого участника, чтобы не скрывать предположения о берегах. "
+        "Не заменяй отсутствие явно заданной вместимости "
         "лодки значением 1 по умолчанию: при пробелах оставь formalPlanJson='' "
         "и перечисли пробелы в missing. binary_transfer: capacity — число перевозимых "
         "пассажиров без перевозчика; unsafePairs — пары, которых нельзя оставлять "
