@@ -160,6 +160,132 @@ const ReasoningView = {
     App.renderView();
     toast('Рабочее утверждение и связь добавлены. Достоверность не подтверждена.');
   },
+  caseReports: new Map(),
+  planReports: new Map(),
+  methodPanel(r) {
+    const selection=Reasoning.TASK_KINDS[r.taskKind]||'Автоматически';
+    return '<div class="card" style="margin:10px 0;padding:10px">'+
+      '<b>Метод решения:</b> '+Reasoning.esc(selection)+
+      '<p class="small muted">Условия карты не становятся доказанными автоматически.</p>'+
+      '<div class="row wrap"><button class="btn sm" data-act="reasoningInspectCase">Проверить структуру</button>'+
+      (r.taskKind==='planning' ?
+        '<button class="btn sm" data-act="reasoningEditPlan">Задать правила</button>'+
+        (r.formalPlan?'<button class="btn sm primary" data-act="reasoningSolvePlan">Найти план</button>':'') : '')+
+      '</div><div id="reasoningCaseReport">'+this.casePanel(r)+'</div>'+
+      '<div id="reasoningPlanReport">'+this.planPanel(r)+'</div></div>';
+  },
+  casePanel(r) {
+    const s=this.caseReports.get(r.id);
+    if(!s)return '';
+    if(s.snapshot!==this.analysisSnapshot(r))return '<p class="small muted">Карта изменилась. Повторите проверку структуры.</p>';
+    if(s.pending)return '<p class="small muted">Проверяется структура задачи…</p>';
+    if(s.error)return '<p class="small" role="alert">'+Reasoning.esc(s.error)+'</p>';
+    const d=s.data;
+    if(!d)return '';
+    const names={decision:'Выбор',planning:'Планирование',
+      investigation:'Исследование',diagnosis:'Диагностика',undetermined:'Не определён'};
+    return '<p class="small"><b>Способ:</b> '+Reasoning.esc(names[d.task.method]||d.task.method)+
+      ' ('+Reasoning.esc(d.task.methodStatus)+')</p>'+
+      '<p class="small">'+Reasoning.esc(d.task.methodReason)+'</p>'+
+      '<p class="small muted">Карточек: '+d.counts.cards+
+      '; источников: '+d.sources.length+'; ограничений-кандидатов: '+d.counts.constraints+
+      '; вариантов: '+d.counts.candidates+'.</p>'+
+      '<p class="small muted">Связи и тексты — исходный материал, не проверенные факты.</p>';
+  },
+  async inspectCase() {
+    const r=Reasoning.current();
+    if(!r)return;
+    const snapshot=this.analysisSnapshot(r),s={snapshot,pending:true};
+    this.caseReports.set(r.id,s);
+    const refresh=()=>{const panel=document.getElementById('reasoningCaseReport');
+      if(panel && Reasoning.current()?.id===r.id)panel.innerHTML=this.casePanel(r);};
+    refresh();
+    try {
+      const response=await fetch('api/reasoning/case',{method:'POST',
+        headers:{'Content-Type':'application/json'},body:snapshot});
+      const d=await response.json();
+      if(!response.ok)throw new Error(d.error||'Не удалось проверить структуру.');
+      if(!d?.task||!Array.isArray(d.claims)||!Array.isArray(d.sources))
+        throw new Error('Неверный формат структуры задачи.');
+      s.data=d;
+    }catch(e){s.error=e.message||'Ошибка проверки структуры.';}
+    finally{s.pending=false;refresh();}
+  },
+  exampleTransferSpec() {
+    return {kind:'binary_transfer',
+      participants:['Перевозчик','Волк','Коза','Капуста'],
+      operator:'Перевозчик',capacity:1,
+      unsafePairs:[['Волк','Коза'],['Коза','Капуста']]};
+  },
+  editPlan() {
+    const r=Reasoning.current();
+    if(!r||r.taskKind!=='planning')return toast('Сначала выберите метод «Планирование».','bad');
+    const raw=r.formalPlan?JSON.stringify(r.formalPlan,null,2):'';
+    UI.open('<h3>Формальные правила планирования</h3>'+
+      '<p class="small muted">Правила не извлекаются автоматически из карточек. '+
+      'Проверьте их сами перед запуском. Поддерживаются binary_transfer (перевозки) '+
+      'и binary_actions (состояния, действия, запреты).</p>'+
+      '<textarea class="inp" id="reasoningFormalPlanJson" rows="15" '+
+      'placeholder="Вставьте JSON формальной задачи">'+Reasoning.esc(raw)+'</textarea>'+
+      '<div class="row wrap" style="margin:10px 0">'+
+      '<button class="btn" id="reasoningExampleTransfer">Пример: волк, коза, капуста</button></div>'+
+      '<div class="actions"><button class="btn" data-close>Отмена</button>'+
+      '<button class="btn primary" id="reasoningSavePlan">Сохранить правила</button></div>');
+    document.getElementById('reasoningExampleTransfer').onclick=()=>{
+      document.getElementById('reasoningFormalPlanJson').value=
+        JSON.stringify(this.exampleTransferSpec(),null,2);
+    };
+    document.getElementById('reasoningSavePlan').onclick=()=>{
+      let parsed;
+      try {parsed=JSON.parse(document.getElementById('reasoningFormalPlanJson').value);}
+      catch(e){return toast('Исправьте формат JSON: '+e.message,'bad');}
+      if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))
+        return toast('Правила должны быть объектом JSON.','bad');
+      Reasoning.update({formalPlan:parsed});
+      UI.close();App.renderView();
+      toast('Правила сохранены как модель задачи. Реальные условия не проверены.');
+    };
+  },
+  planPanel(r) {
+    const s=this.planReports.get(r.id);
+    if(!s)return '';
+    if(s.snapshot!==this.analysisSnapshot(r))return '<p class="small muted">Правила или карта изменились. Найдите план заново.</p>';
+    if(s.pending)return '<p class="small muted">Ищем кратчайший путь по заданным правилам…</p>';
+    if(s.error)return '<p class="small" role="alert">'+Reasoning.esc(s.error)+'</p>';
+    const d=s.data;
+    if(!d)return '';
+    return '<section style="margin-top:10px"><h4>Формальная проверка плана</h4>'+
+      '<p class="small"><b>'+(d.solved?'План найден':'План не найден')+'</b>. '+
+      Reasoning.esc(d.explanation)+'</p>'+
+      (d.solved?'<p class="small">Минимальное число действий: <b>'+d.stepCount+
+      '</b>; проверено состояний: '+d.statesExplored+'.</p>'+
+      '<ol class="small">'+d.steps.map(x=>'<li>'+Reasoning.esc(x.action)+
+        '<div class="muted">После: '+Object.entries(x.after).map(([name,val])=>
+          Reasoning.esc(name)+': '+val).join('; ')+'</div></li>').join('')+
+      '</ol>':'<p class="small">Проверено состояний: '+d.statesExplored+'.</p>')+
+      '<p class="small muted">'+Reasoning.esc(d.warning)+'</p>'+
+      '<p class="small muted">План не создаёт автоматически карточки или связи.</p></section>';
+  },
+  async solvePlan() {
+    const r=Reasoning.current();
+    if(!r||r.taskKind!=='planning'||!r.formalPlan)
+      return toast('Сначала выберите планирование и задайте правила.','bad');
+    const snapshot=this.analysisSnapshot(r),s={snapshot,pending:true};
+    this.planReports.set(r.id,s);
+    const refresh=()=>{const panel=document.getElementById('reasoningPlanReport');
+      if(panel && Reasoning.current()?.id===r.id)panel.innerHTML=this.planPanel(r);};
+    refresh();
+    try {
+      const response=await fetch('api/reasoning/plan',{method:'POST',
+        headers:{'Content-Type':'application/json'},body:snapshot});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.error||'Не удалось найти план.');
+      if(!data||data.verifiedWithinModel!==true||!Array.isArray(data.steps)||
+          data.scope!=='task_model')throw new Error('План не прошёл проверку формата.');
+      s.data=data;
+    }catch(e){s.error=e.message||'Ошибка поиска плана.';}
+    finally{s.pending=false;refresh();}
+  },
   comparison: new Map(),
   comparisonPanel(r) {
     const state=this.comparison.get(r.id);
