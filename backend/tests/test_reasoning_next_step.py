@@ -209,5 +209,33 @@ class GuidedNextStepTest(unittest.TestCase):
         self.assertEqual(_unverified_safety_claim(message, MAP["question"]), "")
 
 
+    def test_dialogue_answer_blocks_repeated_question_without_card(self):
+        q = "Как выполняется отвод продуктов сгорания?"
+        data = dict(MAP, dialogue=[dict(question=q, answer="Через стену",
+                                       outcome="dialogue")])
+        repeated = dict(action="ask", explanation="Уточните отвод", cardType="Наблюдение",
+                        title="Отвод", question=q, linkSourceId="", linkType="")
+        result = suggest_next_step(fake_ai(repeated), data)
+        self.assertEqual(result["action"], "finish")
+        self.assertIn("сохранён", result["explanation"])
+
+    def test_question_type_is_not_valid_for_semantic_card_proposal(self):
+        proposal = dict(action="ask", explanation="Сбор данных", cardType="Вопрос",
+                        title="Новый вопрос", question="Какая высота помещения?",
+                        linkSourceId="", linkType="")
+        with self.assertRaises(OllamaError):
+            suggest_next_step(fake_ai(proposal), MAP)
+
+    def test_question_history_is_not_mistaken_for_safety_evidence(self):
+        data = dict(MAP, dialogue=[dict(question="Можно ли установить вплотную?",
+                                       answer="Я считаю, что можно", outcome="dialogue")])
+        unsupported = dict(action="finish", explanation=(
+            "Данных достаточно: дизельный отопитель можно установить вплотную к стене."),
+            cardType="", title="", question="", linkSourceId="", linkType="")
+        response = suggest_next_step(fake_ai(unsupported), data)
+        self.assertNotIn("можно установить вплотную", response["explanation"])
+        self.assertIn("не готовое решение", response["explanation"])
+
+
 if __name__ == "__main__":
     unittest.main()
