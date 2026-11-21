@@ -41,6 +41,12 @@ const Reasoning = (() => {
       question:String(r.question || ''), mode:MODES[r.mode]?r.mode:'goal',
       status:STATUSES[r.status]?r.status:'open', result:RESULTS[r.result]?r.result:'',
       createdAt:r.createdAt || now(), updatedAt:r.updatedAt || now(),
+      dialogue:(Array.isArray(r.dialogue)?r.dialogue:[]).filter(x=>x && typeof x.question==='string')
+        .slice(-300).map(x=>({id:String(x.id || uid('dialogue')),
+          question:String(x.question),answer:String(x.answer || ''),
+          outcome:['card','dialogue','rejected'].includes(x.outcome)?x.outcome:'dialogue',
+          cardId:String(x.cardId || ''),cardType:String(x.cardType || ''),
+          reason:String(x.reason || ''),createdAt:x.createdAt || now()})),
       nodes:(Array.isArray(r.nodes)?r.nodes:[]).map(normalizeNode),
       edges:(Array.isArray(r.edges)?r.edges:[]).filter(e=>e && e.source && e.target)
         .map(e=>({id:String(e.id || uid('edge')),source:String(e.source),target:String(e.target),
@@ -75,6 +81,15 @@ const Reasoning = (() => {
   function selectNode(id){state.selectedNodeId=current()?.nodes.some(n=>n.id===id)?id:null;notify();}
   function update(patch){const r=current();if(!r)return;Object.assign(r,patch);changed();}
   function remove(id){const i=state.items.findIndex(x=>x.id===id);if(i<0)return;state.items.splice(i,1);if(state.currentId===id){state.currentId=state.items[0]?.id||null;state.selectedNodeId=null;}persist();}
+  function addDialogue(question, answer='', outcome='dialogue', cardId='', cardType='', reason='') {
+    const r=current();if(!r||!String(question).trim())return null;
+    const row={id:uid('dialogue'),question:String(question),answer:String(answer),
+      outcome:['card','dialogue','rejected'].includes(outcome)?outcome:'dialogue',
+      cardId:String(cardId),cardType:String(cardType),reason:String(reason),createdAt:now()};
+    r.dialogue.push(row);
+    r.dialogue=r.dialogue.slice(-300);
+    changed();return row;
+  }
   function addNode(type='fact', title=NODE_TYPES[type], body='') {
     const r=current();if(!r||!NODE_TYPES[type])return null;
     const i=r.nodes.length, n=normalizeNode({id:uid('node'),type,title,body,x:80+(i%4)*210,y:70+Math.floor(i/4)*150});
@@ -107,6 +122,6 @@ const Reasoning = (() => {
   function subscribe(fn){listeners.push(fn);return()=>listeners=listeners.filter(x=>x!==fn);}
   function snapshot(){return clone(state);}
   return {MODES,STATUSES,RESULTS,NODE_TYPES,EDGE_TYPES,esc,load,current,selectedNode,items:()=>state.items,
-    create,select,showList,selectNode,update,remove,addNode,updateNode,removeNode,addEdge,updateEdge,removeEdge,
+    create,select,showList,selectNode,update,remove,addDialogue,addNode,updateNode,removeNode,addEdge,updateEdge,removeEdge,
     setViewport,exportJSON,importJSON,subscribe,snapshot,get saveState(){return saveState;}};
 })();
