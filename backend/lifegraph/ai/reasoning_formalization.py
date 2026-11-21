@@ -21,9 +21,9 @@ TASK_SCOPES = ("auto", "actual", "task_model")
 def _meaningful_words(text):
     # Diagnostic duplicate detector, not proof of semantic equivalence.
     stop = {"и", "а", "в", "на", "с", "со", "по", "до", "для", "что",
-            "это", "из", "от", "как", "у", "или", "не", "при", "то",
+            "это", "из", "от", "как", "у", "или", "при", "то",
             "быть", "может", "нужно", "есть"}
-    return set(re.findall(r"[^\\W_]+", text.casefold())) - stop
+    return set(re.findall(r"[^\W_]+", text.casefold())) - stop
 
 
 def _near_repeat(text, known):
