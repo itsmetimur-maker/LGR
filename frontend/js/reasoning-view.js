@@ -494,6 +494,11 @@ const ReasoningView = {
     if (s.error) return '<div role="alert" style="padding:10px 16px">' + Reasoning.esc(s.error) + '</div>';
     const d = s.data;
     if (!d) return '';
+    if (d.action==='inspect_structure') {
+      return '<section class="card" style="margin:10px 0"><h3>Структура причинной задачи</h3>'+
+        '<p>'+Reasoning.esc(d.explanation)+'</p>'+
+        '<button class="btn" data-act="reasoningInspectCase">Проверить структуру</button></section>';
+    }
     if (['formalize','solve'].includes(d.action)) {
       return '<section class="card" style="margin:10px 0"><h3>Следующий этап: '+
         (d.action==='formalize'?'Формализовать правила':'Найти план')+'</h3>'+
@@ -547,7 +552,7 @@ const ReasoningView = {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Не удалось получить следующий шаг.');
-      if (!data || !['ask','finish','explore','compare','evaluate','formalize','solve'].includes(data.action) || !data.explanation?.trim())
+      if (!data || !['ask','finish','explore','compare','evaluate','formalize','solve','inspect_structure'].includes(data.action) || !data.explanation?.trim())
         throw new Error('ИИ не объяснил предлагаемый шаг.');
       // The AI receives public n1/n2 IDs; map them back to the actual graph IDs.
       const refs = JSON.parse(snapshot).nodes;
