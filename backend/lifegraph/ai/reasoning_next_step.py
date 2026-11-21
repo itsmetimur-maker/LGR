@@ -107,17 +107,20 @@ def suggest_next_step(ai, data):
         "Пользователь должен подтвердить добавление — сам карту не меняй."
     )
     messages = [{"role": "system", "content": system}, {"role": "user", "content": payload}]
-    for attempt in range(2):
-        reply = ai.client().chat(
+    client = ai.client()
+    for attempt in range(3):
+        reply = client.chat(
             settings["model"], messages, schema=schema, think=False, temperature=0.2,
-            num_ctx=settings["numCtx"], num_predict=550, keep_alive=settings["keepAlive"]
+            num_ctx=settings["numCtx"], num_predict=900, keep_alive=settings["keepAlive"]
         )
         try:
             result = json.loads(reply["content"])
-            if reply.get("doneReason") == "length" or not isinstance(result, dict) or set(result) != set(schema["required"]):
-                raise ValueError("Неполный ответ")
+            if reply.get("doneReason") == "length":
+                raise ValueError("Ответ ИИ обрезан из-за лимита генерации")
+            if not isinstance(result, dict) or set(result) != set(schema["required"]):
+                raise ValueError("ИИ вернул неполную структуру")
             if any(not isinstance(v, str) for v in result.values()):
-                raise ValueError("Неверные типы")
+                raise ValueError("Неверный формат полей")
             if result["action"] not in ("ask", "finish") or not result["explanation"].strip():
                 raise ValueError("Не объяснено действие")
             if result["action"] == "ask":
@@ -130,7 +133,7 @@ def suggest_next_step(ai, data):
                 for key in ("cardType", "title", "question", "linkSourceId", "linkType"):
                     result[key] = ""
             if result["action"] == "ask" and _asked_before(result["question"], nodes):
-                if attempt == 0:
+                if attempt < 2:
                     messages.append({"role": "assistant", "content": reply["content"]})
                     messages.append({"role": "user", "content":
                         "Этот вопрос УЖЕ задавался, а ответ пользователя сохранён в карточке. "
@@ -145,5 +148,19 @@ def suggest_next_step(ai, data):
                         "cardType": "", "title": "", "question": "",
                         "linkSourceId": "", "linkType": ""}
             return result
-        except (KeyError, ValueError, TypeError) as exc:
-            raise OllamaError("ИИ не смог сформулировать следующий шаг с объяснением. Повторите запрос.") from exc
+        except (KeyError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            if attempt < 2:
+                # A malformed or truncated reply is a protocol error, not an explained stop.
+                # Give the model a chance to repair its output without changing the graph.
+                messages.append({"role": "user", "content":
+                    "Предыдущий ответ нельзя обработать: " + str(exc)[:160] +
+                    ". Верни ТОЛЬКО законченный JSON-объект со всеми семью строковыми полями: "
+                    "action, explanation, cardType, title, question, linkSourceId, linkType. "
+                    "При finish все поля кроме action и explanation должны быть пустыми. "
+                    "Ответ должен содержать конкретное объяснение."})
+                continue
+            raise OllamaError(
+                "Локальная модель трижды вернула некорректный или неполный ответ "
+                "(" + str(exc)[:130] + "). Карта не изменена. "
+                "Попробуйте увеличить лимит генерации или использовать другую модель."
+            ) from exc
