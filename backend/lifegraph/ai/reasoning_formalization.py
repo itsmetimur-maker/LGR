@@ -200,7 +200,48 @@ def _audit_draft(answer, source_index, chosen_method, task_scope, case):
                     item["reviewNote"] += (
                         " Это условие действует только в явно принятой модели задачи."
                     )
-    known = answer["claims"] + answer["constraints"]
+    # Deterministic structural separation: the goal of a case is not a
+    # factual observation, and a proposed alternative is not a requirement.
+    task_prompts = []
+    candidate_notes = []
+    for field in ("claims", "constraints"):
+        kept = []
+        for item in answer[field]:
+            refs = item["sourceIds"]
+            all_question_sources = bool(refs) and all(
+                source_index[sid]["origin"] == "question" or
+                source_index[sid].get("cardType") == "Вопрос"
+                for sid in refs
+            )
+            is_goal = (
+                _space(item["text"]) == _space(case["task"]["question"]) or
+                (all_question_sources and item["text"].strip().endswith("?"))
+            )
+            if is_goal:
+                item["reviewNote"] += (
+                    " Формулировка вопроса — цель рассуждения, а не установленный факт."
+                )
+                task_prompts.append(item)
+            elif field == "constraints" and item["evidenceStatus"] == "candidate_only":
+                item["kind"] = "not_constraint"
+                item["kindStatus"] = "structural_rejection"
+                item["reviewNote"] += (
+                    " Описание альтернативы не может само собой становиться обязательным требованием."
+                )
+                candidate_notes.append(item)
+            else:
+                kept.append(item)
+        answer[field] = kept
+    if task_prompts:
+        warnings.append(
+            "Формулировки исходного вопроса отделены от утверждений о фактах."
+        )
+    if candidate_notes:
+        warnings.append(
+            "Описания альтернатив исключены из обязательных требований и "
+            "перенесены в отдельную группу предложений по вариантам."
+        )
+    known = answer["claims"] + answer["constraints"] + candidate_notes
     missing_clean = []
     repeated = []
     for text in answer["missing"]:
@@ -229,7 +270,7 @@ def _audit_draft(answer, source_index, chosen_method, task_scope, case):
             "карточки «Критерий». Их применимость и обязательность надо проверить."
         )
     answer["missing"] = missing_clean
-    return repeated, list(dict.fromkeys(warnings))
+    return repeated, list(dict.fromkeys(warnings)), task_prompts, candidate_notes
 
 
 def _classify_work_items(missing, kinds):
@@ -344,6 +385,11 @@ def propose_formalization(ai, data):
         "scope=actual: утверждение о реальном мире; task_model: внутреннее правило "
         "формальной задачи; unknown: область не установлена. "
         "Не выдумывай нормативы, количественные значения, правила, документы. "
+        "Исходный вопрос — ЦЕЛЬ, не утверждение о факте: не включай его "
+        "в claims. Тексты карточек Альтернатива/Гипотеза описывают "
+        "возможные решения; не включай их в constraints. Только нормы, "
+        "требования, зависимости и критерии, имеющие основания вне "
+        "самих описаний вариантов, могут претендовать на constraints. "
         "Пункты constraints имеют поле kind: claimed_requirement — требование, "
         "нормативность которого следует проверить; process_dependency — "
         "зависимость проектных действий; preference — предпочтение; "
@@ -426,7 +472,7 @@ def propose_formalization(ai, data):
                 except (ValueError, TypeError, KeyError, AttributeError) as exc:
                     plan = None
                     plan_error = "Предложенная модель требует исправления: " + str(exc)[:240]
-            repeated, audit_warnings = _audit_draft(
+            repeated, audit_warnings, task_prompts, candidate_notes = _audit_draft(
                 answer, source_index, answer["method"], task_scope, case
             )
             # Align the classifications with the cleaned (non-duplicate) list.
@@ -442,6 +488,25 @@ def propose_formalization(ai, data):
             work_items, classified = _classify_work_items(
                 answer["missing"], cleaned_kinds
             )
+            # A uniform classification of every unrelated next step is
+            # suspicious. We do not invent the right roles: expose the
+            # model labels, downgrade them and request further review.
+            if len(work_items) >= 3 and len({
+                    item["kind"] for item in work_items}) == 1 and (
+                    work_items[0]["kind"] != "unclear"):
+                original_kind = work_items[0]["kind"]
+                for item in work_items:
+                    item["modelKind"] = original_kind
+                    item["kind"] = "unclear"
+                    item["status"] = "needs_review"
+                    item["reviewNote"] = (
+                        "ИИ отнесла все дальнейшие действия к одному типу. "
+                        "Классификация не принята; пункт требует пересмотра."
+                    )
+                audit_warnings.append(
+                    "ИИ присвоила всем пунктам дальнейшей работы одну категорию. "
+                    "До перепроверки они показаны как не классифицированные."
+                )
             if not classified and answer["missing"]:
                 audit_warnings.append(
                     "ИИ не классифицировал необходимые действия: "
@@ -457,6 +522,8 @@ def propose_formalization(ai, data):
                 "missing": answer["missing"],
                 "repeatedMissing": repeated, "auditWarnings": audit_warnings,
                 "workItems": work_items,
+                "taskPrompts": task_prompts,
+                "candidateNotes": candidate_notes,
                 "formalPlanJson": plan_json,
                 "formalPlanValid": plan is not None,
                 "formalPlanError": plan_error,
