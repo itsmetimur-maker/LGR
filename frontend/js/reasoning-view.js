@@ -104,7 +104,7 @@ const ReasoningView = {
     const d = s.data;
     const type = Object.keys(Reasoning.NODE_TYPES).find(k => Reasoning.NODE_TYPES[k] === d.cardType);
     if (!type) return toast('Неизвестный тип карточки.', 'bad');
-    const n = Reasoning.addNode(type, title, body);
+    const n = Reasoning.addNode(type, title, 'Вопрос ИИ: ' + d.question + '\nОтвет пользователя: ' + body);
     if (!n) return toast('Карточку не удалось создать.', 'bad');
     const linkType = Object.keys(Reasoning.EDGE_TYPES).find(k => Reasoning.EDGE_TYPES[k] === d.linkType);
     if (linkType && r.nodes.some(old => old.id === d.linkSourceId))
