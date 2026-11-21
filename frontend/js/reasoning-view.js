@@ -85,6 +85,11 @@ const ReasoningView = {
       if (!response.ok) throw new Error(data.error || 'Не удалось получить следующий шаг.');
       if (!data || !['ask','finish'].includes(data.action) || !data.explanation?.trim())
         throw new Error('ИИ не объяснил предлагаемый шаг.');
+      // The AI receives public n1/n2 IDs; map them back to the actual graph IDs.
+      const refs = JSON.parse(snapshot).nodes;
+      const index = refs.findIndex(n => n.id === data.linkSourceId);
+      data.linkSourceId = index >= 0 ? r.nodes[index]?.id || '' : '';
+      if (!data.linkSourceId) data.linkType = '';
       s.data = data;
     } catch (e) { s.error = e.message || 'Ошибка разбора.'; }
     finally { s.pending = false; refresh(); }
