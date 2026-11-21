@@ -515,7 +515,7 @@ def propose_formalization(ai, data):
                     "их нельзя считать автоматически вопросами к пользователю."
                 )
             dubious = sum(
-                item["evidenceStatus"] != "traceable_text"
+                not item["quoteFound"]
                 for item in (answer["claims"] + answer["constraints"] +
                              candidate_notes + task_prompts)
             )
@@ -533,6 +533,10 @@ def propose_formalization(ai, data):
                 "sources": {k: {"title": v["title"], "origin": v["origin"]}
                             for k, v in source_index.items()},
                 "untracedCount": dubious,
+                "candidateOnlyCount": sum(
+                    item["evidenceStatus"] == "candidate_only"
+                    for item in answer["claims"] + candidate_notes
+                ),
                 "warning": (
                     "Это предложенный ИИ черновик. Совпадение цитаты с источником "
                     "не доказывает смысловую связь или достоверность утверждения. "
