@@ -31,6 +31,8 @@ def _bits(value, variables, complete=False):
 
 def compile_transfer(spec):
     """Compile a shared-operator transfer puzzle to generic binary actions."""
+    if set(spec) - {"kind", "participants", "operator", "capacity", "unsafePairs", "initial", "goal"}:
+        raise ValueError("Неизвестное правило модели перевозок; оно не будет проигнорировано.")
     participants = spec.get("participants")
     if not _names(participants) or len(participants) < 2:
         raise ValueError("Укажите 2–10 разных участников.")
@@ -81,6 +83,8 @@ def _normalize_spec(spec):
         spec = compile_transfer(spec)
     if spec.get("kind") != "binary_actions":
         raise ValueError("Пока поддерживаются модели binary_actions и binary_transfer.")
+    if set(spec) - {"kind", "variables", "initial", "goal", "actions", "forbidden"}:
+        raise ValueError("Неизвестное правило формальной модели; оно не будет проигнорировано.")
     variables = spec.get("variables")
     if not _names(variables):
         raise ValueError("Укажите от 1 до 10 уникальных переменных состояния.")
@@ -97,6 +101,10 @@ def _normalize_spec(spec):
         if not isinstance(act, dict) or not isinstance(act.get("id"), str) or not act["id"] or act["id"] in used:
             raise ValueError("Идентификаторы действий должны быть уникальными.")
         used.add(act["id"])
+        if set(act) - {"id", "title", "requires", "effects", "cost"}:
+            raise ValueError("Неизвестное свойство действия.")
+        if type(act.get("cost", 1)) is not int or act.get("cost", 1) != 1:
+            raise ValueError("Пока поддерживаются только действия одинаковой стоимости 1.")
         if not isinstance(act.get("title"), str) or not act["title"].strip():
             raise ValueError("Каждому действию требуется название.")
         _bits(act.get("requires"), variables)
@@ -104,8 +112,8 @@ def _normalize_spec(spec):
         if not effects:
             raise ValueError("Действие должно изменять хотя бы одну переменную.")
     for ban in forbidden:
-        if not isinstance(ban, dict) or not isinstance(ban.get("id"), str) or not ban["id"]:
-            raise ValueError("У каждого запрета должен быть идентификатор.")
+        if not isinstance(ban, dict) or set(ban) != {"id", "when"} or not isinstance(ban.get("id"), str) or not ban["id"]:
+            raise ValueError("У каждого запрета должен быть идентификатор и правило when.")
         if not _bits(ban.get("when"), variables):
             raise ValueError("Запрет должен описывать состояние.")
     return spec
