@@ -293,7 +293,7 @@ def propose_formalization(ai, data):
     allowed = [choice] if choice != "auto" else list(METHODS)
     schema = {
         "type": "object", "additionalProperties": False,
-        "required": ["method", "summary", "claims", "constraints", "missing", "formalPlanJson"],
+        "required": ["method", "summary", "claims", "constraints", "missing", "formalPlanJson", "missingTypes"],
         "properties": {
             "method": {"type": "string", "enum": allowed},
             "summary": {"type": "string"},
@@ -391,8 +391,11 @@ def propose_formalization(ai, data):
             if reply.get("doneReason") == "length":
                 raise ValueError("Ответ модели обрезан")
             answer = json.loads(reply["content"])
-            if not isinstance(answer, dict) or not set(schema["required"]) <= set(answer) or (
-                    set(answer) - set(schema["required"]) - {"missingTypes"}):
+            # Tolerate absent classification only as an explicitly marked
+            # incomplete proposal. Structured output still requests it.
+            expected = set(schema["required"]) - {"missingTypes"}
+            if not isinstance(answer, dict) or not expected <= set(answer) or (
+                    set(answer) - set(schema["required"])):
                 raise ValueError("Неверная структура черновика")
             if answer["method"] not in allowed:
                 raise ValueError("Выбран метод, отличный от заданного пользователем")
