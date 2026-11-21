@@ -16,6 +16,15 @@ METHODS = ("decision", "planning", "investigation", "diagnosis", "undetermined")
 ROLES = ("reported", "task_rule", "inference", "assumption")
 SCOPES = ("actual", "task_model", "unknown")
 TASK_SCOPES = ("auto", "actual", "task_model")
+CONSTRAINT_KINDS = (
+    "claimed_requirement", "process_dependency", "preference",
+    "reported_parameter", "unclear",
+)
+WORK_ITEM_KINDS = (
+    "input_needed", "verification_needed", "design_variable",
+    "analysis_needed", "unclear",
+)
+
 
 
 def _meaningful_words(text):
@@ -76,8 +85,12 @@ def _sources(data):
 
 
 def _check_claim(item, source_index):
-    if not isinstance(item, dict) or set(item) != {"text", "role", "scope", "sourceIds", "quote"}:
+    expected = {"text", "role", "scope", "sourceIds", "quote"}
+    if not isinstance(item, dict) or not expected <= set(item) or set(item) - expected - {"kind"}:
         raise ValueError("Некорректное утверждение ИИ.")
+    if "kind" in item and item["kind"] not in CONSTRAINT_KINDS:
+        raise ValueError("Неизвестный тип ограничения.")
+
     if (not isinstance(item["text"], str) or not item["text"].strip()
             or len(item["text"]) > 700 or item["role"] not in ROLES
             or item["scope"] not in SCOPES):
@@ -154,15 +167,39 @@ def _audit_draft(answer, source_index, chosen_method, task_scope, case):
                     " Не для всех указанных источников найдена именно эта цитата."
                 )
             if field == "constraints":
+                # The semantic kind is proposed by the LLM. It cannot establish
+                # regulatory authority and is never a verified constraint.
+                item["kind"] = item.get("kind", "unclear")
+                item["kindStatus"] = "ai_proposal" if item["kind"] != "unclear" else "needs_review"
                 item["authority"] = (
                     "unconfirmed_model_premise" if item["role"] == "task_rule"
                     else "unverified_real_world"
                 )
-                item["reviewNote"] += (
-                    " Обязательность технического требования не подтверждена."
-                    if item["authority"] == "unverified_real_world"
-                    else " Допустимость правила ограничена принятой моделью задачи."
-                )
+                notes = {
+                    "claimed_requirement": (
+                        " Предполагаемое обязательное требование: нужны источник нормы "
+                        "и подтверждение применимости; до проверки не считается обязательным."
+                    ),
+                    "process_dependency": (
+                        " Предложена зависимость между действиями. Это не нормативный "
+                        "монтажный зазор; порядок и применимость связи требуют проверки."
+                    ),
+                    "preference": (
+                        " Предложен критерий предпочтения, не обязательная норма."
+                    ),
+                    "reported_parameter": (
+                        " Зафиксировано сообщение об исходном параметре; "
+                        "оно не является подтверждённым требованием."
+                    ),
+                    "unclear": (
+                        " Назначение пункта в модели не определено; проверьте вручную."
+                    ),
+                }
+                item["reviewNote"] += notes[item["kind"]]
+                if item["role"] == "task_rule":
+                    item["reviewNote"] += (
+                        " Это условие действует только в явно принятой модели задачи."
+                    )
     known = answer["claims"] + answer["constraints"]
     missing_clean = []
     repeated = []
@@ -193,6 +230,20 @@ def _audit_draft(answer, source_index, chosen_method, task_scope, case):
         )
     answer["missing"] = missing_clean
     return repeated, list(dict.fromkeys(warnings))
+
+
+def _classify_work_items(missing, kinds):
+    """Keep every missing item, but avoid treating design choices as user inputs."""
+    if (not isinstance(kinds, list) or len(kinds) != len(missing)
+            or any(kind not in WORK_ITEM_KINDS for kind in kinds)):
+        return [
+            {"text": text, "kind": "unclear", "status": "needs_review"}
+            for text in missing
+        ], False
+    return [
+        {"text": text, "kind": kind, "status": "ai_proposal"}
+        for text, kind in zip(missing, kinds)
+    ], True
 
 
 def _validate_proposed_plan(plan):
@@ -259,7 +310,7 @@ def propose_formalization(ai, data):
                     }}},
             "constraints": {"type": "array", "maxItems": 6,
                 "items": {"type": "object", "additionalProperties": False,
-                    "required": ["text", "role", "scope", "sourceIds", "quote"],
+                    "required": ["text", "role", "scope", "sourceIds", "quote", "kind"],
                     "properties": {
                         "text": {"type": "string"},
                         "role": {"type": "string", "enum": list(ROLES)},
@@ -267,10 +318,13 @@ def propose_formalization(ai, data):
                         "sourceIds": {"type": "array", "maxItems": 4,
                             "items": {"type": "string", "enum": list(source_index)}},
                         "quote": {"type": "string"},
+                        "kind": {"type": "string", "enum": list(CONSTRAINT_KINDS)},
                     }}},
             "missing": {"type": "array", "maxItems": 6,
                 "items": {"type": "string"}},
             "formalPlanJson": {"type": "string"},
+            "missingTypes": {"type": "array", "maxItems": 6,
+                "items": {"type": "string", "enum": list(WORK_ITEM_KINDS)}},
         },
     }
     system = (
@@ -290,6 +344,19 @@ def propose_formalization(ai, data):
         "scope=actual: утверждение о реальном мире; task_model: внутреннее правило "
         "формальной задачи; unknown: область не установлена. "
         "Не выдумывай нормативы, количественные значения, правила, документы. "
+        "Пункты constraints имеют поле kind: claimed_requirement — требование, "
+        "нормативность которого следует проверить; process_dependency — "
+        "зависимость проектных действий; preference — предпочтение; "
+        "reported_parameter — сообщённое значение без доказанной обязательности; "
+        "unclear — тип не установлен. Не называй все такие пункты нормативами. "
+        "Для missing заполни дополнительный массив missingTypes ТОЙ ЖЕ ДЛИНЫ "
+        "в том же порядке. input_needed — ещё неизвестное исходное сведение, "
+        "которое нельзя определить из других данных; verification_needed — "
+        "нужна проверка существующего утверждения или документа; "
+        "design_variable — параметр искомого решения, который должна "
+        "определить система или проектировщик; analysis_needed — "
+        "требуется расчёт или оценка по имеющимся вариантам; unclear — сомнение. "
+        "Проектные переменные и расчёты не являются вопросами к пользователю. "
         "В missing помещай только конкретные неизвестные данные, измерения "
         "или внешние проверки. Не копируй туда ни одного утверждения из "
         "claims/constraints и не называй недостающим уже известное «отверстия нет». "
@@ -324,7 +391,8 @@ def propose_formalization(ai, data):
             if reply.get("doneReason") == "length":
                 raise ValueError("Ответ модели обрезан")
             answer = json.loads(reply["content"])
-            if not isinstance(answer, dict) or set(answer) != set(schema["required"]):
+            if not isinstance(answer, dict) or not set(schema["required"]) <= set(answer) or (
+                    set(answer) - set(schema["required"]) - {"missingTypes"}):
                 raise ValueError("Неверная структура черновика")
             if answer["method"] not in allowed:
                 raise ValueError("Выбран метод, отличный от заданного пользователем")
@@ -358,6 +426,24 @@ def propose_formalization(ai, data):
             repeated, audit_warnings = _audit_draft(
                 answer, source_index, answer["method"], task_scope, case
             )
+            # Align the classifications with the cleaned (non-duplicate) list.
+            # The original generated positions remain recoverable by text.
+            kinds = answer.get("missingTypes")
+            raw_missing = missing
+            if isinstance(kinds, list) and len(kinds) == len(raw_missing):
+                kinds_by_text = dict(zip(raw_missing, kinds))
+                cleaned_kinds = [kinds_by_text.get(text, "unclear")
+                                 for text in answer["missing"]]
+            else:
+                cleaned_kinds = None
+            work_items, classified = _classify_work_items(
+                answer["missing"], cleaned_kinds
+            )
+            if not classified and answer["missing"]:
+                audit_warnings.append(
+                    "ИИ не классифицировал необходимые действия: "
+                    "их нельзя считать автоматически вопросами к пользователю."
+                )
             dubious = sum(
                 item["evidenceStatus"] != "traceable_text"
                 for item in answer["claims"] + answer["constraints"]
@@ -367,6 +453,7 @@ def propose_formalization(ai, data):
                 "claims": answer["claims"], "constraints": answer["constraints"],
                 "missing": answer["missing"],
                 "repeatedMissing": repeated, "auditWarnings": audit_warnings,
+                "workItems": work_items,
                 "formalPlanJson": plan_json,
                 "formalPlanValid": plan is not None,
                 "formalPlanError": plan_error,
