@@ -339,6 +339,83 @@ class FormalizationTest(unittest.TestCase):
                             for x in draft["constraints"]))
         self.assertFalse(draft["verified"])
 
+    def test_task_question_is_goal_not_a_reported_fact(self):
+        raw = copy.deepcopy(HEATER)
+        raw["nodes"].append({
+            "id": "question-card", "type": "Вопрос",
+            "title": raw["question"], "body": ""
+        })
+        response = answer()
+        response["claims"].insert(0, item(
+            raw["question"], raw["question"],
+            ["task:question", "question-card"]
+        ))
+        ai, _ = fake_ai(response)
+        draft = propose_formalization(ai, raw)
+        self.assertEqual(len(draft["taskPrompts"]), 1)
+        self.assertEqual(len(draft["claims"]), 1)
+        self.assertEqual(draft["taskPrompts"][0]["text"], raw["question"])
+        self.assertTrue(any("вопроса" in s for s in draft["auditWarnings"]))
+        self.assertFalse(draft["verified"])
+
+    def test_alternative_cards_cannot_become_mandatory_constraints(self):
+        response = answer()
+        response["constraints"] = [
+            dict(item("Рассмотреть установку у глухой стены",
+                      "У глухой стены", ["n3"],
+                      role="inference"), kind="claimed_requirement"),
+            dict(item("Рассмотреть установку у стены с дверью",
+                      "У стены с дверью", ["n4"],
+                      role="inference"), kind="claimed_requirement"),
+        ]
+        ai, _ = fake_ai(response)
+        draft = propose_formalization(ai, HEATER)
+        self.assertEqual(draft["constraints"], [])
+        self.assertEqual(len(draft["candidateNotes"]), 2)
+        self.assertTrue(all(n["kind"] == "not_constraint"
+                            for n in draft["candidateNotes"]))
+        self.assertTrue(all("не независимое требование" in n["reviewNote"]
+                            for n in draft["candidateNotes"]))
+        self.assertTrue(any("вариантов" in s for s in draft["auditWarnings"]))
+        self.assertFalse(draft["verified"])
+
+    def test_six_unrelated_checks_all_classified_as_verification_are_reviewed(self):
+        response = answer()
+        response["missing"] = [
+            "Расстояние до потолка",
+            "Расстояние до двери",
+            "Место вывода выхлопа",
+            "Требования изготовителя",
+            "Доступ для ремонта",
+            "Оценить тепловой поток",
+        ]
+        response["missingTypes"] = ["verification_needed"] * 6
+        ai, _ = fake_ai(response)
+        draft = propose_formalization(ai, HEATER)
+        self.assertEqual(len(draft["workItems"]), 6)
+        self.assertTrue(all(x["kind"] == "unclear" and
+                            x["status"] == "needs_review" and
+                            x["modelKind"] == "verification_needed"
+                            for x in draft["workItems"]))
+        self.assertTrue(any("всем пунктам" in s
+                            for s in draft["auditWarnings"]))
+
+    def test_different_work_types_are_preserved_as_proposals(self):
+        response = answer()
+        response["missing"] = [
+            "Уточнить модель изделия", "Рассчитать размещение",
+            "Получить документ о требованиях",
+        ]
+        response["missingTypes"] = [
+            "input_needed", "analysis_needed", "verification_needed"
+        ]
+        ai, _ = fake_ai(response)
+        draft = propose_formalization(ai, HEATER)
+        self.assertEqual([x["kind"] for x in draft["workItems"]],
+                         response["missingTypes"])
+        self.assertTrue(all(x["status"] == "ai_proposal"
+                            for x in draft["workItems"]))
+
     def test_valid_river_model_is_proposal_not_applied(self):
         raw = copy.deepcopy(RIVER)
         ai, _ = fake_ai(transfer_answer())
