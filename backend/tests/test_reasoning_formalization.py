@@ -420,6 +420,54 @@ class FormalizationTest(unittest.TestCase):
         self.assertTrue(all(x["status"] == "ai_proposal"
                             for x in draft["workItems"]))
 
+    def test_user_reviewed_work_kind_takes_precedence_over_model_category(self):
+        raw = copy.deepcopy(HEATER)
+        raw["formalizationReviews"] = {
+            "Место расположения отверстия для выхлопной трубы": "design_variable"
+        }
+        response = answer()
+        response["missing"] = [
+            "Место расположения отверстия для выхлопной трубы",
+            "Проверка монтажных требований производителя",
+        ]
+        response["missingTypes"] = ["input_needed", "verification_needed"]
+        ai, calls = fake_ai(response)
+        draft = propose_formalization(ai, raw)
+        self.assertEqual(draft["workItems"][0]["kind"], "design_variable")
+        self.assertEqual(draft["workItems"][0]["modelKind"], "input_needed")
+        self.assertEqual(draft["workItems"][0]["status"], "user_classified")
+        self.assertEqual(draft["workItems"][1]["kind"], "verification_needed")
+        self.assertEqual(draft["workItems"][1]["status"], "ai_proposal")
+        self.assertFalse(draft["verified"])
+        self.assertFalse(draft["mapChanged"])
+        self.assertEqual(raw["formalizationReviews"][
+            "Место расположения отверстия для выхлопной трубы"], "design_variable")
+        payload = json.loads(calls[0][0][1][1]["content"])
+        self.assertEqual(payload["reviewedWorkItemKinds"], raw["formalizationReviews"])
+
+    def test_reject_unknown_review_category_without_model_call(self):
+        raw = copy.deepcopy(HEATER)
+        raw["formalizationReviews"] = {"Неизвестный пункт": "verified_norm"}
+        ai, calls = fake_ai(answer())
+        with self.assertRaisesRegex(ValueError, "категория"):
+            propose_formalization(ai, raw)
+        self.assertEqual(calls, [])
+
+    def test_manual_override_wins_even_after_uniform_model_classification(self):
+        raw = copy.deepcopy(HEATER)
+        raw["formalizationReviews"] = {"Расположение выхода": "design_variable"}
+        response = answer()
+        response["missing"] = [
+            "Расположение выхода", "Проверка инструкции",
+            "Расчёт потерь",
+        ]
+        response["missingTypes"] = ["verification_needed"] * 3
+        ai, _ = fake_ai(response)
+        draft = propose_formalization(ai, raw)
+        self.assertEqual(draft["workItems"][0]["status"], "user_classified")
+        self.assertEqual(draft["workItems"][0]["kind"], "design_variable")
+        self.assertEqual(draft["workItems"][1]["status"], "needs_review")
+
     def test_valid_river_model_is_proposal_not_applied(self):
         raw = copy.deepcopy(RIVER)
         ai, _ = fake_ai(transfer_answer())
