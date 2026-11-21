@@ -83,6 +83,15 @@ const ReasoningView = {
     if (s.error) return '<div role="alert" style="padding:10px 16px">' + Reasoning.esc(s.error) + '</div>';
     const d = s.data;
     if (!d) return '';
+    if (['explore','compare','evaluate'].includes(d.action)) {
+      const labels={explore:'Сформировать варианты',compare:'Сравнить варианты',evaluate:'Проверить гипотезы'};
+      return '<section class="card" style="margin:10px 0"><h3>Следующий этап: '+labels[d.action]+'</h3>'+
+        '<p>'+Reasoning.esc(d.explanation)+'</p>'+
+        '<p class="small muted">Этап определён по структуре карты и истории ответов. Это не готовый вывод. '+
+        'Новые карточки и связи автоматически не создаются.</p>'+
+        '<div class="row wrap"><button class="btn" data-act="reasoningAnalyze">Разобрать карту</button>'+
+        '<button class="btn" data-act="reasoningCopyPrompt">Промпт для внешнего чата</button></div></section>';
+    }
     if (d.action === 'finish') return '<section class="card" style="margin:10px 0"><h3>ИИ предлагает остановить уточнения</h3><p>' + Reasoning.esc(d.explanation) + '</p><p class="small muted">Рассуждение автоматически не закрывается. Вы можете продолжить его позднее.</p></section>';
     return '<section class="card" style="margin:10px 0"><h3>Новая карточка: ' + Reasoning.esc(d.cardType) + '</h3>' +
       '<p><b>Зачем:</b> ' + Reasoning.esc(d.explanation) + '</p><p><b>Вопрос:</b> ' + Reasoning.esc(d.question) + '</p>' +
@@ -112,7 +121,7 @@ const ReasoningView = {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Не удалось получить следующий шаг.');
-      if (!data || !['ask','finish'].includes(data.action) || !data.explanation?.trim())
+      if (!data || !['ask','finish','explore','compare','evaluate'].includes(data.action) || !data.explanation?.trim())
         throw new Error('ИИ не объяснил предлагаемый шаг.');
       // The AI receives public n1/n2 IDs; map them back to the actual graph IDs.
       const refs = JSON.parse(snapshot).nodes;
