@@ -57,7 +57,7 @@ class GuidedNextStepTest(unittest.TestCase):
     def test_repeat_answered_question_triggers_new_question(self):
         original = "Какое расстояние рекомендуется между дизельным отопителем и выхлопной трубой?"
         answered = dict(id="n2", type="Факт", title="Расстояние",
-                        body="Вопрос ИИ: " + original + "\\nОтвет пользователя: Это расстояние не задаётся.")
+                        body="Вопрос ИИ: " + original + "\nОтвет пользователя: Это расстояние не задаётся.")
         snapshot = dict(MAP, nodes=[CARD, answered])
         repeated = dict(action="ask", explanation="Нужно расстояние", cardType="Факт",
                         title="Расстояние", question=original,
@@ -79,7 +79,7 @@ class GuidedNextStepTest(unittest.TestCase):
     def test_repeated_answered_question_stops_with_explanation(self):
         original = "Какое расстояние рекомендуется между дизельным отопителем и выхлопной трубой?"
         snapshot = dict(MAP, nodes=[CARD, dict(id="n2", type="Факт", title="Уточнение",
-                   body="Вопрос ИИ: " + original + "\\nОтвет пользователя: Не задаётся.")])
+                   body="Вопрос ИИ: " + original + "\nОтвет пользователя: Не задаётся.")])
         repeated = dict(action="ask", explanation="Нужен размер", cardType="Факт",
                         title="Размер", question=original, linkSourceId="", linkType="")
         result = suggest_next_step(fake_ai(repeated), snapshot)
