@@ -260,6 +260,85 @@ class FormalizationTest(unittest.TestCase):
         self.assertEqual(draft["claims"][0]["scope"], "task_model")
         self.assertFalse(draft["claims"][0]["verified"])
 
+    def test_process_dependency_is_not_reported_as_mandatory_technical_norm(self):
+        response = answer()
+        response["constraints"] = [dict(
+            item("Отвод станет возможен после выполнения отверстия",
+                 "0 метров", ["d1"]),
+            kind="process_dependency")]
+        ai, _ = fake_ai(response)
+        draft = propose_formalization(ai, HEATER)
+        constraint = draft["constraints"][0]
+        self.assertEqual(constraint["kind"], "process_dependency")
+        self.assertEqual(constraint["kindStatus"], "ai_proposal")
+        self.assertIn("зависимость", constraint["reviewNote"])
+        self.assertNotIn("Обязательность технического требования", constraint["reviewNote"])
+        self.assertFalse(constraint["verified"])
+
+    def test_reported_parameter_is_not_promoted_to_engineering_rule(self):
+        response = answer()
+        response["constraints"][0]["kind"] = "reported_parameter"
+        ai, calls = fake_ai(response)
+        draft = propose_formalization(ai, HEATER)
+        self.assertEqual(draft["constraints"][0]["kind"], "reported_parameter")
+        self.assertIn("не является подтверждённым требованием", draft["constraints"][0]["reviewNote"])
+        schema = calls[0][1]["schema"]
+        constraint_props = schema["properties"]["constraints"]["items"]["properties"]
+        self.assertIn("kind", constraint_props)
+        self.assertIn("kind", schema["properties"]["constraints"]["items"]["required"])
+
+    def test_missing_items_are_not_all_questions_to_user(self):
+        response = answer()
+        response["missing"] = [
+            "Руководство производителя",
+            "Расположение отверстия для выхлопной трубы",
+            "Проверка монтажных требований",
+            "Оценить распределение тепла",
+        ]
+        response["missingTypes"] = [
+            "input_needed", "design_variable",
+            "verification_needed", "analysis_needed",
+        ]
+        ai, _ = fake_ai(response)
+        draft = propose_formalization(ai, HEATER)
+        self.assertEqual([x["kind"] for x in draft["workItems"]],
+                         response["missingTypes"])
+        self.assertTrue(all(x["status"] == "ai_proposal" for x in draft["workItems"]))
+
+    def test_unknown_classification_is_not_silently_input_needed(self):
+        response = answer()
+        response["missingTypes"] = ["design_variable", "input_needed"]
+        ai, _ = fake_ai(response)
+        draft = propose_formalization(ai, HEATER)
+        self.assertEqual(draft["workItems"][0]["kind"], "unclear")
+        self.assertEqual(draft["workItems"][0]["status"], "needs_review")
+        self.assertTrue(any("не классифицировал" in x for x in draft["auditWarnings"]))
+
+    def test_work_item_types_survive_duplicate_filtering(self):
+        response = answer()
+        response["missing"] = [
+            "На одной стене есть дверь",
+            "Проверка монтажных требований производителя",
+        ]
+        response["missingTypes"] = ["design_variable", "verification_needed"]
+        ai, _ = fake_ai(response)
+        draft = propose_formalization(ai, HEATER)
+        self.assertEqual(len(draft["repeatedMissing"]), 1)
+        self.assertEqual([x["text"] for x in draft["workItems"]],
+                         ["Проверка монтажных требований производителя"])
+        self.assertEqual(draft["workItems"][0]["kind"], "verification_needed")
+
+    def test_planning_constraints_can_be_explicit_puzzle_rules(self):
+        response = transfer_answer()
+        for item_ in response["constraints"]:
+            item_["kind"] = "claimed_requirement"
+        ai, _ = fake_ai(response)
+        draft = propose_formalization(ai, RIVER)
+        self.assertTrue(all(x["role"] == "task_rule" for x in draft["constraints"]))
+        self.assertTrue(all(x["authority"] == "unconfirmed_model_premise"
+                            for x in draft["constraints"]))
+        self.assertFalse(draft["verified"])
+
     def test_valid_river_model_is_proposal_not_applied(self):
         raw = copy.deepcopy(RIVER)
         ai, _ = fake_ai(transfer_answer())
