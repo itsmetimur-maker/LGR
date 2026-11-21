@@ -236,6 +236,35 @@ class GuidedNextStepTest(unittest.TestCase):
         self.assertNotIn("можно установить вплотную", response["explanation"])
         self.assertIn("не готовое решение", response["explanation"])
 
+    def test_integrated_exhaust_pipe_answer_prevents_false_spacing_gap(self):
+        from lifegraph.ai.reasoning_next_step import _unsupported_pipe_spacing
+        question = "Какое минимальное расстояние должно быть между дизельным отопителем и выхлопной трубой для обеспечения безопасности?"
+        answer = "Выхлопная труба выходит из отопителя"
+        explanation = ("Без данных о минимальном безопасном расстоянии между "
+                       "отопителем и выхлопной трубой невозможно определить место монтажа.")
+        dialogue = [dict(question=question, answer=answer, outcome="dialogue")]
+        self.assertIn("уже пояснил", _unsupported_pipe_spacing(explanation, dialogue, []))
+        self.assertEqual(_unsupported_pipe_spacing(
+            "Нужно проверить инструкцию по монтажу конкретного отопителя.",
+            dialogue, []), "")
+
+    def test_integrated_exhaust_pipe_guard_retries_stop_explanation(self):
+        question = "Какое минимальное расстояние должно быть между дизельным отопителем и выхлопной трубой?"
+        data = dict(MAP, dialogue=[dict(question=question,
+                         answer="Выхлопная труба выходит из отопителя", outcome="dialogue")])
+        bad = dict(action="finish", explanation=(
+            "Без данных о минимальном расстоянии между отопителем и выхлопной трубой "
+            "невозможно определить место установки."),
+            cardType="", title="", question="", linkSourceId="", linkType="")
+        good = dict(bad, explanation="Нужно сверить инструкцию к конкретной модели.")
+        answers = iter([bad, good])
+        ai = fake_ai(bad)
+        ai.client = lambda: SimpleNamespace(chat=lambda *args, **kwargs: {
+            "content": json.dumps(next(answers), ensure_ascii=False)})
+        result = suggest_next_step(ai, data)
+        self.assertNotIn("минимальном расстоянии между", result["explanation"])
+        self.assertIn("сверить инструкцию", result["explanation"])
+
 
 if __name__ == "__main__":
     unittest.main()
