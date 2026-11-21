@@ -181,6 +181,11 @@ def _audit_draft(answer, source_index, chosen_method, task_scope, case):
             "Часть «недостающих сведений» повторяет утверждения черновика "
             "и перенесена в замечания."
         )
+        if not missing_clean:
+            warnings.append(
+                "После удаления повторов ИИ не указал ни одного нового пробела. "
+                "Это не означает полноту исходных данных: черновик требует пересмотра."
+            )
     if not answer["constraints"] and case["counts"]["constraints"]:
         warnings.append(
             "Модель не выделила ни одного ограничения, хотя карта содержит "
