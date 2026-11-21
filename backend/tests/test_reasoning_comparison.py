@@ -69,6 +69,26 @@ class ComparisonTest(unittest.TestCase):
         self.assertEqual(len(model_payload["options"]), 2)
         self.assertEqual(model_payload["dialogue"][0]["answer"], "Есть дверь")
 
+    def test_russian_text_is_not_counted_as_utf8_bytes_in_token_budget(self):
+        # Previous guard compared UTF-8 byte count to token capacity, which
+        # wrongly rejected maps containing ordinary Cyrillic text.
+        data = dict(DATA, nodes=[dict(n) for n in DATA["nodes"]])
+        data["nodes"][2]["body"] = "Описание помещения и его ограничений. " * 75
+        ai, calls = fake_ai(result())
+        matrix = compare_alternatives(ai, data)
+        self.assertFalse(matrix["verified"])
+        request = json.loads(calls[0][0][1][1]["content"])
+        self.assertEqual(request["options"], ["a", "b"])
+        self.assertEqual(len(request["nodes"]), 3)
+        self.assertEqual(request["nodes"][2]["body"], data["nodes"][2]["body"])
+
+    def test_budget_error_explains_limit_without_silent_truncation(self):
+        data = dict(DATA, nodes=[dict(n) for n in DATA["nodes"]])
+        data["nodes"][2]["body"] = "Длинный текст с ограничениями. " * 2000
+        ai, _ = fake_ai(result())
+        with self.assertRaisesRegex(ValueError, "numCtx"):
+            compare_alternatives(ai, data)
+
     def test_missing_row_retries_and_then_fails(self):
         broken = result()
         broken["rows"] = broken["rows"][:1]
