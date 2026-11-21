@@ -27,7 +27,7 @@ const ReasoningView = {
       inspector='<h3>Рабочая область</h3><p class="muted small">Выберите карточку, чтобы изменить её содержание и просмотреть связи.</p><div class="section-title">Типы карточек</div>'+Object.entries(Reasoning.NODE_TYPES).map((x,i)=>'<div class="small" style="margin:5px 0"><span class="reasoning-type-dot" style="background:'+colors[i]+'"></span>'+x[1]+'</div>').join('')+'<p class="faint small" style="margin-top:16px">Перетаскивайте карточки мышью. Колесо — масштаб, Ctrl + колесо — быстрый масштаб под курсором, перетаскивание пустого поля — перемещение пространства.</p>';
     }
     const options=(obj,val)=>Object.entries(obj).map(x=>'<option value="'+x[0]+'" '+(val===x[0]?'selected':'')+'>'+x[1]+'</option>').join('');
-    return '<div class="reasoning-shell"><div class="reasoning-head"><div class="row wrap"><input class="inp" style="font-size:17px;font-weight:650;max-width:440px" data-rch="title" value="'+Reasoning.esc(r.title)+'" aria-label="Название рассуждения"><span class="pill">'+Reasoning.MODES[r.mode]+'</span><span class="small muted">'+r.nodes.length+' карточек · '+r.edges.length+' связей</span></div><label class="fld" style="margin-top:8px"><span>Исходный вопрос</span><textarea class="inp" rows="2" data-rch="question" placeholder="Какой вопрос исследуем?">'+Reasoning.esc(r.question)+'</textarea></label><div class="reasoning-meta"><label><span>Режим</span><select class="inp" data-rch="mode">'+options(Reasoning.MODES,r.mode)+'</select></label><label><span>Статус процесса</span><select class="inp" data-rch="status">'+options(Reasoning.STATUSES,r.status)+'</select></label><label><span>Результат</span><select class="inp" data-rch="result"><option value="">Пока не определён</option>'+options(Reasoning.RESULTS,r.result)+'</select></label><label><span>Сохранение</span><div class="inp" style="background:var(--surface2)">'+(Reasoning.saveState==='error'?'Ошибка сохранения':'Автоматически')+'</div></label></div></div><div class="reasoning-work"><div class="reasoning-canvas-wrap"><div id="reasoningCy"></div><div class="reasoning-canvas-tools"><button class="btn sm" id="reasoningPickEdge" aria-pressed="false">Связать мышью</button> <span id="reasoningPickHint" role="status"></span> <button class="btn sm" data-act="reasoningArrange"'+(r.nodes.length?'':' disabled')+'>Перестроить схему</button> <button class="btn sm" data-act="reasoningFit">Вписать граф</button></div></div><aside class="reasoning-inspector"><section class="reasoning-guidance" aria-label="Помощник рассуждения"><div class="reasoning-guidance-title">Помощник рассуждения</div><button class="btn primary reasoning-guidance-action" data-act="reasoningNextStep">Продолжить рассуждение</button><div id="reasoningNextStepPanel" aria-live="polite">'+this.nextStepPanel(r)+'</div><details class="reasoning-dialogue"><summary>История уточнений ('+(r.dialogue||[]).length+')</summary>'+this.dialoguePanel(r)+'</details></section><div id="reasoningAnalysis" aria-live="polite">'+this.analysisPanel(r)+'</div>'+inspector+'</aside></div><div class="reasoning-foot"><span>'+r.nodes.length+' карточек</span><span>·</span><span>'+r.edges.length+' связей</span><span class="spacer"></span><button class="btn sm" data-act="reasoningFinish">Завершить</button><span>Расположение сохраняется автоматически</span></div></div>';
+    return '<div class="reasoning-shell"><div class="reasoning-head"><div class="row wrap"><input class="inp" style="font-size:17px;font-weight:650;max-width:440px" data-rch="title" value="'+Reasoning.esc(r.title)+'" aria-label="Название рассуждения"><span class="pill">'+Reasoning.MODES[r.mode]+'</span><span class="small muted">'+r.nodes.length+' карточек · '+r.edges.length+' связей</span></div><label class="fld" style="margin-top:8px"><span>Исходный вопрос</span><textarea class="inp" rows="2" data-rch="question" placeholder="Какой вопрос исследуем?">'+Reasoning.esc(r.question)+'</textarea></label><div class="reasoning-meta"><label><span>Режим</span><select class="inp" data-rch="mode">'+options(Reasoning.MODES,r.mode)+'</select></label><label><span>Статус процесса</span><select class="inp" data-rch="status">'+options(Reasoning.STATUSES,r.status)+'</select></label><label><span>Результат</span><select class="inp" data-rch="result"><option value="">Пока не определён</option>'+options(Reasoning.RESULTS,r.result)+'</select></label><label><span>Сохранение</span><div class="inp" style="background:var(--surface2)">'+(Reasoning.saveState==='error'?'Ошибка сохранения':'Автоматически')+'</div></label></div></div><div class="reasoning-work"><div class="reasoning-canvas-wrap"><div id="reasoningCy"></div><div class="reasoning-canvas-tools"><button class="btn sm" id="reasoningPickEdge" aria-pressed="false">Связать мышью</button> <span id="reasoningPickHint" role="status"></span> <button class="btn sm" data-act="reasoningArrange"'+(r.nodes.length?'':' disabled')+'>Перестроить схему</button> <button class="btn sm" data-act="reasoningFit">Вписать граф</button></div></div><aside class="reasoning-inspector"><section class="reasoning-guidance" aria-label="Помощник рассуждения"><div class="reasoning-guidance-title">Помощник рассуждения</div><button class="btn primary reasoning-guidance-action" data-act="reasoningNextStep">Продолжить рассуждение</button><div id="reasoningNextStepPanel" aria-live="polite">'+this.nextStepPanel(r)+'</div><div id="reasoningVariantsPanel" aria-live="polite">'+this.variantsPanel(r)+'</div><details class="reasoning-dialogue"><summary>История уточнений ('+(r.dialogue||[]).length+')</summary>'+this.dialoguePanel(r)+'</details></section><div id="reasoningAnalysis" aria-live="polite">'+this.analysisPanel(r)+'</div>'+inspector+'</aside></div><div class="reasoning-foot"><span>'+r.nodes.length+' карточек</span><span>·</span><span>'+r.edges.length+' связей</span><span class="spacer"></span><button class="btn sm" data-act="reasoningFinish">Завершить</button><span>Расположение сохраняется автоматически</span></div></div>';
   },
   after(){
     if(!Reasoning.current())return;
@@ -69,6 +69,88 @@ const ReasoningView = {
     }
     document.getElementById('reCreate').onclick=()=>{const ok=Reasoning.addEdge(document.getElementById('reSource').value,document.getElementById('reTarget').value,document.getElementById('reType').value,document.getElementById('reContext').value);if(!ok)return toast('Нельзя создать такую связь: проверьте направление и карточки','bad');UI.close();App.renderView();};
   },
+  variants: new Map(),
+  variantsPanel(r) {
+    const s=this.variants.get(r.id);
+    if (!s) return '';
+    if (s.snapshot!==this.analysisSnapshot(r)) return '<p class="muted small">Карта изменилась. Запросите новые варианты.</p>';
+    if (s.pending) return '<p class="muted small">ИИ формирует варианты для проверки…</p>';
+    if (s.error) return '<section class="card"><p role="alert">'+Reasoning.esc(s.error)+'</p>'+
+      '<button class="btn" data-act="reasoningProposeVariants">Повторить запрос</button></section>';
+    if (!s.data) return '';
+    const kind=s.data.kind;
+    const entries=s.data.candidates.map((v,i)=>{
+      if(s.reviewed.has(i)) return '';
+      const prefix='reasoningVariant'+i;
+      const body=[v.description,'Основания: '+v.basis,'Допущения: '+v.assumptions,
+        'Проверить: '+v.checks].join('\n\n');
+      return '<section class="card reasoning-variant-card"><h4>'+Reasoning.esc(kind)+' '+(i+1)+'</h4>'+
+        '<label class="fld"><span>Название</span><input class="inp" id="'+prefix+'Title" value="'+Reasoning.esc(v.title)+'"></label>'+
+        '<label class="fld"><span>Описание, основания, неопределённости и проверки</span>'+
+        '<textarea class="inp" id="'+prefix+'Body" rows="9">'+Reasoning.esc(body)+'</textarea></label>'+
+        '<p class="small muted">Предложение ИИ не подтверждено. Перед сохранением проверьте основания и ограничения.</p>'+
+        '<div class="row wrap"><button class="btn primary" data-act="reasoningAcceptVariant" data-id="'+i+'">Принять в карту</button>'+
+        '<button class="btn" data-act="reasoningRejectVariant" data-id="'+i+'">Отклонить</button></div></section>';
+    }).join('');
+    return '<section class="reasoning-variants"><h3>Предложения ИИ: '+Reasoning.esc(kind)+'</h3>'+
+      '<p class="small">'+Reasoning.esc(s.data.explanation)+'</p>'+
+      (entries || '<p class="muted small">Все предложения рассмотрены. При необходимости запросите новые.</p>')+
+      '</section>';
+  },
+  async proposeVariants() {
+    const r=Reasoning.current();
+    if(!r || this.variants.get(r.id)?.pending) return;
+    const snapshot=this.analysisSnapshot(r);
+    const s={snapshot,pending:true,reviewed:new Set()};
+    this.variants.set(r.id,s);
+    const refresh=()=>{
+      const panel=document.getElementById('reasoningVariantsPanel');
+      if(panel && Reasoning.current()?.id===r.id) panel.innerHTML=this.variantsPanel(r);
+    };
+    refresh();
+    try {
+      const response=await fetch('api/ai/reasoning/variants',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({...JSON.parse(snapshot),dialogue:r.dialogue||[]})
+      });
+      const data=await response.json();
+      if(!response.ok) throw new Error(data.error||'Не удалось сформировать варианты.');
+      if(!data || !['Альтернатива','Гипотеза'].includes(data.kind) ||
+          !Array.isArray(data.candidates) || data.candidates.length<2 ||
+          data.candidates.length>3 || !data.explanation?.trim())
+        throw new Error('Модель вернула некорректные предложения.');
+      s.data=data;
+    } catch(e) {s.error=e.message||'Ошибка генерации вариантов.';}
+    finally {s.pending=false;refresh();}
+  },
+  acceptVariant(index) {
+    const r=Reasoning.current(),s=this.variants.get(r?.id);
+    if(!r||!s||s.pending||s.snapshot!==this.analysisSnapshot(r)||
+       !s.data?.candidates?.[index]||s.reviewed.has(index))
+      return toast('Предложение устарело. Запросите варианты заново.','bad');
+    const title=document.getElementById('reasoningVariant'+index+'Title')?.value.trim();
+    const body=document.getElementById('reasoningVariant'+index+'Body')?.value.trim();
+    if(!title||!body) return toast('Введите название и описание.','bad');
+    const type=s.data.kind==='Гипотеза'?'hypothesis':'alternative';
+    if(r.nodes.some(n=>n.type===type&&n.title.toLocaleLowerCase()===title.toLocaleLowerCase()))
+      return toast('Карточка с таким названием уже существует.','bad');
+    const node=Reasoning.addNode(type,title,body);
+    if(!node) return toast('Не удалось создать карточку.','bad');
+    s.reviewed.add(index);
+    // Acceptance is a deliberate graph change. Keep unreviewed proposals usable.
+    s.snapshot=this.analysisSnapshot(Reasoning.current());
+    App.renderView();
+    toast('Вариант добавлен в карту после подтверждения. Остальные можно рассмотреть отдельно.');
+  },
+  rejectVariant(index) {
+    const r=Reasoning.current(),s=this.variants.get(r?.id);
+    if(!r||!s||s.snapshot!==this.analysisSnapshot(r)||!s.data?.candidates?.[index])
+      return toast('Предложение устарело.','bad');
+    s.reviewed.add(index);
+    const panel=document.getElementById('reasoningVariantsPanel');
+    if(panel) panel.innerHTML=this.variantsPanel(r);
+    toast('Предложение отклонено. Карта не изменена.');
+  },
   nextSteps: new Map(),
   rejectedQuestions(r) {
     try {
@@ -109,8 +191,9 @@ const ReasoningView = {
         '<p class="small muted">Этап определён по структуре карты и истории ответов. Это не готовый вывод. '+
         'Новые карточки и связи автоматически не создаются.</p>'+
         '<div class="row wrap">'+
-        (d.action==='explore' ? '<button class="btn primary" data-act="'+(r.mode==='research'?'reasoningAddHypothesis':'reasoningAddAlternative')+'">'+
-          (r.mode==='research'?'Добавить гипотезу':'Добавить вариант')+'</button>' : '')+
+        (d.action==='explore' ? '<button class="btn primary" data-act="reasoningProposeVariants">ИИ, предложи варианты</button>'+
+          '<button class="btn" data-act="'+(r.mode==='research'?'reasoningAddHypothesis':'reasoningAddAlternative')+'">'+
+          (r.mode==='research'?'Добавить гипотезу вручную':'Добавить вариант вручную')+'</button>' : '')+
         '<button class="btn" data-act="reasoningAnalyze">Разобрать карту</button>'+
         '<button class="btn" data-act="reasoningCopyPrompt">Промпт для внешнего чата</button></div></section>';
     }
