@@ -142,6 +142,12 @@ def _audit_draft(answer, source_index, chosen_method, task_scope, case):
             elif task_scope in ("actual", "task_model") and item["scope"] != task_scope:
                 item["scope"] = task_scope
                 item["reviewNote"] += " Область уточнена по явному выбору пользователя."
+            elif (task_scope == "auto" and chosen_method != "planning"
+                  and item["scope"] == "task_model"):
+                item["scope"] = "unknown"
+                item["reviewNote"] += (
+                    " Область формальной модели не утверждалась пользователем."
+                )
             if len(refs) > len(matched):
                 item["reviewNote"] += (
                     " Не для всех указанных источников найдена именно эта цитата."
