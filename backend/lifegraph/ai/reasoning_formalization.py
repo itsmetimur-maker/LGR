@@ -76,6 +76,23 @@ def _check_claim(item, source_index):
     )
 
 
+
+def _validate_proposed_plan(plan):
+    """Do not use permissive solver defaults for AI-generated rules."""
+    if not isinstance(plan, dict):
+        raise ValueError("Модель плана должна быть объектом.")
+    if plan.get("kind") == "binary_transfer":
+        required = {"participants", "operator", "capacity", "unsafePairs"}
+    elif plan.get("kind") == "binary_actions":
+        required = {"variables", "initial", "goal", "actions", "forbidden"}
+    else:
+        raise ValueError("Неизвестный вид формальной задачи.")
+    missing = sorted(required - set(plan))
+    if missing:
+        raise ValueError("Не указаны явные правила: " + ", ".join(missing))
+    _normalize_spec(plan)
+
+
 def propose_formalization(ai, data):
     case = build_reasoning_case(data)
     source_index = _sources(data)
@@ -201,7 +218,7 @@ def propose_formalization(ai, data):
             if plan_json.strip():
                 try:
                     plan = json.loads(plan_json)
-                    _normalize_spec(plan)
+                    _validate_proposed_plan(plan)
                 except (ValueError, TypeError, KeyError, AttributeError) as exc:
                     plan = None
                     plan_error = "Предложенная модель требует исправления: " + str(exc)[:240]
