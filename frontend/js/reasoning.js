@@ -4,6 +4,8 @@
 const Reasoning = (() => {
   const KEY = 'lgr.reasoning.prototype.v1';
   const MODES = { goal: 'Целевое', research: 'Исследовательское' };
+  const TASK_KINDS = {auto:'Автоматически',decision:'Выбор решения',
+    planning:'Планирование',investigation:'Исследование',diagnosis:'Диагностика'};
   const STATUSES = {
     open:'Открыто', planned:'Запланировано', active:'Выполняется',
     paused:'Приостановлено', awaiting:'Ожидает подтверждения',
@@ -39,6 +41,9 @@ const Reasoning = (() => {
   function normalizeItem(r) {
     return {id:String(r.id || uid('reasoning')), title:String(r.title || 'Новое рассуждение'),
       question:String(r.question || ''), mode:MODES[r.mode]?r.mode:'goal',
+      taskKind:TASK_KINDS[r.taskKind]?r.taskKind:'auto',
+      formalPlan:(r.formalPlan && typeof r.formalPlan==='object' &&
+        !Array.isArray(r.formalPlan))?clone(r.formalPlan):null,
       status:STATUSES[r.status]?r.status:'open', result:RESULTS[r.result]?r.result:'',
       createdAt:r.createdAt || now(), updatedAt:r.updatedAt || now(),
       dialogue:(Array.isArray(r.dialogue)?r.dialogue:[]).filter(x=>x && typeof x.question==='string')
@@ -121,7 +126,7 @@ const Reasoning = (() => {
   }
   function subscribe(fn){listeners.push(fn);return()=>listeners=listeners.filter(x=>x!==fn);}
   function snapshot(){return clone(state);}
-  return {MODES,STATUSES,RESULTS,NODE_TYPES,EDGE_TYPES,esc,load,current,selectedNode,items:()=>state.items,
+  return {MODES,TASK_KINDS,STATUSES,RESULTS,NODE_TYPES,EDGE_TYPES,esc,load,current,selectedNode,items:()=>state.items,
     create,select,showList,selectNode,update,remove,addDialogue,addNode,updateNode,removeNode,addEdge,updateEdge,removeEdge,
     setViewport,exportJSON,importJSON,subscribe,snapshot,get saveState(){return saveState;}};
 })();
