@@ -168,10 +168,12 @@ const ReasoningView = {
       '<b>Метод решения:</b> '+Reasoning.esc(selection)+
       '<p class="small muted">Условия карты не становятся доказанными автоматически.</p>'+
       '<div class="row wrap"><button class="btn sm" data-act="reasoningInspectCase">Проверить структуру</button>'+
+      '<button class="btn sm" data-act="reasoningProposeFormalization">ИИ: предложить модель</button>'+
       (r.taskKind==='planning' ?
         '<button class="btn sm" data-act="reasoningEditPlan">Задать правила</button>'+
         (r.formalPlan?'<button class="btn sm primary" data-act="reasoningSolvePlan">Найти план</button>':'') : '')+
       '</div><div id="reasoningCaseReport">'+this.casePanel(r)+'</div>'+
+      '<div id="reasoningFormalizationReport">'+this.formalizationPanel(r)+'</div>'+
       '<div id="reasoningPlanReport">'+this.planPanel(r)+'</div></div>';
   },
   casePanel(r) {
