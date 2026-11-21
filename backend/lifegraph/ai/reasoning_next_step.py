@@ -16,7 +16,7 @@ EDGE_TYPES = ("Основано на", "Рассматривает", "Прове
 
 def _question_terms(value):
     """Conservative token match: repeated questions with different punctuation or word order."""
-    return set(re.findall(r"[^\\W\\d_]{3,}", value.casefold()))
+    return set(re.findall(r"[^\W\d_]{3,}", value.casefold()))
 
 
 def _asked_before(new_question, nodes):
@@ -26,8 +26,8 @@ def _asked_before(new_question, nodes):
     for node in nodes:
         # A recorded user answer is required. Merely proposing a question is not an answer.
         body = node.get("body", "")
-        match = re.search(r"(?:^|\\n)Вопрос ИИ:\\s*(.+?)(?:\\n|$)", body)
-        if not match or not re.search(r"(?:^|\\n)Ответ пользователя:\\s*\\S", body):
+        match = re.search(r"(?:^|\n)Вопрос ИИ:\s*(.+?)(?:\n|$)", body)
+        if not match or not re.search(r"(?:^|\n)Ответ пользователя:\s*\S", body):
             continue
         previous = _question_terms(match.group(1))
         if previous and (previous == new or
