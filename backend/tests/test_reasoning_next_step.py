@@ -115,5 +115,36 @@ class GuidedNextStepTest(unittest.TestCase):
             suggest_next_step(ai, MAP)
 
 
+    def test_does_not_ask_for_heater_power_as_an_input(self):
+        from lifegraph.ai.reasoning_next_step import _invalid_user_question
+        q = "Какой должна быть мощность отопителя?"
+        self.assertIn("расчётного", _invalid_user_question(q, MAP["question"], []))
+
+    def test_does_not_ask_user_to_choose_heater_location(self):
+        from lifegraph.ai.reasoning_next_step import _invalid_user_question
+        q = "Какое расположение отопителя в мастерской обеспечит наиболее равномерное отопление и безопасное отведение выхлопных газов?"
+        self.assertIn("перекладывать", _invalid_user_question(q, MAP["question"], []))
+
+    def test_rejected_question_remains_blocked_without_graph_card(self):
+        from lifegraph.ai.reasoning_next_step import _invalid_user_question
+        q = "Нужен ли источник тепла у входа?"
+        rejected = [{"question": q, "reason": "Вопрос не помогает выбрать место"}]
+        self.assertIn("отклонён", _invalid_user_question(q, MAP["question"], rejected))
+
+    def test_bad_question_is_replaced_with_observable_input(self):
+        old = dict(action="ask", explanation="Нужна мощность", cardType="Факт",
+                   title="Мощность", question="Какой должна быть мощность отопителя?",
+                   linkSourceId="", linkType="")
+        new = dict(old, explanation="Нужно знать геометрию", title="Размер помещения",
+                   question="Каковы длина, ширина и высота помещения?")
+        outputs = iter([old, new])
+        ai = fake_ai(old)
+        ai.client = lambda: SimpleNamespace(chat=lambda *args, **kwargs: {
+            "content": json.dumps(next(outputs), ensure_ascii=False)
+        })
+        result = suggest_next_step(ai, MAP)
+        self.assertEqual(result["question"], new["question"])
+
+
 if __name__ == "__main__":
     unittest.main()
