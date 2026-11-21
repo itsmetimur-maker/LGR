@@ -176,7 +176,7 @@ def suggest_next_step(ai, data):
     workflow = assess_reasoning_state(data)
     # Workflow transition is owned by LGR, not a language model: asking is not
     # the only possible operation after factual input has been collected.
-    if workflow["phase"] in ("formalize", "solve"):
+    if workflow["phase"] in ("formalize", "solve", "inspect_structure"):
         return {
             "action": workflow["phase"], "explanation": workflow["reason"],
             "cardType": "", "title": "", "question": "",
