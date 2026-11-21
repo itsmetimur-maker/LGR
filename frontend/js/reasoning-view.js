@@ -173,12 +173,29 @@ const ReasoningView = {
       inference:'Предполагаемый вывод',assumption:'Допущение'};
     const scopes={actual:'Реальная ситуация',task_model:'Условная модель',
       unknown:'Не установлена'};
+    const constraintKinds={
+      claimed_requirement:'Предполагаемое обязательное требование',
+      process_dependency:'Зависимость проектных действий',
+      preference:'Критерий предпочтения',
+      reported_parameter:'Сообщённый параметр',
+      unclear:'Назначение не определено'
+    };
+    const workKinds={
+      input_needed:'Недостающие исходные сведения',
+      verification_needed:'Что необходимо проверить',
+      design_variable:'Что предстоит определить при проектировании',
+      analysis_needed:'Что необходимо рассчитать или оценить',
+      unclear:'Не классифицировано'
+    };
     const cite=ids=>ids.map(id=>Reasoning.esc(d.sources?.[id]?.title||id)).join('; ')||'Нет ссылки';
     const items=(heading,entries)=>'<h5 style="margin:10px 0 6px">'+heading+' ('+entries.length+')</h5>'+
       (entries.length?entries.map(x=>'<div class="small" style="margin:8px 0;border-left:2px solid var(--border);padding-left:8px">'+
         '<b>'+Reasoning.esc(x.text)+'</b>'+
         '<div class="muted">'+Reasoning.esc(roles[x.role]||x.role)+
         ', область: '+Reasoning.esc(scopes[x.scope]||x.scope)+'</div>'+
+        (x.kind?'<div class="muted">Назначение: '+
+          Reasoning.esc(constraintKinds[x.kind]||x.kind)+
+          ' (предположение ИИ)</div>':'')+
         '<div>Источник: '+cite(x.sourceIds)+'</div>'+
         (x.quoteSourceIds?.length?'<div class="muted">Цитата найдена в: '+
           cite(x.quoteSourceIds)+'</div>':'')+
@@ -192,9 +209,20 @@ const ReasoningView = {
       items('Утверждения',d.claims)+items('Ограничения и правила',d.constraints)+
       (d.auditWarnings?.length?'<h5>Замечания проверки структуры</h5><ul class="small">'+
         d.auditWarnings.map(x=>'<li>'+Reasoning.esc(x)+'</li>').join('')+'</ul>':'')+
-      '<h5>Недостающие сведения</h5>'+
-      (d.missing.length?'<ul class="small">'+d.missing.map(x=>'<li>'+Reasoning.esc(x)+'</li>').join('')+'</ul>':
-        '<p class="small muted">Не указаны. Это не гарантирует полноту условий.</p>')+
+      '<h5>Неопределённости и дальнейшая работа</h5>'+
+      ((d.workItems?.length||0)?
+        Object.entries(workKinds).map(([kind,label])=>{
+          const group=d.workItems.filter(x=>x.kind===kind);
+          return group.length?'<div class="small" style="margin-top:10px"><b>'+
+            Reasoning.esc(label)+'</b><ul>'+
+            group.map(x=>'<li>'+Reasoning.esc(x.text)+'</li>').join('')+
+            '</ul></div>':'';
+        }).join(''):
+        (d.missing.length?
+          '<div class="small muted">Тип дальнейшей работы не определён; '+
+          'проверьте, какие пункты являются проектными переменными.</div>'+
+          '<ul class="small">'+d.missing.map(x=>'<li>'+Reasoning.esc(x)+'</li>').join('')+'</ul>':
+          '<p class="small muted">Не указаны. Это не гарантирует полноту условий.</p>'))+
       (d.repeatedMissing?.length?'<details class="small"><summary>Повторы и сомнительные пробелы ('+
         d.repeatedMissing.length+')</summary>'+
         d.repeatedMissing.map(x=>'<p><b>'+Reasoning.esc(x.text)+'</b>'+
