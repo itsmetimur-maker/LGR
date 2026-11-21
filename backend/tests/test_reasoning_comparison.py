@@ -29,16 +29,20 @@ def result():
         "nextStep": "Проверить инструкции и размеры.",
         "criteria": [
             {"id": "c1", "name": "Безопасность", "kind": "hard",
-             "reason": "Нужно проверить обязательные требования"},
+             "reason": "Нужно проверить обязательные требования",
+             "sourceIds": ["f"]},
             {"id": "c2", "name": "Удобство", "kind": "soft",
-             "reason": "Нужен доступ к оборудованию"},
+             "reason": "Нужен доступ к оборудованию",
+             "sourceIds": []},
         ],
         "rows": [
             {"optionId": name, "assessments": [
                 {"criterionId": "c1", "status": "satisfied",
-                 "basis": "Предполагается выполнение", "check": "Проверить инструкцию"},
+                 "basis": "Предполагается выполнение", "check": "Проверить инструкцию",
+                 "sourceIds": ["f"]},
                 {"criterionId": "c2", "status": "unknown",
-                 "basis": "Нет замеров", "check": "Проверить место"},
+                 "basis": "Нет замеров", "check": "Проверить место",
+                 "sourceIds": []},
             ]} for name in ("a", "b")
         ]
     }
@@ -114,9 +118,47 @@ class ComparisonTest(unittest.TestCase):
     def test_no_claim_to_hard_rule_verified_even_if_model_says_satisfied(self):
         ai, _ = fake_ai(result())
         matrix = compare_alternatives(ai, DATA)
-        self.assertEqual(matrix["rows"][0]["assessments"][0]["status"], "satisfied")
+        self.assertEqual(matrix["rows"][0]["assessments"][0]["modelStatus"], "satisfied")
+        self.assertEqual(matrix["rows"][0]["assessments"][0]["status"], "unknown")
         self.assertFalse(matrix["verified"])
         self.assertEqual(matrix["decision"], "not_established")
+
+    def test_references_are_traceability_not_verification(self):
+        ai, _ = fake_ai(result())
+        matrix = compare_alternatives(ai, DATA)
+        self.assertIn("f", matrix["evidence"])
+        self.assertEqual(matrix["evidence"]["f"]["type"], "Факт")
+        self.assertFalse(matrix["evidence"]["f"]["verified"])
+        self.assertEqual(matrix["criteria"][0]["verification"], "unverified")
+        self.assertEqual(matrix["rows"][0]["assessments"][0]["modelStatus"], "satisfied")
+        self.assertEqual(matrix["rows"][0]["assessments"][0]["status"], "unknown")
+
+    def test_unsupported_positive_soft_assessment_becomes_unknown(self):
+        answer = result()
+        answer["rows"][0]["assessments"][1]["status"] = "satisfied"
+        ai, _ = fake_ai(answer)
+        matrix = compare_alternatives(ai, DATA)
+        cell = matrix["rows"][0]["assessments"][1]
+        self.assertEqual(cell["modelStatus"], "satisfied")
+        self.assertEqual(cell["status"], "unknown")
+        self.assertEqual(cell["evidenceStatus"], "unsubstantiated")
+
+    def test_hallucinated_source_id_is_rejected(self):
+        answer = result()
+        answer["rows"][0]["assessments"][0]["sourceIds"] = ["fake"]
+        ai, _ = fake_ai(answer, answer)
+        with self.assertRaisesRegex(OllamaError, "дважды"):
+            compare_alternatives(ai, DATA)
+
+    def test_dialogue_source_is_not_verified(self):
+        data = dict(DATA, dialogue=[dict(DATA["dialogue"][0], id="d1")])
+        answer = result()
+        answer["rows"][0]["assessments"][0]["sourceIds"] = ["d1"]
+        ai, _ = fake_ai(answer)
+        matrix = compare_alternatives(ai, data)
+        self.assertEqual(matrix["evidence"]["d1"]["kind"], "dialogue")
+        self.assertFalse(matrix["evidence"]["d1"]["verified"])
+        self.assertEqual(matrix["rows"][0]["assessments"][0]["status"], "unknown")
 
     def test_research_mode_uses_hypotheses(self):
         data = dict(DATA, mode="Исследовательское", nodes=[
