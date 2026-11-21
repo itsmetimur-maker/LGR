@@ -286,18 +286,23 @@ const ReasoningView = {
       operator:'Перевозчик',capacity:1,
       unsafePairs:[['Волк','Коза'],['Коза','Капуста']]};
   },
-  editPlan() {
+  editPlan(proposedJson=null,fromAi=false) {
     const r=Reasoning.current();
     if(!r||r.taskKind!=='planning')return toast('Сначала выберите метод «Планирование».','bad');
-    const raw=r.formalPlan?JSON.stringify(r.formalPlan,null,2):'';
+    const snapshot=this.analysisSnapshot(r);
+    const raw=typeof proposedJson==='string'?proposedJson:
+      (r.formalPlan?JSON.stringify(r.formalPlan,null,2):'');
     UI.open('<h3>Формальные правила планирования</h3>'+
       '<p class="small muted">Правила не извлекаются автоматически из карточек. '+
-      'Проверьте их сами перед запуском. Поддерживаются binary_transfer (перевозки) '+
+      'Проверьте правила перед запуском. Для черновика ИИ обязательно проверьте каждое условие. '+
+      'Поддерживаются binary_transfer (перевозки) '+
       'и binary_actions (состояния, действия, запреты).</p>'+
       '<textarea class="inp" id="reasoningFormalPlanJson" rows="15" '+
       'placeholder="Вставьте JSON формальной задачи">'+Reasoning.esc(raw)+'</textarea>'+
       '<div class="row wrap" style="margin:10px 0">'+
       '<button class="btn" id="reasoningExampleTransfer">Пример: волк, коза, капуста</button></div>'+
+      (fromAi?'<label class="fld small"><input type="checkbox" id="reasoningConfirmPremises"> '+
+        'Я проверил все исходные правила и принимаю их как условия именно этой задачи.</label>':'')+
       '<div class="actions"><button class="btn" data-close>Отмена</button>'+
       '<button class="btn primary" id="reasoningSavePlan">Сохранить правила</button></div>');
     document.getElementById('reasoningExampleTransfer').onclick=()=>{
@@ -305,6 +310,10 @@ const ReasoningView = {
         JSON.stringify(this.exampleTransferSpec(),null,2);
     };
     document.getElementById('reasoningSavePlan').onclick=()=>{
+      if(Reasoning.current()?.id!==r.id||this.analysisSnapshot(r)!==snapshot)
+        return toast('Карта изменилась. Закройте редактор и повторите проверку.','bad');
+      if(fromAi&&!document.getElementById('reasoningConfirmPremises')?.checked)
+        return toast('Подтвердите, что проверили и приняли предложенные правила.','bad');
       let parsed;
       try {parsed=JSON.parse(document.getElementById('reasoningFormalPlanJson').value);}
       catch(e){return toast('Исправьте формат JSON: '+e.message,'bad');}
