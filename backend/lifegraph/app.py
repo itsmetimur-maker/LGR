@@ -26,6 +26,7 @@ from .ai.ollama import OllamaError
 from .ai.reasoning_analysis import analyze_map
 from .ai.reasoning_next_step import suggest_next_step
 from .ai.reasoning_variants import propose_variants
+from .ai.reasoning_comparison import compare_alternatives
 from .catalog import EDGE_TYPES, NODE_TYPES
 from .config import Config, default_data_dir, frontend_dir
 
@@ -255,6 +256,9 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
     async def reasoning_variants(request):
         return ok(await ai_call(propose_variants, ai, await body(request)))
 
+    async def reasoning_compare(request):
+        return ok(await ai_call(compare_alternatives, ai, await body(request)))
+
     async def ai_chat(request):
         d = await body(request)
         if not isinstance(d, dict):
@@ -372,6 +376,7 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         Route("/api/ai/reasoning", reasoning_analysis, methods=["POST"]),
         Route("/api/ai/reasoning/next-step", reasoning_next_step, methods=["POST"]),
         Route("/api/ai/reasoning/variants", reasoning_variants, methods=["POST"]),
+        Route("/api/ai/reasoning/compare", reasoning_compare, methods=["POST"]),
         Route("/api/ai/status", ai_status), Route("/api/ai/config", ai_config_get, methods=["GET"]),
         Route("/api/ai/config", ai_config_put, methods=["PUT"]), Route("/api/ai/chat", ai_chat, methods=["POST"]),
         Route("/api/ai/history", ai_history, methods=["GET"]), Route("/api/ai/history", ai_history_clear, methods=["DELETE"]),
