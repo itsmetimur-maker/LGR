@@ -12,6 +12,13 @@ def assess_reasoning_state(data):
     Phase names are stable API values. They describe workflow progression,
     not technical correctness or the readiness of a final decision.
     """
+    if data.get("taskKind") == "diagnosis":
+        return {
+            "phase": "inspect_structure",
+            "reason": ("Выбран поиск причин. Специальный причинный решатель пока не подключён; "
+                       "проверьте структуру утверждений и их источников, не запускайте сравнение альтернатив автоматически."),
+            "stats": {}, "verified": False,
+        }
     # Explicit choice takes precedence over card-count heuristics.
     # A formal plan is not evidence that a real-world statement is true.
     if data.get("taskKind") == "planning":
