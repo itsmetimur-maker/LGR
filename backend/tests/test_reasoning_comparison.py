@@ -65,7 +65,7 @@ class ComparisonTest(unittest.TestCase):
         self.assertIn("не означает", response["warning"])
         self.assertEqual(len(response["rows"]), 2)
         self.assertEqual(len(response["criteria"]), 2)
-        model_payload = json.loads(calls[0][0][1]["content"])
+        model_payload = json.loads(calls[0][0][1][1]["content"])
         self.assertEqual(len(model_payload["options"]), 2)
         self.assertEqual(model_payload["dialogue"][0]["answer"], "Есть дверь")
 
