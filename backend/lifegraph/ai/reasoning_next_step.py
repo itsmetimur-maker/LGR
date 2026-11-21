@@ -6,6 +6,7 @@ This module never mutates a graph.
 import json
 import re
 from .ollama import OllamaError
+from .reasoning_state import assess_reasoning_state
 
 NODE_TYPES = ("Вопрос", "Гипотеза", "Факт", "Наблюдение", "Аргумент",
               "Критерий", "Доказательство", "Альтернатива",
@@ -172,6 +173,26 @@ def suggest_next_step(ai, data):
             raise ValueError("Некорректная связь.")
         if e["source"] not in ids or e["target"] not in ids:
             raise ValueError("Связь ссылается на отсутствующую карточку.")
+    workflow = assess_reasoning_state(data)
+    # Workflow transition is owned by LGR, not a language model: asking is not
+    # the only possible operation after factual input has been collected.
+    if workflow["phase"] in ("explore", "compare", "evaluate"):
+        if workflow["phase"] == "compare":
+            detail = ("На карте есть несколько вариантов. Теперь их нужно сравнить "
+                      "по общим критериям и ограничениям, не выбирая победителя без оснований.")
+        elif workflow["phase"] == "evaluate":
+            detail = ("На карте есть гипотезы и исходные сведения. Теперь требуется "
+                      "проверка гипотез, а не очередной вопрос без плана.")
+        else:
+            detail = ("Следующий этап — сформировать варианты решения или проверяемые "
+                      "гипотезы на основании уже имеющихся сведений. Отсутствие заранее "
+                      "выбранного решения не является поводом вновь спрашивать его у пользователя.")
+        return {
+            "action": workflow["phase"], "explanation": detail,
+            "cardType": "", "title": "", "question": "",
+            "linkSourceId": "", "linkType": "",
+            "workflow": workflow,
+        }
     settings = ai.settings()
     payload = json.dumps({
         "question": question, "mode": data.get("mode", ""),
