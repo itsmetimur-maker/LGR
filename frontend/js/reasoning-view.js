@@ -86,7 +86,7 @@ const ReasoningView = {
       const body=draft?.body ?? [v.description,'Основания: '+v.basis,'Допущения: '+v.assumptions,
         'Проверить: '+v.checks].join('\n\n');
       return '<section class="card reasoning-variant-card"><h4>'+Reasoning.esc(kind)+' '+(i+1)+'</h4>'+
-        '<label class="fld"><span>Название</span><input class="inp" id="'+prefix+'Title" value="'+Reasoning.esc(v.title)+'"></label>'+
+        '<label class="fld"><span>Название</span><input class="inp" id="'+prefix+'Title" value="'+Reasoning.esc(draft?.title ?? v.title)+'"></label>'+
         '<label class="fld"><span>Описание, основания, неопределённости и проверки</span>'+
         '<textarea class="inp" id="'+prefix+'Body" rows="9">'+Reasoning.esc(body)+'</textarea></label>'+
         '<p class="small muted">Предложение ИИ не подтверждено. Перед сохранением проверьте основания и ограничения.</p>'+
