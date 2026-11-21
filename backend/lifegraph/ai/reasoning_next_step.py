@@ -60,6 +60,30 @@ def _invalid_user_question(candidate, original, rejected):
     return ""
 
 
+def _unsupported_finish(explanation, question, nodes):
+    """Conservative safeguard: don't present an ungrounded place choice as a conclusion."""
+    text = explanation.casefold()
+    question_text = question.casefold()
+    if not re.search(r"где|место|располож|размещ|установ", question_text):
+        return ""
+    if not re.search(r"отопител|печ|обогрев", question_text):
+        return ""
+    has_choice = re.search(r"оптимальн|наиболее подходящ|лучше всего|рекомендуем|следует установить", text)
+    has_location = re.search(r"центральн|в центре|у окна|у двери|у ворот|в углу|у стены|рядом с|возле", text)
+    if has_choice and has_location:
+        # Mentioning a location in the question is not evidence. Explicit card content is.
+        evidence = " ".join(
+            (n.get("title", "") + " " + n.get("body", "")).casefold()
+            for n in nodes if n.get("type") in ("Факт", "Наблюдение", "Критерий", "Доказательство")
+        )
+        relevant = re.findall(r"центральн|в центре|у окна|у двери|у ворот|в углу|у стены|рядом с|возле", text)
+        if not relevant or not any(term in evidence for term in relevant):
+            return "Рекомендовано конкретное место без соответствующих подтверждённых данных карты"
+        if not any(n.get("type") == "Альтернатива" for n in nodes):
+            return "Конкретное место объявлено оптимальным без сравнения вариантов"
+    return ""
+
+
 def suggest_next_step(ai, data):
     """Return a single proposed clarification, or an explained stop."""
     if not isinstance(data, dict) or not isinstance(data.get("nodes"), list) or not isinstance(data.get("edges"), list):
@@ -119,6 +143,12 @@ def suggest_next_step(ai, data):
         "обоснованного вывода ИЛИ дальнейшие вопросы сейчас не принесут пользы. "
         "При finish ОБЯЗАТЕЛЬНО объясни причину прекращения вопросов, что известно, "
         "что остаётся неопределённым и какой следующий практический шаг возможен. "
+        "ОСТАНОВКА ВОПРОСОВ НЕ ОЗНАЧАЕТ, ЧТО РЕШЕНИЕ НАЙДЕНО. Не объявляй место "
+        "оптимальным, если в карте нет сравнительной оценки альтернатив и проверенных "
+        "оснований. Не выдумывай расположение объектов, окон, ворот, выхлопных труб. "
+        "Если не определён безопасный отвод продуктов сгорания, нельзя рекомендовать "
+        "эксплуатацию дизельного отопителя до проверки инструкции и монтажа. "
+        "Пиши честно о неопределённости и отличай следующий шаг от готового решения. "
         "Никогда не молчи и не выдавай недостаток данных за доказательство. "
         "При ask ОБЯЗАТЕЛЬНО объясни, зачем нужен ответ, задай один понятный конкретный "
         "вопрос и предложи одну новую карточку типа Факт, Наблюдение, Критерий, "
@@ -189,6 +219,32 @@ def suggest_next_step(ai, data):
                                        "и выбрать другой доступный источник исходных сведений.",
                         "cardType": "", "title": "", "question": "",
                         "linkSourceId": "", "linkType": ""}
+            if result["action"] == "finish":
+                unsupported = _unsupported_finish(result["explanation"], question, nodes)
+                if unsupported:
+                    if attempt < 2:
+                        messages.append({"role": "assistant", "content": reply["content"]})
+                        messages.append({"role": "user", "content":
+                            "В твоём выводе обнаружена проблема: " + unsupported +
+                            ". Не выбирай место без подтверждённых фактов и сравнения вариантов. "
+                            "Это запрос на следующий шаг сбора сведений, а не на окончательный "
+                            "выбор. Верни корректный ask для доступного исходного сведения "
+                            "или finish с честным объяснением недостаточности данных."})
+                        continue
+                    return {"action": "finish",
+                            "explanation": "Уточнения временно приостановлены: ИИ предложил "
+                                           "конкретное место установки без достаточных оснований. "
+                                           "Это не готовое решение. Необходимо проверить сведения "
+                                           "о помещении, ограничениях и безопасном отводе продуктов "
+                                           "сгорания, затем сравнить допустимые места установки. "
+                                           "До подтверждения безопасного монтажа нельзя считать "
+                                           "размещение отопителя согласованным.",
+                            "cardType": "", "title": "", "question": "",
+                            "linkSourceId": "", "linkType": ""}
+                result["explanation"] = (
+                    "ИИ предлагает остановить уточнения на этом этапе; это само по себе "
+                    "не подтверждает правильность решения. " + result["explanation"]
+                )
             return result
         except (KeyError, ValueError, TypeError, json.JSONDecodeError) as exc:
             if attempt < 2:
