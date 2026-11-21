@@ -203,8 +203,9 @@ const ReasoningView = {
         '<p class="small muted">Этап определён по структуре карты и истории ответов. Это не готовый вывод. '+
         'Новые карточки и связи автоматически не создаются.</p>'+
         '<div class="row wrap">'+
-        (d.action==='explore' ? '<button class="btn primary" data-act="reasoningProposeVariants">ИИ, предложи варианты</button>'+
-          '<button class="btn" data-act="'+(r.mode==='research'?'reasoningAddHypothesis':'reasoningAddAlternative')+'">'+
+        (['explore','compare','evaluate'].includes(d.action) ?
+          '<button class="btn primary" data-act="reasoningProposeVariants">ИИ, предложи варианты</button>' : '')+
+        (d.action==='explore' ? '<button class="btn" data-act="'+(r.mode==='research'?'reasoningAddHypothesis':'reasoningAddAlternative')+'">'+
           (r.mode==='research'?'Добавить гипотезу вручную':'Добавить вариант вручную')+'</button>' : '')+
         '<button class="btn" data-act="reasoningAnalyze">Разобрать карту</button>'+
         '<button class="btn" data-act="reasoningCopyPrompt">Промпт для внешнего чата</button></div></section>';
