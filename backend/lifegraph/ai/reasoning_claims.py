@@ -28,15 +28,17 @@ def inspect_claim(ai, data):
         raise ValueError("Некорректные карточки, история или источники.")
     if len(nodes) > 300 or len(dialogue) > 300 or not 1 <= len(refs) <= 5:
         raise ValueError("Для проверки укажите от одного до пяти источников.")
-    if len(refs) != len(set(refs)) or any(not isinstance(x, str) or not x for x in refs):
+    if any(not isinstance(x, str) or not x for x in refs) or len(refs) != len(set(refs)):
         raise ValueError("Неверные идентификаторы источников.")
     source_index = {}
+    all_node_ids = set()
     for n in nodes:
         if not isinstance(n, dict) or any(not isinstance(n.get(k), str)
                for k in ("id", "title", "type", "body")):
             raise ValueError("Некорректная карточка.")
-        if n["id"] in source_index:
-            raise ValueError("Повторяющиеся идентификаторы карточек.")
+        if not n["id"] or n["id"] in all_node_ids:
+            raise ValueError("Повторяющиеся или пустые идентификаторы карточек.")
+        all_node_ids.add(n["id"])
         if n["type"] not in ("Альтернатива", "Гипотеза"):
             source_index[n["id"]] = {"sourceId": n["id"], "type": n["type"],
                                       "title": n["title"], "text": n["body"]}
@@ -45,7 +47,7 @@ def inspect_claim(ai, data):
             raise ValueError("Некорректный ответ в истории.")
         sid = d.get("id")
         if sid:
-            if not isinstance(sid, str) or sid in source_index:
+            if not isinstance(sid, str) or sid in all_node_ids or sid in source_index:
                 raise ValueError("Неоднозначный идентификатор истории.")
             source_index[sid] = {"sourceId": sid, "type": "Ответ пользователя",
                                  "title": d["question"], "text": d.get("answer", "")}
