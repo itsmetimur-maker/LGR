@@ -38,13 +38,34 @@ def compare_alternatives(ai, data):
         raise ValueError("Для одного сравнения поддерживается до пяти вариантов.")
     ids = [n["id"] for n in options]
     settings = ai.settings()
+    # Options already occur among nodes. Send only stable IDs here, not full
+    # option bodies twice. Keep all source nodes/edges/dialogue intact.
     payload = json.dumps({
         "question": data["question"], "mode": data.get("mode", ""),
-        "options": options, "nodes": nodes, "edges": edges,
-        "dialogue": dialogue,
+        "options": ids,
+        "nodes": [{"id": n["id"], "type": n["type"],
+                   "title": n["title"], "body": n["body"]} for n in nodes],
+        "edges": [{"source": e.get("source", ""), "target": e.get("target", ""),
+                   "type": e.get("type", ""), "context": e.get("context", "")}
+                  for e in edges],
+        "dialogue": [{"question": d["question"], "answer": d.get("answer", "")}
+                     for d in dialogue],
     }, ensure_ascii=False, separators=(",", ":"))
-    if len(payload.encode("utf-8")) > max(0, settings["numCtx"] - 2100):
-        raise ValueError("Карта не помещается в контекст модели для сравнения.")
+    # numCtx is in model tokens, not UTF-8 bytes. The old byte-count check
+    # rejected ordinary Cyrillic maps (a Cyrillic character uses two bytes).
+    # This conservative estimate is deliberately only a preliminary guard;
+    # no fields are silently discarded to make a request fit.
+    estimated_tokens = max((len(payload) + 1) // 2,
+                           (len(payload.encode("utf-8")) + 2) // 3)
+    reserve_tokens = 3000  # prompt/schema plus up to 2100 generated tokens
+    if estimated_tokens + reserve_tokens > settings["numCtx"]:
+        raise ValueError(
+            "Для этой карты недостаточно окна контекста модели: "
+            f"приблизительно {estimated_tokens} токенов входных данных "
+            f"и {reserve_tokens} токенов резерва при numCtx={settings['numCtx']}. "
+            "Увеличьте numCtx в настройках ИИ или сократите карту; "
+            "данные автоматически не обрезаются."
+        )
     schema = {
         "type": "object", "additionalProperties": False,
         "required": ["explanation", "criteria", "rows", "nextStep"],
