@@ -184,7 +184,7 @@ const ReasoningView = {
     return '<section class="card" style="margin-top:10px;padding:10px">'+
       '<h4>Черновик модели задачи</h4><p class="small">'+Reasoning.esc(d.summary)+'</p>'+
       '<p class="small"><b>Предложенный метод:</b> '+
-      Reasoning.esc(Reasoning.TASK_KINDS[d.method]||d.method)+'</p>'+
+      Reasoning.esc(Reasoning.TASK_KINDS[d.method]||(d.method==='undetermined'?'Не определён':d.method))+'</p>'+
       items('Утверждения',d.claims)+items('Ограничения и правила',d.constraints)+
       '<h5>Недостающие сведения</h5>'+
       (d.missing.length?'<ul class="small">'+d.missing.map(x=>'<li>'+Reasoning.esc(x)+'</li>').join('')+'</ul>':
@@ -214,7 +214,7 @@ const ReasoningView = {
       if(!response.ok)throw new Error(data.error||'Не удалось получить черновик.');
       if(!data||!Array.isArray(data.claims)||!Array.isArray(data.constraints)||
          !Array.isArray(data.missing)||data.verified!==false||
-         !Reasoning.TASK_KINDS[data.method])
+         (!Reasoning.TASK_KINDS[data.method]&&data.method!=='undetermined'))
         throw new Error('Неверный формат черновика.');
       s.data=data;
     }catch(e){s.error=e.message||'Ошибка формализации.';}
