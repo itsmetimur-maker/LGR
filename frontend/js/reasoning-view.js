@@ -160,6 +160,73 @@ const ReasoningView = {
     App.renderView();
     toast('Рабочее утверждение и связь добавлены. Достоверность не подтверждена.');
   },
+  formalizations: new Map(),
+  formalizationPanel(r) {
+    const s=this.formalizations.get(r.id);
+    if(!s)return '';
+    if(s.snapshot!==this.analysisSnapshot(r))
+      return '<p class="small muted">Карта изменилась. Запросите новый черновик.</p>';
+    if(s.pending)return '<p class="small muted">ИИ составляет черновик по источникам…</p>';
+    if(s.error)return '<p class="small" role="alert">'+Reasoning.esc(s.error)+'</p>';
+    const d=s.data;if(!d)return '';
+    const roles={reported:'Сообщённое сведение',task_rule:'Условие задачи',
+      inference:'Предполагаемый вывод',assumption:'Допущение'};
+    const cite=ids=>ids.map(id=>Reasoning.esc(d.sources?.[id]?.title||id)).join('; ')||'Нет ссылки';
+    const items=(heading,entries)=>'<h5 style="margin:10px 0 6px">'+heading+' ('+entries.length+')</h5>'+
+      (entries.length?entries.map(x=>'<div class="small" style="margin:8px 0;border-left:2px solid var(--border);padding-left:8px">'+
+        '<b>'+Reasoning.esc(x.text)+'</b>'+
+        '<div class="muted">'+Reasoning.esc(roles[x.role]||x.role)+
+        ', область: '+Reasoning.esc(x.scope)+'</div>'+
+        '<div>Источник: '+cite(x.sourceIds)+'</div>'+
+        (x.quote?'<div>Цитата: «'+Reasoning.esc(x.quote)+'»</div>':'')+
+        '<div class="muted">'+Reasoning.esc(x.reviewNote)+'</div></div>').join(''):
+        '<p class="small muted">Предложений нет.</p>');
+    return '<section class="card" style="margin-top:10px;padding:10px">'+
+      '<h4>Черновик модели задачи</h4><p class="small">'+Reasoning.esc(d.summary)+'</p>'+
+      '<p class="small"><b>Предложенный метод:</b> '+
+      Reasoning.esc(Reasoning.TASK_KINDS[d.method]||d.method)+'</p>'+
+      items('Утверждения',d.claims)+items('Ограничения и правила',d.constraints)+
+      '<h5>Недостающие сведения</h5>'+
+      (d.missing.length?'<ul class="small">'+d.missing.map(x=>'<li>'+Reasoning.esc(x)+'</li>').join('')+'</ul>':
+        '<p class="small muted">Не указаны. Это не гарантирует полноту условий.</p>')+
+      (d.method==='planning'?'<p class="small"><b>Модель действий:</b> '+
+        (d.formalPlanValid?'Формат поддерживается, но содержание не проверено':
+          d.formalPlanError||'Полная модель пока не сформирована')+'</p>'+
+        (d.formalPlanValid&&r.taskKind==='planning'?
+          '<button class="btn sm primary" data-act="reasoningReviewDraftPlan">Проверить и принять правила</button>':
+          (d.formalPlanValid?'<p class="small muted">Выберите метод «Планирование» и сформируйте черновик заново.</p>':'')):'')+
+      '<p class="small muted">Пункты без найденной цитаты: '+d.untracedCount+
+      '. '+Reasoning.esc(d.warning)+'</p></section>';
+  },
+  async proposeFormalization() {
+    const r=Reasoning.current();if(!r||this.formalizations.get(r.id)?.pending)return;
+    const snapshot=this.analysisSnapshot(r),s={snapshot,pending:true};
+    this.formalizations.set(r.id,s);
+    const refresh=()=>{
+      const panel=document.getElementById('reasoningFormalizationReport');
+      if(panel&&Reasoning.current()?.id===r.id)panel.innerHTML=this.formalizationPanel(r);
+    };
+    refresh();
+    try {
+      const response=await fetch('api/ai/reasoning/formalize',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:snapshot});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.error||'Не удалось получить черновик.');
+      if(!data||!Array.isArray(data.claims)||!Array.isArray(data.constraints)||
+         !Array.isArray(data.missing)||data.verified!==false||
+         !Reasoning.TASK_KINDS[data.method])
+        throw new Error('Неверный формат черновика.');
+      s.data=data;
+    }catch(e){s.error=e.message||'Ошибка формализации.';}
+    finally{s.pending=false;refresh();}
+  },
+  reviewDraftPlan() {
+    const r=Reasoning.current(),s=this.formalizations.get(r?.id);
+    if(!r||!s?.data||s.snapshot!==this.analysisSnapshot(r)||
+       r.taskKind!=='planning'||!s.data.formalPlanValid)
+      return toast('Модель устарела или не прошла проверку формата.','bad');
+    this.editPlan(s.data.formalPlanJson,true);
+  },
   caseReports: new Map(),
   planReports: new Map(),
   methodPanel(r) {
