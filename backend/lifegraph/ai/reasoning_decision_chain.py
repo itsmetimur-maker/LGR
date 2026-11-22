@@ -89,6 +89,7 @@ def _review_records(data, options, checks):
         applied[key] = {
             "finding": record["finding"], "basis": record["basis"].strip(),
             "basisKind": record["basisKind"], "sourceId": record["sourceId"],
+            "sourceTitle": record["sourceTitle"],
             "sourceReliability": ("candidate_not_independent" if candidate_source
                                   else "not_independently_verified"),
             "status": "user_reported", "verified": False,
