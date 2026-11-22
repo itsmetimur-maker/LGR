@@ -53,10 +53,24 @@ def run_reasoning_session(ai, data, allow_ai=True):
         stages.append(_stage("Черновик ИИ", "skipped",
                              "Используется уже заданная пользователем модель либо ИИ отключён."))
 
+    method_source = case["task"]["methodStatus"]
+    if method == "undetermined" and selected == "auto" and draft is not None:
+        proposed = draft.get("method")
+        if proposed in ("decision", "planning", "investigation", "diagnosis"):
+            method = proposed
+            method_source = "ai_proposed"
+            stages.append(_stage(
+                "Выбор способа решения", "proposed",
+                "Метод предложен ИИ для предварительного анализа, пользователь его не утверждал."
+            ))
+            messages.append(
+                "ИИ предварительно предложила метод задачи. Его корректность не доказана."
+            )
+
     result = {
         "task": {"question": case["task"]["question"], "method": method,
                  "scope": case["task"]["scope"],
-                 "methodStatus": case["task"]["methodStatus"]},
+                 "methodStatus": method_source},
         "case": case, "draft": draft, "chain": None, "plan": None,
         "stages": stages, "messages": messages, "modelError": model_error,
         "mapChanged": False, "worldVerified": False,
@@ -66,6 +80,9 @@ def run_reasoning_session(ai, data, allow_ai=True):
     if method == "decision":
         # Keep existing source provenance and assessments supplied with the case.
         chain_input = dict(data)
+        if method_source == "ai_proposed":
+            # A provisional method applies to this read-only run only.
+            chain_input["taskKind"] = "decision"
         if draft is not None and draft["method"] == "decision":
             chain_input["draft"] = draft
         chain = build_decision_chain(chain_input)
