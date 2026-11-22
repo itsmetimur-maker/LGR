@@ -438,6 +438,17 @@ const ReasoningView = {
       ')</span></li>').join('')+'</ul>':
       '<p class="small muted">Дополнительные действия ещё не выделены. '+
       'Для них можно сначала сформировать ИИ-черновик.</p>';
+    const proposals=d.proposedConditions||[];
+    const proposedBlock=proposals.length?
+      '<details class="small"><summary>Предложения ИИ, требующие уточнения смысла ('+
+      proposals.length+')</summary>'+
+      '<p class="small muted">Это ещё не условия выбора. Здесь могут '+
+      'находиться сообщения о фактах, параметры, зависимости и '+
+      'действительные требования-кандидаты. Нужна проверка назначения '+
+      'и источника каждого пункта.</p><ul>'+
+      proposals.map(x=>'<li>'+esc(x.text)+
+        '<div class="muted">'+esc(x.reason||'Классификация не проверена.')+
+        '</div></li>').join('')+'</ul></details>':'';
     const extra=(d.otherConsiderations.process_dependency.length+
       d.otherConsiderations.preference.length+
       d.otherConsiderations.reported_parameter.length);
@@ -447,6 +458,7 @@ const ReasoningView = {
       '<h5>Этапы</h5>'+stages+
       '<h5>Альтернативы ('+d.options.length+')</h5>'+options+
       '<h5>Условия-кандидаты ('+d.conditions.length+')</h5>'+conditions+
+      proposedBlock+
       '<button class="btn sm" data-act="reasoningAddCandidateCondition">'+
       'Добавить условие-кандидат</button>'+
       '<h5>Проверки вариантов</h5>'+evaluations+
@@ -770,6 +782,10 @@ const ReasoningView = {
       '</b>; условий-кандидатов: <b>'+chain.conditions.length+
       '</b>; проверок соответствия без независимого подтверждения: <b>'+
       chain.unresolvedEvaluationCount+'</b>.</p>'+
+      (chain.proposedConditions?.length?
+        '<p class="small muted">Дополнительно: '+chain.proposedConditions.length+
+        ' предложений ИИ о возможных условиях; они пока не включены '+
+        'в матрицу проверок.</p>':'')+
       (chain.options.length?'<p class="small"><b>Рассматриваемые варианты:</b> '+
         chain.options.slice(0,5).map(x=>esc(x.title)).join('; ')+
         (chain.options.length>5?' и другие':'')+'</p>':'')+
@@ -816,19 +832,28 @@ const ReasoningView = {
       return group.length?'<div style="margin-top:7px"><b>'+esc(title)+'</b><ul>'+
         group.map(x=>'<li>'+esc(x.text)+'</li>').join('')+'</ul></div>':'';
     }).join(''):'';
+    const additionalConditions=chain?.proposedConditions?.length?
+      '<details class="small"><summary>Неоднозначные предложения ИИ ('+
+        chain.proposedConditions.length+')</summary>'+
+        '<p class="muted">Здесь не только возможные требования, но и '+
+        'описания текущего состояния или последовательности действий. '+
+        'Поэтому они не включены в число проверок вариантов.</p>'+
+        chain.proposedConditions.map(x=>
+          '<p class="small" style="margin:6px 0">'+esc(x.text)+'</p>').join('')+
+      '</details>':'';
     const remainingCriteria=agenda?.criterionChecks?.length?
       '<details class="small"><summary>Непроверенные критерии-кандидаты ('+
       agenda.criterionChecks.length+')</summary><ul>'+
       agenda.criterionChecks.map(x=>'<li>'+esc(x.text)+
         ' — '+esc(x.action)+'</li>').join('')+'</ul></details>':'';
-    const workSummary=agenda&&(grouped||remainingCriteria)?
+    const workSummary=agenda&&(grouped||remainingCriteria||additionalConditions)?
       '<details class="small"><summary>План дальнейшей работы</summary>'+
         (hasPhases?phaseOrder:
           '<p class="muted">ИИ не установила порядок зависимостей. '+
           'Ниже показаны только виды работ.</p>'+grouped)+
         (hasPhases?'<p class="muted">Очередность предложена ИИ; '+
           'истинность предпосылок и необходимость зависимостей не доказаны.</p>':'')+
-        remainingCriteria+
+        remainingCriteria+additionalConditions+
         '</details>':'';
     const phaseWarning=agenda?.phaseConflicts?.length?
       '<p class="small"><b>Спорная очередность ('+
