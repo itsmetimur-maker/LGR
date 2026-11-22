@@ -493,6 +493,104 @@ const ReasoningView = {
     }catch(e){s.error=e.message||'Ошибка проверки цепочки решения.';}
     finally{s.pending=false;refresh();}
   },
+  reviewCriterion(checkCanonical) {
+    const r=Reasoning.current(),s=this.decisionReports.get(r?.id);
+    if(!r||!s?.data||s.snapshot!==this.analysisSnapshot(r))
+      return toast('Цепочка устарела. Постройте её заново.','bad');
+    const check=s.data.conditions.find(x=>x.id===checkCanonical);
+    if(!check||check.origin!=='criterion_card')
+      return toast('Сохранение возможно только для карточки-критерия.','bad');
+    const canonicalToRaw=new Map(r.nodes.map((node,i)=>['n'+(i+1),node]));
+    const node=canonicalToRaw.get(check.id);
+    if(!node)return toast('Карточка критерия недоступна.','bad');
+    const previous=(r.criterionReviews||[]).find(x=>x.checkId===node.id);
+    const modelKinds={
+      unclear:'Пока неизвестно',
+      claimed_requirement:'Предполагаемое обязательное требование',
+      preference:'Предпочтение',
+      process_dependency:'Зависимость действий',
+      reported_parameter:'Сообщённый параметр'
+    };
+    const reviewFindings={
+      needs_evidence:'Не хватает подтверждающего источника',
+      user_considers_applicable:'По мнению пользователя, применимо',
+      user_considers_not_applicable:'По мнению пользователя, не применимо',
+      contested:'Есть сомнения или противоречия'
+    };
+    const sourceOptions=[{id:'',label:'Без карточки — указать документ текстом'}];
+    for(const n of r.nodes){
+      if(['evidence','fact','observation'].includes(n.type))
+        sourceOptions.push({id:n.id,label:'Карточка: '+n.title});
+    }
+    for(const d of r.dialogue||[])if(d.id&&d.answer)
+      sourceOptions.push({id:d.id,label:'Ответ пользователя: '+d.question});
+    const pick=(dict,chosen)=>Object.entries(dict).map(([value,title])=>
+      '<option value="'+Reasoning.esc(value)+'"'+
+      (value===chosen?' selected':'')+'>'+Reasoning.esc(title)+'</option>').join('');
+    const sourceHtml=sourceOptions.map(x=>
+      '<option value="'+Reasoning.esc(x.id)+'"'+
+      (previous?.sourceId===x.id?' selected':'')+'>'+
+        Reasoning.esc(x.label)+'</option>').join('');
+    const snapshot=s.snapshot;
+    UI.open('<h3>Протокол проверки критерия</h3>'+
+      '<p class="small"><b>'+Reasoning.esc(node.title)+'</b></p>'+
+      '<p class="small muted">Не подтверждает норматив автоматически. '+
+      'Оцените назначение условия, источник и применимость, '+
+      'не указывая произвольные нормы как установленные.</p>'+
+      '<label class="fld">Тип условия<select id="reasoningCriterionKind" class="inp">'+
+      pick(modelKinds,previous?.kind||'unclear')+'</select></label>'+
+      '<label class="fld">Результат просмотра<select id="reasoningCriterionFinding" class="inp">'+
+      pick(reviewFindings,previous?.finding||'needs_evidence')+'</select></label>'+
+      '<label class="fld">Документ / раздел / идентификатор источника'+
+      '<input class="inp" id="reasoningCriterionReference" maxlength="700" '+
+      'placeholder="Название, версия, пункт, ссылка" value="'+
+      Reasoning.esc(previous?.reference||'')+'"></label>'+
+      '<label class="fld">Карточка или ответ, содержащие основание'+
+      '<select class="inp" id="reasoningCriterionSource">'+sourceHtml+'</select></label>'+
+      '<label class="fld">Цитата или выдержка (необязательно)'+
+      '<textarea class="inp" id="reasoningCriterionExcerpt" maxlength="1500" rows="3">'+
+      Reasoning.esc(previous?.excerpt||'')+'</textarea></label>'+
+      '<label class="fld">Почему условие применимо или требует проверки?'+
+      '<textarea class="inp" id="reasoningCriterionReason" maxlength="1600" rows="4">'+
+      Reasoning.esc(previous?.applicabilityReason||'')+'</textarea></label>'+
+      '<div class="actions"><button class="btn" data-close>Отмена</button>'+
+      (previous?'<button class="btn" id="reasoningCriterionDelete">Удалить запись</button>':'')+
+      '<button class="btn primary" id="reasoningCriterionSave">Сохранить протокол</button></div>');
+    const save=(record)=>{
+      if(Reasoning.current()?.id!==r.id||this.analysisSnapshot(r)!==snapshot)
+        return toast('Карта изменилась; проверьте критерий заново.','bad');
+      const next=(r.criterionReviews||[]).filter(x=>x.checkId!==node.id);
+      if(record)next.push(record);
+      if(next.length>100)return toast('Достигнут лимит протоколов.','bad');
+      Reasoning.update({criterionReviews:next});
+      UI.close();App.renderView();this.decisionChain();
+    };
+    document.getElementById('reasoningCriterionSave').onclick=()=>{
+      const kind=document.getElementById('reasoningCriterionKind').value;
+      const finding=document.getElementById('reasoningCriterionFinding').value;
+      const reference=document.getElementById('reasoningCriterionReference').value.trim();
+      const excerpt=document.getElementById('reasoningCriterionExcerpt').value.trim();
+      const applicabilityReason=document.getElementById('reasoningCriterionReason').value.trim();
+      const sourceId=document.getElementById('reasoningCriterionSource').value;
+      if(!Object.hasOwn(modelKinds,kind)||!Object.hasOwn(reviewFindings,finding))
+        return toast('Укажите допустимые категории.','bad');
+      if(!applicabilityReason)return toast('Опишите, почему нужна эта проверка.','bad');
+      if(finding==='user_considers_applicable'&&!reference&&!sourceId)
+        return toast('Для заявления о применимости укажите источник.','bad');
+      const sourceNode=r.nodes.find(n=>n.id===sourceId);
+      const sourceDialogue=(r.dialogue||[]).find(d=>d.id===sourceId);
+      if(sourceId&&!sourceNode&&!sourceDialogue)
+        return toast('Связанный источник недоступен.','bad');
+      save({
+        checkId:node.id,conditionText:node.title,
+        conditionDetail:node.body||'',kind,finding,reference,excerpt,
+        applicabilityReason,sourceId,
+        sourceTitle:sourceNode?.title||sourceDialogue?.question||'',
+        sourceBody:sourceNode?.body||sourceDialogue?.answer||''
+      });
+    };
+    if(previous)document.getElementById('reasoningCriterionDelete').onclick=()=>save(null);
+  },
   addCandidateCondition() {
     const r=Reasoning.current();
     if(!r)return;
