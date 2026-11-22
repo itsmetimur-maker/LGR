@@ -17,6 +17,7 @@ WORK_KINDS = {
     "input_needed", "verification_needed", "design_variable",
     "analysis_needed", "unclear",
 }
+WORK_PHASES = {"foundation", "design", "evaluation", "undetermined"}
 
 REVIEW_FINDINGS = {"undetermined", "appears_met", "appears_unmet", "not_applicable"}
 REVIEW_BASIS_KINDS = {"user_statement", "observation", "document", "calculation"}
@@ -219,11 +220,16 @@ def _draft_items(data, available_ids):
             raise ValueError("Некорректное следующее действие.")
         title = item.get("text")
         kind = item.get("kind", "unclear")
+        phase = item.get("phase", "undetermined")
         if (not isinstance(title, str) or not title.strip()
-                or len(title) > 250 or kind not in WORK_KINDS):
+                or len(title) > 250 or kind not in WORK_KINDS
+                or phase not in WORK_PHASES):
             raise ValueError("Некорректная классификация следующего действия.")
         clean_work.append({
             "text": title.strip(), "kind": kind,
+            "phase": phase,
+            "phaseStatus": ("ai_proposal" if phase != "undetermined"
+                            else "needs_review"),
             "classification": ("user_classified"
                                if item.get("status") == "user_classified"
                                else "ai_proposal"),
