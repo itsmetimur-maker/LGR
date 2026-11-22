@@ -408,6 +408,25 @@ class CriterionSourceReviewTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build_decision_chain(data)
 
+    def test_criterion_review_yields_explicit_next_verification_action(self):
+        data = copy.deepcopy(HEATER)
+        data["criterionReviews"] = [self.record(
+            finding="needs_evidence")]
+        result = build_decision_chain(data)
+        self.assertEqual(len(result["unresolvedChecks"]), 1)
+        self.assertIn("основания", result["unresolvedChecks"][0]["action"])
+        self.assertEqual(result["unresolvedEvaluationCount"], 2)
+        self.assertFalse(result["resolution"]["canConclude"])
+
+    def test_missing_source_quote_requires_explicit_followup(self):
+        data = copy.deepcopy(HEATER)
+        data["criterionReviews"] = [self.record(
+            finding="user_considers_applicable",
+            excerpt="Несуществующее требование к установке")]
+        result = build_decision_chain(data)
+        self.assertIn("Уточнить цитату", result["unresolvedChecks"][0]["action"])
+        self.assertEqual(result["reviewSummary"]["criteriaVerified"], 0)
+
     def test_unrelated_delivery_choice_accepts_same_protocol(self):
         data = {
             "question": "Выбрать способ перевозки?", "taskKind": "decision",
