@@ -450,6 +450,125 @@ const ReasoningView = {
     }catch(e){s.error=e.message||'Ошибка проверки цепочки решения.';}
     finally{s.pending=false;refresh();}
   },
+  addCandidateCondition() {
+    const r=Reasoning.current();
+    if(!r)return;
+    const snapshot=this.analysisSnapshot(r);
+    UI.open('<h3>Новое условие-кандидат</h3>'+
+      '<p class="small muted">Это запись для последующей проверки, а не норма. '+
+      'Не записывайте неподтверждённое требование как достоверный факт.</p>'+
+      '<label class="fld">Название<input id="reasoningCandidateTitle" class="inp" '+
+      'maxlength="250" placeholder="Что проверить перед выбором?"></label>'+
+      '<label class="fld">Описание<textarea id="reasoningCandidateBody" '+
+      'class="inp" maxlength="1500" rows="3" '+
+      'placeholder="Предполагаемое условие и необходимые источники"></textarea></label>'+
+      '<div class="actions"><button class="btn" data-close>Отмена</button>'+
+      '<button class="btn primary" id="reasoningCandidateSave">Добавить в карту</button></div>');
+    document.getElementById('reasoningCandidateSave').onclick=()=>{
+      if(Reasoning.current()?.id!==r.id||this.analysisSnapshot(r)!==snapshot)
+        return toast('Карта изменилась. Откройте форму заново.','bad');
+      const title=document.getElementById('reasoningCandidateTitle').value.trim();
+      const description=document.getElementById('reasoningCandidateBody').value.trim();
+      if(!title)return toast('Укажите название условия.','bad');
+      Reasoning.addNode('criterion',title,description);
+      UI.close();App.renderView();
+      toast('Создана карточка-кандидат. Её обязательность не подтверждена.');
+    };
+  },
+  recordDecisionAssessment(optionCanonical,checkCanonical) {
+    const r=Reasoning.current(),s=this.decisionReports.get(r?.id);
+    if(!r||!s?.data||s.snapshot!==this.analysisSnapshot(r))
+      return toast('Цепочка устарела. Постройте её заново.','bad');
+    const opt=s.data.options.find(x=>x.id===optionCanonical);
+    const cond=s.data.conditions.find(x=>x.id===checkCanonical);
+    if(!opt||!cond||cond.origin!=='criterion_card')
+      return toast('Сохранение возможно только для карточки-критерия.','bad');
+    const canonicalToRaw=new Map(r.nodes.map((node,i)=>['n'+(i+1),node]));
+    const optNode=canonicalToRaw.get(opt.id),checkNode=canonicalToRaw.get(cond.id);
+    if(!optNode||!checkNode)return toast('Карточка не найдена.','bad');
+    const previous=(r.decisionAssessments||[]).find(x=>
+      x.optionId===optNode.id&&x.checkId===checkNode.id);
+    const current=s.data.evaluations.find(x=>
+      x.optionId===opt.id&&x.checkId===cond.id);
+    const old=current?.review;
+    const findings={
+      undetermined:'Не определено',
+      appears_met:'По имеющимся сведениям, возможно соблюдается',
+      appears_unmet:'По имеющимся сведениям, возможно не соблюдается',
+      not_applicable:'По мнению пользователя, не применимо'
+    };
+    const basisKinds={
+      user_statement:'Сообщение пользователя',observation:'Наблюдение',
+      document:'Документ',calculation:'Расчёт'
+    };
+    const sourceOptions=[{id:'',name:'Нет отдельного источника — только моя запись'}];
+    for(const n of r.nodes){
+      if(['fact','observation','evidence'].includes(n.type))
+        sourceOptions.push({id:n.id,name:'Карточка: '+n.title});
+    }
+    for(const d of r.dialogue||[]){
+      if(d.id&&d.answer)sourceOptions.push({
+        id:d.id,name:'Ответ: '+d.question
+      });
+    }
+    const buildOptions=(obj,selected)=>Object.entries(obj).map(([value,label])=>
+      '<option value="'+Reasoning.esc(value)+'"'+
+      (value===selected?' selected':'')+'>'+Reasoning.esc(label)+'</option>').join('');
+    const chosenSource=(old?.sourceId&&canonicalToRaw.get(old.sourceId)?.id)||
+      (previous?.sourceId||old?.sourceId||'');
+    const sourceSelect=sourceOptions.map(x=>
+      '<option value="'+Reasoning.esc(x.id)+'"'+
+      (x.id===chosenSource?' selected':'')+'>'+
+      Reasoning.esc(x.name)+'</option>').join('');
+    const snapshot=s.snapshot;
+    UI.open('<h3>Предварительная оценка варианта</h3>'+
+      '<p class="small"><b>Вариант:</b> '+Reasoning.esc(opt.title)+
+      '</p><p class="small"><b>Условие:</b> '+Reasoning.esc(cond.text)+'</p>'+
+      '<p class="small muted">Вы фиксируете мнение и его основание, '+
+      'не подтверждая нормативную силу условия и безопасность решения.</p>'+
+      '<label class="fld">Вывод<select id="reasoningAssessFinding" class="inp">'+
+      buildOptions(findings,old?.finding||previous?.finding||'undetermined')+
+      '</select></label>'+
+      '<label class="fld">Вид основания<select id="reasoningAssessBasisKind" class="inp">'+
+      buildOptions(basisKinds,old?.basisKind||previous?.basisKind||'user_statement')+
+      '</select></label>'+
+      '<label class="fld">Связанный источник (необязательно)'+
+      '<select id="reasoningAssessSource" class="inp">'+sourceSelect+
+      '</select></label>'+
+      '<label class="fld">Что именно известно и на каком основании?'+
+      '<textarea id="reasoningAssessBasis" class="inp" rows="4" maxlength="1800">'+
+      Reasoning.esc(old?.basis||previous?.basis||'')+'</textarea></label>'+
+      '<div class="actions"><button class="btn" data-close>Отмена</button>'+
+      (previous?'<button class="btn" id="reasoningAssessDelete">Удалить оценку</button>':'')+
+      '<button class="btn primary" id="reasoningAssessSave">Сохранить запись</button></div>');
+    const saveRecord=(next)=>{
+      if(Reasoning.current()?.id!==r.id||this.analysisSnapshot(r)!==snapshot)
+        return toast('Карточки изменились. Постройте цепочку заново.','bad');
+      const rows=(r.decisionAssessments||[]).filter(x=>
+        !(x.optionId===optNode.id&&x.checkId===checkNode.id));
+      if(next)rows.push(next);
+      if(rows.length>400)return toast('Достигнут лимит оценок.','bad');
+      Reasoning.update({decisionAssessments:rows});
+      UI.close();App.renderView();
+      this.decisionChain();
+    };
+    document.getElementById('reasoningAssessSave').onclick=()=>{
+      const finding=document.getElementById('reasoningAssessFinding').value;
+      const basisKind=document.getElementById('reasoningAssessBasisKind').value;
+      const sourceId=document.getElementById('reasoningAssessSource').value;
+      const basis=document.getElementById('reasoningAssessBasis').value.trim();
+      if(!Object.hasOwn(findings,finding)||!Object.hasOwn(basisKinds,basisKind))
+        return toast('Выберите допустимую оценку и основание.','bad');
+      if(!basis)return toast('Опишите конкретное основание оценки.','bad');
+      saveRecord({
+        optionId:optNode.id,checkId:checkNode.id,
+        optionTitle:optNode.title,optionDescription:optNode.body||'',
+        conditionText:checkNode.title,conditionDetail:checkNode.body||'',
+        finding,basis,basisKind,sourceId
+      });
+    };
+    if(previous)document.getElementById('reasoningAssessDelete').onclick=()=>saveRecord(null);
+  },
   caseReports: new Map(),
   planReports: new Map(),
   methodPanel(r) {
