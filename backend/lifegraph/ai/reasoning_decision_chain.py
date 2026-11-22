@@ -347,6 +347,27 @@ def build_decision_chain(data):
                 ),
             })
 
+    next_checks = []
+    for check in checks:
+        review = check.get("criterionReview")
+        if not review:
+            action = "Получить и проверить источник и применимость условия."
+        elif review["finding"] == "contested":
+            action = "Разобрать противоречия до использования условия."
+        elif review["finding"] == "needs_evidence":
+            action = "Получить дополнительные основания и подтвердить применимость."
+        elif review["sourceId"] and review["excerpt"] and not review["sourceQuoted"]:
+            action = "Уточнить цитату: она не найдена в связанном источнике."
+        else:
+            action = (
+                "Независимо проверить документ и применимость заявленного условия."
+            )
+        next_checks.append({
+            "checkId": check["id"], "text": check["text"],
+            "action": action, "verified": False,
+        })
+    pending_evaluations = sum(not row["verified"] for row in evaluations)
+
     if not options:
         next_reason = "Альтернативы для сравнения ещё не зафиксированы."
         readiness = "needs_alternatives"
@@ -384,6 +405,8 @@ def build_decision_chain(data):
                  "method": "decision", "scope": case["task"]["scope"]},
         "options": options, "conditions": checks, "evaluations": evaluations,
         "workItems": work, "otherConsiderations": other, "stages": stages,
+        "unresolvedChecks": next_checks,
+        "unresolvedEvaluationCount": pending_evaluations,
         "reviewSummary": {
             "userReported": len(saved_reviews),
             "stale": stale_reviews,
