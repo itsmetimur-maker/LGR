@@ -739,6 +739,117 @@ const ReasoningView = {
   },
   caseReports: new Map(),
   planReports: new Map(),
+  orchestrationReports:new Map(),
+  orchestrationPanel(r) {
+    const s=this.orchestrationReports.get(r.id);
+    if(!s)return '<p class="small muted">Нажмите кнопку, чтобы LGR самостоятельно '+
+      'определил доступные этапы анализа.</p>';
+    if(s.snapshot!==this.analysisSnapshot(r))
+      return '<p class="small muted">Данные изменились. Запустите исследование заново.</p>';
+    if(s.pending)return '<p class="small muted" role="status">'+
+      'LGR проверяет структуру, формирует черновик (если доступна локальная модель) '+
+      'и строит необходимые проверки…</p>';
+    if(s.error)return '<p class="small" role="alert">'+Reasoning.esc(s.error)+'</p>';
+    const d=s.data;if(!d)return '';
+    const esc=Reasoning.esc;
+    const methodLabels={decision:'Выбор решения',planning:'Планирование',
+      investigation:'Исследование',diagnosis:'Диагностика',
+      undetermined:'Не определён'};
+    const stages=d.stages.map(x=>'<li><b>'+esc(x.name)+'</b> — '+
+      esc(({done:'Готово',proposed:'Черновик',unavailable:'Недоступно',
+        skipped:'Пропущено',pending_verification:'Нужны проверки',
+        blocked:'Заблокировано',not_ready:'Нужны правила',
+        awaiting_approval:'Нужно принять правила',not_verified:'Не подтверждено',
+        needs_review:'Нужно уточнение',not_implemented:'Пока не реализовано'})[x.status]||
+        x.status)+'</li>').join('');
+    const chain=d.chain;
+    const summary=chain?'<p class="small">Вариантов: <b>'+chain.options.length+
+      '</b>; условий-кандидатов: <b>'+chain.conditions.length+
+      '</b>; проверок соответствия без независимого подтверждения: <b>'+
+      chain.unresolvedEvaluationCount+'</b>.</p>'+
+      (chain.unresolvedChecks?.length?'<p class="small"><b>Что проверить сначала:</b> '+
+        esc(chain.unresolvedChecks[0].text)+': '+
+        esc(chain.unresolvedChecks[0].action)+'</p>':''):'';
+    const plan=d.plan?'<p class="small"><b>Результат внутри формальной модели:</b> '+
+      (d.plan.solved?'найден план из '+d.plan.stepCount+' действий.':
+        'допустимый план не найден.')+'</p>'+
+      (d.plan.solved?'<ol class="small">'+d.plan.steps.map(x=>
+        '<li>'+esc(x.action)+'</li>').join('')+'</ol>':''):'';
+    const missing=d.draft?.workItems?.length?
+      '<details class="small"><summary>Следующие задачи ('+
+      d.draft.workItems.length+')</summary><ul>'+
+      d.draft.workItems.map(x=>'<li>'+esc(x.text)+'</li>').join('')+
+      '</ul></details>':'';
+    return '<div class="small" style="margin-top:10px">'+
+      '<b>'+esc(d.headline)+'</b>'+
+      '<p class="small muted">Метод: '+esc(methodLabels[d.task.method]||d.task.method)+
+      ' ('+esc(d.task.methodStatus)+').</p>'+
+      summary+plan+
+      '<p class="small"><b>Следующий шаг:</b> '+esc(d.nextAction)+'</p>'+
+      (d.messages.length?'<div class="small muted">'+
+        d.messages.map(x=>'<p>'+esc(x)+'</p>').join('')+'</div>':'')+
+      missing+
+      (d.status==='needs_plan_approval'&&r.taskKind==='planning'?
+        '<button class="btn sm" data-act="reasoningReviewDraftPlan">'+
+        'Проверить предложенные правила</button>':'')+
+      (d.status==='needs_method'?
+        '<button class="btn sm" data-act="reasoningToggleExpert">'+
+        'Выбрать метод задачи</button>':'')+
+      '<details class="small"><summary>Как LGR выполнил анализ</summary>'+
+        '<ol>'+stages+'</ol></details>'+
+      '<p class="small muted">Это предварительный результат. '+
+      'Проверка реального мира не завершена; карта не изменена.</p></div>';
+  },
+  async runOrchestrator() {
+    const r=Reasoning.current();if(!r||this.orchestrationReports.get(r.id)?.pending)return;
+    const snapshot=this.analysisSnapshot(r);
+    const payload=JSON.parse(snapshot);
+    const ids=new Map(r.nodes.map((node,i)=>[node.id,'n'+(i+1)]));
+    payload.decisionAssessments=(r.decisionAssessments||[]).map(x=>({
+      ...x,optionId:ids.get(x.optionId)||x.optionId,
+      checkId:ids.get(x.checkId)||x.checkId,
+      sourceId:ids.get(x.sourceId)||x.sourceId
+    }));
+    payload.criterionReviews=(r.criterionReviews||[]).map(x=>({
+      ...x,checkId:ids.get(x.checkId)||x.checkId,
+      sourceId:ids.get(x.sourceId)||x.sourceId
+    }));
+    const s={snapshot,pending:true};
+    this.orchestrationReports.set(r.id,s);
+    const refresh=()=>{
+      if(Reasoning.current()?.id!==r.id)return;
+      const panel=document.getElementById('reasoningOrchestrationReport');
+      if(panel)panel.innerHTML=this.orchestrationPanel(r);
+      const extra=[
+        ['reasoningCaseReport',this.casePanel(r)],
+        ['reasoningFormalizationReport',this.formalizationPanel(r)],
+        ['reasoningDecisionChainReport',this.decisionChainPanel(r)],
+        ['reasoningPlanReport',this.planPanel(r)]
+      ];
+      for(const [id,html] of extra){const el=document.getElementById(id);if(el)el.innerHTML=html;}
+    };
+    refresh();
+    try{
+      const response=await fetch('api/reasoning/orchestrate',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(payload)});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.error||'Не удалось исследовать задачу.');
+      if(!data?.task||!Array.isArray(data.stages)||
+         typeof data.nextAction!=='string'||
+         data.mapChanged!==false||data.canConcludeInWorld!==false||
+         data.worldVerified!==false)
+        throw new Error('Некорректный результат оркестратора.');
+      if(snapshot!==this.analysisSnapshot(r))
+        throw new Error('Карта изменилась во время анализа. Повторите исследование.');
+      s.data=data;
+      this.caseReports.set(r.id,{snapshot,data:data.case});
+      if(data.draft)this.formalizations.set(r.id,{snapshot,data:data.draft});
+      if(data.chain)this.decisionReports.set(r.id,{snapshot,data:data.chain});
+      if(data.plan)this.planReports.set(r.id,{snapshot,data:data.plan});
+    }catch(e){s.error=e.message||'Ошибка автоматического анализа.';}
+    finally{s.pending=false;refresh();}
+  },
   methodPanel(r) {
     const selection=Reasoning.TASK_KINDS[r.taskKind]||'Автоматически';
     return '<div class="card" style="margin:10px 0;padding:10px">'+
