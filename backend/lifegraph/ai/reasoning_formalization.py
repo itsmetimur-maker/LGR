@@ -24,6 +24,8 @@ WORK_ITEM_KINDS = (
     "input_needed", "verification_needed", "design_variable",
     "analysis_needed", "unclear",
 )
+# Temporal priority is independent of the kind of work.
+WORK_PHASES = ("foundation", "design", "evaluation", "undetermined")
 
 
 
@@ -350,7 +352,7 @@ def propose_formalization(ai, data):
     allowed = [choice] if choice != "auto" else list(METHODS)
     schema = {
         "type": "object", "additionalProperties": False,
-        "required": ["method", "summary", "claims", "constraints", "missing", "formalPlanJson", "missingTypes"],
+        "required": ["method", "summary", "claims", "constraints", "missing", "formalPlanJson", "missingTypes", "workPhases"],
         "properties": {
             "method": {"type": "string", "enum": allowed},
             "summary": {"type": "string"},
@@ -382,6 +384,8 @@ def propose_formalization(ai, data):
             "formalPlanJson": {"type": "string"},
             "missingTypes": {"type": "array", "maxItems": 6,
                 "items": {"type": "string", "enum": list(WORK_ITEM_KINDS)}},
+            "workPhases": {"type": "array", "maxItems": 6,
+                "items": {"type": "string", "enum": list(WORK_PHASES)}},
         },
     }
     system = (
@@ -419,6 +423,17 @@ def propose_formalization(ai, data):
         "определить система или проектировщик; analysis_needed — "
         "требуется расчёт или оценка по имеющимся вариантам; unclear — сомнение. "
         "Проектные переменные и расчёты не являются вопросами к пользователю. "
+        "workPhases — отдельный массив той же длины, что missing, "
+        "для порядка работ, НЕ заменяет missingTypes и не устанавливает истинность. "
+        "foundation — сначала получить требования, исходные параметры или "
+        "предпосылки для оценки; design — затем выбрать значения и конструкцию "
+        "искомого решения; evaluation — затем оценить и сравнить варианты "
+        "по условиям; undetermined — нельзя установить очередность. "
+        "Тип verification_needed может иметь фазу evaluation, если проверяется "
+        "свойство уже разработанного варианта; не путай действие и очередность. "
+        "Не подстраивай фазу под старую пользовательскую категорию работы. "
+        "Не ставь evaluation раньше необходимых foundation, но не выдумывай "
+        "зависимости без оснований в задаче. "
         "reviewedWorkItemKinds — категории, которые пользователь исправил "
         "в предыдущем черновике. Сохраняй их для ТОЧНО таких же пунктов; "
         "это лишь тип следующего действия, не доказательство факта. "
@@ -458,7 +473,7 @@ def propose_formalization(ai, data):
             answer = json.loads(reply["content"])
             # Tolerate absent classification only as an explicitly marked
             # incomplete proposal. Structured output still requests it.
-            expected = set(schema["required"]) - {"missingTypes"}
+            expected = set(schema["required"]) - {"missingTypes", "workPhases"}
             if not isinstance(answer, dict) or not expected <= set(answer) or (
                     set(answer) - set(schema["required"])):
                 raise ValueError("Неверная структура черновика")
@@ -507,6 +522,26 @@ def propose_formalization(ai, data):
             work_items, classified = _classify_work_items(
                 answer["missing"], cleaned_kinds
             )
+            phases = answer.get("workPhases")
+            if (isinstance(phases, list) and len(phases) == len(raw_missing)
+                    and all(phase in WORK_PHASES for phase in phases)
+                    and len(set(raw_missing)) == len(raw_missing)):
+                by_text = dict(zip(raw_missing, phases))
+                for work in work_items:
+                    work["phase"] = by_text.get(work["text"], "undetermined")
+                    work["phaseStatus"] = (
+                        "ai_proposal" if work["phase"] != "undetermined"
+                        else "needs_review"
+                    )
+            else:
+                for work in work_items:
+                    work["phase"] = "undetermined"
+                    work["phaseStatus"] = "needs_review"
+                if work_items:
+                    audit_warnings.append(
+                        "ИИ не определила порядок работ: нельзя считать первый "
+                        "элемент списка приоритетным."
+                    )
             # A uniform classification of every unrelated next step is
             # suspicious. We do not invent the right roles: expose the
             # model labels, downgrade them and request further review.
