@@ -188,7 +188,11 @@ def run_reasoning_session(ai, data, allow_ai=True):
             action = "Нужно сформировать альтернативы для сравнения."
         elif not chain["conditions"]:
             state = "needs_conditions"
-            action = "Нужно выделить и проверить условия допустимости вариантов."
+            focus = agenda["next"]
+            action = (
+                focus["action"] if focus and focus["type"] == "external" else
+                "Нужно выделить и проверить условия допустимости вариантов."
+            )
         else:
             state = "needs_verification"
             focus = agenda["next"]
