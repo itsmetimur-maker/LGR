@@ -87,6 +87,15 @@ class OrchestrationTest(unittest.TestCase):
         self.assertFalse(result["canConcludeInWorld"])
         self.assertEqual(source, PLANNING)
 
+    def test_invalid_accepted_model_returns_actionable_correction(self):
+        source = copy.deepcopy(PLANNING)
+        source["formalPlan"]["actions"] = []
+        result = run_reasoning_session(None, source, allow_ai=False)
+        self.assertEqual(result["status"], "needs_model_correction")
+        self.assertIn("правила", result["nextAction"])
+        self.assertIsNone(result["plan"])
+        self.assertFalse(result["canConcludeInWorld"])
+
     def test_no_auto_acceptance_of_proposed_ai_plan(self):
         proposal = {"method": "planning", "formalPlanValid": True,
                     "formalPlanJson": '{"kind":"binary_actions"}'}
