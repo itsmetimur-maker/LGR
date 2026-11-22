@@ -231,12 +231,79 @@ class OrchestrationTest(unittest.TestCase):
         with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
                    return_value=draft):
             out = run_reasoning_session(None, DECISION)
-        self.assertEqual(out["agenda"]["next"]["type"], "prerequisites")
-        self.assertIn("Монтажные зазоры", out["nextAction"])
+        self.assertEqual(out["agenda"]["next"]["type"], "external")
+        self.assertNotIn("Монтажные зазоры", out["nextAction"])
         self.assertIn("Требования изготовителя", out["nextAction"])
         self.assertNotIn("Распределение воздуха", out["nextAction"])
+        self.assertEqual(len(out["agenda"]["foundation"]), 1)
+        self.assertEqual(len(out["agenda"]["phaseConflicts"]), 1)
+        self.assertEqual(out["agenda"]["phaseConflicts"][0]["text"], "Монтажные зазоры")
         self.assertEqual(len(out["agenda"]["designPhase"]), 1)
         self.assertEqual(len(out["agenda"]["evaluationPhase"]), 1)
+
+    def test_user_report_phase_conflicts_are_not_forced_into_foundations(self):
+        # Reproduces the report: two alternatives, one criterion, five
+        # work items with corrected kinds but dubious stage ordering.
+        source = copy.deepcopy(DECISION)
+        draft = {
+            "method": "decision", "summary": "Проблема размещения",
+            "constraints": [], "workItems": [
+                {"text": "Место расположения будущего отверстия",
+                 "kind": "design_variable", "phase": "foundation",
+                 "status": "user_classified"},
+                {"text": "Распределение воздуха",
+                 "kind": "verification_needed", "phase": "foundation",
+                 "status": "user_classified"},
+                {"text": "Технические требования оборудования",
+                 "kind": "input_needed", "phase": "foundation",
+                 "status": "user_classified"},
+                {"text": "Трасса отвода",
+                 "kind": "design_variable", "phase": "design",
+                 "status": "user_classified"},
+                {"text": "Доступ к обслуживанию",
+                 "kind": "design_variable", "phase": "design",
+                 "status": "user_classified"},
+            ],
+        }
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            result = run_reasoning_session(object(), source)
+        a = result["agenda"]
+        self.assertEqual(a["next"]["type"], "external")
+        self.assertIn("Технические требования", result["nextAction"])
+        self.assertNotIn("Место расположения", result["nextAction"])
+        self.assertNotIn("Распределение воздуха", result["nextAction"])
+        self.assertEqual(len(a["phaseConflicts"]), 2)
+        self.assertEqual(len(a["foundation"]), 1)
+        self.assertEqual(len(a["undeterminedPhase"]), 2)
+        self.assertEqual(len(a["designPhase"]), 2)
+        self.assertEqual(a["undeterminedPhase"][0]["kind"], "design_variable")
+        self.assertEqual(a["undeterminedPhase"][0]["proposedPhase"], "foundation")
+        self.assertEqual(a["undeterminedPhase"][0]["phaseStatus"],
+                         "needs_dependency_review")
+        self.assertEqual(a["undeterminedPhase"][0]["classification"],
+                         "user_classified")
+        self.assertFalse(result["canConcludeInWorld"])
+        self.assertFalse(result["worldVerified"])
+
+    def test_no_valid_foundation_and_conflicting_stages_block_priority_claim(self):
+        draft = {
+            "method": "decision", "summary": "Не установлены зависимости",
+            "constraints": [], "workItems": [
+                {"text": "Выбрать проектный параметр",
+                 "kind": "design_variable", "phase": "foundation"},
+                {"text": "Проверить вариант",
+                 "kind": "verification_needed", "phase": "foundation"},
+            ],
+        }
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            result = run_reasoning_session(object(), DECISION)
+        a = result["agenda"]
+        self.assertEqual(a["foundation"], [])
+        self.assertEqual(a["next"]["type"], "priority_unclear")
+        self.assertEqual(a["orderStatus"], "needs_dependency_review")
+        self.assertIn("подтвердить зависимости", result["nextAction"])
 
     def test_multiple_unknown_priority_checks_not_selected_by_list_order(self):
         draft = {
