@@ -435,6 +435,7 @@ const Act = {
   reasoningAddCandidateCondition: () => ReasoningView.addCandidateCondition(),
   reasoningRecordDecisionAssessment: d =>
     ReasoningView.recordDecisionAssessment(d.option,d.condition),
+  reasoningReviewCriterion: d => ReasoningView.reviewCriterion(d.check),
   reasoningClassifyWork: d => ReasoningView.classifyWorkItem(d.index),
   reasoningReviewDraftPlan: () => ReasoningView.reviewDraftPlan(),
   reasoningEditPlan: () => ReasoningView.editPlan(),
