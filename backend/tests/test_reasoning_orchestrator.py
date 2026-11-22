@@ -407,6 +407,54 @@ class OrchestrationTest(unittest.TestCase):
         self.assertFalse(result["mapChanged"])
         self.assertFalse(result["canConcludeInWorld"])
 
+    def test_unique_dependency_root_can_suggest_first_foundation_tentatively(self):
+        draft = {
+            "method": "decision", "summary": "Выбор транспорта",
+            "constraints": [],
+            "workItems": [
+                {"text": "Получить договор", "kind": "input_needed",
+                 "phase": "foundation"},
+                {"text": "Уточнить условия перевозки", "kind": "input_needed",
+                 "phase": "foundation"},
+            ],
+            "workDependencies": [
+                {"before": "Получить договор",
+                 "after": "Уточнить условия перевозки",
+                 "reason": "Договор определяет подлежащие уточнению условия."},
+            ],
+        }
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            result = run_reasoning_session(None, DECISION)
+        agenda = result["agenda"]
+        self.assertEqual(agenda["next"]["type"], "dependency_proposal")
+        self.assertEqual(agenda["next"]["text"], "Получить договор")
+        self.assertIn("По предложенной ИИ зависимости", result["nextAction"])
+        self.assertFalse(result["canConcludeInWorld"])
+
+    def test_disconnected_foundations_do_not_get_arbitrary_priority(self):
+        draft = {
+            "method": "decision", "summary": "Проверить два источника",
+            "constraints": [],
+            "workItems": [
+                {"text": "Договор", "kind": "input_needed", "phase": "foundation"},
+                {"text": "Ограничения транспорта", "kind": "input_needed",
+                 "phase": "foundation"},
+                {"text": "Построить маршрут", "kind": "design_variable",
+                 "phase": "design"},
+            ],
+            "workDependencies": [
+                {"before": "Договор", "after": "Построить маршрут",
+                 "reason": "Маршрут нужно согласовать с договором."},
+            ],
+        }
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            result = run_reasoning_session(None, DECISION)
+        self.assertEqual(result["agenda"]["next"]["type"], "prerequisites")
+        self.assertIn("Договор", result["nextAction"])
+        self.assertIn("Ограничения транспорта", result["nextAction"])
+
     def test_cyclic_work_dependency_does_not_produce_topological_plan(self):
         draft = {
             "method": "decision", "summary": "Цикл",
