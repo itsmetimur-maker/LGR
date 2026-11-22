@@ -72,7 +72,7 @@ def build_decision_chain(data):
     case = build_reasoning_case(data)
     if case["task"]["method"] != "decision":
         raise ValueError("Цепочка оценки вариантов доступна для метода «Выбор решения».")
-    nodes = data["nodes"]
+    nodes = data.get("nodes", [])
     options = [
         {"id": n["id"], "title": n["title"], "description": n["body"],
          "source": "alternative_card", "verified": False}
@@ -83,7 +83,7 @@ def build_decision_chain(data):
 
     available_ids = {n["id"] for n in nodes}
     available_ids.add("task:question")
-    available_ids.update(d["id"] for d in data["dialogue"] if d.get("id"))
+    available_ids.update(d["id"] for d in data.get("dialogue", []) if d.get("id"))
     draft_constraints, work = _draft_items(data, available_ids)
 
     checks = []
@@ -139,7 +139,7 @@ def build_decision_chain(data):
 
     # A connection may suggest relevance, but never satisfaction.
     linked = set()
-    for edge in data["edges"]:
+    for edge in data.get("edges", []):
         a, b = edge["source"], edge["target"]
         if a in {o["id"] for o in options} and b in {x["id"] for x in checks}:
             linked.add((a, b))
