@@ -26,13 +26,76 @@ WORK_GROUPS = {
 }
 
 
-def _decision_agenda(chain):
+def _dependency_review(chain, draft):
+    """Validate hypotheses about work prerequisites, including acyclicity.
+
+    A valid proposal is still NOT a causal fact. Never edit LGR edges.
+    """
+    items = chain.get("workItems", [])
+    texts = {x["text"] for x in items}
+    candidates = (draft or {}).get("workDependencies", [])
+    warnings = []
+    if not isinstance(candidates, list) or len(candidates) > 8:
+        return {"edges": [], "roots": [], "cycle": False,
+                "status": "invalid", "warnings": [
+                    "ИИ передала некорректный список зависимостей."
+                ], "verified": False}
+    edges, pairs = [], set()
+    for record in candidates:
+        if not isinstance(record, dict):
+            warnings.append("Некорректная зависимость исключена.")
+            continue
+        a, b, rationale = (record.get("before"),
+                           record.get("after"), record.get("reason"))
+        if (not all(isinstance(x, str) for x in (a, b, rationale))
+                or a not in texts or b not in texts or a == b
+                or not rationale.strip() or len(rationale) > 300
+                or (a, b) in pairs):
+            warnings.append("Связь без корректных концов и основания исключена.")
+            continue
+        pairs.add((a, b))
+        edges.append({"before": a, "after": b, "reason": rationale.strip(),
+                      "status": "ai_proposal", "verified": False})
+    outgoing = {text: [] for text in texts}
+    indegree = {text: 0 for text in texts}
+    connected = set()
+    for edge in edges:
+        a, b = edge["before"], edge["after"]
+        outgoing[a].append(b)
+        indegree[b] += 1
+        connected.update((a, b))
+    roots = sorted(text for text in connected if indegree[text] == 0)
+    frontier = sorted(text for text, degree in indegree.items() if degree == 0)
+    processed = 0
+    while frontier:
+        node = frontier.pop(0)
+        processed += 1
+        for to in outgoing[node]:
+            indegree[to] -= 1
+            if indegree[to] == 0:
+                frontier.append(to)
+        frontier.sort()
+    cycle = processed != len(texts)
+    if cycle:
+        warnings.append(
+            "ИИ предложила цикл зависимостей. Этот порядок не используется."
+        )
+        return {"edges": edges, "roots": [], "cycle": True,
+                "status": "cycle_needs_review", "warnings": warnings,
+                "verified": False}
+    return {"edges": edges, "roots": roots, "cycle": False,
+            "status": "ai_proposed" if edges else "not_proposed",
+            "warnings": warnings, "verified": False}
+
+
+def _decision_agenda(chain, draft=None):
     """Prioritize proposed prerequisites without trusting order of source cards.
 
     'kind' tells who/what must do the work; 'phase' (proposed separately
     by the model) tells when it may be needed. Neither establishes truth.
     If priorities are ambiguous, say so rather than choose the first entry.
     """
+    dependency_review = _dependency_review(chain, draft)
     agenda = {
         "external": [], "design": [], "analysis": [],
         "unclassified": [], "criterionChecks": [],
@@ -93,9 +156,9 @@ def _decision_agenda(chain):
     )
     agenda["dependencyWarning"] = (
         "Порядок «предпосылки → проектирование → оценка» является "
-        "гипотезой. ИИ не установила необходимые причинные зависимости "
-        "между каждой парой действий."
+        "гипотезой. Связи ИИ между действиями не удостоверяют причинность."
     )
+    agenda["dependencies"] = dependency_review
     agenda["next"] = None
     agenda["orderStatus"] = "undetermined"
 
@@ -291,7 +354,7 @@ def run_reasoning_session(ai, data, allow_ai=True):
             chain_input["draft"] = draft
         chain = build_decision_chain(chain_input)
         result["chain"] = chain
-        agenda = _decision_agenda(chain)
+        agenda = _decision_agenda(chain, draft)
         result["agenda"] = agenda
         stages.append(_stage("Следующие работы", "organized",
                              "Проверки источников отделены от проектных переменных и анализа."))
