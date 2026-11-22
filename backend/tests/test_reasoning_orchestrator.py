@@ -135,6 +135,96 @@ class OrchestrationTest(unittest.TestCase):
         self.assertFalse(result["canConcludeInWorld"])
         self.assertEqual(source, before)
 
+    def test_heater_like_tasks_prioritize_external_data_over_first_criterion(self):
+        source = {
+            "question": "Где расположить оборудование?",
+            "taskKind": "decision", "taskScope": "actual",
+            "nodes": [
+                {"id": "a", "type": "Альтернатива",
+                 "title": "У глухой стены", "body": ""},
+                {"id": "b", "type": "Альтернатива",
+                 "title": "У стены с дверью", "body": ""},
+                {"id": "k", "type": "Критерий",
+                 "title": "Предполагаемое минимальное расстояние",
+                 "body": "Источник не подтверждён."},
+            ], "edges": [], "dialogue": [],
+        }
+        before = copy.deepcopy(source)
+        draft = {
+            "method": "decision", "summary": "Предварительный выбор",
+            "constraints": [],
+            "workItems": [
+                {"text": "Место будущего отверстия",
+                 "kind": "design_variable", "status": "user_classified"},
+                {"text": "Распределение тепла",
+                 "kind": "analysis_needed", "status": "user_classified"},
+                {"text": "Требования безопасного отвода",
+                 "kind": "design_variable", "status": "user_classified"},
+                {"text": "Доступ для обслуживания",
+                 "kind": "design_variable", "status": "user_classified"},
+                {"text": "Технические требования для конкретного оборудования",
+                 "kind": "input_needed", "status": "user_classified"},
+            ],
+        }
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            out = run_reasoning_session(object(), source)
+        agenda = out["agenda"]
+        self.assertEqual(out["status"], "needs_verification")
+        self.assertEqual(len(agenda["external"]), 1)
+        self.assertEqual(len(agenda["design"]), 3)
+        self.assertEqual(len(agenda["analysis"]), 1)
+        self.assertEqual(len(agenda["criterionChecks"]), 1)
+        self.assertEqual(agenda["next"]["type"], "external")
+        self.assertIn("Технические требования", out["nextAction"])
+        self.assertNotIn("Предполагаемое минимальное расстояние", out["nextAction"])
+        self.assertFalse(out["chain"]["resolution"]["canConclude"])
+        self.assertFalse(agenda["next"]["verified"])
+        self.assertEqual(source, before)
+
+    def test_verification_task_remains_check_not_designer_input(self):
+        draft = {
+            "method": "decision", "summary": "Проверить условия",
+            "constraints": [], "workItems": [
+                {"text": "Проверить документы изготовителя",
+                 "kind": "verification_needed", "status": "ai_proposal"},
+                {"text": "Разместить трассу", "kind": "design_variable",
+                 "status": "ai_proposal"},
+            ],
+        }
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            out = run_reasoning_session(None, DECISION)
+        self.assertEqual(out["agenda"]["next"]["type"], "external")
+        self.assertIn("проверить применимость", out["nextAction"])
+        self.assertEqual(out["agenda"]["design"][0]["text"], "Разместить трассу")
+        self.assertEqual(out["agenda"]["design"][0]["verified"], False)
+
+    def test_unclassified_work_is_not_automatically_requested_as_input(self):
+        source = dict(DECISION, nodes=DECISION["nodes"][:2])
+        draft = {
+            "method": "decision", "summary": "Неизвестные требования",
+            "constraints": [], "workItems": [
+                {"text": "Что делать со схемой",
+                 "kind": "unclear", "status": "needs_review"},
+            ],
+        }
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            out = run_reasoning_session(None, source)
+        self.assertEqual(out["agenda"]["external"], [])
+        self.assertEqual(out["agenda"]["unclassified"][0]["kind"], "unclear")
+        self.assertEqual(out["agenda"]["next"]["type"], "classification")
+        self.assertEqual(out["status"], "needs_conditions")
+        self.assertFalse(out["worldVerified"])
+
+    def test_offline_mode_falls_back_to_existing_criterion_work(self):
+        out = run_reasoning_session(None, DECISION, allow_ai=False)
+        self.assertEqual(out["agenda"]["external"], [])
+        self.assertEqual(out["agenda"]["next"]["type"], "criterion")
+        self.assertIn("Срок", out["nextAction"])
+        self.assertFalse(out["agenda"]["criterionChecks"][0]["verified"])
+
     def test_unknown_method_needs_clarification(self):
         source = {"question": "Почему произошло событие?",
                   "taskKind": "auto", "nodes": [], "edges": [], "dialogue": []}
