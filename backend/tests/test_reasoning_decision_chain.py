@@ -145,5 +145,135 @@ class DecisionChainTest(unittest.TestCase):
             build_decision_chain(raw)
 
 
+class AssessmentRecordsTest(unittest.TestCase):
+    def review(self, **changes):
+        record = {
+            "optionId": "a1", "checkId": "c1",
+            "optionTitle": "У глухой стены", "optionDescription": "",
+            "conditionText": "Заявленный зазор 0 м",
+            "conditionDetail": "Со слов пользователя, без инструкции производителя.",
+            "finding": "appears_met", "basis": "Со слов работника предполагается выполнение.",
+            "basisKind": "user_statement", "sourceId": "f1",
+        }
+        record.update(changes)
+        return record
+
+    def test_saved_evaluation_preserves_user_basis_but_does_not_verify(self):
+        raw = copy.deepcopy(HEATER)
+        raw["decisionAssessments"] = [self.review()]
+        before = copy.deepcopy(raw)
+        chain = build_decision_chain(raw)
+        self.assertEqual(chain["reviewSummary"]["userReported"], 1)
+        self.assertEqual(chain["reviewSummary"]["verified"], 0)
+        by_option = {x["optionId"]: x for x in chain["evaluations"]}
+        self.assertEqual(by_option["a1"]["status"], "user_reported")
+        self.assertEqual(by_option["a1"]["evidenceStatus"], "user_supplied_unverified")
+        self.assertFalse(by_option["a1"]["verified"])
+        self.assertEqual(by_option["a1"]["review"]["finding"], "appears_met")
+        self.assertEqual(by_option["a1"]["review"]["sourceId"], "f1")
+        self.assertEqual(by_option["a2"]["status"], "not_evaluated")
+        self.assertFalse(chain["conditions"][0]["verified"])
+        self.assertFalse(chain["resolution"]["canConclude"])
+        self.assertIsNone(chain["resolution"]["recommendedOptionId"])
+        self.assertEqual(chain["stages"][3]["status"], "partly_reviewed")
+        self.assertEqual(raw, before)
+
+    def test_negative_report_does_not_certify_infeasibility(self):
+        raw = copy.deepcopy(HEATER)
+        raw["decisionAssessments"] = [self.review(
+            finding="appears_unmet", basisKind="observation",
+            basis="Дверной проём мешает монтажу, по предварительному осмотру.")]
+        chain = build_decision_chain(raw)
+        review = chain["evaluations"][0]["review"]
+        self.assertEqual(review["finding"], "appears_unmet")
+        self.assertFalse(review["verified"])
+        self.assertFalse(chain["resolution"]["canConclude"])
+
+    def test_user_claim_of_non_applicability_is_not_an_authority_decision(self):
+        raw = copy.deepcopy(HEATER)
+        raw["decisionAssessments"] = [self.review(
+            finding="not_applicable", basis="Полагаю, что относится к другой конструкции.")]
+        chain = build_decision_chain(raw)
+        evaluation = chain["evaluations"][0]
+        self.assertEqual(evaluation["applicability"], "user_claimed_not_applicable")
+        self.assertEqual(chain["conditions"][0]["applicability"], "unknown")
+        self.assertFalse(chain["resolution"]["canConclude"])
+
+    def test_modified_condition_or_option_invalidates_review(self):
+        for kind in ("condition", "option"):
+            raw = copy.deepcopy(HEATER)
+            raw["decisionAssessments"] = [self.review()]
+            if kind == "condition":
+                raw["nodes"][1]["title"] += " (обновлено)"
+            else:
+                raw["nodes"][2]["body"] = "Изменённое описание."
+            chain = build_decision_chain(raw)
+            self.assertEqual(chain["reviewSummary"]["stale"], 1)
+            self.assertEqual(chain["reviewSummary"]["userReported"], 0)
+            self.assertEqual(chain["evaluations"][0]["status"], "not_evaluated")
+
+    def test_removing_criterion_marks_old_review_stale_without_crash(self):
+        raw = copy.deepcopy(HEATER)
+        raw["decisionAssessments"] = [self.review()]
+        raw["nodes"] = [x for x in raw["nodes"] if x["id"] != "c1"]
+        raw["edges"] = []
+        chain = build_decision_chain(raw)
+        self.assertEqual(chain["reviewSummary"]["stale"], 1)
+        self.assertEqual(chain["resolution"]["status"], "needs_criteria")
+
+    def test_reference_to_alternative_is_not_independent_evidence(self):
+        raw = copy.deepcopy(HEATER)
+        raw["decisionAssessments"] = [self.review(sourceId="a1")]
+        chain = build_decision_chain(raw)
+        self.assertEqual(chain["evaluations"][0]["review"]["sourceReliability"],
+                         "candidate_not_independent")
+        self.assertFalse(chain["evaluations"][0]["review"]["verified"])
+
+    def test_unknown_source_is_rejected(self):
+        raw = copy.deepcopy(HEATER)
+        raw["decisionAssessments"] = [self.review(sourceId="fake")]
+        with self.assertRaisesRegex(ValueError, "источник"):
+            build_decision_chain(raw)
+
+    def test_missing_basis_is_rejected(self):
+        raw = copy.deepcopy(HEATER)
+        raw["decisionAssessments"] = [self.review(basis="   ")]
+        with self.assertRaisesRegex(ValueError, "оценка"):
+            build_decision_chain(raw)
+
+    def test_bad_status_is_rejected(self):
+        raw = copy.deepcopy(HEATER)
+        raw["decisionAssessments"] = [self.review(finding="confirmed_safe")]
+        with self.assertRaisesRegex(ValueError, "оценка"):
+            build_decision_chain(raw)
+
+    def test_duplicate_assessments_rejected(self):
+        raw = copy.deepcopy(HEATER)
+        raw["decisionAssessments"] = [self.review(), self.review()]
+        with self.assertRaisesRegex(ValueError, "Повторяющаяся"):
+            build_decision_chain(raw)
+
+    def test_other_domain_uses_same_provenance_contract(self):
+        raw = {
+            "question": "Как доставить изделие?",
+            "taskKind": "decision",
+            "nodes": [
+                {"id": "a", "type": "Альтернатива", "title": "По железной дороге", "body": ""},
+                {"id": "b", "type": "Альтернатива", "title": "Автомобилем", "body": ""},
+                {"id": "k", "type": "Критерий", "title": "Срок", "body": ""},
+            ],
+            "decisionAssessments": [{
+                "optionId": "a", "checkId": "k",
+                "optionTitle": "По железной дороге", "optionDescription": "",
+                "conditionText": "Срок", "conditionDetail": "",
+                "finding": "appears_met", "basisKind": "calculation",
+                "basis": "Предварительная оценка: 4 дня.", "sourceId": "",
+            }],
+        }
+        chain = build_decision_chain(raw)
+        self.assertEqual(chain["reviewSummary"]["userReported"], 1)
+        self.assertFalse(chain["resolution"]["canConclude"])
+
+
 if __name__ == "__main__":
     unittest.main()
