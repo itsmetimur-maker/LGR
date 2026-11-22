@@ -425,6 +425,12 @@ const ReasoningView = {
     const r=Reasoning.current();if(!r||this.decisionReports.get(r.id)?.pending)return;
     const snapshot=this.analysisSnapshot(r);
     const payload=JSON.parse(snapshot);
+    const ids=new Map(r.nodes.map((node,i)=>[node.id,'n'+(i+1)]));
+    payload.decisionAssessments=(r.decisionAssessments||[]).map(x=>({
+      ...x,optionId:ids.get(x.optionId)||x.optionId,
+      checkId:ids.get(x.checkId)||x.checkId,
+      sourceId:ids.get(x.sourceId)||x.sourceId
+    }));
     const draft=this.formalizations.get(r.id);
     if(draft?.snapshot===snapshot && draft.data?.method==='decision')
       payload.draft=draft.data;
@@ -1042,12 +1048,6 @@ const ReasoningView = {
       taskKind:r.taskKind||'auto',taskScope:r.taskScope||'auto',
       formalPlan:r.formalPlan||null,
       formalizationReviews:r.formalizationReviews||{},
-      decisionAssessments:(r.decisionAssessments||[]).map(item=>({
-        ...item,
-        optionId:ids.get(item.optionId)||item.optionId,
-        checkId:ids.get(item.checkId)||item.checkId,
-        sourceId:ids.get(item.sourceId)||item.sourceId
-      })),
       dialogue:(r.dialogue||[]).map(d=>({id:d.id,question:d.question,
         answer:d.answer||'',outcome:d.outcome||'dialogue',cardId:d.cardId||'',
         cardType:d.cardType||'',reason:d.reason||''})),
