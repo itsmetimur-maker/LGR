@@ -54,6 +54,23 @@ const Reasoning = (() => {
           ([text,kind])=>text.length>0&&text.length<=250&&
             ['input_needed','verification_needed','design_variable',
               'analysis_needed','unclear'].includes(kind))):{},
+      criterionReviews:(Array.isArray(r.criterionReviews)?
+        r.criterionReviews.filter(x=>x&&typeof x==='object'&&
+          ['claimed_requirement','preference','process_dependency',
+            'reported_parameter','unclear'].includes(x.kind)&&
+          ['needs_evidence','user_considers_applicable',
+            'user_considers_not_applicable','contested'].includes(x.finding)&&
+          ['checkId','conditionText','conditionDetail','reference','excerpt',
+            'applicabilityReason','sourceId','sourceTitle','sourceBody'].every(k=>
+            typeof x[k]==='string')&&x.applicabilityReason.trim()&&
+          x.applicabilityReason.length<=1600&&x.reference.length<=700&&
+          x.excerpt.length<=1500).slice(-100).map(x=>({
+            checkId:x.checkId,conditionText:x.conditionText,
+            conditionDetail:x.conditionDetail,kind:x.kind,
+            finding:x.finding,reference:x.reference,excerpt:x.excerpt,
+            applicabilityReason:x.applicabilityReason,
+            sourceId:x.sourceId,sourceTitle:x.sourceTitle,sourceBody:x.sourceBody
+          })):[]),
       decisionAssessments:(Array.isArray(r.decisionAssessments)?
         r.decisionAssessments.filter(x=>x&&typeof x==='object'&&
           typeof x.optionId==='string'&&typeof x.checkId==='string'&&
