@@ -173,6 +173,7 @@ class AssessmentRecordsTest(unittest.TestCase):
         self.assertFalse(by_option["a1"]["verified"])
         self.assertEqual(by_option["a1"]["review"]["finding"], "appears_met")
         self.assertEqual(by_option["a1"]["review"]["sourceId"], "f1")
+        self.assertEqual(by_option["a1"]["review"]["sourceTitle"], "Мастерская")
         self.assertEqual(by_option["a2"]["status"], "not_evaluated")
         self.assertFalse(chain["conditions"][0]["verified"])
         self.assertFalse(chain["resolution"]["canConclude"])
