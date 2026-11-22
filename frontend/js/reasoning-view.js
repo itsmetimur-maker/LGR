@@ -836,8 +836,27 @@ const ReasoningView = {
         'проектные решения или проверки к исходным предпосылкам. '+
         'Они не считаются обязательными входными данными.</p>'+
       '<details class="small"><summary>Почему очередность требует уточнения</summary>'+
-        '<ul>'+agenda.phaseConflicts.map(x=>'<li>'+esc(x.text)+
-          ': '+esc(x.reason)+'</li>').join('')+'</ul></details>':'';
+        agenda.phaseConflicts.map((x,i)=>
+          '<div class="small" style="margin:8px 0;padding-left:8px">'+
+          '<b>'+esc(String(i+1))+'. '+esc(x.text||'Неизвестный пункт')+'</b>'+
+          '<p class="muted" style="margin:4px 0">'+
+            esc(x.reason||'Причина не указана моделью.')+'</p></div>').join('')+
+      '</details>':'';
+    const dependencyData=agenda?.dependencies;
+    const dependencySummary=dependencyData?.edges?.length||dependencyData?.warnings?.length?
+      '<details class="small"><summary>Предполагаемые зависимости работ ('+
+        (dependencyData?.edges?.length||0)+')</summary>'+
+        (dependencyData.edges||[]).map((edge,i)=>
+          '<div class="small" style="margin:8px 0;padding-left:8px">'+
+            '<b>'+esc(String(i+1))+'. '+esc(edge.before)+' → '+esc(edge.after)+'</b>'+
+            '<p class="muted" style="margin:4px 0">'+
+              esc(edge.reason)+'</p></div>').join('')+
+        (dependencyData.cycle?
+          '<p class="small">Найден цикл: предлагаемый порядок не используется.</p>':'')+
+        (dependencyData.warnings||[]).map(w=>
+          '<p class="small muted">'+esc(w)+'</p>').join('')+
+        '<p class="small muted">Это гипотезы ИИ, а не проверенные зависимости. '+
+          'На карту связи не добавлены.</p></details>':'';
 
     return '<div class="small" style="margin-top:10px">'+
       '<b>'+esc(d.headline)+'</b>'+
@@ -847,7 +866,7 @@ const ReasoningView = {
       '<p class="small"><b>Следующий шаг:</b> '+esc(d.nextAction)+'</p>'+
       (d.messages.length?'<div class="small muted">'+
         d.messages.map(x=>'<p>'+esc(x)+'</p>').join('')+'</div>':'')+
-      workSummary+
+      workSummary+dependencySummary+
       (d.status==='needs_plan_approval'&&r.taskKind==='planning'?
         '<button class="btn sm" data-act="reasoningReviewDraftPlan">'+
         'Проверить предложенные правила</button>':'')+
