@@ -830,12 +830,20 @@ const ReasoningView = {
           'истинность предпосылок и необходимость зависимостей не доказаны.</p>':'')+
         remainingCriteria+
         '</details>':'';
+    const phaseWarning=agenda?.phaseConflicts?.length?
+      '<p class="small"><b>Спорная очередность ('+
+        agenda.phaseConflicts.length+')</b>: модель отнесла некоторые '+
+        'проектные решения или проверки к исходным предпосылкам. '+
+        'Они не считаются обязательными входными данными.</p>'+
+      '<details class="small"><summary>Почему очередность требует уточнения</summary>'+
+        '<ul>'+agenda.phaseConflicts.map(x=>'<li>'+esc(x.text)+
+          ': '+esc(x.reason)+'</li>').join('')+'</ul></details>':'';
 
     return '<div class="small" style="margin-top:10px">'+
       '<b>'+esc(d.headline)+'</b>'+
       '<p class="small muted">Метод: '+esc(methodLabels[d.task.method]||d.task.method)+
       ' ('+esc(d.task.methodStatus)+').</p>'+
-      aiSummary+summary+plan+
+      aiSummary+summary+plan+phaseWarning+
       '<p class="small"><b>Следующий шаг:</b> '+esc(d.nextAction)+'</p>'+
       (d.messages.length?'<div class="small muted">'+
         d.messages.map(x=>'<p>'+esc(x)+'</p>').join('')+'</div>':'')+
