@@ -182,6 +182,37 @@ class OrchestrationTest(unittest.TestCase):
         self.assertFalse(agenda["next"]["verified"])
         self.assertEqual(source, before)
 
+    def test_reported_state_from_ai_does_not_triple_comparison_matrix(self):
+        source = copy.deepcopy(DECISION)
+        before = copy.deepcopy(source)
+        draft = {
+            "method": "decision", "summary": "Выбор доставки",
+            "constraints": [
+                {"text": "На складе пока нет упаковки",
+                 "kind": "claimed_requirement", "sourceIds": ["c"]},
+                {"text": "Упаковка должна отвечать заявленному размеру",
+                 "kind": "claimed_requirement", "sourceIds": []},
+                {"text": "Упаковку изготовят до отправки",
+                 "kind": "claimed_requirement", "sourceIds": ["c"]},
+            ],
+            "workItems": [],
+        }
+        # The same-origin criterion reference is only an interpretation of the
+        # stable card, not another independent criterion. The unsourced item
+        # must stay separate from the option-by-criterion matrix.
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            result = run_reasoning_session(None, source)
+        chain = result["chain"]
+        self.assertEqual(len(chain["conditions"]), 1)
+        self.assertEqual(len(chain["evaluations"]), 2)
+        self.assertEqual(chain["unresolvedEvaluationCount"], 2)
+        self.assertEqual(len(chain["proposedConditions"]), 1)
+        self.assertEqual(chain["proposedConditions"][0]["text"],
+                         "Упаковка должна отвечать заявленному размеру")
+        self.assertFalse(result["canConcludeInWorld"])
+        self.assertEqual(source, before)
+
     def test_multiple_user_verifications_are_ordered_by_separate_work_phase(self):
         # User-chosen work types are respected, but the model may separately
         # propose that one check is comparative and another foundational.
