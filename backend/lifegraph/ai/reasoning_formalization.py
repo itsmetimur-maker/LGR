@@ -478,15 +478,26 @@ def propose_formalization(ai, data):
     messages = [{"role": "system", "content": system},
                 {"role": "user", "content": payload}]
     ai._require()
+    # The structured answer grew when work phases and dependencies were added.
+    # A fixed 1900-token cap frequently cut otherwise valid Qwen JSON. Spend a
+    # larger budget first, then increase it on truncation without adding an
+    # extra correction message (which would consume more context).
+    context_size = settings["numCtx"]
+    initial_tokens = min(2700, max(1900, context_size // 3))
+    retry_tokens = min(3800, max(initial_tokens, context_size // 2))
     for attempt in range(2):
+        token_budget = initial_tokens if attempt == 0 else retry_tokens
         reply = ai.client().chat(
             settings["model"], messages, schema=schema, think=False,
-            temperature=0.1, num_ctx=settings["numCtx"],
-            num_predict=1900, keep_alive=settings["keepAlive"],
+            temperature=0.1, num_ctx=context_size,
+            num_predict=token_budget, keep_alive=settings["keepAlive"],
         )
         try:
             if reply.get("doneReason") == "length":
-                raise ValueError("Ответ модели обрезан")
+                raise ValueError(
+                    "Ответ модели обрезан (достигнут лимит "
+                    + str(token_budget) + " токенов)"
+                )
             answer = json.loads(reply["content"])
             # Tolerate absent classification only as an explicitly marked
             # incomplete proposal. Structured output still requests it.
@@ -685,12 +696,21 @@ def propose_formalization(ai, data):
                 "caseMethodBefore": case["task"]["method"],
             }
         except (ValueError, TypeError, KeyError) as exc:
+            truncated = reply.get("doneReason") == "length"
             if attempt == 0:
-                messages.append({"role": "user", "content":
-                    "Нарушена структура черновика: " + str(exc)[:150] +
-                    ". Исправь JSON по схеме, все ID источников должны существовать. "
-                    "Если правила не заданы полностью, формальный план оставь пустым."})
+                if not truncated:
+                    messages.append({"role": "user", "content":
+                        "Нарушена структура черновика: " + str(exc)[:150] +
+                        ". Исправь JSON по схеме, все ID источников должны существовать. "
+                        "Если правила не заданы полностью, формальный план оставь пустым."})
                 continue
+            if truncated:
+                raise OllamaError(
+                    "Qwen не завершила JSON после увеличения лимита генерации "
+                    f"до {retry_tokens} токенов. Попробуйте повысить "
+                    "numCtx в настройках ИИ (при достаточном объёме ОЗУ) "
+                    "или сократить описание карты."
+                ) from exc
             raise OllamaError(
                 "Локальная модель дважды вернула некорректный черновик задачи: "
                 + str(exc)[:160]
