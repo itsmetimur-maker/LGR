@@ -352,7 +352,7 @@ def propose_formalization(ai, data):
     allowed = [choice] if choice != "auto" else list(METHODS)
     schema = {
         "type": "object", "additionalProperties": False,
-        "required": ["method", "summary", "claims", "constraints", "missing", "formalPlanJson", "missingTypes", "workPhases"],
+        "required": ["method", "summary", "claims", "constraints", "missing", "formalPlanJson", "missingTypes", "workPhases", "workDependencies"],
         "properties": {
             "method": {"type": "string", "enum": allowed},
             "summary": {"type": "string"},
@@ -386,6 +386,14 @@ def propose_formalization(ai, data):
                 "items": {"type": "string", "enum": list(WORK_ITEM_KINDS)}},
             "workPhases": {"type": "array", "maxItems": 6,
                 "items": {"type": "string", "enum": list(WORK_PHASES)}},
+            "workDependencies": {"type": "array", "maxItems": 8,
+                "items": {"type": "object", "additionalProperties": False,
+                    "required": ["before", "after", "reason"],
+                    "properties": {
+                        "before": {"type": "string"},
+                        "after": {"type": "string"},
+                        "reason": {"type": "string"},
+                    }}},
         },
     }
     system = (
@@ -434,6 +442,14 @@ def propose_formalization(ai, data):
         "Не подстраивай фазу под старую пользовательскую категорию работы. "
         "Не ставь evaluation раньше необходимых foundation, но не выдумывай "
         "зависимости без оснований в задаче. "
+        "workDependencies — ДО ВОСЬМИ ПРЕДЛОЖЕНИЙ связей между задачами "
+        "из missing: для каждой укажи before и after, точно копируя тексты "
+        "двух РАЗНЫХ пунктов missing, и reason — почему выполнение after "
+        "может требовать before. Не вводи новую работу через эти ссылки. "
+        "Если предпосылка не обоснована, возвращай пустой массив. "
+        "Зависимость — гипотеза ИИ, НЕ подтверждённая причинность. "
+        "Для проектных переменных допускай обоснованные связи с оценками, "
+        "но не называй искомые проектные значения уже известными входными данными. "
         "reviewedWorkItemKinds — категории, которые пользователь исправил "
         "в предыдущем черновике. Сохраняй их для ТОЧНО таких же пунктов; "
         "это лишь тип следующего действия, не доказательство факта. "
@@ -473,7 +489,7 @@ def propose_formalization(ai, data):
             answer = json.loads(reply["content"])
             # Tolerate absent classification only as an explicitly marked
             # incomplete proposal. Structured output still requests it.
-            expected = set(schema["required"]) - {"missingTypes", "workPhases"}
+            expected = set(schema["required"]) - {"missingTypes", "workPhases", "workDependencies"}
             if not isinstance(answer, dict) or not expected <= set(answer) or (
                     set(answer) - set(schema["required"])):
                 raise ValueError("Неверная структура черновика")
@@ -542,6 +558,44 @@ def propose_formalization(ai, data):
                         "ИИ не определила порядок работ: нельзя считать первый "
                         "элемент списка приоритетным."
                     )
+            # Dependencies are traceable proposals only; never convert them
+            # into confirmed project constraints or save them to the graph.
+            proposed_dependencies = []
+            raw_dependencies = answer.get("workDependencies")
+            if isinstance(raw_dependencies, list) and len(raw_dependencies) <= 8:
+                available = {item["text"] for item in work_items}
+                seen_pairs = set()
+                for dep in raw_dependencies:
+                    if not isinstance(dep, dict) or set(dep) != {
+                            "before", "after", "reason"}:
+                        audit_warnings.append(
+                            "ИИ предложила зависимость некорректного формата; "
+                            "она не использована."
+                        )
+                        continue
+                    before, after, reason = (dep["before"], dep["after"],
+                                             dep["reason"])
+                    if (not all(isinstance(x, str) for x in (
+                            before, after, reason)) or
+                            before not in available or after not in available or
+                            before == after or not reason.strip() or
+                            len(reason) > 300 or (before, after) in seen_pairs):
+                        audit_warnings.append(
+                            "ИИ предложила неподтверждённую или не относящуюся "
+                            "к существующим работам связь; она исключена."
+                        )
+                        continue
+                    seen_pairs.add((before, after))
+                    proposed_dependencies.append({
+                        "before": before, "after": after,
+                        "reason": reason.strip(), "status": "ai_proposal",
+                        "verified": False,
+                    })
+            elif raw_dependencies is not None:
+                audit_warnings.append(
+                    "Некорректный список предполагаемых зависимостей; "
+                    "порядок по ним не устанавливается."
+                )
             # A uniform classification of every unrelated next step is
             # suspicious. We do not invent the right roles: expose the
             # model labels, downgrade them and request further review.
@@ -587,6 +641,7 @@ def propose_formalization(ai, data):
                 "missing": answer["missing"],
                 "repeatedMissing": repeated, "auditWarnings": audit_warnings,
                 "workItems": work_items,
+                "workDependencies": proposed_dependencies,
                 "taskPrompts": task_prompts,
                 "candidateNotes": candidate_notes,
                 "formalPlanJson": plan_json,
