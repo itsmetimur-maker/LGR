@@ -386,13 +386,13 @@ def propose_formalization(ai, data):
                 "items": {"type": "string", "enum": list(WORK_ITEM_KINDS)}},
             "workPhases": {"type": "array", "maxItems": 6,
                 "items": {"type": "string", "enum": list(WORK_PHASES)}},
-            "workDependencies": {"type": "array", "maxItems": 8,
+            "workDependencies": {"type": "array", "maxItems": 6,
                 "items": {"type": "object", "additionalProperties": False,
-                    "required": ["before", "after", "reason"],
+                    "required": ["beforeIndex", "afterIndex", "reason"],
                     "properties": {
-                        "before": {"type": "string"},
-                        "after": {"type": "string"},
-                        "reason": {"type": "string"},
+                        "beforeIndex": {"type": "integer", "minimum": 0, "maximum": 5},
+                        "afterIndex": {"type": "integer", "minimum": 0, "maximum": 5},
+                        "reason": {"type": "string", "maxLength": 180},
                     }}},
         },
     }
@@ -442,10 +442,11 @@ def propose_formalization(ai, data):
         "Не подстраивай фазу под старую пользовательскую категорию работы. "
         "Не ставь evaluation раньше необходимых foundation, но не выдумывай "
         "зависимости без оснований в задаче. "
-        "workDependencies — ДО ВОСЬМИ ПРЕДЛОЖЕНИЙ связей между задачами "
-        "из missing: для каждой укажи before и after, точно копируя тексты "
-        "двух РАЗНЫХ пунктов missing, и reason — почему выполнение after "
-        "может требовать before. Не вводи новую работу через эти ссылки. "
+        "workDependencies — до шести предполагаемых связей между пунктами missing. "
+        "beforeIndex и afterIndex — номера элементов missing с НУЛЯ, "
+        "не копируй полные тексты работ в зависимости. "
+        "reason — краткая причина связи (до 180 символов). "
+        "Номера должны относиться к РАЗНЫМ существующим пунктам missing. "
         "Если предпосылка не обоснована, возвращай пустой массив. "
         "Зависимость — гипотеза ИИ, НЕ подтверждённая причинность. "
         "Для проектных переменных допускай обоснованные связи с оценками, "
@@ -566,15 +567,35 @@ def propose_formalization(ai, data):
                 available = {item["text"] for item in work_items}
                 seen_pairs = set()
                 for dep in raw_dependencies:
-                    if not isinstance(dep, dict) or set(dep) != {
-                            "before", "after", "reason"}:
+                    if not isinstance(dep, dict):
                         audit_warnings.append(
                             "ИИ предложила зависимость некорректного формата; "
                             "она не использована."
                         )
                         continue
-                    before, after, reason = (dep["before"], dep["after"],
-                                             dep["reason"])
+                    keys = set(dep)
+                    if keys == {"beforeIndex", "afterIndex", "reason"}:
+                        left, right = dep["beforeIndex"], dep["afterIndex"]
+                        if (type(left) is not int or type(right) is not int
+                                or not 0 <= left < len(raw_missing)
+                                or not 0 <= right < len(raw_missing)):
+                            audit_warnings.append(
+                                "ИИ указала несуществующий индекс работы; связь исключена."
+                            )
+                            continue
+                        before, after = raw_missing[left], raw_missing[right]
+                        reason = dep["reason"]
+                    elif keys == {"before", "after", "reason"}:
+                        # Tolerate historic drafts and mock responses; current
+                        # model schema generates compact integer references.
+                        before, after, reason = (
+                            dep["before"], dep["after"], dep["reason"])
+                    else:
+                        audit_warnings.append(
+                            "ИИ предложила зависимость некорректного формата; "
+                            "она не использована."
+                        )
+                        continue
                     if (not all(isinstance(x, str) for x in (
                             before, after, reason)) or
                             before not in available or after not in available or
