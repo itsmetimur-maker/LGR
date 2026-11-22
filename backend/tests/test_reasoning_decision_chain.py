@@ -295,5 +295,141 @@ class AssessmentRecordsTest(unittest.TestCase):
         self.assertFalse(chain["resolution"]["canConclude"])
 
 
+class CriterionSourceReviewTest(unittest.TestCase):
+    def record(self, **changes):
+        d = {
+            "checkId": "c1",
+            "conditionText": "Заявленный зазор 0 м",
+            "conditionDetail": "Со слов пользователя, без инструкции производителя.",
+            "kind": "claimed_requirement",
+            "finding": "needs_evidence",
+            "reference": "Нужно найти инструкцию конкретной модели",
+            "excerpt": "Одна стена глухая, у другой входная дверь.",
+            "applicabilityReason": "Пока не установлены монтажные ограничения.",
+            "sourceId": "f1",
+            "sourceTitle": "Мастерская",
+            "sourceBody": "Одна стена глухая, у другой входная дверь.",
+        }
+        d.update(changes)
+        return d
+
+    def test_quote_matched_but_authority_remains_unverified(self):
+        data = copy.deepcopy(HEATER)
+        data["criterionReviews"] = [self.record(finding="user_considers_applicable")]
+        before = copy.deepcopy(data)
+        result = build_decision_chain(data)
+        review = result["conditions"][0]["criterionReview"]
+        self.assertTrue(review["sourceQuoted"])
+        self.assertEqual(review["status"], "user_reported")
+        self.assertFalse(review["independentlyVerified"])
+        self.assertEqual(result["conditions"][0]["authority"], "unverified")
+        self.assertFalse(result["conditions"][0]["verified"])
+        self.assertEqual(result["reviewSummary"]["criteriaReported"], 1)
+        self.assertEqual(result["reviewSummary"]["criteriaVerified"], 0)
+        self.assertFalse(result["resolution"]["canConclude"])
+        self.assertEqual(data, before)
+
+    def test_missing_quote_is_not_silently_reported_as_verified(self):
+        data = copy.deepcopy(HEATER)
+        data["criterionReviews"] = [self.record(excerpt="В инструкции подтверждено")]
+        result = build_decision_chain(data)
+        self.assertFalse(result["conditions"][0]["criterionReview"]["sourceQuoted"])
+        self.assertFalse(result["resolution"]["canConclude"])
+
+    def test_claimed_applicability_requires_document_reference_or_source(self):
+        data = copy.deepcopy(HEATER)
+        data["criterionReviews"] = [self.record(
+            finding="user_considers_applicable", reference="",
+            sourceId="", sourceTitle="", sourceBody="")]
+        with self.assertRaisesRegex(ValueError, "источник"):
+            build_decision_chain(data)
+
+    def test_needs_evidence_without_source_is_valid_unconfirmed_record(self):
+        data = copy.deepcopy(HEATER)
+        data["criterionReviews"] = [self.record(
+            sourceId="", sourceTitle="", sourceBody="", reference="",
+            excerpt="", finding="needs_evidence")]
+        result = build_decision_chain(data)
+        self.assertEqual(result["reviewSummary"]["criteriaReported"], 1)
+        self.assertFalse(result["conditions"][0]["criterionReview"]["sourceQuoted"])
+        self.assertFalse(result["conditions"][0]["verified"])
+
+    def test_user_claim_of_non_applicability_does_not_remove_condition(self):
+        data = copy.deepcopy(HEATER)
+        data["criterionReviews"] = [self.record(
+            finding="user_considers_not_applicable")]
+        result = build_decision_chain(data)
+        self.assertEqual(len(result["conditions"]), 1)
+        self.assertEqual(result["conditions"][0]["applicability"], "unknown")
+        self.assertEqual(len(result["evaluations"]), 2)
+        self.assertFalse(result["resolution"]["canConclude"])
+
+    def test_editing_or_deleting_referenced_source_makes_review_stale(self):
+        for kind in ("edit", "delete"):
+            data = copy.deepcopy(HEATER)
+            data["criterionReviews"] = [self.record()]
+            if kind == "edit":
+                data["nodes"][0]["body"] += " Новое измерение"
+            else:
+                data["nodes"].pop(0)
+            result = build_decision_chain(data)
+            self.assertEqual(result["reviewSummary"]["criteriaStale"], 1)
+            self.assertEqual(result["reviewSummary"]["criteriaReported"], 0)
+            self.assertIsNone(result["conditions"][0]["criterionReview"])
+
+    def test_changed_criterion_invalidates_old_review(self):
+        data = copy.deepcopy(HEATER)
+        data["criterionReviews"] = [self.record()]
+        data["nodes"][1]["title"] = "Требуется новая проверка"
+        result = build_decision_chain(data)
+        self.assertEqual(result["reviewSummary"]["criteriaStale"], 1)
+        self.assertFalse(result["conditions"][0]["verified"])
+
+    def test_self_citation_is_flagged_as_non_independent(self):
+        data = copy.deepcopy(HEATER)
+        data["criterionReviews"] = [self.record(
+            sourceId="c1", sourceTitle="Заявленный зазор 0 м",
+            sourceBody="Со слов пользователя, без инструкции производителя.",
+            excerpt="Со слов пользователя")]
+        result = build_decision_chain(data)
+        review = result["conditions"][0]["criterionReview"]
+        self.assertEqual(review["sourceKind"], "Критерий")
+        self.assertIn("не независимое", review["sourceWarning"])
+        self.assertFalse(review["independentlyVerified"])
+
+    def test_duplicate_records_and_bad_verification_claim_are_rejected(self):
+        for records in (
+            [self.record(), self.record()],
+            [self.record(finding="verified_true")],
+            [dict(self.record(), independentlyVerified=True)],
+        ):
+            data = copy.deepcopy(HEATER)
+            data["criterionReviews"] = records
+            with self.assertRaises(ValueError):
+                build_decision_chain(data)
+
+    def test_unrelated_delivery_choice_accepts_same_protocol(self):
+        data = {
+            "question": "Выбрать способ перевозки?", "taskKind": "decision",
+            "nodes": [
+                {"id": "a", "type": "Альтернатива", "title": "Поезд", "body": ""},
+                {"id": "b", "type": "Альтернатива", "title": "Автомобиль", "body": ""},
+                {"id": "k", "type": "Критерий", "title": "Срок", "body": ""},
+            ],
+            "criterionReviews": [{
+                "checkId": "k", "conditionText": "Срок",
+                "conditionDetail": "", "kind": "preference",
+                "finding": "user_considers_applicable",
+                "reference": "Заявка заказчика, пункт о сроках",
+                "excerpt": "Срок доставки", "applicabilityReason": "Важный критерий выбора.",
+                "sourceId": "", "sourceTitle": "", "sourceBody": "",
+            }],
+        }
+        result = build_decision_chain(data)
+        self.assertEqual(result["reviewSummary"]["criteriaReported"], 1)
+        self.assertEqual(result["conditions"][0]["suggestedKind"], "preference")
+        self.assertFalse(result["resolution"]["canConclude"])
+
+
 if __name__ == "__main__":
     unittest.main()
