@@ -1,0 +1,138 @@
+"""One-action, evidence-conservative orchestrator for LGR decision support.
+
+The user starts ONE analysis. The orchestrator runs existing read-only stages:
+case -> optional local LLM draft -> deterministic decision checks OR solver for
+an explicitly user-approved planning model. It never alters the map, approves
+AI claims, or turns a user report into verified real-world compliance.
+"""
+from .assistant import AIUnavailable
+from .ollama import OllamaError
+from .reasoning_core import build_reasoning_case
+from .reasoning_formalization import propose_formalization
+from .reasoning_decision_chain import build_decision_chain
+from .reasoning_planner import solve_reasoning_plan
+
+
+def _stage(name, status, note):
+    return {"name": name, "status": status, "note": note}
+
+
+def run_reasoning_session(ai, data, allow_ai=True):
+    """Produce a complete synchronous snapshot, never work in background.
+
+    LLM failure is nonfatal: a deterministic case and decision chain remain
+    available. Only confirmed *user-defined* formal plans may be solved.
+    """
+    case = build_reasoning_case(data)   # Validate first; never swallow map errors.
+    method = case["task"]["method"]
+    selected = data.get("taskKind", "auto")
+    if type(allow_ai) is not bool:
+        raise ValueError("Неверная настройка использования ИИ.")
+    stages = [_stage("Структура задачи", "done",
+                     "Исходные карточки и ссылки классифицированы; истинность не проверена.")]
+    messages = []
+    draft = None
+    model_error = ""
+
+    # A single local model request at most; no recursive loops or auto-accept.
+    # A user-defined formal model already has a suitable deterministic solver.
+    do_draft = allow_ai and not (
+        method == "planning" and selected == "planning"
+        and isinstance(data.get("formalPlan"), dict))
+    if do_draft:
+        try:
+            draft = propose_formalization(ai, data)
+            stages.append(_stage("Черновик ИИ", "proposed",
+                                 "Формулировки и классификации являются предположениями."))
+        except (AIUnavailable, OllamaError, ValueError) as exc:
+            model_error = str(exc)[:350]
+            stages.append(_stage("Черновик ИИ", "unavailable",
+                                 "Не получен; доступные формальные проверки продолжены."))
+            messages.append("ИИ-черновик недоступен: " + model_error)
+    else:
+        stages.append(_stage("Черновик ИИ", "skipped",
+                             "Используется уже заданная пользователем модель либо ИИ отключён."))
+
+    result = {
+        "task": {"question": case["task"]["question"], "method": method,
+                 "scope": case["task"]["scope"],
+                 "methodStatus": case["task"]["methodStatus"]},
+        "case": case, "draft": draft, "chain": None, "plan": None,
+        "stages": stages, "messages": messages, "modelError": model_error,
+        "mapChanged": False, "worldVerified": False,
+        "requiresReview": True, "canConcludeInWorld": False,
+    }
+
+    if method == "decision":
+        # Keep existing source provenance and assessments supplied with the case.
+        chain_input = dict(data)
+        if draft is not None and draft["method"] == "decision":
+            chain_input["draft"] = draft
+        chain = build_decision_chain(chain_input)
+        result["chain"] = chain
+        stages.append(_stage("Оценка вариантов", "pending_verification",
+                             "Критерии, их применимость и выполнение не подтверждены."))
+        if not chain["options"]:
+            state = "needs_alternatives"
+            action = "Нужно сформировать альтернативы для сравнения."
+        elif not chain["conditions"]:
+            state = "needs_conditions"
+            action = "Нужно выделить и проверить условия допустимости вариантов."
+        else:
+            state = "needs_verification"
+            candidate = (chain.get("unresolvedChecks") or [None])[0]
+            action = (candidate["text"] + ": " + candidate["action"]
+                      if candidate else "Проверить применимость требований и варианты.")
+        stages.append(_stage("Обоснованное решение", "blocked",
+                             "До проверки источников и соответствия рекомендация невозможна."))
+        result.update(status=state, headline="Сформирован предварительный план решения",
+                      nextAction=action)
+    elif method == "planning":
+        if selected == "planning" and isinstance(data.get("formalPlan"), dict):
+            # Only a model explicitly accepted by the user can be solved.
+            plan = solve_reasoning_plan(data)
+            result["plan"] = plan
+            stages.append(_stage("Формальный решатель", "done",
+                                 "Проверены состояния только внутри принятой модели."))
+            stages.append(_stage("Применимость к реальному миру", "not_verified",
+                                 "Модель не доказывает реальные свойства объекта."))
+            result.update(
+                status="formal_plan_found" if plan["solved"] else "formal_plan_not_found",
+                headline="Получен результат внутри формальной модели",
+                nextAction=(
+                    "Проверьте исходные правила и применимость найденного плана."
+                    if plan["solved"] else
+                    "Проверьте правила и ограничения: в принятой модели путь не найден."
+                ),
+            )
+        else:
+            proposed = bool(draft and draft.get("formalPlanValid"))
+            stages.append(_stage(
+                "Формальный решатель", "awaiting_approval" if proposed else "not_ready",
+                "Правила ИИ нельзя применять без проверки и принятия пользователем."
+            ))
+            result.update(status="needs_plan_approval" if proposed else "needs_model",
+                          headline="Нужна проверенная модель действий",
+                          nextAction=(
+                              "Проверьте предложенные ИИ правила и примите их "
+                              "в экспертном режиме, прежде чем искать план."
+                              if proposed else
+                              "Нужно уточнить явные состояния, допустимые действия "
+                              "и ограничения задачи планирования."
+                          ))
+    elif method == "undetermined":
+        stages.append(_stage("Выбор способа решения", "needs_review",
+                             "По одной карте пока нельзя надёжно установить метод."))
+        result.update(status="needs_method", headline="Требуется определить способ решения",
+                      nextAction="Уточните, что требуется: выбор, план, исследование или диагностика.")
+    else:
+        # Investigation and diagnosis: structured questions, but no independent
+        # evidence engine for causal truth or final diagnosis yet.
+        stages.append(_stage("Проверка гипотез", "not_implemented",
+                             "Проверка причин и доказательств пока не автоматизирована."))
+        result.update(status="needs_evidence", headline="Получен предварительный разбор",
+                      nextAction=(
+                          "Проверьте гипотезы по независимым источникам; "
+                          "обоснованный вывод пока недоступен."
+                      ))
+    return result
