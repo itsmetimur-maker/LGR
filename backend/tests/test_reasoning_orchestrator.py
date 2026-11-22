@@ -182,6 +182,80 @@ class OrchestrationTest(unittest.TestCase):
         self.assertFalse(agenda["next"]["verified"])
         self.assertEqual(source, before)
 
+    def test_multiple_user_verifications_are_ordered_by_separate_work_phase(self):
+        # User-chosen work types are respected, but the model may separately
+        # propose that one check is comparative and another foundational.
+        source = copy.deepcopy(DECISION)
+        draft = {
+            "method": "decision", "summary": "Порядок работы",
+            "constraints": [],
+            "workItems": [
+                {"text": "Сравнить качество вариантов", "kind": "verification_needed",
+                 "phase": "evaluation", "status": "user_classified"},
+                {"text": "Получить действующие условия договора",
+                 "kind": "input_needed", "phase": "foundation",
+                 "status": "user_classified"},
+                {"text": "Проверить сроки поставки", "kind": "verification_needed",
+                 "phase": "evaluation", "status": "ai_proposal"},
+            ],
+        }
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            out = run_reasoning_session(object(), source)
+        a = out["agenda"]
+        self.assertEqual(len(a["external"]), 3)
+        self.assertEqual(len(a["foundation"]), 1)
+        self.assertEqual(len(a["evaluationPhase"]), 2)
+        self.assertEqual(a["next"]["text"], "Получить действующие условия договора")
+        self.assertIn("Сначала получить", out["nextAction"])
+        self.assertNotIn("Сравнить качество", out["nextAction"])
+        self.assertEqual(a["orderStatus"], "ai_proposed")
+        self.assertFalse(out["canConcludeInWorld"])
+
+    def test_heater_like_three_external_checks_use_preconditions_not_source_order(self):
+        draft = {
+            "method": "decision", "summary": "Размещение устройства",
+            "constraints": [],
+            "workItems": [
+                {"text": "Распределение воздуха в помещении",
+                 "kind": "verification_needed", "phase": "evaluation",
+                 "status": "user_classified"},
+                {"text": "Монтажные зазоры", "kind": "verification_needed",
+                 "phase": "foundation", "status": "user_classified"},
+                {"text": "Требования изготовителя", "kind": "input_needed",
+                 "phase": "foundation", "status": "user_classified"},
+                {"text": "Место отверстия", "kind": "design_variable",
+                 "phase": "design", "status": "user_classified"},
+            ],
+        }
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            out = run_reasoning_session(None, DECISION)
+        self.assertEqual(out["agenda"]["next"]["type"], "prerequisites")
+        self.assertIn("Монтажные зазоры", out["nextAction"])
+        self.assertIn("Требования изготовителя", out["nextAction"])
+        self.assertNotIn("Распределение воздуха", out["nextAction"])
+        self.assertEqual(len(out["agenda"]["designPhase"]), 1)
+        self.assertEqual(len(out["agenda"]["evaluationPhase"]), 1)
+
+    def test_multiple_unknown_priority_checks_not_selected_by_list_order(self):
+        draft = {
+            "method": "decision", "summary": "Нет сведений о порядке",
+            "constraints": [],
+            "workItems": [
+                {"text": "Оценить один вариант", "kind": "verification_needed"},
+                {"text": "Установить правила сравнения",
+                 "kind": "verification_needed"},
+            ],
+        }
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            out = run_reasoning_session(None, DECISION)
+        self.assertEqual(out["agenda"]["next"]["type"], "priority_unclear")
+        self.assertIn("Нельзя обоснованно выбрать", out["nextAction"])
+        self.assertNotIn("Оценить один вариант", out["nextAction"])
+        self.assertFalse(out["worldVerified"])
+
     def test_verification_task_remains_check_not_designer_input(self):
         draft = {
             "method": "decision", "summary": "Проверить условия",
