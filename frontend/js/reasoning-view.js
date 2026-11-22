@@ -781,31 +781,55 @@ const ReasoningView = {
       (d.plan.solved?'<ol class="small">'+d.plan.steps.map(x=>
         '<li>'+esc(x.action)+'</li>').join('')+'</ol>':''):'';
     const agenda=d.agenda;
-    const agendas={
+    const workKinds={
+      input_needed:'Получить сведения',
+      verification_needed:'Проверить',
+      design_variable:'Определить в проекте',
+      analysis_needed:'Рассчитать или оценить',
+      unclear:'Тип работы неизвестен'
+    };
+    const phaseHeadings={
+      foundation:'1. Установить исходные предпосылки',
+      designPhase:'2. Проработать варианты',
+      evaluationPhase:'3. Оценить и сравнить варианты',
+      undeterminedPhase:'Очередность ещё не установлена'
+    };
+    const hasPhases=agenda&&(
+      agenda.foundation?.length||agenda.designPhase?.length||
+      agenda.evaluationPhase?.length);
+    const phaseOrder=agenda?Object.entries(phaseHeadings).map(([key,heading])=>{
+      const group=agenda[key]||[];
+      return group.length?'<div style="margin-top:8px"><b>'+esc(heading)+'</b><ul>'+
+        group.map(x=>'<li>'+esc(x.text)+' '+
+          '<span class="muted">('+esc(workKinds[x.kind]||x.kind)+
+          (x.classification==='user_classified'?'; тип работы выбрал пользователь':'')+
+          ')</span></li>').join('')+'</ul></div>':'';
+    }).join(''):'';
+    const oldGroups={
       external:'Нужны сведения и проверки источников',
       design:'Предстоит определить в проекте',
       analysis:'Нужно рассчитать или оценить',
       unclassified:'Назначение работы пока неизвестно'
     };
-    const grouped=agenda?Object.entries(agendas).map(([type,title])=>{
+    const grouped=agenda?Object.entries(oldGroups).map(([type,title])=>{
       const group=agenda[type]||[];
-      return group.length?
-        '<div style="margin-top:7px"><b>'+esc(title)+'</b><ul>'+
-        group.map(x=>'<li>'+esc(x.text)+
-          (x.classification==='user_classified'?
-            ' <span class="muted">(категория выбрана пользователем)</span>':'')+
-        '</li>').join('')+'</ul></div>':'';
+      return group.length?'<div style="margin-top:7px"><b>'+esc(title)+'</b><ul>'+
+        group.map(x=>'<li>'+esc(x.text)+'</li>').join('')+'</ul></div>':'';
     }).join(''):'';
     const remainingCriteria=agenda?.criterionChecks?.length?
-      '<details class="small"><summary>Условия-кандидаты: непроверенные основания ('+
+      '<details class="small"><summary>Непроверенные критерии-кандидаты ('+
       agenda.criterionChecks.length+')</summary><ul>'+
       agenda.criterionChecks.map(x=>'<li>'+esc(x.text)+
         ' — '+esc(x.action)+'</li>').join('')+'</ul></details>':'';
-    const workSummary=grouped||remainingCriteria?
+    const workSummary=agenda&&(grouped||remainingCriteria)?
       '<details class="small"><summary>План дальнейшей работы</summary>'+
-        grouped+remainingCriteria+
-        '<p class="small muted">Категории описывают виды работы, '+
-        'но не подтверждают корректность утверждений.</p></details>':'';
+        (hasPhases?phaseOrder:
+          '<p class="muted">ИИ не установила порядок зависимостей. '+
+          'Ниже показаны только виды работ.</p>'+grouped)+
+        (hasPhases?'<p class="muted">Очередность предложена ИИ; '+
+          'истинность предпосылок и необходимость зависимостей не доказаны.</p>':'')+
+        remainingCriteria+
+        '</details>':'';
 
     return '<div class="small" style="margin-top:10px">'+
       '<b>'+esc(d.headline)+'</b>'+
