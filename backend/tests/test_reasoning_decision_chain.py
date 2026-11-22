@@ -83,6 +83,26 @@ class DecisionChainTest(unittest.TestCase):
         self.assertFalse(chain["resolution"]["canConclude"])
         self.assertEqual(raw, {**HEATER, "draft": draft()})
 
+    def test_proposed_work_phases_survive_decision_chain_without_becoming_facts(self):
+        source = copy.deepcopy(HEATER)
+        source["draft"] = draft()
+        source["draft"]["workItems"][0]["phase"] = "foundation"
+        source["draft"]["workItems"][1]["phase"] = "design"
+        result = build_decision_chain(source)
+        self.assertEqual([x["phase"] for x in result["workItems"]],
+                         ["foundation", "design"])
+        self.assertTrue(all(x["phaseStatus"] == "ai_proposal"
+                            for x in result["workItems"]))
+        self.assertTrue(all(not x["verified"] for x in result["workItems"]))
+        self.assertFalse(result["resolution"]["canConclude"])
+
+    def test_malformed_work_phase_is_rejected_without_silent_fallback(self):
+        source = copy.deepcopy(HEATER)
+        source["draft"] = draft()
+        source["draft"]["workItems"][0]["phase"] = ["invalid"]
+        with self.assertRaisesRegex(ValueError, "классификация"):
+            build_decision_chain(source)
+
     def test_work_review_is_preserved_without_becoming_evidence(self):
         raw = dict(HEATER, draft=draft())
         chain = build_decision_chain(raw)
