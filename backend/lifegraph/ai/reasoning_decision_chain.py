@@ -18,6 +18,73 @@ WORK_KINDS = {
     "analysis_needed", "unclear",
 }
 
+REVIEW_FINDINGS = {"undetermined", "appears_met", "appears_unmet", "not_applicable"}
+REVIEW_BASIS_KINDS = {"user_statement", "observation", "document", "calculation"}
+MAX_REVIEWS = 400
+
+
+def _review_records(data, options, checks):
+    """Read user-written evaluations without endorsing their truth.
+
+    Matching labels and descriptions makes a record stale after either
+    card changes. Only stable card criteria can receive durable reviews.
+    """
+    raw = data.get("decisionAssessments", [])
+    if not isinstance(raw, list) or len(raw) > MAX_REVIEWS:
+        raise ValueError("Некорректный список оценок вариантов.")
+    options_by_id = {o["id"]: o for o in options}
+    checks_by_id = {x["id"]: x for x in checks if x["origin"] == "criterion_card"}
+    nodes_by_id = {n["id"]: n for n in data.get("nodes", [])}
+    source_ids = set(nodes_by_id)
+    source_ids.add("task:question")
+    source_ids.update(d["id"] for d in data.get("dialogue", []) if d.get("id"))
+    applied, stale = {}, 0
+    for record in raw:
+        if not isinstance(record, dict):
+            raise ValueError("Некорректная запись оценки.")
+        required = {
+            "optionId", "checkId", "optionTitle", "optionDescription",
+            "conditionText", "conditionDetail", "finding", "basis",
+            "basisKind", "sourceId",
+        }
+        if set(record) != required:
+            raise ValueError("Оценка должна содержать основание и снимки карточек.")
+        if (any(not isinstance(record[k], str) for k in required)
+                or record["finding"] not in REVIEW_FINDINGS
+                or record["basisKind"] not in REVIEW_BASIS_KINDS
+                or not record["basis"].strip() or len(record["basis"]) > 1800
+                or len(record["optionTitle"]) > 700
+                or len(record["optionDescription"]) > 5000
+                or len(record["conditionText"]) > 700
+                or len(record["conditionDetail"]) > 5000
+                or record["sourceId"] not in source_ids
+                and record["sourceId"] != ""):
+            raise ValueError("Недопустимая оценка или неизвестный источник.")
+        option = options_by_id.get(record["optionId"])
+        condition = checks_by_id.get(record["checkId"])
+        if (option is None or condition is None or
+                option["title"] != record["optionTitle"] or
+                option["description"] != record["optionDescription"] or
+                condition["text"] != record["conditionText"] or
+                condition["detail"] != record["conditionDetail"]):
+            stale += 1
+            continue
+        key = (record["optionId"], record["checkId"])
+        if key in applied:
+            raise ValueError("Повторяющаяся оценка одной пары вариант — условие.")
+        source = nodes_by_id.get(record["sourceId"])
+        candidate_source = bool(source and source["type"] in ("Альтернатива", "Гипотеза"))
+        applied[key] = {
+            "finding": record["finding"], "basis": record["basis"].strip(),
+            "basisKind": record["basisKind"], "sourceId": record["sourceId"],
+            "sourceReliability": ("candidate_not_independent" if candidate_source
+                                  else "not_independently_verified"),
+            "status": "user_reported", "verified": False,
+            "warning": ("Это записанная пользователем оценка, а не "
+                        "независимая проверка соблюдения требования."),
+        }
+    return applied, stale
+
 
 def _draft_items(data, available_ids):
     """Validate only the supplied preview's structure; do not trust its labels."""
@@ -145,16 +212,25 @@ def build_decision_chain(data):
             linked.add((a, b))
         if b in {o["id"] for o in options} and a in {x["id"] for x in checks}:
             linked.add((b, a))
+    saved_reviews, stale_reviews = _review_records(data, options, checks)
     evaluations = []
     for opt in options:
         for check in checks:
+            review = saved_reviews.get((opt["id"], check["id"]))
             evaluations.append({
                 "optionId": opt["id"], "checkId": check["id"],
-                "status": "not_evaluated", "applicability": "unknown",
-                "evidenceStatus": "no_verified_evidence",
+                "status": "user_reported" if review else "not_evaluated",
+                "applicability": "user_claimed_not_applicable"
+                                 if review and review["finding"] == "not_applicable"
+                                 else "unknown",
+                "evidenceStatus": "user_supplied_unverified"
+                                  if review else "no_verified_evidence",
                 "linkedInMap": (opt["id"], check["id"]) in linked,
-                "verified": False,
+                "review": review, "verified": False,
                 "nextAction": (
+                    "Проверить корректность основания, применимость условия "
+                    "и достоверность результата оценки."
+                    if review else
                     "Установить применимость критерия и проверить его "
                     "выполнение для данного варианта."
                 ),
@@ -183,8 +259,11 @@ def build_decision_chain(data):
          "dependsOn": ["goal"], "status": "unverified" if checks else "missing",
          "note": "Сначала проверить применимость и источник каждого требования."},
         {"id": "evaluations", "title": "Проверить варианты по условиям",
-         "dependsOn": ["options", "constraints"], "status": "not_started",
-         "note": "Установить выполнение условий отдельно для каждого варианта."},
+         "dependsOn": ["options", "constraints"],
+         "status": "partly_reviewed" if saved_reviews else "not_started",
+         "note": ("Есть записи пользовательских оценок, но их основания "
+                  "независимо не подтверждены." if saved_reviews else
+                  "Установить выполнение условий отдельно для каждого варианта.")},
         {"id": "resolution", "title": "Обосновать решение",
          "dependsOn": ["evaluations"], "status": "blocked",
          "note": "Без проверок нельзя выбирать победителя автоматически."},
@@ -194,6 +273,11 @@ def build_decision_chain(data):
                  "method": "decision", "scope": case["task"]["scope"]},
         "options": options, "conditions": checks, "evaluations": evaluations,
         "workItems": work, "otherConsiderations": other, "stages": stages,
+        "reviewSummary": {
+            "userReported": len(saved_reviews),
+            "stale": stale_reviews,
+            "verified": 0,
+        },
         "suppressedCandidateRequirements": ignored_candidate_refs,
         "resolution": {
             "status": readiness, "recommendedOptionId": None,
@@ -205,6 +289,8 @@ def build_decision_chain(data):
             "Связь карточек или цитата не подтверждает выполнение условия.",
             "Порядок проверки общий; зависимости конкретных проектных "
             "действий требуют отдельного подтверждения.",
+            "Записанные пользовательские оценки не считаются независимо "
+            "проверенными техническими заключениями.",
         ],
         "mapChanged": False, "verified": False,
     }
