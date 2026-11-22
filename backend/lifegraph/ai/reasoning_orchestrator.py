@@ -27,38 +27,97 @@ WORK_GROUPS = {
 
 
 def _decision_agenda(chain):
-    """Order *types of work*, not technical requirements by card order.
+    """Prioritize proposed prerequisites without trusting order of source cards.
 
-    The language model/user may suggest a type; no type can prove a premise.
-    Design variables are decisions to derive, never mandatory user inputs.
+    'kind' tells who/what must do the work; 'phase' (proposed separately
+    by the model) tells when it may be needed. Neither establishes truth.
+    If priorities are ambiguous, say so rather than choose the first entry.
     """
-    agenda = {"external": [], "design": [], "analysis": [],
-              "unclassified": [], "criterionChecks": []}
+    agenda = {
+        "external": [], "design": [], "analysis": [],
+        "unclassified": [], "criterionChecks": [],
+        "foundation": [], "designPhase": [], "evaluationPhase": [],
+        "undeterminedPhase": [],
+    }
+    phase_keys = {
+        "foundation": "foundation", "design": "designPhase",
+        "evaluation": "evaluationPhase", "undetermined": "undeterminedPhase",
+    }
     for item in chain.get("workItems", []):
         kind = item.get("kind", "unclear")
         group = WORK_GROUPS.get(kind, "unclassified")
-        agenda[group].append({
-            "text": item["text"],
-            "kind": kind,
+        phase = item.get("phase", "undetermined")
+        entry = {
+            "text": item["text"], "kind": kind, "phase": phase,
+            "phaseStatus": item.get("phaseStatus", "needs_review"),
             "classification": item.get("classification", "ai_proposal"),
             "verified": False,
-        })
+        }
+        agenda[group].append(entry)
+        agenda[phase_keys.get(phase, "undeterminedPhase")].append(entry)
     for item in chain.get("unresolvedChecks", []):
         agenda["criterionChecks"].append({
             "text": item["text"], "action": item["action"],
             "checkId": item["checkId"], "verified": False,
         })
     agenda["classificationWarning"] = (
-        "Категории дальнейшей работы предложены ИИ либо уточнены "
-        "пользователем и не подтверждают правильность исходных предпосылок."
+        "Вид работы и её предполагаемая очередность — разные признаки. "
+        "Классификация, в том числе пользовательская, не подтверждает "
+        "истинность требования или правильность зависимости."
     )
     agenda["coverageWarning"] = (
         "Количество карточек-критериев не доказывает полноту условий выбора."
     )
     agenda["next"] = None
-    # Prefer an external information/verification dependency before asking
-    # the user to design the very answer the system is supposed to produce.
-    if agenda["external"]:
+    agenda["orderStatus"] = "undetermined"
+
+    foundations = agenda["foundation"]
+    if foundations:
+        agenda["orderStatus"] = "ai_proposed"
+        if len(foundations) == 1:
+            first = foundations[0]
+            action = (
+                "Сначала получить или проверить исходное основание: «" +
+                first["text"] + "»."
+            )
+            item_type = ("external" if first["kind"] in
+                         ("input_needed", "verification_needed")
+                         else "prerequisite")
+            item_text = first["text"]
+        else:
+            action = (
+                "Сначала установить исходные предпосылки для выбора (" +
+                str(len(foundations)) + " задач): " +
+                "; ".join("«" + x["text"] + "»" for x in foundations) + "."
+            )
+            item_type = "prerequisites"
+            item_text = "Исходные предпосылки для выбора"
+        agenda["next"] = {
+            "type": item_type, "text": item_text, "action": action,
+            "rationale": (
+                "ИИ предложила предварительную очередность задач; "
+                "зависимости ещё не проверены и не доказывают нормативную силу."
+            ),
+            "verified": False,
+        }
+    elif len(agenda["external"]) > 1:
+        # No independent evidence establishes which of these needs to happen
+        # first. In particular, don't pick the first 'verification_needed'
+        # solely because it appears first in the Qwen list.
+        agenda["next"] = {
+            "type": "priority_unclear", "text": "Порядок внешних проверок",
+            "action": (
+                "Нельзя обоснованно выбрать первую проверку: неизвестны "
+                "зависимости между " + str(len(agenda["external"])) +
+                " задачами получения или проверки сведений."
+            ),
+            "rationale": (
+                "Модель не определила исходные предпосылки. "
+                "Порядок элементов списка не является приоритетом."
+            ),
+            "verified": False,
+        }
+    elif len(agenda["external"]) == 1:
         first = agenda["external"][0]
         verb = (
             "Получить необходимые исходные сведения"
@@ -69,8 +128,8 @@ def _decision_agenda(chain):
             "type": "external", "text": first["text"],
             "action": verb + ": «" + first["text"] + "».",
             "rationale": (
-                "Это предварительная задача получения или проверки источника. "
-                "Система пока не имеет подтверждённых внешних данных."
+                "Выделена единственная внешняя задача. "
+                "Её приоритет перед другими работами ещё не подтверждён."
             ),
             "verified": False,
         }
@@ -80,8 +139,18 @@ def _decision_agenda(chain):
             "type": "criterion", "text": first["text"],
             "action": first["text"] + ": " + first["action"],
             "rationale": (
-                "По списку дальнейшей работы нет отдельно обозначенных "
-                "внешних источников; требуется проверка условия-кандидата."
+                "По списку дальнейшей работы нет внешних задач; "
+                "требуется проверка условия-кандидата."
+            ),
+            "verified": False,
+        }
+    elif agenda["designPhase"] or agenda["evaluationPhase"]:
+        first = (agenda["designPhase"] or agenda["evaluationPhase"])[0]
+        agenda["next"] = {
+            "type": "system_work", "text": first["text"],
+            "action": "Проработать вариант решения: «" + first["text"] + "».",
+            "rationale": (
+                "Это предложенный этап работы системы, не подтверждённый факт."
             ),
             "verified": False,
         }
@@ -91,8 +160,8 @@ def _decision_agenda(chain):
             "type": "system_work", "text": first["text"],
             "action": "Проработать вариант решения: «" + first["text"] + "».",
             "rationale": (
-                "Это проектная или аналитическая задача системы, "
-                "а не недостающий заранее известный ответ пользователя."
+                "Очередность не определена. Проектные переменные — "
+                "не заранее известные ответы пользователя."
             ),
             "verified": False,
         }
