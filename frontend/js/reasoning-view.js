@@ -763,10 +763,15 @@ const ReasoningView = {
         needs_review:'Нужно уточнение',not_implemented:'Пока не реализовано'})[x.status]||
         x.status)+'</li>').join('');
     const chain=d.chain;
+    const aiSummary=d.draft?.summary?
+      '<p class="small">'+esc(d.draft.summary)+'</p>':'';
     const summary=chain?'<p class="small">Вариантов: <b>'+chain.options.length+
       '</b>; условий-кандидатов: <b>'+chain.conditions.length+
       '</b>; проверок соответствия без независимого подтверждения: <b>'+
       chain.unresolvedEvaluationCount+'</b>.</p>'+
+      (chain.options.length?'<p class="small"><b>Рассматриваемые варианты:</b> '+
+        chain.options.slice(0,5).map(x=>esc(x.title)).join('; ')+
+        (chain.options.length>5?' и другие':'')+'</p>':'')+
       (chain.unresolvedChecks?.length?'<p class="small"><b>Что проверить сначала:</b> '+
         esc(chain.unresolvedChecks[0].text)+': '+
         esc(chain.unresolvedChecks[0].action)+'</p>':''):'';
@@ -784,7 +789,7 @@ const ReasoningView = {
       '<b>'+esc(d.headline)+'</b>'+
       '<p class="small muted">Метод: '+esc(methodLabels[d.task.method]||d.task.method)+
       ' ('+esc(d.task.methodStatus)+').</p>'+
-      summary+plan+
+      aiSummary+summary+plan+
       '<p class="small"><b>Следующий шаг:</b> '+esc(d.nextAction)+'</p>'+
       (d.messages.length?'<div class="small muted">'+
         d.messages.map(x=>'<p>'+esc(x)+'</p>').join('')+'</div>':'')+
