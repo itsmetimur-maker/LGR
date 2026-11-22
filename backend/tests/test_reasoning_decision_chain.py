@@ -154,6 +154,8 @@ class AssessmentRecordsTest(unittest.TestCase):
             "conditionDetail": "Со слов пользователя, без инструкции производителя.",
             "finding": "appears_met", "basis": "Со слов работника предполагается выполнение.",
             "basisKind": "user_statement", "sourceId": "f1",
+            "sourceTitle": "Мастерская",
+            "sourceBody": "Одна стена глухая, у другой входная дверь.",
         }
         record.update(changes)
         return record
@@ -223,17 +225,33 @@ class AssessmentRecordsTest(unittest.TestCase):
 
     def test_reference_to_alternative_is_not_independent_evidence(self):
         raw = copy.deepcopy(HEATER)
-        raw["decisionAssessments"] = [self.review(sourceId="a1")]
+        raw["decisionAssessments"] = [self.review(
+            sourceId="a1", sourceTitle="У глухой стены", sourceBody="")]
         chain = build_decision_chain(raw)
         self.assertEqual(chain["evaluations"][0]["review"]["sourceReliability"],
                          "candidate_not_independent")
         self.assertFalse(chain["evaluations"][0]["review"]["verified"])
 
-    def test_unknown_source_is_rejected(self):
+    def test_unknown_source_makes_old_review_stale(self):
         raw = copy.deepcopy(HEATER)
         raw["decisionAssessments"] = [self.review(sourceId="fake")]
-        with self.assertRaisesRegex(ValueError, "источник"):
-            build_decision_chain(raw)
+        chain = build_decision_chain(raw)
+        self.assertEqual(chain["reviewSummary"]["stale"], 1)
+        self.assertEqual(chain["reviewSummary"]["userReported"], 0)
+        self.assertFalse(chain["resolution"]["canConclude"])
+
+    def test_editing_or_deleting_cited_source_invalidates_evaluation(self):
+        for mode in ("edit", "delete"):
+            raw = copy.deepcopy(HEATER)
+            raw["decisionAssessments"] = [self.review()]
+            if mode == "edit":
+                raw["nodes"][0]["body"] += " Изменено."
+            else:
+                raw["nodes"].pop(0)
+            chain = build_decision_chain(raw)
+            self.assertEqual(chain["reviewSummary"]["stale"], 1)
+            self.assertEqual(chain["reviewSummary"]["userReported"], 0)
+            self.assertEqual(chain["evaluations"][0]["status"], "not_evaluated")
 
     def test_missing_basis_is_rejected(self):
         raw = copy.deepcopy(HEATER)
@@ -268,6 +286,7 @@ class AssessmentRecordsTest(unittest.TestCase):
                 "conditionText": "Срок", "conditionDetail": "",
                 "finding": "appears_met", "basisKind": "calculation",
                 "basis": "Предварительная оценка: 4 дня.", "sourceId": "",
+                "sourceTitle": "", "sourceBody": "",
             }],
         }
         chain = build_decision_chain(raw)
