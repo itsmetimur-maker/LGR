@@ -347,6 +347,92 @@ class FormalizationTest(unittest.TestCase):
             self.assertTrue(any("не определила порядок" in w
                                 for w in draft["auditWarnings"]))
 
+    def test_compact_dependency_indices_map_to_original_work_items(self):
+        response = answer()
+        response["missing"] = ["Получить исходные сведения",
+                               "Определить конфигурацию", "Оценить варианты"]
+        response["missingTypes"] = ["input_needed", "design_variable", "analysis_needed"]
+        response["workPhases"] = ["foundation", "design", "evaluation"]
+        response["workDependencies"] = [
+            {"beforeIndex": 0, "afterIndex": 1,
+             "reason": "Конфигурация зависит от исходных сведений."},
+            {"beforeIndex": 1, "afterIndex": 2,
+             "reason": "Оценка требует предложенных вариантов."},
+        ]
+        ai, calls = fake_ai(response)
+        draft = propose_formalization(ai, HEATER)
+        links = draft["workDependencies"]
+        self.assertEqual([(x["before"], x["after"]) for x in links], [
+            ("Получить исходные сведения", "Определить конфигурацию"),
+            ("Определить конфигурацию", "Оценить варианты"),
+        ])
+        self.assertTrue(all(x["verified"] is False for x in links))
+        item_schema = calls[0][1]["schema"]["properties"]["workDependencies"]["items"]
+        self.assertEqual(item_schema["required"],
+                         ["beforeIndex", "afterIndex", "reason"])
+        self.assertNotIn("before", item_schema["properties"])
+
+    def test_compact_dependency_indices_pointing_to_filtered_items_are_discarded(self):
+        response = answer()
+        response["missing"] = [
+            "На одной стене есть дверь",
+            "Получить независимые требования",
+            "Сопоставить варианты",
+        ]
+        response["missingTypes"] = ["input_needed", "input_needed", "analysis_needed"]
+        response["workDependencies"] = [
+            {"beforeIndex": 0, "afterIndex": 2,
+             "reason": "Нельзя опираться на удалённый повтор."},
+            {"beforeIndex": 1, "afterIndex": 2,
+             "reason": "Сравнение требует исходных требований."},
+            {"beforeIndex": 3, "afterIndex": 2,
+             "reason": "Несуществующий индекс."},
+            {"beforeIndex": 1, "afterIndex": 1,
+             "reason": "Самоссылка."},
+        ]
+        ai, _ = fake_ai(response)
+        draft = propose_formalization(ai, HEATER)
+        self.assertEqual(len(draft["workDependencies"]), 1)
+        self.assertEqual(draft["workDependencies"][0]["before"],
+                         "Получить независимые требования")
+        self.assertTrue(any("связь" in w or "индекс" in w
+                            for w in draft["auditWarnings"]))
+
+    def test_truncated_first_response_retries_with_larger_budget_without_prompt_growth(self):
+        calls = []
+        correct = json.dumps(answer(), ensure_ascii=False)
+        replies = iter([
+            {"content": '{"method":"decision",', "doneReason": "length"},
+            {"content": correct, "doneReason": "stop"},
+        ])
+        def chat(*args, **kwargs):
+            calls.append((args, kwargs))
+            return next(replies)
+        ai = SimpleNamespace(
+            settings=lambda: {"model": "mock", "numCtx": 8192, "keepAlive": "5m"},
+            _require=lambda: None, client=lambda: SimpleNamespace(chat=chat)
+        )
+        result = propose_formalization(ai, HEATER)
+        self.assertEqual(result["method"], "decision")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][1]["num_predict"], 2700)
+        self.assertEqual(calls[1][1]["num_predict"], 3800)
+        self.assertEqual(calls[0][0][1], calls[1][0][1])
+        self.assertEqual(len(calls[1][0][1]), 2)
+
+    def test_two_truncations_report_actionable_limit_error(self):
+        calls = []
+        def chat(*args, **kwargs):
+            calls.append(kwargs["num_predict"])
+            return {"content": '{"method":"decision"', "doneReason": "length"}
+        ai = SimpleNamespace(
+            settings=lambda: {"model": "mock", "numCtx": 8192, "keepAlive": "5m"},
+            _require=lambda: None, client=lambda: SimpleNamespace(chat=chat)
+        )
+        with self.assertRaisesRegex(OllamaError, "numCtx"):
+            propose_formalization(ai, HEATER)
+        self.assertEqual(calls, [2700, 3800])
+
     def test_proposed_work_dependencies_keep_source_text_and_uncertainty(self):
         response = answer()
         response["missing"] = [
