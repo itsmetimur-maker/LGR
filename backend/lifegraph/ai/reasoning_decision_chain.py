@@ -21,6 +21,94 @@ WORK_KINDS = {
 REVIEW_FINDINGS = {"undetermined", "appears_met", "appears_unmet", "not_applicable"}
 REVIEW_BASIS_KINDS = {"user_statement", "observation", "document", "calculation"}
 MAX_REVIEWS = 400
+MAX_CRITERION_REVIEWS = 100
+CRITERION_KINDS = {"claimed_requirement", "preference", "process_dependency",
+                   "reported_parameter", "unclear"}
+CRITERION_FINDINGS = {"needs_evidence", "user_considers_applicable",
+                      "user_considers_not_applicable", "contested"}
+
+
+def _normalized_quote(value):
+    return " ".join(value.split()).casefold()
+
+
+def _criterion_reviews(data, checks):
+    """Audit a user's *claims* about criterion sources, never certify them.
+
+    Both criterion and cited source snapshots must match live map content.
+    A verbatim match is provenance only, never proof of regulatory authority.
+    """
+    records = data.get("criterionReviews", [])
+    if not isinstance(records, list) or len(records) > MAX_CRITERION_REVIEWS:
+        raise ValueError("Некорректные записи проверки критериев.")
+    criteria = {x["id"]: x for x in checks if x["origin"] == "criterion_card"}
+    sources = {n["id"]: (n["title"], n["body"], n["type"])
+               for n in data.get("nodes", [])}
+    sources.update({d["id"]: (d["question"], d.get("answer", ""), "Ответ")
+                    for d in data.get("dialogue", []) if d.get("id")})
+    applied, stale, keys = {}, 0, set()
+    required = {"checkId", "conditionText", "conditionDetail", "kind",
+                "finding", "reference", "excerpt", "applicabilityReason",
+                "sourceId", "sourceTitle", "sourceBody"}
+    for record in records:
+        if not isinstance(record, dict) or set(record) != required:
+            raise ValueError("Неполная запись проверки критерия.")
+        if (any(not isinstance(v, str) for v in record.values())
+                or record["kind"] not in CRITERION_KINDS
+                or record["finding"] not in CRITERION_FINDINGS
+                or not record["applicabilityReason"].strip()
+                or len(record["applicabilityReason"]) > 1600
+                or len(record["reference"]) > 700
+                or len(record["excerpt"]) > 1500
+                or len(record["conditionText"]) > 700
+                or len(record["conditionDetail"]) > 5000
+                or len(record["sourceTitle"]) > 700
+                or len(record["sourceBody"]) > 5000):
+            raise ValueError("Некорректные поля проверки критерия.")
+        if record["checkId"] in keys:
+            raise ValueError("Повторная проверка одной карточки-критерия.")
+        keys.add(record["checkId"])
+        check = criteria.get(record["checkId"])
+        if (not check or check["text"] != record["conditionText"]
+                or check["detail"] != record["conditionDetail"]):
+            stale += 1
+            continue
+        source = sources.get(record["sourceId"]) if record["sourceId"] else None
+        if (record["sourceId"] and
+                (not source or source[:2] !=
+                 (record["sourceTitle"], record["sourceBody"]))):
+            stale += 1
+            continue
+        if not record["sourceId"] and (record["sourceTitle"] or record["sourceBody"]):
+            raise ValueError("Снимок источника не связан с карточкой.")
+        quoted = bool(source and record["excerpt"].strip() and
+                      _normalized_quote(record["excerpt"]) in
+                      _normalized_quote(source[0] + "\n" + source[1]))
+        claimed = record["finding"] == "user_considers_applicable"
+        if claimed and not record["reference"].strip() and not record["sourceId"]:
+            raise ValueError("Для заявления о применимости укажите источник или документ.")
+        source_kind = source[2] if source else ""
+        is_candidate_source = source_kind in ("Альтернатива", "Гипотеза", "Критерий")
+        applied[record["checkId"]] = {
+            "kind": record["kind"],
+            "finding": record["finding"],
+            "reference": record["reference"].strip(),
+            "excerpt": record["excerpt"].strip(),
+            "applicabilityReason": record["applicabilityReason"].strip(),
+            "sourceId": record["sourceId"],
+            "sourceTitle": record["sourceTitle"],
+            "sourceKind": source_kind,
+            "sourceQuoted": quoted,
+            "sourceWarning": ("Источник — карточка-кандидат, а не независимое основание."
+                              if is_candidate_source else
+                              "Ссылка или цитата ещё не подтверждают истинность требования."),
+            "status": "user_reported",
+            "independentlyVerified": False,
+        }
+    return applied, stale
+
+
+MAX_REVIEWS = 400
 
 
 def _review_records(data, options, checks):
@@ -217,6 +305,17 @@ def build_decision_chain(data):
     if len(checks) > MAX_CHECKS:
         raise ValueError("Слишком много критериев для одной проверки (максимум 30).")
 
+    reviews, stale_conditions = _criterion_reviews(data, checks)
+    for check in checks:
+        review = reviews.get(check["id"])
+        check["criterionReview"] = review
+        check["reviewStatus"] = ("user_reported" if review else "not_reviewed")
+        # Separate user-attested applicability from verified world facts.
+        check["authority"] = "unverified"
+        check["verified"] = False
+        if review:
+            check["suggestedKind"] = review["kind"]
+
     # A connection may suggest relevance, but never satisfaction.
     linked = set()
     for edge in data.get("edges", []):
@@ -239,7 +338,9 @@ def build_decision_chain(data):
                 "evidenceStatus": "user_supplied_unverified"
                                   if review else "no_verified_evidence",
                 "linkedInMap": (opt["id"], check["id"]) in linked,
-                "review": review, "verified": False,
+                "review": review,
+                "criterionReviewStatus": check["reviewStatus"],
+                "verified": False,
                 "nextAction": (
                     "Проверить корректность основания, применимость условия "
                     "и достоверность результата оценки."
@@ -290,6 +391,9 @@ def build_decision_chain(data):
             "userReported": len(saved_reviews),
             "stale": stale_reviews,
             "verified": 0,
+            "criteriaReported": len(reviews),
+            "criteriaStale": stale_conditions,
+            "criteriaVerified": 0,
         },
         "suppressedCandidateRequirements": ignored_candidate_refs,
         "resolution": {
