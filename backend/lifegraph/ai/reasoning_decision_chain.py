@@ -108,9 +108,6 @@ def _criterion_reviews(data, checks):
     return applied, stale
 
 
-MAX_REVIEWS = 400
-
-
 def _review_records(data, options, checks):
     """Read user-written evaluations without endorsing their truth.
 
