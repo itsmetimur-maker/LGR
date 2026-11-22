@@ -111,6 +111,21 @@ class OrchestrationTest(unittest.TestCase):
         solver.assert_not_called()
         self.assertEqual(result["status"], "needs_plan_approval")
 
+    def test_auto_unknown_task_can_use_tentative_ai_method_without_map_mutation(self):
+        source = {"question": "Что выбрать?",
+                  "taskKind": "auto", "nodes": [], "edges": [], "dialogue": []}
+        before = copy.deepcopy(source)
+        draft = {"method": "decision", "verified": False, "summary": "Выбор",
+                 "constraints": [], "workItems": []}
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            result = run_reasoning_session(None, source)
+        self.assertEqual(result["task"]["method"], "decision")
+        self.assertEqual(result["task"]["methodStatus"], "ai_proposed")
+        self.assertEqual(result["status"], "needs_alternatives")
+        self.assertFalse(result["canConcludeInWorld"])
+        self.assertEqual(source, before)
+
     def test_unknown_method_needs_clarification(self):
         source = {"question": "Почему произошло событие?",
                   "taskKind": "auto", "nodes": [], "edges": [], "dialogue": []}
