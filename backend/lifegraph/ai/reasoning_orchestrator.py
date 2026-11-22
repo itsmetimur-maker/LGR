@@ -37,7 +37,7 @@ def _decision_agenda(chain):
         "external": [], "design": [], "analysis": [],
         "unclassified": [], "criterionChecks": [],
         "foundation": [], "designPhase": [], "evaluationPhase": [],
-        "undeterminedPhase": [],
+        "undeterminedPhase": [], "phaseConflicts": [],
     }
     phase_keys = {
         "foundation": "foundation", "design": "designPhase",
@@ -46,15 +46,38 @@ def _decision_agenda(chain):
     for item in chain.get("workItems", []):
         kind = item.get("kind", "unclear")
         group = WORK_GROUPS.get(kind, "unclassified")
-        phase = item.get("phase", "undetermined")
+        proposed_phase = item.get("phase", "undetermined")
+        phase = proposed_phase
+        conflict_reason = ""
+        if proposed_phase == "foundation" and kind == "design_variable":
+            conflict_reason = (
+                "ИИ назвала искомое проектное значение исходной предпосылкой. "
+                "Без подтверждённой зависимости это нельзя требовать заранее."
+            )
+        elif proposed_phase == "foundation" and kind in (
+                "verification_needed", "analysis_needed"):
+            conflict_reason = (
+                "Не показано, что эта проверка или оценка является исходной "
+                "предпосылкой, а не выполняется при сравнении вариантов."
+            )
+        if conflict_reason:
+            phase = "undetermined"
         entry = {
             "text": item["text"], "kind": kind, "phase": phase,
-            "phaseStatus": item.get("phaseStatus", "needs_review"),
+            "proposedPhase": proposed_phase,
+            "phaseStatus": ("needs_dependency_review" if conflict_reason else
+                            item.get("phaseStatus", "needs_review")),
+            "phaseWarning": conflict_reason,
             "classification": item.get("classification", "ai_proposal"),
             "verified": False,
         }
         agenda[group].append(entry)
         agenda[phase_keys.get(phase, "undeterminedPhase")].append(entry)
+        if conflict_reason:
+            agenda["phaseConflicts"].append({
+                "text": item["text"], "kind": kind, "proposedPhase": proposed_phase,
+                "reason": conflict_reason, "verified": False,
+            })
     for item in chain.get("unresolvedChecks", []):
         agenda["criterionChecks"].append({
             "text": item["text"], "action": item["action"],
@@ -67,6 +90,11 @@ def _decision_agenda(chain):
     )
     agenda["coverageWarning"] = (
         "Количество карточек-критериев не доказывает полноту условий выбора."
+    )
+    agenda["dependencyWarning"] = (
+        "Порядок «предпосылки → проектирование → оценка» является "
+        "гипотезой. ИИ не установила необходимые причинные зависимости "
+        "между каждой парой действий."
     )
     agenda["next"] = None
     agenda["orderStatus"] = "undetermined"
@@ -98,6 +126,22 @@ def _decision_agenda(chain):
             "rationale": (
                 "ИИ предложила предварительную очередность задач; "
                 "зависимости ещё не проверены и не доказывают нормативную силу."
+            ),
+            "verified": False,
+        }
+    elif agenda["phaseConflicts"]:
+        agenda["orderStatus"] = "needs_dependency_review"
+        agenda["next"] = {
+            "type": "priority_unclear",
+            "text": "Проверка очередности",
+            "action": (
+                "Нужно подтвердить зависимости между работами: модель "
+                "отнесла проектные решения или проверки вариантов к исходным "
+                "предпосылкам без доказанного основания."
+            ),
+            "rationale": (
+                "Вместо автоматического переноса проектных решений "
+                "в обязательные входные данные требуется проверка зависимостей."
             ),
             "verified": False,
         }
