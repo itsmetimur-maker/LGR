@@ -324,6 +324,107 @@ const ReasoningView = {
       return toast('Модель устарела или не прошла проверку формата.','bad');
     this.editPlan(s.data.formalPlanJson,true);
   },
+  decisionReports: new Map(),
+  decisionChainPanel(r) {
+    const s=this.decisionReports.get(r.id);
+    if(!s)return '';
+    if(s.snapshot!==this.analysisSnapshot(r))
+      return '<p class="small muted">Карта изменилась. Постройте цепочку заново.</p>';
+    if(s.pending)return '<p class="small muted">Проверяется последовательность принятия решения…</p>';
+    if(s.error)return '<p class="small" role="alert">'+Reasoning.esc(s.error)+'</p>';
+    const d=s.data;if(!d)return '';
+    const esc=Reasoning.esc;
+    const statusLabels={
+      reported:'Цель задана',proposed:'Предложено',missing:'Не определено',
+      unverified:'Не подтверждено',not_started:'Не проверено',blocked:'Заблокировано'
+    };
+    const workLabels={
+      input_needed:'Получить исходные сведения',verification_needed:'Проверить',
+      design_variable:'Определить в проекте',analysis_needed:'Рассчитать / оценить',
+      unclear:'Уточнить вид работы'
+    };
+    const stages='<ol class="small">'+d.stages.map(stage=>'<li><b>'+
+      esc(stage.title)+'</b> — '+esc(statusLabels[stage.status]||stage.status)+
+      '<div class="muted">'+esc(stage.note)+'</div></li>').join('')+'</ol>';
+    const options=d.options.length?'<ol class="small">'+d.options.map(x=>
+      '<li>'+esc(x.title)+'</li>').join('')+'</ol>':
+      '<p class="small muted">Варианты отсутствуют.</p>';
+    const conditions=d.conditions.length?'<ol class="small">'+d.conditions.map(x=>
+      '<li><b>'+esc(x.text)+'</b> — не подтверждено'+
+      '<div class="muted">Источник: '+esc(x.origin==='criterion_card'?
+        'карточка «Критерий»':'черновик ИИ')+
+      '. Применимость: неизвестна. Обязательность: не установлена.</div></li>').join('')+'</ol>':
+      '<p class="small muted">Применимые условия пока не выделены.</p>';
+    const evaluations=d.options.map(option=>{
+      const rows=d.evaluations.filter(row=>row.optionId===option.id);
+      return '<div class="small" style="margin-top:8px"><b>'+esc(option.title)+
+        '</b><div class="muted">'+(rows.length?rows.length+' условий без проверки':
+        'Нет проверяемых условий')+'</div>'+
+        (rows.length?'<ul>'+rows.map(row=>{
+          const criterion=d.conditions.find(x=>x.id===row.checkId);
+          return '<li>'+esc(criterion?.text||row.checkId)+
+            ': не оценено'+(row.linkedInMap?' (есть связь в карте, это не доказательство)':'')+
+            '</li>';
+        }).join('')+'</ul>':'')+'</div>';
+    }).join('');
+    const work=d.workItems.length?'<ul class="small">'+d.workItems.map(x=>
+      '<li><b>'+esc(workLabels[x.kind]||x.kind)+'</b>: '+esc(x.text)+
+      '<span class="muted"> ('+(x.classification==='user_classified'?
+        'категория выбрана пользователем':'классификация предложена ИИ')+
+      ')</span></li>').join('')+'</ul>':
+      '<p class="small muted">Дополнительные действия ещё не выделены. '+
+      'Для них можно сначала сформировать ИИ-черновик.</p>';
+    const extra=(d.otherConsiderations.process_dependency.length+
+      d.otherConsiderations.preference.length+
+      d.otherConsiderations.reported_parameter.length);
+    return '<section class="card" style="margin-top:10px;padding:10px">'+
+      '<h4>Предварительная цепочка решения</h4>'+
+      '<p class="small"><b>Цель:</b> '+esc(d.task.goal)+'</p>'+
+      '<h5>Этапы</h5>'+stages+
+      '<h5>Альтернативы ('+d.options.length+')</h5>'+options+
+      '<h5>Условия-кандидаты ('+d.conditions.length+')</h5>'+conditions+
+      '<h5>Проверки вариантов</h5>'+evaluations+
+      '<h5>Дальнейшая работа</h5>'+work+
+      (extra?'<p class="small muted">Отдельно от жёстких требований: '+
+        d.otherConsiderations.process_dependency.length+' зависимостей действий, '+
+        d.otherConsiderations.preference.length+' предпочтений, '+
+        d.otherConsiderations.reported_parameter.length+' сообщённых параметров.</p>':'')+
+      (d.suppressedCandidateRequirements?'<p class="small muted">Исключено '+
+        d.suppressedCandidateRequirements+
+        ' попыток использовать описание варианта как требование.</p>':'')+
+      '<p class="small"><b>Итог:</b> '+esc(d.resolution.reason)+'</p>'+
+      '<p class="small muted">Это план проверок, а не выбор места и не подтверждение безопасности. '+
+      'Все оценки пока имеют статус «не проверено».</p></section>';
+  },
+  async decisionChain() {
+    const r=Reasoning.current();if(!r||this.decisionReports.get(r.id)?.pending)return;
+    const snapshot=this.analysisSnapshot(r);
+    const payload=JSON.parse(snapshot);
+    const draft=this.formalizations.get(r.id);
+    if(draft?.snapshot===snapshot && draft.data?.method==='decision')
+      payload.draft=draft.data;
+    const s={snapshot,pending:true};
+    this.decisionReports.set(r.id,s);
+    const refresh=()=>{
+      const panel=document.getElementById('reasoningDecisionChainReport');
+      if(panel&&Reasoning.current()?.id===r.id)
+        panel.innerHTML=this.decisionChainPanel(r);
+    };
+    refresh();
+    try{
+      const response=await fetch('api/reasoning/decision-chain',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(payload)});
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.error||'Не удалось построить цепочку решения.');
+      if(!data||!Array.isArray(data.stages)||!Array.isArray(data.evaluations)||
+         !Array.isArray(data.options)||data.resolution?.canConclude!==false||
+         data.verified!==false)
+        throw new Error('Неверный формат цепочки решения.');
+      s.data=data;
+    }catch(e){s.error=e.message||'Ошибка проверки цепочки решения.';}
+    finally{s.pending=false;refresh();}
+  },
   caseReports: new Map(),
   planReports: new Map(),
   methodPanel(r) {
@@ -333,11 +434,14 @@ const ReasoningView = {
       '<p class="small muted">Условия карты не становятся доказанными автоматически.</p>'+
       '<div class="row wrap"><button class="btn sm" data-act="reasoningInspectCase">Проверить структуру</button>'+
       '<button class="btn sm" data-act="reasoningProposeFormalization">ИИ: предложить модель</button>'+
+      (r.taskKind==='decision'||r.taskKind==='auto'?
+        '<button class="btn sm" data-act="reasoningDecisionChain">Цепочка решения</button>':'')+
       (r.taskKind==='planning' ?
         '<button class="btn sm" data-act="reasoningEditPlan">Задать правила</button>'+
         (r.formalPlan?'<button class="btn sm primary" data-act="reasoningSolvePlan">Найти план</button>':'') : '')+
       '</div><div id="reasoningCaseReport">'+this.casePanel(r)+'</div>'+
       '<div id="reasoningFormalizationReport">'+this.formalizationPanel(r)+'</div>'+
+      '<div id="reasoningDecisionChainReport">'+this.decisionChainPanel(r)+'</div>'+
       '<div id="reasoningPlanReport">'+this.planPanel(r)+'</div></div>';
   },
   casePanel(r) {
