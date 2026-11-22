@@ -17,6 +17,96 @@ def _stage(name, status, note):
     return {"name": name, "status": status, "note": note}
 
 
+WORK_GROUPS = {
+    "input_needed": "external",
+    "verification_needed": "external",
+    "design_variable": "design",
+    "analysis_needed": "analysis",
+    "unclear": "unclassified",
+}
+
+
+def _decision_agenda(chain):
+    """Order *types of work*, not technical requirements by card order.
+
+    The language model/user may suggest a type; no type can prove a premise.
+    Design variables are decisions to derive, never mandatory user inputs.
+    """
+    agenda = {"external": [], "design": [], "analysis": [],
+              "unclassified": [], "criterionChecks": []}
+    for item in chain.get("workItems", []):
+        kind = item.get("kind", "unclear")
+        group = WORK_GROUPS.get(kind, "unclassified")
+        agenda[group].append({
+            "text": item["text"],
+            "kind": kind,
+            "classification": item.get("classification", "ai_proposal"),
+            "verified": False,
+        })
+    for item in chain.get("unresolvedChecks", []):
+        agenda["criterionChecks"].append({
+            "text": item["text"], "action": item["action"],
+            "checkId": item["checkId"], "verified": False,
+        })
+    agenda["classificationWarning"] = (
+        "Категории дальнейшей работы предложены ИИ либо уточнены "
+        "пользователем и не подтверждают правильность исходных предпосылок."
+    )
+    agenda["coverageWarning"] = (
+        "Количество карточек-критериев не доказывает полноту условий выбора."
+    )
+    agenda["next"] = None
+    # Prefer an external information/verification dependency before asking
+    # the user to design the very answer the system is supposed to produce.
+    if agenda["external"]:
+        first = agenda["external"][0]
+        verb = (
+            "Получить необходимые исходные сведения"
+            if first["kind"] == "input_needed" else
+            "Установить источник и проверить применимость сведений"
+        )
+        agenda["next"] = {
+            "type": "external", "text": first["text"],
+            "action": verb + ": «" + first["text"] + "».",
+            "rationale": (
+                "Это предварительная задача получения или проверки источника. "
+                "Система пока не имеет подтверждённых внешних данных."
+            ),
+            "verified": False,
+        }
+    elif agenda["criterionChecks"]:
+        first = agenda["criterionChecks"][0]
+        agenda["next"] = {
+            "type": "criterion", "text": first["text"],
+            "action": first["text"] + ": " + first["action"],
+            "rationale": (
+                "По списку дальнейшей работы нет отдельно обозначенных "
+                "внешних источников; требуется проверка условия-кандидата."
+            ),
+            "verified": False,
+        }
+    elif agenda["design"] or agenda["analysis"]:
+        first = (agenda["design"] or agenda["analysis"])[0]
+        agenda["next"] = {
+            "type": "system_work", "text": first["text"],
+            "action": "Проработать вариант решения: «" + first["text"] + "».",
+            "rationale": (
+                "Это проектная или аналитическая задача системы, "
+                "а не недостающий заранее известный ответ пользователя."
+            ),
+            "verified": False,
+        }
+    elif agenda["unclassified"]:
+        agenda["next"] = {
+            "type": "classification", "text": agenda["unclassified"][0]["text"],
+            "action": "Уточнить назначение следующей работы: «" +
+                      agenda["unclassified"][0]["text"] + "».",
+            "rationale": "Не установлен вид необходимой работы.",
+            "verified": False,
+        }
+    return agenda
+
+
 def run_reasoning_session(ai, data, allow_ai=True):
     """Produce a complete synchronous snapshot, never work in background.
 
@@ -87,6 +177,10 @@ def run_reasoning_session(ai, data, allow_ai=True):
             chain_input["draft"] = draft
         chain = build_decision_chain(chain_input)
         result["chain"] = chain
+        agenda = _decision_agenda(chain)
+        result["agenda"] = agenda
+        stages.append(_stage("Следующие работы", "organized",
+                             "Проверки источников отделены от проектных переменных и анализа."))
         stages.append(_stage("Оценка вариантов", "pending_verification",
                              "Критерии, их применимость и выполнение не подтверждены."))
         if not chain["options"]:
@@ -97,9 +191,9 @@ def run_reasoning_session(ai, data, allow_ai=True):
             action = "Нужно выделить и проверить условия допустимости вариантов."
         else:
             state = "needs_verification"
-            candidate = (chain.get("unresolvedChecks") or [None])[0]
-            action = (candidate["text"] + ": " + candidate["action"]
-                      if candidate else "Проверить применимость требований и варианты.")
+            focus = agenda["next"]
+            action = (focus["action"] if focus else
+                      "Проверить применимость требований и варианты.")
         stages.append(_stage("Обоснованное решение", "blocked",
                              "До проверки источников и соответствия рекомендация невозможна."))
         result.update(status=state, headline="Сформирован предварительный план решения",
