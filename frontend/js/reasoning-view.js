@@ -350,11 +350,38 @@ const ReasoningView = {
     const options=d.options.length?'<ol class="small">'+d.options.map(x=>
       '<li>'+esc(x.title)+'</li>').join('')+'</ol>':
       '<p class="small muted">Варианты отсутствуют.</p>';
-    const conditions=d.conditions.length?'<ol class="small">'+d.conditions.map(x=>
-      '<li><b>'+esc(x.text)+'</b> — не подтверждено'+
-      '<div class="muted">Источник: '+esc(x.origin==='criterion_card'?
-        'карточка «Критерий»':'черновик ИИ')+
-      '. Применимость: неизвестна. Обязательность: не установлена.</div></li>').join('')+'</ol>':
+    const requirementFindings={
+      needs_evidence:'Требуются основания',
+      user_considers_applicable:'Пользователь считает применимым',
+      user_considers_not_applicable:'Пользователь считает неприменимым',
+      contested:'Имеются сомнения или противоречия'
+    };
+    const conditions=d.conditions.length?'<ol class="small">'+d.conditions.map(x=>{
+      const cr=x.criterionReview;
+      return '<li><b>'+esc(x.text)+'</b> — '+
+        (cr?'есть пользовательская проверка источника':'источник требования не проверен')+
+        '<div class="muted">Происхождение: '+esc(x.origin==='criterion_card'?
+          'карточка «Критерий»':'черновик ИИ')+
+        '. Нормативная обязательность и независимое подтверждение: не установлены.</div>'+
+        (cr?'<div class="small">Применимость: '+
+          esc(requirementFindings[cr.finding]||cr.finding)+
+          '. Обоснование: '+esc(cr.applicabilityReason)+
+          (cr.reference?'<div class="muted">Ссылка на источник: '+
+            esc(cr.reference)+'</div>':'')+
+          (cr.sourceId?'<div class="muted">Источник-карточка: '+
+            esc(cr.sourceTitle)+
+            '; цитата '+(cr.sourceQuoted?'найдена':'не найдена')+
+            ' (совпадение текста не доказывает применимость)</div>':'')+
+          '</div>':'')+
+        (x.origin==='criterion_card'?
+          '<button class="btn sm" data-act="reasoningReviewCriterion" '+
+            'data-check="'+esc(x.id)+'">'+
+            (cr?'Изменить проверку требования':'Проверить источник требования')+
+          '</button>':
+          '<div class="muted">Для записи проверки создайте отдельную '+
+            'карточку «Критерий».</div>')+
+        '</li>';
+    }).join('')+'</ol>':
       '<p class="small muted">Применимые условия пока не выделены.</p>';
     const findings={
       undetermined:'Не определено',appears_met:'По сообщению: вероятно соблюдается',
@@ -419,6 +446,10 @@ const ReasoningView = {
 
       (d.reviewSummary?.stale?'<p class="small muted">'+d.reviewSummary.stale+
         ' оценок устарели после изменений карточек и не использованы.</p>':'')+
+      (d.reviewSummary?.criteriaStale?'<p class="small muted">'+
+        d.reviewSummary.criteriaStale+
+        ' протоколов проверки критериев устарели после правки источников '+
+        'или текста условия.</p>':'')+
       '<p class="small"><b>Итог:</b> '+esc(d.resolution.reason)+'</p>'+
       '<p class="small muted">Это план проверок, а не выбор места или подтверждение безопасности. '+
       'Пользовательские записи не равны независимой проверке требований.</p></section>';
@@ -431,6 +462,10 @@ const ReasoningView = {
     payload.decisionAssessments=(r.decisionAssessments||[]).map(x=>({
       ...x,optionId:ids.get(x.optionId)||x.optionId,
       checkId:ids.get(x.checkId)||x.checkId,
+      sourceId:ids.get(x.sourceId)||x.sourceId
+    }));
+    payload.criterionReviews=(r.criterionReviews||[]).map(x=>({
+      ...x,checkId:ids.get(x.checkId)||x.checkId,
       sourceId:ids.get(x.sourceId)||x.sourceId
     }));
     const draft=this.formalizations.get(r.id);
