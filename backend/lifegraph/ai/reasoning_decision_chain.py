@@ -1,0 +1,210 @@
+"""Read-only, evidence-conservative decision chain for LGR maps.
+
+Transforms a decision task into explicit stages without pretending that a
+card, an AI suggestion or a quoted user answer is a verified requirement.
+No model call is made, no graph mutations or decisions are committed.
+"""
+from .reasoning_core import build_reasoning_case
+
+MAX_OPTIONS = 20
+MAX_CHECKS = 30
+MAX_DRAFT_WORK = 30
+CHECK_KINDS = {
+    "claimed_requirement", "unclear", "preference",
+    "process_dependency", "reported_parameter",
+}
+WORK_KINDS = {
+    "input_needed", "verification_needed", "design_variable",
+    "analysis_needed", "unclear",
+}
+
+
+def _draft_items(data, available_ids):
+    """Validate only the supplied preview's structure; do not trust its labels."""
+    draft = data.get("draft")
+    if draft is None:
+        return [], []
+    if not isinstance(draft, dict) or draft.get("method") != "decision":
+        raise ValueError("Черновик не относится к задаче выбора.")
+    constraints = draft.get("constraints", [])
+    work = draft.get("workItems", [])
+    if not isinstance(constraints, list) or len(constraints) > MAX_CHECKS:
+        raise ValueError("Некорректные ограничения черновика.")
+    if not isinstance(work, list) or len(work) > MAX_DRAFT_WORK:
+        raise ValueError("Некорректные дальнейшие действия черновика.")
+    clean_conditions = []
+    for item in constraints:
+        if not isinstance(item, dict):
+            raise ValueError("Некорректное ограничение черновика.")
+        title = item.get("text")
+        kind = item.get("kind", "unclear")
+        refs = item.get("sourceIds", [])
+        if (not isinstance(title, str) or not title.strip() or len(title) > 700
+                or kind not in CHECK_KINDS
+                or not isinstance(refs, list) or len(refs) > 4
+                or any(not isinstance(ref, str) or ref not in available_ids
+                       for ref in refs)):
+            raise ValueError("Неподдерживаемая структура ограничения.")
+        clean_conditions.append({
+            "text": title.strip(), "kind": kind, "sourceRefs": refs,
+        })
+    clean_work = []
+    for item in work:
+        if not isinstance(item, dict):
+            raise ValueError("Некорректное следующее действие.")
+        title = item.get("text")
+        kind = item.get("kind", "unclear")
+        if (not isinstance(title, str) or not title.strip()
+                or len(title) > 250 or kind not in WORK_KINDS):
+            raise ValueError("Некорректная классификация следующего действия.")
+        clean_work.append({
+            "text": title.strip(), "kind": kind,
+            "classification": ("user_classified"
+                               if item.get("status") == "user_classified"
+                               else "ai_proposal"),
+            "verified": False,
+        })
+    return clean_conditions, clean_work
+
+
+def build_decision_chain(data):
+    """Build an explainable evaluation path, not an automatic recommendation."""
+    case = build_reasoning_case(data)
+    if case["task"]["method"] != "decision":
+        raise ValueError("Цепочка оценки вариантов доступна для метода «Выбор решения».")
+    nodes = data["nodes"]
+    options = [
+        {"id": n["id"], "title": n["title"], "description": n["body"],
+         "source": "alternative_card", "verified": False}
+        for n in nodes if n["type"] == "Альтернатива"
+    ]
+    if len(options) > MAX_OPTIONS:
+        raise ValueError("Слишком много альтернатив для одной проверки (максимум 20).")
+
+    available_ids = {n["id"] for n in nodes}
+    available_ids.add("task:question")
+    available_ids.update(d["id"] for d in data["dialogue"] if d.get("id"))
+    draft_constraints, work = _draft_items(data, available_ids)
+
+    checks = []
+    by_card = {}
+    for n in nodes:
+        if n["type"] != "Критерий":
+            continue
+        entry = {
+            "id": n["id"], "text": n["title"], "detail": n["body"],
+            "kind": "unclear", "kindStatus": "needs_review",
+            "sourceRefs": [n["id"]], "origin": "criterion_card",
+            "authority": "unverified", "applicability": "unknown",
+            "strength": "unclassified", "verified": False,
+        }
+        checks.append(entry)
+        by_card[n["id"]] = entry
+
+    other = {"process_dependency": [], "preference": [],
+             "reported_parameter": []}
+    ignored_candidate_refs = 0
+    candidate_ids = {x["id"] for x in nodes
+                     if x["type"] in ("Альтернатива", "Гипотеза")}
+    for index, item in enumerate(draft_constraints):
+        refs = item["sourceRefs"]
+        # Quoted candidate descriptions have no independent normative force.
+        if refs and all(ref in candidate_ids for ref in refs):
+            ignored_candidate_refs += 1
+            continue
+        if item["kind"] in other:
+            other[item["kind"]].append({
+                **item, "origin": "ai_draft", "verified": False,
+            })
+            continue
+        criteria_refs = [ref for ref in refs if ref in by_card]
+        if criteria_refs:
+            for ref in criteria_refs:
+                # AI-proposed meaning, not authority: the original card stays
+                # the source and remains an unverified criterion candidate.
+                target = by_card[ref]
+                target["suggestedKind"] = item["kind"]
+                target["draftWording"] = item["text"]
+                target["kindStatus"] = "ai_proposal"
+            continue
+        checks.append({
+            "id": "draft:condition:" + str(index), "text": item["text"],
+            "detail": "", "kind": item["kind"], "kindStatus": "ai_proposal",
+            "sourceRefs": refs, "origin": "ai_draft",
+            "authority": "unverified", "applicability": "unknown",
+            "strength": "unclassified", "verified": False,
+        })
+    if len(checks) > MAX_CHECKS:
+        raise ValueError("Слишком много критериев для одной проверки (максимум 30).")
+
+    # A connection may suggest relevance, but never satisfaction.
+    linked = set()
+    for edge in data["edges"]:
+        a, b = edge["source"], edge["target"]
+        if a in {o["id"] for o in options} and b in {x["id"] for x in checks}:
+            linked.add((a, b))
+        if b in {o["id"] for o in options} and a in {x["id"] for x in checks}:
+            linked.add((b, a))
+    evaluations = []
+    for opt in options:
+        for check in checks:
+            evaluations.append({
+                "optionId": opt["id"], "checkId": check["id"],
+                "status": "not_evaluated", "applicability": "unknown",
+                "evidenceStatus": "no_verified_evidence",
+                "linkedInMap": (opt["id"], check["id"]) in linked,
+                "verified": False,
+                "nextAction": (
+                    "Установить применимость критерия и проверить его "
+                    "выполнение для данного варианта."
+                ),
+            })
+
+    if not options:
+        next_reason = "Альтернативы для сравнения ещё не зафиксированы."
+        readiness = "needs_alternatives"
+    elif not checks:
+        next_reason = "Применимые условия выбора ещё не подтверждены и не выделены."
+        readiness = "needs_criteria"
+    else:
+        next_reason = (
+            "Условия выбора не подтверждены; выполнение каждого условия "
+            "для каждого варианта ещё не проверено."
+        )
+        readiness = "needs_verification"
+
+    stages = [
+        {"id": "goal", "title": "Определить цель", "dependsOn": [],
+         "status": "reported", "note": "Исходный вопрос задан пользователем."},
+        {"id": "options", "title": "Определить альтернативы",
+         "dependsOn": ["goal"], "status": "proposed" if options else "missing",
+         "note": "Наличие варианта не доказывает его пригодность."},
+        {"id": "constraints", "title": "Подтвердить условия допустимости",
+         "dependsOn": ["goal"], "status": "unverified" if checks else "missing",
+         "note": "Сначала проверить применимость и источник каждого требования."},
+        {"id": "evaluations", "title": "Проверить варианты по условиям",
+         "dependsOn": ["options", "constraints"], "status": "not_started",
+         "note": "Установить выполнение условий отдельно для каждого варианта."},
+        {"id": "resolution", "title": "Обосновать решение",
+         "dependsOn": ["evaluations"], "status": "blocked",
+         "note": "Без проверок нельзя выбирать победителя автоматически."},
+    ]
+    return {
+        "task": {"goal": case["task"]["question"],
+                 "method": "decision", "scope": case["task"]["scope"]},
+        "options": options, "conditions": checks, "evaluations": evaluations,
+        "workItems": work, "otherConsiderations": other, "stages": stages,
+        "suppressedCandidateRequirements": ignored_candidate_refs,
+        "resolution": {
+            "status": readiness, "recommendedOptionId": None,
+            "canConclude": False, "reason": next_reason,
+        },
+        "warnings": [
+            "Критерии из карточек и предложения ИИ являются кандидатами, "
+            "а не установленными обязательными нормами.",
+            "Связь карточек или цитата не подтверждает выполнение условия.",
+            "Порядок проверки общий; зависимости конкретных проектных "
+            "действий требуют отдельного подтверждения.",
+        ],
+        "mapChanged": False, "verified": False,
+    }
