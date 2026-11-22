@@ -432,6 +432,9 @@ const Act = {
   reasoningInspectCase: () => ReasoningView.inspectCase(),
   reasoningProposeFormalization: () => ReasoningView.proposeFormalization(),
   reasoningDecisionChain: () => ReasoningView.decisionChain(),
+  reasoningAddCandidateCondition: () => ReasoningView.addCandidateCondition(),
+  reasoningRecordDecisionAssessment: d =>
+    ReasoningView.recordDecisionAssessment(d.option,d.condition),
   reasoningClassifyWork: d => ReasoningView.classifyWorkItem(d.index),
   reasoningReviewDraftPlan: () => ReasoningView.reviewDraftPlan(),
   reasoningEditPlan: () => ReasoningView.editPlan(),
