@@ -287,6 +287,66 @@ class FormalizationTest(unittest.TestCase):
         self.assertIn("kind", constraint_props)
         self.assertIn("kind", schema["properties"]["constraints"]["items"]["required"])
 
+    def test_work_phases_are_independent_of_user_chosen_work_kinds(self):
+        response = answer()
+        response["missing"] = [
+            "Оценка удобства вариантов",
+            "Подтвердить исходные условия",
+            "Выбрать положение оборудования",
+        ]
+        response["missingTypes"] = [
+            "verification_needed", "verification_needed", "design_variable"
+        ]
+        response["workPhases"] = ["evaluation", "foundation", "design"]
+        raw = copy.deepcopy(HEATER)
+        raw["formalizationReviews"] = {
+            "Оценка удобства вариантов": "verification_needed"
+        }
+        ai, calls = fake_ai(response)
+        draft = propose_formalization(ai, raw)
+        self.assertEqual([x["phase"] for x in draft["workItems"]],
+                         response["workPhases"])
+        self.assertEqual(draft["workItems"][0]["status"], "user_classified")
+        self.assertEqual(draft["workItems"][0]["kind"], "verification_needed")
+        self.assertEqual(draft["workItems"][0]["phase"], "evaluation")
+        self.assertTrue(all(x["phaseStatus"] == "ai_proposal"
+                            for x in draft["workItems"]))
+        schema = calls[0][1]["schema"]
+        self.assertIn("workPhases", schema["required"])
+        self.assertEqual(raw["formalizationReviews"],
+                         {"Оценка удобства вариантов": "verification_needed"})
+
+    def test_work_phase_survives_duplicate_missing_filter(self):
+        response = answer()
+        response["missing"] = [
+            "На одной стене есть дверь",
+            "Требуется определить применимые требования",
+            "Оценить эффективность вариантов",
+        ]
+        response["missingTypes"] = [
+            "input_needed", "verification_needed", "analysis_needed"
+        ]
+        response["workPhases"] = ["undetermined", "foundation", "evaluation"]
+        ai, _ = fake_ai(response)
+        draft = propose_formalization(ai, HEATER)
+        self.assertEqual([x["phase"] for x in draft["workItems"]],
+                         ["foundation", "evaluation"])
+        self.assertEqual(len(draft["repeatedMissing"]), 1)
+
+    def test_missing_or_bad_work_phases_do_not_invent_priority(self):
+        for phases in (None, ["foundation"], ["unknown_phase"]):
+            response = answer()
+            response["missing"] = ["Проверить срок", "Получить источник"]
+            response["missingTypes"] = ["verification_needed", "input_needed"]
+            if phases is not None:
+                response["workPhases"] = phases
+            ai, _ = fake_ai(response)
+            draft = propose_formalization(ai, HEATER)
+            self.assertTrue(all(x["phase"] == "undetermined"
+                                for x in draft["workItems"]))
+            self.assertTrue(any("не определила порядок" in w
+                                for w in draft["auditWarnings"]))
+
     def test_missing_items_are_not_all_questions_to_user(self):
         response = answer()
         response["missing"] = [
