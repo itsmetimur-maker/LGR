@@ -13,7 +13,7 @@ function download(data, name, type='application/octet-stream'){
 }
 
 const VIEW_ORDER = ['today','graph','tree','journal','metrics','analytics','reasoning','settings'];
-const NAV = {today:['☀','Сегодня'], graph:['⬡','Граф'], tree:['◆','Цели и навыки'], journal:['✎','Журнал'], metrics:['∿','Метрики'], analytics:['▦','Аналитика'], reasoning:['⌘','Рассуждения'], settings:['⚙','Настройки']};
+const NAV = {today:['☀','Сегодня'], graph:['⬡','Граф'], tree:['◆','Цели и навыки'], journal:['✎','Журнал'], metrics:['∿','Метрики'], analytics:['▦','Аналитика'], reasoning:['⌘','Задачи и решения'], settings:['⚙','Настройки']};
 
 const App = {
   view: 'today', sel: null, day: todayISO(), panelTab: 'props',
