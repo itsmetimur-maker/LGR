@@ -366,6 +366,107 @@ class OrchestrationTest(unittest.TestCase):
         self.assertIn("Срок", out["nextAction"])
         self.assertFalse(out["agenda"]["criterionChecks"][0]["verified"])
 
+    def test_orchestrator_builds_work_dependency_layers_without_map_links(self):
+        source = copy.deepcopy(DECISION)
+        source["edges"] = []
+        before = copy.deepcopy(source)
+        draft = {
+            "method": "decision", "summary": "Сравнение доставки",
+            "constraints": [],
+            "workItems": [
+                {"text": "Уточнить исходные требования", "kind": "input_needed",
+                 "phase": "foundation"},
+                {"text": "Определить маршруты", "kind": "design_variable",
+                 "phase": "design"},
+                {"text": "Сравнить стоимость", "kind": "analysis_needed",
+                 "phase": "evaluation"},
+            ],
+            "workDependencies": [
+                {"before": "Уточнить исходные требования",
+                 "after": "Определить маршруты",
+                 "reason": "Маршруты выбираются по условиям заказа."},
+                {"before": "Определить маршруты",
+                 "after": "Сравнить стоимость",
+                 "reason": "Нужны варианты маршрутов для оценки."},
+            ],
+        }
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            result = run_reasoning_session(None, source)
+        deps = result["agenda"]["dependencies"]
+        self.assertEqual(deps["status"], "ai_proposed")
+        self.assertEqual(deps["layers"], [
+            ["Уточнить исходные требования"],
+            ["Определить маршруты"],
+            ["Сравнить стоимость"],
+        ])
+        self.assertFalse(deps["cycle"])
+        self.assertFalse(deps["verified"])
+        self.assertTrue(all(not item["verified"] for item in deps["edges"]))
+        self.assertEqual(source, before)
+        self.assertFalse(result["mapChanged"])
+        self.assertFalse(result["canConcludeInWorld"])
+
+    def test_cyclic_work_dependency_does_not_produce_topological_plan(self):
+        draft = {
+            "method": "decision", "summary": "Цикл",
+            "constraints": [],
+            "workItems": [
+                {"text": "Проверить X", "kind": "verification_needed"},
+                {"text": "Проверить Y", "kind": "verification_needed"},
+            ],
+            "workDependencies": [
+                {"before": "Проверить X", "after": "Проверить Y",
+                 "reason": "Подготовка Y"},
+                {"before": "Проверить Y", "after": "Проверить X",
+                 "reason": "Подготовка X"},
+            ],
+        }
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            result = run_reasoning_session(None, DECISION)
+        deps = result["agenda"]["dependencies"]
+        self.assertTrue(deps["cycle"])
+        self.assertEqual(deps["layers"], [])
+        self.assertEqual(deps["roots"], [])
+        self.assertEqual(deps["status"], "cycle_needs_review")
+        self.assertIn("цикл", " ".join(deps["warnings"]))
+        self.assertFalse(result["canConcludeInWorld"])
+
+    def test_dangling_or_self_work_links_do_not_form_edges(self):
+        draft = {
+            "method": "decision", "summary": "Связи",
+            "constraints": [],
+            "workItems": [
+                {"text": "Действие A", "kind": "input_needed"},
+                {"text": "Действие B", "kind": "analysis_needed"},
+            ],
+            "workDependencies": [
+                {"before": "Действие A", "after": "Несуществующий шаг",
+                 "reason": "Неизвестная работа."},
+                {"before": "Действие B", "after": "Действие B",
+                 "reason": "Самозависимость."},
+                {"before": "Действие A", "after": "Действие B",
+                 "reason": "Предлагаемая связь."},
+            ],
+        }
+        with patch("lifegraph.ai.reasoning_orchestrator.propose_formalization",
+                   return_value=draft):
+            result = run_reasoning_session(None, DECISION)
+        deps = result["agenda"]["dependencies"]
+        self.assertEqual(len(deps["edges"]), 1)
+        self.assertEqual(len(deps["warnings"]), 2)
+        self.assertEqual(deps["roots"], ["Действие A"])
+        self.assertEqual(len(deps["layers"]), 2)
+
+    def test_offline_work_dependency_graph_remains_empty(self):
+        result = run_reasoning_session(None, DECISION, allow_ai=False)
+        deps = result["agenda"]["dependencies"]
+        self.assertEqual(deps["status"], "not_proposed")
+        self.assertEqual(deps["edges"], [])
+        self.assertEqual(deps["layers"], [])
+        self.assertFalse(deps["verified"])
+
     def test_unknown_method_needs_clarification(self):
         source = {"question": "Почему произошло событие?",
                   "taskKind": "auto", "nodes": [], "edges": [], "dialogue": []}
