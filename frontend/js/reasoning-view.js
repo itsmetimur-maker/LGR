@@ -450,6 +450,12 @@ const ReasoningView = {
         d.reviewSummary.criteriaStale+
         ' протоколов проверки критериев устарели после правки источников '+
         'или текста условия.</p>':'')+
+      (d.unresolvedChecks?.length?'<h5>Что мешает подтвердить решение</h5>'+
+        '<ul class="small">'+d.unresolvedChecks.map(item=>
+          '<li><b>'+esc(item.text)+'</b>: '+esc(item.action)+'</li>').join('')+
+        '</ul>':'')+
+      '<p class="small muted">Проверок соответствия без независимого '+
+        'подтверждения: '+(d.unresolvedEvaluationCount||0)+'</p>'+
       '<p class="small"><b>Итог:</b> '+esc(d.resolution.reason)+'</p>'+
       '<p class="small muted">Это план проверок, а не выбор места или подтверждение безопасности. '+
       'Пользовательские записи не равны независимой проверке требований.</p></section>';
