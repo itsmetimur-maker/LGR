@@ -62,11 +62,14 @@ const Reasoning = (() => {
           ['undetermined','appears_met','appears_unmet','not_applicable'].includes(x.finding)&&
           ['user_statement','observation','document','calculation'].includes(x.basisKind)&&
           typeof x.basis==='string'&&typeof x.sourceId==='string'&&
-          x.basis.length>0&&x.basis.length<=1800).slice(-400).map(x=>({
+          typeof x.sourceTitle==='string'&&typeof x.sourceBody==='string'&&
+          x.basis.length>0&&x.basis.length<=1800&&
+          x.sourceTitle.length<=700&&x.sourceBody.length<=5000).slice(-400).map(x=>({
             optionId:x.optionId,checkId:x.checkId,optionTitle:x.optionTitle,
             optionDescription:x.optionDescription,conditionText:x.conditionText,
             conditionDetail:x.conditionDetail,finding:x.finding,
-            basisKind:x.basisKind,basis:x.basis,sourceId:x.sourceId
+            basisKind:x.basisKind,basis:x.basis,sourceId:x.sourceId,
+            sourceTitle:x.sourceTitle,sourceBody:x.sourceBody
           })):[]),
       status:STATUSES[r.status]?r.status:'open', result:RESULTS[r.result]?r.result:'',
       createdAt:r.createdAt || now(), updatedAt:r.updatedAt || now(),
