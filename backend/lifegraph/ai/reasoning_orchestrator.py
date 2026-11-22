@@ -106,22 +106,31 @@ def run_reasoning_session(ai, data, allow_ai=True):
                       nextAction=action)
     elif method == "planning":
         if selected == "planning" and isinstance(data.get("formalPlan"), dict):
-            # Only a model explicitly accepted by the user can be solved.
-            plan = solve_reasoning_plan(data)
-            result["plan"] = plan
-            stages.append(_stage("Формальный решатель", "done",
-                                 "Проверены состояния только внутри принятой модели."))
-            stages.append(_stage("Применимость к реальному миру", "not_verified",
-                                 "Модель не доказывает реальные свойства объекта."))
-            result.update(
-                status="formal_plan_found" if plan["solved"] else "formal_plan_not_found",
-                headline="Получен результат внутри формальной модели",
-                nextAction=(
-                    "Проверьте исходные правила и применимость найденного плана."
-                    if plan["solved"] else
-                    "Проверьте правила и ограничения: в принятой модели путь не найден."
-                ),
-            )
+            # Even previously accepted rules may become invalid after edits.
+            # Show the exact error rather than aborting all other stage output.
+            try:
+                plan = solve_reasoning_plan(data)
+            except ValueError as exc:
+                stages.append(_stage("Формальный решатель", "needs_correction",
+                                     "Заданная модель не прошла проверку правил."))
+                result.update(status="needs_model_correction",
+                              headline="Нужно исправить формальную модель",
+                              nextAction="Проверьте исходные правила: " + str(exc)[:280])
+            else:
+                result["plan"] = plan
+                stages.append(_stage("Формальный решатель", "done",
+                                     "Проверены состояния только внутри принятой модели."))
+                stages.append(_stage("Применимость к реальному миру", "not_verified",
+                                     "Модель не доказывает реальные свойства объекта."))
+                result.update(
+                    status="formal_plan_found" if plan["solved"] else "formal_plan_not_found",
+                    headline="Получен результат внутри формальной модели",
+                    nextAction=(
+                        "Проверьте исходные правила и применимость найденного плана."
+                        if plan["solved"] else
+                        "Проверьте правила и ограничения: в принятой модели путь не найден."
+                    ),
+                )
         else:
             proposed = bool(draft and draft.get("formalPlanValid"))
             stages.append(_stage(
