@@ -336,7 +336,8 @@ const ReasoningView = {
     const esc=Reasoning.esc;
     const statusLabels={
       reported:'Цель задана',proposed:'Предложено',missing:'Не определено',
-      unverified:'Не подтверждено',not_started:'Не проверено',blocked:'Заблокировано'
+      unverified:'Не подтверждено',not_started:'Не проверено',
+      partly_reviewed:'Есть пользовательские оценки',blocked:'Заблокировано'
     };
     const workLabels={
       input_needed:'Получить исходные сведения',verification_needed:'Проверить',
@@ -355,16 +356,35 @@ const ReasoningView = {
         'карточка «Критерий»':'черновик ИИ')+
       '. Применимость: неизвестна. Обязательность: не установлена.</div></li>').join('')+'</ol>':
       '<p class="small muted">Применимые условия пока не выделены.</p>';
+    const findings={
+      undetermined:'Не определено',appears_met:'По сообщению: вероятно соблюдается',
+      appears_unmet:'По сообщению: вероятно не соблюдается',
+      not_applicable:'По сообщению: не применимо'
+    };
     const evaluations=d.options.map(option=>{
       const rows=d.evaluations.filter(row=>row.optionId===option.id);
+      const reviewed=rows.filter(row=>row.review).length;
       return '<div class="small" style="margin-top:8px"><b>'+esc(option.title)+
-        '</b><div class="muted">'+(rows.length?rows.length+' условий без проверки':
-        'Нет проверяемых условий')+'</div>'+
+        '</b><div class="muted">'+reviewed+' пользовательских оценок из '+
+        rows.length+' условий; независимых подтверждений нет</div>'+
         (rows.length?'<ul>'+rows.map(row=>{
           const criterion=d.conditions.find(x=>x.id===row.checkId);
+          const review=row.review;
+          const label=review?
+            (findings[review.finding]||review.finding):'Не оценено';
           return '<li>'+esc(criterion?.text||row.checkId)+
-            ': не оценено'+(row.linkedInMap?' (есть связь в карте, это не доказательство)':'')+
-            '</li>';
+            ': '+esc(label)+
+            (row.linkedInMap?' (есть связь в карте, это не доказательство)':'')+
+            (review?'<div class="muted">Основание, сообщённое пользователем: '+
+              esc(review.basis)+
+              (review.sourceId?'; ссылка: '+esc(review.sourceId):'')+
+              '. Не подтверждено независимо.</div>':'')+
+            (criterion?.origin==='criterion_card'?
+              '<button class="btn sm" data-act="reasoningRecordDecisionAssessment" '+
+              'data-option="'+esc(option.id)+'" data-condition="'+esc(row.checkId)+'">'+
+              (review?'Изменить оценку':'Записать оценку')+'</button>':
+              '<div class="muted">Для сохранения оценки сначала закрепите '+
+              'условие отдельной карточкой «Критерий».</div>')+'</li>';
         }).join('')+'</ul>':'')+'</div>';
     }).join('');
     const work=d.workItems.length?'<ul class="small">'+d.workItems.map(x=>
@@ -383,6 +403,8 @@ const ReasoningView = {
       '<h5>Этапы</h5>'+stages+
       '<h5>Альтернативы ('+d.options.length+')</h5>'+options+
       '<h5>Условия-кандидаты ('+d.conditions.length+')</h5>'+conditions+
+      '<button class="btn sm" data-act="reasoningAddCandidateCondition">'+
+      'Добавить условие-кандидат</button>'+
       '<h5>Проверки вариантов</h5>'+evaluations+
       '<h5>Дальнейшая работа</h5>'+work+
       (extra?'<p class="small muted">Отдельно от жёстких требований: '+
@@ -392,9 +414,12 @@ const ReasoningView = {
       (d.suppressedCandidateRequirements?'<p class="small muted">Исключено '+
         d.suppressedCandidateRequirements+
         ' попыток использовать описание варианта как требование.</p>':'')+
+
+      (d.reviewSummary?.stale?'<p class="small muted">'+d.reviewSummary.stale+
+        ' оценок устарели после изменений карточек и не использованы.</p>':'')+
       '<p class="small"><b>Итог:</b> '+esc(d.resolution.reason)+'</p>'+
-      '<p class="small muted">Это план проверок, а не выбор места и не подтверждение безопасности. '+
-      'Все оценки пока имеют статус «не проверено».</p></section>';
+      '<p class="small muted">Это план проверок, а не выбор места или подтверждение безопасности. '+
+      'Пользовательские записи не равны независимой проверке требований.</p></section>';
   },
   async decisionChain() {
     const r=Reasoning.current();if(!r||this.decisionReports.get(r.id)?.pending)return;
@@ -898,6 +923,12 @@ const ReasoningView = {
       taskKind:r.taskKind||'auto',taskScope:r.taskScope||'auto',
       formalPlan:r.formalPlan||null,
       formalizationReviews:r.formalizationReviews||{},
+      decisionAssessments:(r.decisionAssessments||[]).map(item=>({
+        ...item,
+        optionId:ids.get(item.optionId)||item.optionId,
+        checkId:ids.get(item.checkId)||item.checkId,
+        sourceId:ids.get(item.sourceId)||item.sourceId
+      })),
       dialogue:(r.dialogue||[]).map(d=>({id:d.id,question:d.question,
         answer:d.answer||'',outcome:d.outcome||'dialogue',cardId:d.cardId||'',
         cardType:d.cardType||'',reason:d.reason||''})),
