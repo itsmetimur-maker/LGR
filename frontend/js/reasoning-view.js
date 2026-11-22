@@ -757,7 +757,8 @@ const ReasoningView = {
       undetermined:'Не определён'};
     const stages=d.stages.map(x=>'<li><b>'+esc(x.name)+'</b> — '+
       esc(({done:'Готово',proposed:'Черновик',unavailable:'Недоступно',
-        skipped:'Пропущено',pending_verification:'Нужны проверки',
+        skipped:'Пропущено',organized:'Сгруппировано',
+        pending_verification:'Нужны проверки',
         blocked:'Заблокировано',not_ready:'Нужны правила',
         awaiting_approval:'Нужно принять правила',not_verified:'Не подтверждено',
         needs_review:'Нужно уточнение',not_implemented:'Пока не реализовано'})[x.status]||
@@ -772,19 +773,40 @@ const ReasoningView = {
       (chain.options.length?'<p class="small"><b>Рассматриваемые варианты:</b> '+
         chain.options.slice(0,5).map(x=>esc(x.title)).join('; ')+
         (chain.options.length>5?' и другие':'')+'</p>':'')+
-      (chain.unresolvedChecks?.length?'<p class="small"><b>Что проверить сначала:</b> '+
-        esc(chain.unresolvedChecks[0].text)+': '+
-        esc(chain.unresolvedChecks[0].action)+'</p>':''):'';
+      '<p class="small muted">Полнота условий выбора не подтверждена; '+
+        'карточки-критерии пока не означают обязательных требований.</p>':'';
     const plan=d.plan?'<p class="small"><b>Результат внутри формальной модели:</b> '+
       (d.plan.solved?'найден план из '+d.plan.stepCount+' действий.':
         'допустимый план не найден.')+'</p>'+
       (d.plan.solved?'<ol class="small">'+d.plan.steps.map(x=>
         '<li>'+esc(x.action)+'</li>').join('')+'</ol>':''):'';
-    const missing=d.draft?.workItems?.length?
-      '<details class="small"><summary>Следующие задачи ('+
-      d.draft.workItems.length+')</summary><ul>'+
-      d.draft.workItems.map(x=>'<li>'+esc(x.text)+'</li>').join('')+
-      '</ul></details>':'';
+    const agenda=d.agenda;
+    const agendas={
+      external:'Нужны сведения и проверки источников',
+      design:'Предстоит определить в проекте',
+      analysis:'Нужно рассчитать или оценить',
+      unclassified:'Назначение работы пока неизвестно'
+    };
+    const grouped=agenda?Object.entries(agendas).map(([type,title])=>{
+      const group=agenda[type]||[];
+      return group.length?
+        '<div style="margin-top:7px"><b>'+esc(title)+'</b><ul>'+
+        group.map(x=>'<li>'+esc(x.text)+
+          (x.classification==='user_classified'?
+            ' <span class="muted">(категория выбрана пользователем)</span>':'')+
+        '</li>').join('')+'</ul></div>':'';
+    }).join(''):'';
+    const remainingCriteria=agenda?.criterionChecks?.length?
+      '<details class="small"><summary>Условия-кандидаты: непроверенные основания ('+
+      agenda.criterionChecks.length+')</summary><ul>'+
+      agenda.criterionChecks.map(x=>'<li>'+esc(x.text)+
+        ' — '+esc(x.action)+'</li>').join('')+'</ul></details>':'';
+    const workSummary=grouped||remainingCriteria?
+      '<details class="small"><summary>План дальнейшей работы</summary>'+
+        grouped+remainingCriteria+
+        '<p class="small muted">Категории описывают виды работы, '+
+        'но не подтверждают корректность утверждений.</p></details>':'';
+
     return '<div class="small" style="margin-top:10px">'+
       '<b>'+esc(d.headline)+'</b>'+
       '<p class="small muted">Метод: '+esc(methodLabels[d.task.method]||d.task.method)+
@@ -793,7 +815,7 @@ const ReasoningView = {
       '<p class="small"><b>Следующий шаг:</b> '+esc(d.nextAction)+'</p>'+
       (d.messages.length?'<div class="small muted">'+
         d.messages.map(x=>'<p>'+esc(x)+'</p>').join('')+'</div>':'')+
-      missing+
+      workSummary+
       (d.status==='needs_plan_approval'&&r.taskKind==='planning'?
         '<button class="btn sm" data-act="reasoningReviewDraftPlan">'+
         'Проверить предложенные правила</button>':'')+
