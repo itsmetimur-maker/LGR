@@ -74,14 +74,78 @@ class DecisionChainTest(unittest.TestCase):
         raw["draft"] = draft()
         chain = build_decision_chain(raw)
         self.assertEqual(chain["suppressedCandidateRequirements"], 1)
-        self.assertEqual(len(chain["conditions"]), 2)
+        self.assertEqual(len(chain["conditions"]), 1)
+        self.assertEqual(len(chain["proposedConditions"]), 1)
+        self.assertEqual(chain["proposedConditions"][0]["sourceRefs"], ["f1"])
+        self.assertEqual(chain["proposedConditions"][0]["verified"], False)
         self.assertEqual(chain["conditions"][0]["suggestedKind"], "claimed_requirement")
         self.assertEqual(chain["conditions"][0]["authority"], "unverified")
         self.assertEqual(len(chain["otherConsiderations"]["process_dependency"]), 1)
-        self.assertEqual(len(chain["evaluations"]), 4)
+        self.assertEqual(len(chain["evaluations"]), 2)
         self.assertTrue(all(not e["verified"] for e in chain["evaluations"]))
         self.assertFalse(chain["resolution"]["canConclude"])
         self.assertEqual(raw, {**HEATER, "draft": draft()})
+
+    def test_interpretations_of_reported_state_and_sequence_do_not_inflate_checks(self):
+        raw = copy.deepcopy(HEATER)
+        raw["draft"] = {
+            "method": "decision",
+            "constraints": [
+                {"text": "Нет предусмотренного отверстия",
+                 "kind": "claimed_requirement", "sourceIds": ["f1"]},
+                {"text": "Сообщённый монтажный параметр",
+                 "kind": "claimed_requirement", "sourceIds": ["d1"]},
+                {"text": "После подготовки стены предусмотрен монтаж",
+                 "kind": "claimed_requirement", "sourceIds": ["d1"]},
+            ],
+            "workItems": [],
+        }
+        before = copy.deepcopy(raw)
+        result = build_decision_chain(raw)
+        self.assertEqual(len(result["conditions"]), 1)
+        self.assertEqual(len(result["evaluations"]), 2)
+        self.assertEqual(result["unresolvedEvaluationCount"], 2)
+        self.assertEqual(len(result["proposedConditions"]), 3)
+        self.assertTrue(all(p["status"] == "requires_semantic_review"
+                            and not p["verified"]
+                            for p in result["proposedConditions"]))
+        self.assertTrue(all(p["sourceRefs"] for p in result["proposedConditions"]))
+        self.assertFalse(result["resolution"]["canConclude"])
+        self.assertEqual(raw, before)
+
+    def test_genuine_proposed_requirement_is_retained_as_suggestion_not_lost(self):
+        raw = copy.deepcopy(HEATER)
+        raw["draft"] = {
+            "method": "decision",
+            "constraints": [
+                {"text": "Проверить сроки доставки по соглашению",
+                 "kind": "claimed_requirement", "sourceIds": ["f1"]},
+            ],
+            "workItems": [],
+        }
+        result = build_decision_chain(raw)
+        self.assertEqual(len(result["conditions"]), 1)
+        self.assertEqual(result["proposedConditions"][0]["text"],
+                         "Проверить сроки доставки по соглашению")
+        self.assertEqual(result["proposedConditions"][0]["authority"], "unverified")
+        self.assertEqual(len(result["evaluations"]), 2)
+
+    def test_explicit_criteria_are_evaluated_even_with_conflicting_ai_proposal(self):
+        raw = copy.deepcopy(HEATER)
+        raw["draft"] = {
+            "method": "decision",
+            "constraints": [
+                {"text": "Под вопросом применимость",
+                 "kind": "unclear", "sourceIds": ["f1"]},
+                {"text": "Срок доставки", "kind": "preference", "sourceIds": ["f1"]},
+            ],
+            "workItems": [],
+        }
+        result = build_decision_chain(raw)
+        self.assertEqual(len(result["conditions"]), 1)
+        self.assertEqual(len(result["proposedConditions"]), 1)
+        self.assertEqual(len(result["otherConsiderations"]["preference"]), 1)
+        self.assertFalse(result["conditions"][0]["verified"])
 
     def test_proposed_work_phases_survive_decision_chain_without_becoming_facts(self):
         source = copy.deepcopy(HEATER)
