@@ -434,7 +434,9 @@ const ReasoningView = {
       '<p class="small muted">Условия карты не становятся доказанными автоматически.</p>'+
       '<div class="row wrap"><button class="btn sm" data-act="reasoningInspectCase">Проверить структуру</button>'+
       '<button class="btn sm" data-act="reasoningProposeFormalization">ИИ: предложить модель</button>'+
-      (r.taskKind==='decision'||r.taskKind==='auto'?
+      (r.taskKind==='decision'||
+        (r.taskKind==='auto'&&r.mode!=='research'&&
+          r.nodes.filter(n=>n.type==='alternative').length>=2)?
         '<button class="btn sm" data-act="reasoningDecisionChain">Цепочка решения</button>':'')+
       (r.taskKind==='planning' ?
         '<button class="btn sm" data-act="reasoningEditPlan">Задать правила</button>'+
