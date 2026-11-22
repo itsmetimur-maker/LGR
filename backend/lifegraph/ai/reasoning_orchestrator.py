@@ -36,7 +36,7 @@ def _dependency_review(chain, draft):
     candidates = (draft or {}).get("workDependencies", [])
     warnings = []
     if not isinstance(candidates, list) or len(candidates) > 8:
-        return {"edges": [], "roots": [], "cycle": False,
+        return {"edges": [], "roots": [], "layers": [], "cycle": False,
                 "status": "invalid", "warnings": [
                     "ИИ передала некорректный список зависимостей."
                 ], "verified": False}
@@ -65,25 +65,28 @@ def _dependency_review(chain, draft):
         indegree[b] += 1
         connected.update((a, b))
     roots = sorted(text for text in connected if indegree[text] == 0)
-    frontier = sorted(text for text, degree in indegree.items() if degree == 0)
+    frontier = roots[:]
+    layers = []
     processed = 0
     while frontier:
-        node = frontier.pop(0)
-        processed += 1
-        for to in outgoing[node]:
-            indegree[to] -= 1
-            if indegree[to] == 0:
-                frontier.append(to)
-        frontier.sort()
-    cycle = processed != len(texts)
+        layers.append(frontier[:])
+        processed += len(frontier)
+        next_layer = []
+        for node in frontier:
+            for to in outgoing[node]:
+                indegree[to] -= 1
+                if indegree[to] == 0:
+                    next_layer.append(to)
+        frontier = sorted(next_layer)
+    cycle = processed != len(connected)
     if cycle:
         warnings.append(
             "ИИ предложила цикл зависимостей. Этот порядок не используется."
         )
-        return {"edges": edges, "roots": [], "cycle": True,
+        return {"edges": edges, "roots": [], "layers": [], "cycle": True,
                 "status": "cycle_needs_review", "warnings": warnings,
                 "verified": False}
-    return {"edges": edges, "roots": roots, "cycle": False,
+    return {"edges": edges, "roots": roots, "layers": layers, "cycle": False,
             "status": "ai_proposed" if edges else "not_proposed",
             "warnings": warnings, "verified": False}
 
