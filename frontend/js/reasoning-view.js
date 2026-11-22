@@ -783,9 +783,9 @@ const ReasoningView = {
       '</b>; проверок соответствия без независимого подтверждения: <b>'+
       chain.unresolvedEvaluationCount+'</b>.</p>'+
       (chain.proposedConditions?.length?
-        '<p class="small muted">Дополнительно: '+chain.proposedConditions.length+
-        ' предложений ИИ о возможных условиях; они пока не включены '+
-        'в матрицу проверок.</p>':'')+
+        '<p class="small muted">Отдельно показаны предложения ИИ: '+
+        chain.proposedConditions.length+
+        '. Они пока не включены в матрицу проверок.</p>':'')+
       (chain.options.length?'<p class="small"><b>Рассматриваемые варианты:</b> '+
         chain.options.slice(0,5).map(x=>esc(x.title)).join('; ')+
         (chain.options.length>5?' и другие':'')+'</p>':'')+
