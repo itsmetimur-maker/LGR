@@ -86,9 +86,10 @@ def _decision_agenda(chain):
             item_text = first["text"]
         else:
             action = (
-                "Сначала установить исходные предпосылки для выбора (" +
-                str(len(foundations)) + " задач): " +
-                "; ".join("«" + x["text"] + "»" for x in foundations) + "."
+                "Сначала установить исходные предпосылки для выбора: " +
+                "; ".join("«" + x["text"] + "»" for x in foundations[:3]) +
+                ("; и другие (" + str(len(foundations) - 3) + ")"
+                 if len(foundations) > 3 else "") + "."
             )
             item_type = "prerequisites"
             item_text = "Исходные предпосылки для выбора"
