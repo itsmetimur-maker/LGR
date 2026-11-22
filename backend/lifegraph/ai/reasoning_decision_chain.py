@@ -274,6 +274,12 @@ def build_decision_chain(data):
 
     other = {"process_dependency": [], "preference": [],
              "reported_parameter": []}
+    # A language-model interpretation of a fact, a dialogue response or a
+    # quoted excerpt cannot become an independent evaluation condition merely
+    # because it was labelled "claimed_requirement". Preserve suggestions
+    # separately; only explicitly identified criterion cards have stable
+    # semantics for a per-option evaluation matrix.
+    proposed_checks = []
     ignored_candidate_refs = 0
     candidate_ids = {x["id"] for x in nodes
                      if x["type"] in ("Альтернатива", "Гипотеза")}
@@ -298,12 +304,17 @@ def build_decision_chain(data):
                 target["draftWording"] = item["text"]
                 target["kindStatus"] = "ai_proposal"
             continue
-        checks.append({
-            "id": "draft:condition:" + str(index), "text": item["text"],
-            "detail": "", "kind": item["kind"], "kindStatus": "ai_proposal",
+        proposed_checks.append({
+            "id": "draft:proposal:" + str(index),
+            "text": item["text"], "kind": item["kind"],
             "sourceRefs": refs, "origin": "ai_draft",
-            "authority": "unverified", "applicability": "unknown",
-            "strength": "unclassified", "verified": False,
+            "status": "requires_semantic_review",
+            "reason": (
+                "ИИ предложила условие на основании текста, который не оформлен "
+                "как самостоятельный критерий. Пока неизвестно, является ли "
+                "это требованием, текущим фактом или зависимостью действий."
+            ),
+            "authority": "unverified", "verified": False,
         })
     if len(checks) > MAX_CHECKS:
         raise ValueError("Слишком много критериев для одной проверки (максимум 30).")
@@ -410,6 +421,7 @@ def build_decision_chain(data):
         "task": {"goal": case["task"]["question"],
                  "method": "decision", "scope": case["task"]["scope"]},
         "options": options, "conditions": checks, "evaluations": evaluations,
+        "proposedConditions": proposed_checks,
         "workItems": work, "otherConsiderations": other, "stages": stages,
         "unresolvedChecks": next_checks,
         "unresolvedEvaluationCount": pending_evaluations,
@@ -427,8 +439,9 @@ def build_decision_chain(data):
             "canConclude": False, "reason": next_reason,
         },
         "warnings": [
-            "Критерии из карточек и предложения ИИ являются кандидатами, "
-            "а не установленными обязательными нормами.",
+            "Карточки-критерии остаются неподтверждёнными кандидатами; "
+            "предложения ИИ без карточки-критерия показаны отдельно "
+            "и не включены в матрицу проверки вариантов.",
             "Связь карточек или цитата не подтверждает выполнение условия.",
             "Порядок проверки общий; зависимости конкретных проектных "
             "действий требуют отдельного подтверждения.",
