@@ -35,9 +35,14 @@ def _review_records(data, options, checks):
     options_by_id = {o["id"]: o for o in options}
     checks_by_id = {x["id"]: x for x in checks if x["origin"] == "criterion_card"}
     nodes_by_id = {n["id"]: n for n in data.get("nodes", [])}
-    source_ids = set(nodes_by_id)
-    source_ids.add("task:question")
-    source_ids.update(d["id"] for d in data.get("dialogue", []) if d.get("id"))
+    source_index = {
+        n["id"]: (n["title"], n["body"])
+        for n in data.get("nodes", [])
+    }
+    source_index.update({
+        d["id"]: (d["question"], d.get("answer", ""))
+        for d in data.get("dialogue", []) if d.get("id")
+    })
     applied, stale = {}, 0
     for record in raw:
         if not isinstance(record, dict):
@@ -45,7 +50,7 @@ def _review_records(data, options, checks):
         required = {
             "optionId", "checkId", "optionTitle", "optionDescription",
             "conditionText", "conditionDetail", "finding", "basis",
-            "basisKind", "sourceId",
+            "basisKind", "sourceId", "sourceTitle", "sourceBody",
         }
         if set(record) != required:
             raise ValueError("Оценка должна содержать основание и снимки карточек.")
@@ -57,9 +62,16 @@ def _review_records(data, options, checks):
                 or len(record["optionDescription"]) > 5000
                 or len(record["conditionText"]) > 700
                 or len(record["conditionDetail"]) > 5000
-                or record["sourceId"] not in source_ids
-                and record["sourceId"] != ""):
+                or len(record["sourceTitle"]) > 700
+                or len(record["sourceBody"]) > 5000):
             raise ValueError("Недопустимая оценка или неизвестный источник.")
+        if record["sourceId"]:
+            if (source_index.get(record["sourceId"]) !=
+                    (record["sourceTitle"], record["sourceBody"])):
+                stale += 1
+                continue
+        elif record["sourceTitle"] or record["sourceBody"]:
+            raise ValueError("Без источника нельзя сохранять его снимок.")
         option = options_by_id.get(record["optionId"])
         condition = checks_by_id.get(record["checkId"])
         if (option is None or condition is None or
