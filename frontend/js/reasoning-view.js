@@ -853,6 +853,12 @@ const ReasoningView = {
               esc(edge.reason)+'</p></div>').join('')+
         (dependencyData.cycle?
           '<p class="small">Найден цикл: предлагаемый порядок не используется.</p>':'')+
+        (!dependencyData.cycle&&dependencyData.layers?.length?
+          '<p class="small"><b>Предполагаемая последовательность по связям:</b></p>'+
+          dependencyData.layers.map((layer,i)=>
+            '<p class="small muted" style="margin:5px 0">'+
+              esc(String(i+1))+'. '+layer.map(x=>esc(x)).join('; ')+
+            '</p>').join(''):'')+
         (dependencyData.warnings||[]).map(w=>
           '<p class="small muted">'+esc(w)+'</p>').join('')+
         '<p class="small muted">Это гипотезы ИИ, а не проверенные зависимости. '+
