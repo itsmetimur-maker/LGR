@@ -7,7 +7,7 @@ const ReasoningView = {
   toggleExpertMode(){this.expertMode=!this.expertMode;App.renderView();},
   toolbar(){
     const r=Reasoning.current();
-    if(!r)return '<button class="btn primary" data-act="reasoningNew">+ Новое рассуждение</button><label class="btn">Импорт JSON<input type="file" accept=".json,application/json" data-ch="reasoningImport" hidden></label>';
+    if(!r)return '<button class="btn primary" data-act="reasoningNew">+ Новая задача</button><label class="btn">Импорт JSON<input type="file" accept=".json,application/json" data-ch="reasoningImport" hidden></label>';
     const types=Object.entries(Reasoning.NODE_TYPES).map(x=>'<option value="'+x[0]+'">'+x[1]+'</option>').join('');
     return '<button class="btn" data-act="reasoningBack">← Все задачи</button>'+
       '<button class="btn sm" data-act="reasoningToggleExpert">'+
@@ -28,7 +28,7 @@ const ReasoningView = {
     const items=Reasoning.items(),r=Reasoning.current();
     if(!r){
       const cards=items.map(x=>'<button class="reasoning-item" data-act="reasoningOpen" data-id="'+Reasoning.esc(x.id)+'"><h3>'+Reasoning.esc(x.title)+'</h3><p>'+Reasoning.esc(x.question||'Исходный вопрос не задан')+'</p><div class="row wrap"><span class="pill">'+Reasoning.MODES[x.mode]+'</span><span class="pill">'+Reasoning.STATUSES[x.status]+'</span><span class="pill">'+x.nodes.length+' карточек · '+x.edges.length+' связей</span></div></button>').join('');
-      return '<div class="reasoning-list"><div class="row" style="margin-bottom:14px"><div><h2 style="margin:0 0 4px">Рабочие рассуждения</h2><div class="muted small">Самостоятельные исследования и решения, отдельно от основного графа LifeGraph</div></div><span style="flex:1"></span><button class="btn primary" data-act="reasoningNew">+ Новое рассуждение</button></div>'+(cards?'<div class="reasoning-list-grid">'+cards+'</div>':'<div class="reasoning-empty"><div><div style="font-size:34px;margin-bottom:8px">⌘</div><b>Пока нет рассуждений</b><p>Создайте первое пространство для исследования вопроса или проработки решения.</p><button class="btn primary" data-act="reasoningNew">Создать рассуждение</button></div></div>')+'</div>';
+      return '<div class="reasoning-list"><div class="row" style="margin-bottom:14px"><div><h2 style="margin:0 0 4px">Задачи и решения</h2><div class="muted small">Самостоятельные исследования и решения, отдельно от основного графа LifeGraph</div></div><span style="flex:1"></span><button class="btn primary" data-act="reasoningNew">+ Новая задача</button></div>'+(cards?'<div class="reasoning-list-grid">'+cards+'</div>':'<div class="reasoning-empty"><div><div style="font-size:34px;margin-bottom:8px">⌘</div><b>Пока нет задач</b><p>Создайте первое пространство для исследования вопроса или проработки решения.</p><button class="btn primary" data-act="reasoningNew">Создать задачу</button></div></div>')+'</div>';
     }
     const n=Reasoning.selectedNode();
     const edges=n?r.edges.filter(e=>e.source===n.id||e.target===n.id):[];
@@ -52,7 +52,7 @@ const ReasoningView = {
     document.querySelectorAll('#view [data-rech]').forEach(el=>el.addEventListener('change',()=>{Reasoning.updateEdge(el.dataset.id,{[el.dataset.rech]:el.value});App.renderView();}));
   },
   createDialog(){
-    UI.open('<h3>Новое рассуждение</h3><label class="fld"><span>Название</span><input class="inp" id="rTitle" autofocus placeholder="Например: Как организовать мастерскую?"></label><label class="fld"><span>Исходный вопрос</span><textarea class="inp" id="rQuestion" rows="3" placeholder="Что предстоит понять или решить?"></textarea></label><label class="fld"><span>Режим</span><select class="inp" id="rMode"><option value="goal">Целевое</option><option value="research">Исследовательское</option></select></label><div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="rCreate">Создать</button></div>');
+    UI.open('<h3>Новая задача</h3><label class="fld"><span>Название</span><input class="inp" id="rTitle" autofocus placeholder="Например: Как организовать мастерскую?"></label><label class="fld"><span>Исходный вопрос</span><textarea class="inp" id="rQuestion" rows="3" placeholder="Что предстоит понять или решить?"></textarea></label><label class="fld"><span>Режим</span><select class="inp" id="rMode"><option value="goal">Целевое</option><option value="research">Исследовательское</option></select></label><div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="rCreate">Создать</button></div>');
     document.getElementById('rCreate').onclick=()=>{const title=document.getElementById('rTitle').value.trim();if(!title)return document.getElementById('rTitle').focus();Reasoning.create({title,question:document.getElementById('rQuestion').value,mode:document.getElementById('rMode').value});UI.close();App.renderView();};
   },
   addSemanticCandidate(type) {
@@ -1527,7 +1527,7 @@ const ReasoningView = {
     }
   },
   exportCurrent(){const r=Reasoning.current();if(!r)return;download(JSON.stringify({format:'lifegraph-reasoning',version:1,exportedAt:new Date().toISOString(),items:[r]},null,2),'reasoning-'+r.id+'.json','application/json');},
-  importFile(input){const file=input.files&&input.files[0];if(!file)return;const reader=new FileReader();reader.onload=()=>{try{Reasoning.importJSON(reader.result,false);App.renderView();toast('Рассуждения импортированы');}catch(e){toast('Импорт не выполнен: '+e.message,'bad');}};reader.readAsText(file);input.value='';},
+  importFile(input){const file=input.files&&input.files[0];if(!file)return;const reader=new FileReader();reader.onload=()=>{try{Reasoning.importJSON(reader.result,false);App.renderView();toast('Задачи импортированы');}catch(e){toast('Импорт не выполнен: '+e.message,'bad');}};reader.readAsText(file);input.value='';},
   async removeCurrent(){const r=Reasoning.current();if(r&&await UI.confirm('Удалить рассуждение «'+r.title+'» вместе со всеми карточками и связями?','Удалить')){Reasoning.remove(r.id);App.renderView();}},
   finish(){Reasoning.update({status:'completed'});App.renderView();}
 };
