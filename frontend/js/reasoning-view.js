@@ -2,12 +2,27 @@
 
 /* Экран рассуждений. Все операции работают только с автономной моделью Reasoning. */
 const ReasoningView = {
-  title:'Рассуждения',
+  title:'Задачи и решения',
+  expertMode:false,
+  toggleExpertMode(){this.expertMode=!this.expertMode;App.renderView();},
   toolbar(){
     const r=Reasoning.current();
     if(!r)return '<button class="btn primary" data-act="reasoningNew">+ Новое рассуждение</button><label class="btn">Импорт JSON<input type="file" accept=".json,application/json" data-ch="reasoningImport" hidden></label>';
     const types=Object.entries(Reasoning.NODE_TYPES).map(x=>'<option value="'+x[0]+'">'+x[1]+'</option>').join('');
-    return '<button class="btn" data-act="reasoningBack">← Все рассуждения</button><select class="inp sm" id="reasoningNewType" title="Тип новой карточки">'+types+'</select><button class="btn primary" data-act="reasoningNewNode">+ Карточка</button><button class="btn" data-act="reasoningAddEdge">+ Связь</button><button class="btn" data-act="reasoningAnalyze">Разобрать карту</button><button class="btn" data-act="reasoningWebChat">Разобрать в чате</button><button class="btn" data-act="reasoningChatSettings">Настройки чата</button><button class="btn" data-act="reasoningCopyPrompt">Скопировать промпт</button><button class="btn" data-act="reasoningExport">Экспорт</button><label class="btn">Импорт<input type="file" accept=".json,application/json" data-ch="reasoningImport" hidden></label><button class="btn danger" data-act="reasoningDelete">Удалить</button>';
+    return '<button class="btn" data-act="reasoningBack">← Все задачи</button>'+
+      '<button class="btn sm" data-act="reasoningToggleExpert">'+
+      (this.expertMode?'Скрыть экспертные инструменты':'Экспертные инструменты')+'</button>'+
+      (this.expertMode?'<select class="inp sm" id="reasoningNewType" title="Тип новой карточки">'+types+'</select>'+
+        '<button class="btn" data-act="reasoningNewNode">+ Карточка</button>'+
+        '<button class="btn" data-act="reasoningAddEdge">+ Связь</button>'+
+        '<button class="btn" data-act="reasoningAnalyze">Разобрать карту</button>'+
+        '<button class="btn" data-act="reasoningWebChat">Разобрать в чате</button>'+
+        '<button class="btn" data-act="reasoningChatSettings">Настройки чата</button>'+
+        '<button class="btn" data-act="reasoningCopyPrompt">Скопировать промпт</button>'+
+        '<button class="btn" data-act="reasoningExport">Экспорт</button>'+
+        '<label class="btn">Импорт<input type="file" accept=".json,application/json" '+
+        'data-ch="reasoningImport" hidden></label>'+
+        '<button class="btn danger" data-act="reasoningDelete">Удалить</button>':'');
   },
   render(){
     const items=Reasoning.items(),r=Reasoning.current();
@@ -727,21 +742,29 @@ const ReasoningView = {
   methodPanel(r) {
     const selection=Reasoning.TASK_KINDS[r.taskKind]||'Автоматически';
     return '<div class="card" style="margin:10px 0;padding:10px">'+
-      '<b>Метод решения:</b> '+Reasoning.esc(selection)+
-      '<p class="small muted">Условия карты не становятся доказанными автоматически.</p>'+
-      '<div class="row wrap"><button class="btn sm" data-act="reasoningInspectCase">Проверить структуру</button>'+
-      '<button class="btn sm" data-act="reasoningProposeFormalization">ИИ: предложить модель</button>'+
-      (r.taskKind==='decision'||
-        (r.taskKind==='auto'&&r.mode!=='research'&&
-          r.nodes.filter(n=>n.type==='alternative').length>=2)?
-        '<button class="btn sm" data-act="reasoningDecisionChain">Цепочка решения</button>':'')+
-      (r.taskKind==='planning' ?
-        '<button class="btn sm" data-act="reasoningEditPlan">Задать правила</button>'+
-        (r.formalPlan?'<button class="btn sm primary" data-act="reasoningSolvePlan">Найти план</button>':'') : '')+
-      '</div><div id="reasoningCaseReport">'+this.casePanel(r)+'</div>'+
-      '<div id="reasoningFormalizationReport">'+this.formalizationPanel(r)+'</div>'+
-      '<div id="reasoningDecisionChainReport">'+this.decisionChainPanel(r)+'</div>'+
-      '<div id="reasoningPlanReport">'+this.planPanel(r)+'</div></div>';
+      '<button class="btn primary reasoning-guidance-action" data-act="reasoningRunOrchestrator">'+
+        'Исследовать и найти решение</button>'+
+      '<p class="small muted">LGR последовательно выполнит доступные проверки. '+
+        'Неподтверждённые сведения не станут доказательствами.</p>'+
+      '<div id="reasoningOrchestrationReport" aria-live="polite">'+
+        this.orchestrationPanel(r)+'</div>'+
+      (this.expertMode?
+        '<div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px">'+
+        '<b>Экспертная диагностика</b>'+
+        '<p class="small muted">Способ рассуждения: '+Reasoning.esc(selection)+'</p>'+
+        '<div class="row wrap"><button class="btn sm" data-act="reasoningInspectCase">Проверить структуру</button>'+
+        '<button class="btn sm" data-act="reasoningProposeFormalization">ИИ: предложить модель</button>'+
+        (r.taskKind==='decision'||
+          (r.taskKind==='auto'&&r.nodes.filter(n=>n.type==='alternative').length>=2)?
+          '<button class="btn sm" data-act="reasoningDecisionChain">Цепочка решения</button>':'')+
+        (r.taskKind==='planning'?
+          '<button class="btn sm" data-act="reasoningEditPlan">Задать правила</button>'+
+          (r.formalPlan?'<button class="btn sm" data-act="reasoningSolvePlan">Найти план</button>':''):'')+
+        '</div><div id="reasoningCaseReport">'+this.casePanel(r)+'</div>'+
+        '<div id="reasoningFormalizationReport">'+this.formalizationPanel(r)+'</div>'+
+        '<div id="reasoningDecisionChainReport">'+this.decisionChainPanel(r)+'</div>'+
+        '<div id="reasoningPlanReport">'+this.planPanel(r)+'</div></div>':'')+
+      '</div>';
   },
   casePanel(r) {
     const s=this.caseReports.get(r.id);
