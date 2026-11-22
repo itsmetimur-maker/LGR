@@ -377,7 +377,9 @@ const ReasoningView = {
             (row.linkedInMap?' (есть связь в карте, это не доказательство)':'')+
             (review?'<div class="muted">Основание, сообщённое пользователем: '+
               esc(review.basis)+
-              (review.sourceId?'; ссылка: '+esc(review.sourceId):'')+
+              (review.sourceId?'; ссылка: '+esc(review.sourceTitle||review.sourceId):'')+
+              (review.sourceReliability==='candidate_not_independent'?
+                ' (описание альтернативы не является независимым основанием)':'')+
               '. Не подтверждено независимо.</div>':'')+
             (criterion?.origin==='criterion_card'?
               '<button class="btn sm" data-act="reasoningRecordDecisionAssessment" '+
