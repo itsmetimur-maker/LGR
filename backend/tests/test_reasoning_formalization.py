@@ -347,6 +347,59 @@ class FormalizationTest(unittest.TestCase):
             self.assertTrue(any("не определила порядок" in w
                                 for w in draft["auditWarnings"]))
 
+    def test_proposed_work_dependencies_keep_source_text_and_uncertainty(self):
+        response = answer()
+        response["missing"] = [
+            "Получить исходные параметры", "Разработать конфигурацию",
+            "Сравнить подходящие варианты",
+        ]
+        response["missingTypes"] = [
+            "input_needed", "design_variable", "analysis_needed",
+        ]
+        response["workPhases"] = ["foundation", "design", "evaluation"]
+        response["workDependencies"] = [
+            {"before": "Получить исходные параметры",
+             "after": "Разработать конфигурацию",
+             "reason": "Нельзя проверить конкретные ограничения без параметров."},
+            {"before": "Разработать конфигурацию",
+             "after": "Сравнить подходящие варианты",
+             "reason": "Сравнение предполагает определённые варианты."},
+        ]
+        ai, calls = fake_ai(response)
+        source = copy.deepcopy(HEATER)
+        result = propose_formalization(ai, source)
+        self.assertEqual(len(result["workDependencies"]), 2)
+        self.assertEqual(result["workDependencies"][0]["status"], "ai_proposal")
+        self.assertTrue(all(x["verified"] is False
+                            for x in result["workDependencies"]))
+        self.assertEqual(result["workDependencies"][1]["after"],
+                         "Сравнить подходящие варианты")
+        self.assertIn("workDependencies", calls[0][1]["schema"]["required"])
+        self.assertEqual(source, HEATER)
+
+    def test_untraceable_or_self_referential_work_dependencies_are_ignored(self):
+        response = answer()
+        response["missing"] = ["Сбор данных", "Сравнение"]
+        response["missingTypes"] = ["input_needed", "analysis_needed"]
+        response["workDependencies"] = [
+            {"before": "Сбор данных", "after": "Сравнение",
+             "reason": "Варианты нужно оценить после сбора данных."},
+            {"before": "Неизвестный этап", "after": "Сравнение",
+             "reason": "Выдуманный источник."},
+            {"before": "Сбор данных", "after": "Сбор данных",
+             "reason": "Самоссылка."},
+        ]
+        ai, _ = fake_ai(response)
+        result = propose_formalization(ai, HEATER)
+        self.assertEqual(len(result["workDependencies"]), 1)
+        self.assertEqual(result["workDependencies"][0]["before"], "Сбор данных")
+        self.assertTrue(any("связь" in x for x in result["auditWarnings"]))
+
+    def test_legacy_response_without_work_dependencies_is_accepted(self):
+        ai, _ = fake_ai(answer())
+        result = propose_formalization(ai, HEATER)
+        self.assertEqual(result["workDependencies"], [])
+
     def test_missing_items_are_not_all_questions_to_user(self):
         response = answer()
         response["missing"] = [
