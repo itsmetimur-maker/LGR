@@ -179,14 +179,34 @@ def _decision_agenda(chain, draft=None):
                          else "prerequisite")
             item_text = first["text"]
         else:
-            action = (
-                "Сначала установить исходные предпосылки для выбора: " +
-                "; ".join("«" + x["text"] + "»" for x in foundations[:3]) +
-                ("; и другие (" + str(len(foundations) - 3) + ")"
-                 if len(foundations) > 3 else "") + "."
-            )
-            item_type = "prerequisites"
-            item_text = "Исходные предпосылки для выбора"
+            connected = set()
+            for edge in dependency_review["edges"]:
+                connected.update((edge["before"], edge["after"]))
+            first_roots = [
+                x for x in foundations if x["text"] in dependency_review["roots"]
+            ]
+            if (dependency_review["status"] == "ai_proposed" and
+                    len(first_roots) == 1 and
+                    all(x["text"] in connected for x in foundations)):
+                # Every proposed foundation participates in a DAG and exactly
+                # one is its root. This explains a *suggested*, not verified,
+                # first step; no map graph edge is created.
+                item_text = first_roots[0]["text"]
+                action = (
+                    "По предложенной ИИ зависимости сначала рассмотреть: «" +
+                    item_text + "». Причинную необходимость нужно проверить."
+                )
+                item_type = "dependency_proposal"
+                agenda["orderStatus"] = "ai_dependency_proposed"
+            else:
+                action = (
+                    "Сначала установить исходные предпосылки для выбора: " +
+                    "; ".join("«" + x["text"] + "»" for x in foundations[:3]) +
+                    ("; и другие (" + str(len(foundations) - 3) + ")"
+                     if len(foundations) > 3 else "") + "."
+                )
+                item_type = "prerequisites"
+                item_text = "Исходные предпосылки для выбора"
         agenda["next"] = {
             "type": item_type, "text": item_text, "action": action,
             "rationale": (
