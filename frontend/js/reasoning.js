@@ -54,6 +54,20 @@ const Reasoning = (() => {
           ([text,kind])=>text.length>0&&text.length<=250&&
             ['input_needed','verification_needed','design_variable',
               'analysis_needed','unclear'].includes(kind))):{},
+      decisionAssessments:(Array.isArray(r.decisionAssessments)?
+        r.decisionAssessments.filter(x=>x&&typeof x==='object'&&
+          typeof x.optionId==='string'&&typeof x.checkId==='string'&&
+          typeof x.optionTitle==='string'&&typeof x.optionDescription==='string'&&
+          typeof x.conditionText==='string'&&typeof x.conditionDetail==='string'&&
+          ['undetermined','appears_met','appears_unmet','not_applicable'].includes(x.finding)&&
+          ['user_statement','observation','document','calculation'].includes(x.basisKind)&&
+          typeof x.basis==='string'&&typeof x.sourceId==='string'&&
+          x.basis.length>0&&x.basis.length<=1800).slice(-400).map(x=>({
+            optionId:x.optionId,checkId:x.checkId,optionTitle:x.optionTitle,
+            optionDescription:x.optionDescription,conditionText:x.conditionText,
+            conditionDetail:x.conditionDetail,finding:x.finding,
+            basisKind:x.basisKind,basis:x.basis,sourceId:x.sourceId
+          })):[]),
       status:STATUSES[r.status]?r.status:'open', result:RESULTS[r.result]?r.result:'',
       createdAt:r.createdAt || now(), updatedAt:r.updatedAt || now(),
       dialogue:(Array.isArray(r.dialogue)?r.dialogue:[]).filter(x=>x && typeof x.question==='string')
