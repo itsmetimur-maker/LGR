@@ -566,11 +566,17 @@ const ReasoningView = {
       if(!Object.hasOwn(findings,finding)||!Object.hasOwn(basisKinds,basisKind))
         return toast('Выберите допустимую оценку и основание.','bad');
       if(!basis)return toast('Опишите конкретное основание оценки.','bad');
+      const sourceNode=r.nodes.find(n=>n.id===sourceId);
+      const sourceDialogue=(r.dialogue||[]).find(d=>d.id===sourceId);
+      const sourceTitle=sourceNode?.title||sourceDialogue?.question||'';
+      const sourceBody=sourceNode?.body||sourceDialogue?.answer||'';
+      if(sourceId&&!sourceNode&&!sourceDialogue)
+        return toast('Указанный источник уже недоступен.','bad');
       saveRecord({
         optionId:optNode.id,checkId:checkNode.id,
         optionTitle:optNode.title,optionDescription:optNode.body||'',
         conditionText:checkNode.title,conditionDetail:checkNode.body||'',
-        finding,basis,basisKind,sourceId
+        finding,basis,basisKind,sourceId,sourceTitle,sourceBody
       });
     };
     if(previous)document.getElementById('reasoningAssessDelete').onclick=()=>saveRecord(null);
