@@ -223,7 +223,7 @@ def _draft_items(data, available_ids):
         phase = item.get("phase", "undetermined")
         if (not isinstance(title, str) or not title.strip()
                 or len(title) > 250 or kind not in WORK_KINDS
-                or phase not in WORK_PHASES):
+                or not isinstance(phase, str) or phase not in WORK_PHASES):
             raise ValueError("Некорректная классификация следующего действия.")
         clean_work.append({
             "text": title.strip(), "kind": kind,
