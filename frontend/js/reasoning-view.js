@@ -35,7 +35,7 @@ const ReasoningView = {
     const edges=n?r.edges.filter(e=>e.source===n.id||e.target===n.id):[];
     let inspector='';
     if(n){
-      inspector='<h3>Карточка</h3><label class="fld"><span>Тип</span><select class="inp" data-rnch="type">'+Object.entries(Reasoning.NODE_TYPES).map(x=>'<option value="'+x[0]+'" '+(n.type===x[0]?'selected':'')+'>'+x[1]+'</option>').join('')+'</select></label><label class="fld"><span>Название</span><input class="inp" data-rnch="title" value="'+Reasoning.esc(n.title)+'"></label><label class="fld"><span>Содержание</span><textarea class="inp" rows="7" data-rnch="body">'+Reasoning.esc(n.body)+'</textarea></label><div class="section-title">Связи карточки ('+edges.length+')</div>';
+      inspector='<h3>Рабочая область</h3><div class="section-title">Карточка</div><label class="fld"><span>Тип</span><select class="inp" data-rnch="type">'+Object.entries(Reasoning.NODE_TYPES).map(x=>'<option value="'+x[0]+'" '+(n.type===x[0]?'selected':'')+'>'+x[1]+'</option>').join('')+'</select></label><label class="fld"><span>Название</span><input class="inp" data-rnch="title" value="'+Reasoning.esc(n.title)+'"></label><label class="fld"><span>Содержание</span><textarea class="inp" rows="7" data-rnch="body">'+Reasoning.esc(n.body)+'</textarea></label><div class="section-title">Связи карточки ('+edges.length+')</div>';
       inspector+=edges.map(e=>{const other=r.nodes.find(x=>x.id===(e.source===n.id?e.target:e.source));return '<div class="lnk"><span class="nm" style="white-space:normal">'+(e.source===n.id?'→':'←')+' '+Reasoning.esc(Reasoning.EDGE_TYPES[e.type])+' · '+Reasoning.esc(other?.title||'карточка удалена')+'</span><button class="btn sm ghost danger" data-act="reasoningDeleteEdge" data-id="'+Reasoning.esc(e.id)+'">×</button></div><label class="fld"><span>Тип связи</span><select class="inp" data-rech="type" data-id="'+Reasoning.esc(e.id)+'">'+Object.entries(Reasoning.EDGE_TYPES).map(x=>'<option value="'+x[0]+'" '+(e.type===x[0]?'selected':'')+'>'+x[1]+'</option>').join('')+'</select></label><label class="fld"><span>Контекст связи</span><textarea class="inp" rows="2" data-rech="context" data-id="'+Reasoning.esc(e.id)+'">'+Reasoning.esc(e.context)+'</textarea></label>';}).join('')||'<div class="small muted">Связей пока нет</div>';
       inspector+='<button class="btn sm danger" style="margin-top:14px" data-act="reasoningDeleteNode" data-id="'+Reasoning.esc(n.id)+'">Удалить карточку</button>';
     }else{
@@ -55,7 +55,7 @@ const ReasoningView = {
       workspace.setAttribute('aria-label','Рабочая область');
       navItems.insertAdjacentElement('afterend',workspace);
     }
-    workspace.innerHTML=this.workspaceHtml||'';
+    workspace.innerHTML=this.workspaceHtml||'<h3>Рабочая область</h3><p class="small muted">Откройте задачу, чтобы увидеть её карточки.</p>';
     if(!Reasoning.current())return;
     ReasoningGraph.mount('reasoningCy');
     document.querySelectorAll('#view [data-rch]').forEach(el=>el.addEventListener('change',()=>{Reasoning.update({[el.dataset.rch]:el.value});App.renderView();}));
