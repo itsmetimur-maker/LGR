@@ -1,10 +1,24 @@
 
 /* ---------- Рассуждения: изолированная рабочая область ---------- */
-#app.reasoning-mode{grid-template-columns:212px minmax(0,1fr) 0;grid-template-rows:minmax(0,1fr) 0}
+#app.reasoning-mode{grid-template-columns:300px minmax(0,1fr) 0;grid-template-rows:minmax(0,1fr) 0}
 #app.reasoning-mode #panel,#app.reasoning-mode #chat{display:none}
 #app.reasoning-mode #main{grid-column:2;grid-row:1;min-height:0}
 #app.reasoning-mode #view{padding:0;overflow:hidden;display:flex!important;flex-direction:column;min-height:0}
 #app.reasoning-mode #topbar{min-height:54px}
+/* Свойства выбранной карточки — под навигацией LifeGraph слева. */
+#app.reasoning-mode #nav .nav-spacer{flex:0}
+#reasoningWorkspaceSidebar{display:none}
+#app.reasoning-mode #reasoningWorkspaceSidebar:not(:empty){
+  display:block;flex:1;min-height:0;overflow:auto;
+  margin-top:12px;padding:14px 8px 8px;
+  border-top:1px solid var(--border);overflow-wrap:anywhere;
+}
+#reasoningWorkspaceSidebar h3{font-size:14px;margin:0 0 10px}
+#reasoningWorkspaceSidebar .fld{margin-bottom:10px}
+#reasoningWorkspaceSidebar .fld>span{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+#reasoningWorkspaceSidebar .section-title{margin-top:14px}
+#reasoningWorkspaceSidebar .btn{margin:2px 2px 2px 0}
+
 .reasoning-shell{display:flex;flex-direction:column;min-height:0;height:100%;background:var(--bg)}
 .reasoning-head{padding:14px 18px 10px;background:var(--surface);border-bottom:1px solid var(--border)}
 .reasoning-meta{display:grid;grid-template-columns:minmax(180px,1.4fr) minmax(150px,1fr) minmax(160px,1fr) minmax(180px,1fr);gap:8px;margin-top:10px}
@@ -38,13 +52,16 @@
 .reasoning-type-dot{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
 .reasoning-inspector .btn{margin:2px 2px 2px 0}
 @media(max-width:900px){
-  #app.reasoning-mode{grid-template-columns:58px minmax(0,1fr) 0}
+  #app.reasoning-mode{grid-template-columns:260px minmax(0,1fr) 0}
   #app.reasoning-mode #nav{padding:10px 5px}
-  #app.reasoning-mode #nav .logo span,#app.reasoning-mode #nav .lbl,#app.reasoning-mode #nav .kbd,#app.reasoning-mode #nav .nav-foot{display:none}
+  #app.reasoning-mode #nav .logo span,#app.reasoning-mode #nav .lbl{display:inline}
+  #app.reasoning-mode #nav .kbd{display:none}
   .reasoning-work{grid-template-columns:minmax(0,1fr) 290px}
   .reasoning-meta{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:620px){
+  #app.reasoning-mode{grid-template-columns:220px minmax(0,1fr) 0}
+  #app.reasoning-mode #reasoningWorkspaceSidebar:not(:empty){padding:10px 5px}
   .reasoning-work{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(260px,1fr) auto}
   .reasoning-inspector{max-height:34vh;border-left:0;border-top:1px solid var(--border)}
   .reasoning-meta{grid-template-columns:minmax(0,1fr)}
