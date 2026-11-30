@@ -419,6 +419,13 @@ const Act = {
   day: d => { App.day = d.d === '0' ? todayISO() : addDays(App.day, +d.d); if (App.day > todayISO()) App.day = todayISO(); App.renderView(); },
   openDay: d => { App.day = d.d; App.setView('today'); },
   journalNodes: d => UI.journalNodes(d.d),
+  journalUnlink: d => {
+    const entry = D.s.journal[d.d];
+    if (!entry || !(entry.nodeIds || []).includes(d.id)) return;
+    Ops.setJournalNodes(d.d, entry.nodeIds.filter(id => id !== d.id));
+    App.renderView();
+    toast('Привязка снята', null, true);
+  },
   journalOpen: d => { App.day = d.d; App.setView('journal'); },
   review: () => UI.review(),
   imp: d => Ops.updateNode(d.id, {importance: +d.v}, `Важность «${D.node(d.id).title}»: ${d.v}`),

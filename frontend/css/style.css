@@ -275,3 +275,9 @@ svg text{font-family:var(--font)}
 @media (max-width:760px){#toolbar .graph-layouts,#toolbar .graph-scopes{order:2}.graph-cross{display:none}.graph-node-actions{transform:scale(.92);transform-origin:top left}}
 
 #graphWrap:fullscreen #panel{display:block;right:0;width:min(360px,40vw);top:0;bottom:0;z-index:25}
+/* Тематическая привязка записи: название открывает узел, крестик снимает только связь. */
+.journal-node-chip{display:inline-flex;align-items:center;max-width:100%;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+.journal-node-chip>.btn{border:0;border-radius:0;margin:0}
+.journal-node-chip>.btn:first-child{min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.journal-node-chip>.journal-node-unlink{flex:none;padding:3px 8px;font-size:15px;line-height:1.2;color:var(--muted)}
+.journal-node-chip>.journal-node-unlink:hover{color:var(--bad);background:var(--surface2)}

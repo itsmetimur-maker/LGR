@@ -15,13 +15,13 @@ function renderMentions(text){
 }
 
 // Связанные элементы — явная тематическая привязка всей дневниковой записи, не причинная связь.
-function journalNodeChips(entry){
+function journalNodeChips(entry, date){
   return (entry?.nodeIds || []).map(id => D.node(id)).filter(Boolean).map(n =>
-    `<button class="btn sm" data-act="sel" data-id="${esc(n.id)}" title="Открыть свойства элемента">${esc(n.title)}${n.archived ? ' (архив)' : ''}</button>`
+    `<span class="journal-node-chip"><button class="btn sm" data-act="sel" data-id="${esc(n.id)}" title="Открыть свойства элемента">${esc(n.title)}${n.archived ? ' (архив)' : ''}</button><button class="btn sm ghost journal-node-unlink" data-act="journalUnlink" data-d="${esc(date)}" data-id="${esc(n.id)}" title="Снять привязку" aria-label="Снять привязку: ${esc(n.title)}">×</button></span>`
   ).join('');
 }
 function journalNodeControls(date){
-  const chips = journalNodeChips(D.s.journal[date]);
+  const chips = journalNodeChips(D.s.journal[date], date);
   return `<div class="row wrap" style="margin-top:8px">${chips}<button class="btn sm" data-act="journalNodes" data-d="${esc(date)}">Связать с элементами</button></div>`;
 }
 
@@ -223,7 +223,7 @@ const Views = {
         <div class="card"><h3>Последние ${weeks} недель <span class="sub">полоска снизу — есть запись</span></h3>
           <div style="display:flex;gap:8px"><div class="heat" style="grid-template-rows:repeat(7,14px)">${WD.map(w=>`<span class="faint" style="font-size:9px;line-height:14px">${w}</span>`).join('')}</div><div class="heat">${cells}</div></div>
           <div class="section-title">Записи ${q ? '· найдено ' + feed.length : ''}</div>
-          ${feed.map(([dd, x]) => `<div class="entry"><div class="row"><a href="#" data-act="jDay" data-d="${dd}"><b>${fmtDateY(dd)}</b></a><span class="faint small">${WD[weekday(dd)-1]}</span>${x.type ? `<span class="pill acc">${JOURNAL_TYPES[x.type]}</span>` : ''}${(x.tags || []).map(t => `<span class="tag">#${esc(t)}</span>`).join('')}</div><div style="margin-top:4px;white-space:pre-wrap">${renderMentions(x.text)}</div>${x.nodeIds?.length ? '<div class="row wrap" style="margin-top:6px">' + journalNodeChips(x) + '</div>' : ''}</div>`).join('') || '<div class="empty">Записей нет</div>'}
+          ${feed.map(([dd, x]) => `<div class="entry"><div class="row"><a href="#" data-act="jDay" data-d="${dd}"><b>${fmtDateY(dd)}</b></a><span class="faint small">${WD[weekday(dd)-1]}</span>${x.type ? `<span class="pill acc">${JOURNAL_TYPES[x.type]}</span>` : ''}${(x.tags || []).map(t => `<span class="tag">#${esc(t)}</span>`).join('')}</div><div style="margin-top:4px;white-space:pre-wrap">${renderMentions(x.text)}</div>${x.nodeIds?.length ? '<div class="row wrap" style="margin-top:6px">' + journalNodeChips(x, dd) + '</div>' : ''}</div>`).join('') || '<div class="empty">Записей нет</div>'}
         </div>
         <div class="card" style="position:sticky;top:0"><h3>${fmtDateY(d)} <span class="sub">${['','пн','вт','ср','чт','пт','сб','вс'][weekday(d)]}</span></h3>
           <label class="fld"><span>Запись</span><textarea class="inp" rows="6" data-ch="jText" data-d="${d}" placeholder="Нет записи за этот день">${esc(e?.text || '')}</textarea></label>
