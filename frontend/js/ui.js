@@ -206,7 +206,11 @@ const Panel = {
   },
   hist(n){
     const items = D.s.log.filter(l => (l.ids || []).includes(n.id));
-    return items.map(l => `<div class="log-item"><time>${fmtTime(l.t)}</time><span>${l.origin==='ai'?'<span class="pill acc">ИИ</span> ':''}${esc(l.label)}</span></div>`).join('') || '<div class="muted small">Изменений пока нет. Здесь появляется каждое действие с этим узлом — включая изменения, сделанные через ИИ-чат.</div>';
+    const observations = Object.entries(D.s.journal).filter(([, e]) => (e.nodeIds || []).includes(n.id)).sort((a,b) => b[0].localeCompare(a[0]));
+    const linked = `<div class="section-title">Связанные записи журнала ${observations.length ? '· ' + observations.length : ''}</div>` +
+      (observations.slice(0, 20).map(([date, e]) => `<div class="entry"><button class="btn sm" data-act="journalOpen" data-d="${esc(date)}">${fmtDateY(date)} →</button><div style="white-space:pre-wrap;margin-top:5px">${esc(e.text.length > 240 ? e.text.slice(0,240) + '…' : e.text)}</div></div>`).join('') || '<div class="muted small">Нет связанных записей. Привязка необязательна.</div>') +
+      (observations.length > 20 ? '<div class="muted small">Показаны 20 последних записей. Остальные доступны в журнале по названию элемента.</div>' : '');
+    return linked + '<div class="section-title">Изменения узла</div>' + (items.map(l => `<div class="log-item"><time>${fmtTime(l.t)}</time><span>${l.origin==='ai'?'<span class="pill acc">ИИ</span> ':''}${esc(l.label)}</span></div>`).join('') || '<div class="muted small">Изменений пока нет. Здесь появляется каждое действие с этим узлом — включая изменения, сделанные через ИИ-чат.</div>');
   },
   edge(e){
     if (!e) return this.overview(); const a = D.node(e.source), b = D.node(e.target);
@@ -225,6 +229,27 @@ const Panel = {
 
 /* ================= Диалоги ================= */
 const UI = {
+  journalNodes(date){
+    const entry = D.s.journal[date];
+    if (!entry || !entry.text.trim()) return toast('Сначала внесите текст записи');
+    const chosen = new Set(entry.nodeIds || []);
+    const candidates = D.nodes(undefined, true).filter(n => !n.archived || chosen.has(n.id)).sort((a,b) => a.title.localeCompare(b.title, 'ru'));
+    this.open(`<h3>Связанные элементы · ${fmtDateY(date)}</h3>
+      <div class="muted small" style="margin-bottom:8px">Выберите, к каким существующим элементам относится запись. Это не означает, что между ними доказано влияние.</div>
+      <input class="inp" id="journalNodeSearch" placeholder="Найти элемент…" autofocus>
+      <div id="journalNodeOptions" style="max-height:300px;overflow:auto;margin-top:10px"></div>
+      <div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="journalNodeSave">Сохранить</button></div>`);
+    const search = $('#journalNodeSearch'), list = $('#journalNodeOptions');
+    const render = () => {
+      const q = norm(search.value);
+      list.innerHTML = candidates.filter(n => !q || norm(n.title + ' ' + (TYPES[n.type]?.label || '')).includes(q)).map(n =>
+        `<label class="chk" style="display:flex;padding:5px 0"><input type="checkbox" value="${esc(n.id)}" ${chosen.has(n.id) ? 'checked' : ''}> ${esc(n.title)} <span class="faint small">${esc(TYPES[n.type]?.label || n.type)}${n.archived ? ' · архив' : ''}</span></label>`
+      ).join('') || '<div class="muted small">Элементы не найдены</div>';
+    };
+    list.addEventListener('change', e => { const t = e.target; if (t.type === 'checkbox') t.checked ? chosen.add(t.value) : chosen.delete(t.value); });
+    search.addEventListener('input', render); render();
+    $('#journalNodeSave').onclick = () => { Ops.setJournalNodes(date, [...chosen]); this.close(); App.renderView(); };
+  },
   welcome(){
     this.open(`<h3>Добро пожаловать в LifeGraph</h3>
       <div class="muted" style="margin-bottom:14px">База данных пока пустая. С чего начнём? Выбор можно поменять позже в «Настройках».</div>
@@ -338,7 +363,7 @@ const UI = {
       <div class="small muted" style="margin:12px 0 6px">Находок диагностики: ${diags.length} (${diags.filter(d=>d.sev==='bad').length} важных)</div>
       ${Q.map(([k, q]) => `<label class="fld"><span>${q}</span><textarea class="inp" rows="2" data-q="${k}">${esc(r[k]||'')}</textarea></label>`).join('')}
       <div class="actions"><button class="btn" data-close>Закрыть</button><button class="btn primary" id="rvOk">Сохранить обзор</button></div>`);
-    $('#rvOk').onclick = () => { const v = {}; $$('[data-q]').forEach(t => v[t.dataset.q] = t.value); Store.change(`Обзор недели ${fmtDate(ws)}`, s => { s.reviews[ws] = v; if (v.wins || v.misses || v.change) { const txt = `Обзор недели.\nПолучилось: ${v.wins}\nНе получилось: ${v.misses}\nМеняю: ${v.change}`; s.journal[T] = {text: (s.journal[T]?.text ? s.journal[T].text + '\n\n' : '') + txt, t: Date.now()}; } }); this.close(); toast('Обзор сохранён и добавлен в журнал'); };
+    $('#rvOk').onclick = () => { const v = {}; $$('[data-q]').forEach(t => v[t.dataset.q] = t.value); Store.change(`Обзор недели ${fmtDate(ws)}`, s => { s.reviews[ws] = v; if (v.wins || v.misses || v.change) { const txt = `Обзор недели.\nПолучилось: ${v.wins}\nНе получилось: ${v.misses}\nМеняю: ${v.change}`; s.journal[T] = {...(s.journal[T] || {}), text: (s.journal[T]?.text ? s.journal[T].text + '\n\n' : '') + txt, t: Date.now()}; } }); this.close(); toast('Обзор сохранён и добавлен в журнал'); };
   },
 };
 
@@ -393,6 +418,8 @@ const Act = {
   metric: d => Ops.setMetric(d.id, App.day, d.v === '' ? '' : Number(d.v)),
   day: d => { App.day = d.d === '0' ? todayISO() : addDays(App.day, +d.d); if (App.day > todayISO()) App.day = todayISO(); App.renderView(); },
   openDay: d => { App.day = d.d; App.setView('today'); },
+  journalNodes: d => UI.journalNodes(d.d),
+  journalOpen: d => { App.day = d.d; App.setView('journal'); },
   review: () => UI.review(),
   imp: d => Ops.updateNode(d.id, {importance: +d.v}, `Важность «${D.node(d.id).title}»: ${d.v}`),
   color: d => Ops.updateNode(d.id, {color: d.v}),
@@ -499,7 +526,7 @@ const Ch = {
   etype: t => { const e = D.s.edges.find(x => x.id === t.dataset.id); const err = validateEdge(e.source, e.target, t.value, e.id); if (err) { toast(err, 'bad'); t.value = e.type; return; } Ops.updateEdge(e.id, {type: t.value, weight: t.value === 'influences' ? 0.6 : 1}); },
   ecomment: t => Ops.updateEdge(t.dataset.id, {comment: t.value}),
   metric: t => Ops.setMetric(t.dataset.id, App.day, t.value === '' ? '' : Number(t.value)),
-  jText: t => Ops.setJournal(t.dataset.d, t.value, Views.today.pending[t.dataset.d] || {}),
+  jText: t => { const d = t.dataset.d; Ops.setJournal(d, t.value, Views.today.pending[d] || {}); if (t.value.trim()) delete Views.today.pending[d]; },
   jType: t => Ch.jMeta(t.dataset.d, {type: t.value}),
   jTags: t => Ch.jMeta(t.dataset.d, {tags: t.value.split(',').map(x => x.trim().replace(/^#/, '')).filter(Boolean)}),
   jMeta: (d, patch) => { const e = D.s.journal[d]; if (e) Ops.setJournal(d, e.text, patch); else { Views.today.pending[d] = {...(Views.today.pending[d] || {}), ...patch}; toast('Сохранится вместе с текстом записи'); } },

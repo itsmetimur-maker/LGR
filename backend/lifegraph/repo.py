@@ -271,6 +271,9 @@ def load_state(conn: sqlite3.Connection) -> dict:
     for r in conn.execute("SELECT * FROM metric_values"):
         mv.setdefault(r["metric_id"], {})[r["date"]] = r["value"]
     journal = {}
+    journal_nodes = {}
+    for link in conn.execute("SELECT date, node_id FROM journal_nodes ORDER BY node_id"):
+        journal_nodes.setdefault(link["date"], []).append(link["node_id"])
     for r in conn.execute("SELECT * FROM journal"):
         j = {"text": r["text"], "t": r["t"] or 0}
         if r["type"] and r["type"] != "entry":
@@ -278,6 +281,8 @@ def load_state(conn: sqlite3.Connection) -> dict:
         tags = json.loads(r["tags"] or "[]")
         if tags:
             j["tags"] = tags
+        if journal_nodes.get(r["date"]):
+            j["nodeIds"] = journal_nodes[r["date"]]
         journal[r["date"]] = j
     reviews = {r["week"]: json.loads(r["data"]) for r in conn.execute("SELECT * FROM reviews")}
     log = [{"t": r["t"], "label": r["label"], "ids": json.loads(r["ids"]), "origin": r["origin"]}
@@ -336,8 +341,16 @@ def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
         tags = v.get("tags") or []
         if not isinstance(tags, list) or not all(isinstance(x, str) for x in tags):
             raise ValidationError("Теги записи журнала должны быть списком строк")
+        node_ids = v.get("nodeIds", [])
+        if not isinstance(node_ids, list) or not all(isinstance(n, str) and n for n in node_ids):
+            raise ValidationError("Связанные элементы записи должны быть списком идентификаторов узлов")
+        for nid in set(node_ids):
+            _require_node(conn, nid, "записи журнала")
         conn.execute("INSERT OR REPLACE INTO journal (date, text, t, type, tags) VALUES (?, ?, ?, ?, ?)",
-                     (d, str(v.get("text", "")), v.get("t") or now_ms(), jt, json.dumps(tags, ensure_ascii=False))); stats["journal"] += 1
+                     (d, str(v.get("text", "")), v.get("t") or now_ms(), jt, json.dumps(tags, ensure_ascii=False)))
+        conn.executemany("INSERT INTO journal_nodes (date, node_id) VALUES (?, ?)",
+                         [(d, nid) for nid in sorted(set(node_ids))])
+        stats["journal"] += 1
 
     rv = ops.get("reviews") or {}
     for w in rv.get("delete") or []:

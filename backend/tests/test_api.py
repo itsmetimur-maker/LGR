@@ -341,3 +341,54 @@ def test_navigation_excludes_removed_module_and_keeps_graph_controls(cfg):
         assert c.get("/js/reasoning.js").status_code == 404
         assert c.get("/api/ai/status").status_code == 200
         assert not any("reasoning" in getattr(route, "path", "") for route in c.app.routes)
+
+def test_journal_node_links_roundtrip_and_lifecycle(client, cfg):
+    date = "2026-11-09"
+    entry = {"text": "Наблюдение", "type": "entry", "tags": ["работа"], "nodeIds": ["n2", "n1", "n1"]}
+    assert client.post("/api/sync", json={"nodes": {"upsert": [node(1), node(2)]},
+                                          "journal": {"upsert": {date: entry}}}).status_code == 200
+    def saved():
+        return client.get("/api/state").json()["journal"][date]
+    assert saved()["nodeIds"] == ["n1", "n2"]
+    assert saved()["text"] == "Наблюдение"
+    assert client.post("/api/sync", json={"nodes": {"upsert": [node(1, title="Переименован", archived=True)]}}).status_code == 200
+    assert saved()["nodeIds"] == ["n1", "n2"]
+    from lifegraph.ai import memory
+    with db.reader(cfg) as conn:
+        related = memory.journal_entries(conn, date, date)[0]["relatedNodes"]
+        assert related[0] == {"id": "n1", "title": "Переименован"}
+    exported = client.get("/api/export").json()
+    assert client.post("/api/import", json=exported).status_code == 200
+    assert saved()["nodeIds"] == ["n1", "n2"]
+    assert client.post("/api/sync", json={"nodes": {"delete": ["n1"]}}).status_code == 200
+    assert saved()["nodeIds"] == ["n2"]
+    assert saved()["text"] == "Наблюдение"
+    assert client.post("/api/sync", json={"journal": {"upsert": {date: {**saved(), "nodeIds": []}}}}).status_code == 200
+    assert not saved().get("nodeIds")
+    assert client.post("/api/sync", json={"journal": {"upsert": {date: {**saved(), "nodeIds": ["n2"]}}}}).status_code == 200
+    assert client.post("/api/sync", json={"journal": {"delete": [date]}}).status_code == 200
+    with db.reader(cfg) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM journal_nodes").fetchone()[0] == 0
+
+
+def test_journal_links_reject_unknown_nodes_atomically(client):
+    date = "2026-11-09"
+    assert client.post("/api/sync", json={"journal": {"upsert": {date: {"text": "Старая запись"}}}}).status_code == 200
+    for invalid in (["missing"], "n1", [1], None):
+        result = client.post("/api/sync", json={"journal": {"upsert": {date: {"text": "Ошибка", "nodeIds": invalid}}}})
+        assert result.status_code == 400
+        assert client.get("/api/state").json()["journal"][date]["text"] == "Старая запись"
+
+
+def test_journal_link_migration_preserves_existing_entries(tmp_path, monkeypatch):
+    cfg = Config(tmp_path / "legacy")
+    migrations = db.available_migrations()
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "available_migrations", lambda: [(n, p) for n, p in migrations if n <= 4])
+        db.migrate(cfg)
+    with db.session(cfg) as conn:
+        conn.execute("INSERT INTO journal (date, text, t) VALUES (?, ?, ?)", ("2026-11-09", "Старая запись", 1))
+    db.migrate(cfg)
+    with db.reader(cfg) as conn:
+        assert conn.execute("SELECT text FROM journal").fetchone()[0] == "Старая запись"
+        assert conn.execute("SELECT COUNT(*) FROM journal_nodes").fetchone()[0] == 0

@@ -117,6 +117,11 @@ function migrate(s){
       .map((p, i) => ({id: typeof p.id === 'string' && p.id ? p.id : 'assistant-' + (i + 1), text: p.text.trim().slice(0, 500)}))
       .filter(p => p.text);
   }
+  const nodeIds = new Set(s.nodes.map(n => n.id));
+  for (const e of Object.values(s.journal)) {
+    if (Array.isArray(e.nodeIds)) e.nodeIds = [...new Set(e.nodeIds.filter(id => nodeIds.has(id)))].sort();
+    else delete e.nodeIds;
+  }
   s.views = s.views || [];
   return s;
 }
@@ -228,7 +233,7 @@ const Ops = {
   },
   archive(id){ const n = D.node(id); if (!n) return; Store.change(`В архив: «${n.title}»`, s => { s.nodes.find(q => q.id===id).archived = true; }, {ids:[id]}); },
   restore(id){ const n = D.node(id); Store.change(`Восстановлен «${n.title}»`, s => { s.nodes.find(q => q.id===id).archived = false; }, {ids:[id]}); },
-  purge(id){ const n = D.node(id); Store.change(`Удалён навсегда «${n.title}»`, s => { s.nodes = s.nodes.filter(q => q.id !== id); s.edges = s.edges.filter(e => e.source !== id && e.target !== id); }, {ids:[id]}); },
+  purge(id){ const n = D.node(id); Store.change(`Удалён навсегда «${n.title}»`, s => { s.nodes = s.nodes.filter(q => q.id !== id); s.edges = s.edges.filter(e => e.source !== id && e.target !== id); for (const entry of Object.values(s.journal)) if (entry.nodeIds) entry.nodeIds = entry.nodeIds.filter(x => x !== id); }, {ids:[id]}); },
   addEdge(source, target, type, weight, origin='user'){
     const err = validateEdge(source, target, type); if (err) { toast(err, 'bad'); return null; }
     let edge;
@@ -256,6 +261,15 @@ const Ops = {
       const e = {...(s.journal[date] || {}), text, t: Date.now(), ...extra};
       if (!e.type || e.type === 'entry') delete e.type; if (!e.tags || !e.tags.length) delete e.tags;
       s.journal[date] = e; }, {kind:'journal'}); },
+  setJournalNodes(date, ids){
+    const entry = D.s.journal[date]; if (!entry) return;
+    const next = [...new Set(ids.filter(id => D.node(id)))].sort();
+    const old = [...(entry.nodeIds || [])].sort();
+    if (JSON.stringify(old) === JSON.stringify(next)) return;
+    Store.change(`Уточнены связанные элементы записи ${fmtDate(date)}`, s => {
+      s.journal[date].nodeIds = next;
+    }, {kind:'journal', ids:[...new Set([...old, ...next])]});
+  },
 };
 
 /* ================= Демо-данные ================= */

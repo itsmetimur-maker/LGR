@@ -417,7 +417,9 @@ class Assistant:
     @staticmethod
     def _entry_line(e: dict) -> str:
         tags = (" #" + " #".join(e["tags"])) if e.get("tags") else ""
-        return f"[{e['date']} | {JOURNAL_TYPES.get(e.get('type') or 'entry', 'запись')}{tags}] {e['text']}"
+        related = e.get("relatedNodes") or []
+        topics = (" | отнесено пользователем к: " + ", ".join(n["title"] for n in related)) if related else ""
+        return f"[{e['date']} | {JOURNAL_TYPES.get(e.get('type') or 'entry', 'запись')}{tags}{topics}] {e['text']}"
 
     # ------------------------------------------------------------ поиск по смыслу
     def refresh_index(self, limit: int = 64) -> dict:

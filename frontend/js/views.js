@@ -14,6 +14,17 @@ function renderMentions(text){
   return html;
 }
 
+// Связанные элементы — явная тематическая привязка всей дневниковой записи, не причинная связь.
+function journalNodeChips(entry){
+  return (entry?.nodeIds || []).map(id => D.node(id)).filter(Boolean).map(n =>
+    `<button class="btn sm" data-act="sel" data-id="${esc(n.id)}" title="Открыть свойства элемента">${esc(n.title)}${n.archived ? ' (архив)' : ''}</button>`
+  ).join('');
+}
+function journalNodeControls(date){
+  const chips = journalNodeChips(D.s.journal[date]);
+  return `<div class="row wrap" style="margin-top:8px">${chips}<button class="btn sm" data-act="journalNodes" data-d="${esc(date)}">Связать с элементами</button></div>`;
+}
+
 const Views = {
   /* ---------------- Сегодня ---------------- */
   today: {
@@ -70,6 +81,7 @@ const Views = {
           <div style="position:relative"><textarea class="inp" id="journalBox" rows="6" placeholder="Что получилось, что помешало, что заметил…">${esc(j)}</textarea><div id="mentionBox" class="qk-list" style="position:absolute;z-index:5;background:var(--surface);border:1px solid var(--border);border-radius:8px;display:none;box-shadow:var(--shadow);min-width:240px"></div></div>
           <div class="jmeta"><select class="inp sm" data-ch="jType" data-d="${day}" title="Тип записи">${Object.entries(JOURNAL_TYPES).map(([k, v]) => `<option value="${k}" ${(D.s.journal[day]?.type || Views.today.pending[day]?.type || 'entry') === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
             <input class="inp sm" style="flex:1;min-width:140px" data-ch="jTags" data-d="${day}" value="${esc((D.s.journal[day]?.tags || Views.today.pending[day]?.tags || []).join(', '))}" placeholder="теги через запятую: работа, стресс"></div>
+          ${journalNodeControls(day)}
           <div class="muted small" id="journalState" style="margin-top:4px">${j ? 'Сохранено' : 'Сохраняется автоматически'}</div>
         </div>
         <div class="card"><h3>Требует внимания <button class="btn sm" style="margin-left:auto" data-act="review">Обзор недели</button></h3>
@@ -83,9 +95,20 @@ const Views = {
     },
     after(){
       const box = $('#journalBox'); if (!box) return; let tm;
-      box.addEventListener('input', () => { $('#journalState').textContent = 'Печатаю…'; clearTimeout(tm); tm = setTimeout(() => { Ops.setJournal(App.day, box.value, Views.today.pending[App.day] || {}); $('#journalState').textContent = 'Сохранено'; }, 700); Mention.update(box); });
+      const date = App.day;
+      const save = () => {
+        clearTimeout(tm);
+        if (!box.isConnected || App.day !== date) return;
+        const pending = Views.today.pending[date] || {};
+        if ((D.s.journal[date]?.text || '') !== box.value || (box.value.trim() && Object.keys(pending).length)) {
+          Ops.setJournal(date, box.value, pending);
+          if (box.value.trim()) delete Views.today.pending[date];
+        }
+        const status = $('#journalState'); if (status) status.textContent = 'Сохранено';
+      };
+      box.addEventListener('input', () => { $('#journalState').textContent = 'Печатаю…'; clearTimeout(tm); tm = setTimeout(save, 700); Mention.update(box); });
       box.addEventListener('keydown', e => Mention.key(e, box));
-      box.addEventListener('blur', () => setTimeout(() => Mention.hide(), 200));
+      box.addEventListener('blur', () => { save(); setTimeout(() => Mention.hide(), 200); });
     }
   },
 
@@ -195,17 +218,18 @@ const Views = {
       const checks = Object.entries(D.s.checks).filter(([k]) => k.startsWith(d + '|')).map(([k, c]) => ({n: D.node(k.split('|')[1]), c})).filter(x => x.n);
       const mvals = D.nodes('metric').map(m => ({m, v: D.metricVal(m.id, d)})).filter(x => x.v != null);
       const q = norm(this.q);
-      const feed = Object.entries(D.s.journal).filter(([dd, x]) => (!q || norm(x.text + ' ' + (x.tags || []).join(' ')).includes(q)) && (!this.ftype || (x.type || 'entry') === this.ftype)).sort((a,b) => a[0] < b[0] ? 1 : -1).slice(0, 40);
+      const feed = Object.entries(D.s.journal).filter(([dd, x]) => (!q || norm(x.text + ' ' + (x.tags || []).join(' ') + ' ' + (x.nodeIds || []).map(id => D.node(id)?.title || '').join(' ')).includes(q)) && (!this.ftype || (x.type || 'entry') === this.ftype)).sort((a,b) => a[0] < b[0] ? 1 : -1).slice(0, 40);
       return `<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start">
         <div class="card"><h3>Последние ${weeks} недель <span class="sub">полоска снизу — есть запись</span></h3>
           <div style="display:flex;gap:8px"><div class="heat" style="grid-template-rows:repeat(7,14px)">${WD.map(w=>`<span class="faint" style="font-size:9px;line-height:14px">${w}</span>`).join('')}</div><div class="heat">${cells}</div></div>
           <div class="section-title">Записи ${q ? '· найдено ' + feed.length : ''}</div>
-          ${feed.map(([dd, x]) => `<div class="entry"><div class="row"><a href="#" data-act="jDay" data-d="${dd}"><b>${fmtDateY(dd)}</b></a><span class="faint small">${WD[weekday(dd)-1]}</span>${x.type ? `<span class="pill acc">${JOURNAL_TYPES[x.type]}</span>` : ''}${(x.tags || []).map(t => `<span class="tag">#${esc(t)}</span>`).join('')}</div><div style="margin-top:4px;white-space:pre-wrap">${renderMentions(x.text)}</div></div>`).join('') || '<div class="empty">Записей нет</div>'}
+          ${feed.map(([dd, x]) => `<div class="entry"><div class="row"><a href="#" data-act="jDay" data-d="${dd}"><b>${fmtDateY(dd)}</b></a><span class="faint small">${WD[weekday(dd)-1]}</span>${x.type ? `<span class="pill acc">${JOURNAL_TYPES[x.type]}</span>` : ''}${(x.tags || []).map(t => `<span class="tag">#${esc(t)}</span>`).join('')}</div><div style="margin-top:4px;white-space:pre-wrap">${renderMentions(x.text)}</div>${x.nodeIds?.length ? '<div class="row wrap" style="margin-top:6px">' + journalNodeChips(x) + '</div>' : ''}</div>`).join('') || '<div class="empty">Записей нет</div>'}
         </div>
         <div class="card" style="position:sticky;top:0"><h3>${fmtDateY(d)} <span class="sub">${['','пн','вт','ср','чт','пт','сб','вс'][weekday(d)]}</span></h3>
           <label class="fld"><span>Запись</span><textarea class="inp" rows="6" data-ch="jText" data-d="${d}" placeholder="Нет записи за этот день">${esc(e?.text || '')}</textarea></label>
           <div class="jmeta"><select class="inp sm" data-ch="jType" data-d="${d}" title="Тип записи">${Object.entries(JOURNAL_TYPES).map(([k, v]) => `<option value="${k}" ${(e?.type || Views.today.pending[d]?.type || 'entry') === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
             <input class="inp sm" style="flex:1;min-width:140px" data-ch="jTags" data-d="${d}" value="${esc((e?.tags || Views.today.pending[d]?.tags || []).join(', '))}" placeholder="теги через запятую: работа, стресс"></div>
+          ${journalNodeControls(d)}
           <div class="section-title">Отметки</div>
           ${checks.length ? checks.map(x => `<div class="lnk"><span class="nm" data-act="sel" data-id="${x.n.id}">${TYPES[x.n.type].icon} ${esc(x.n.title)}</span><span class="pill ${x.c.result==='done'?'good':x.c.result==='partial'?'warn':'bad'}">${({done:'сделано',partial:'частично',skip:'пропущено'})[x.c.result]}</span></div>`).join('') : '<div class="muted small">Нет отметок</div>'}
           <div class="section-title">Метрики</div>

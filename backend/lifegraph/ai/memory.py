@@ -47,7 +47,15 @@ def put_summary(conn: sqlite3.Connection, key: str, source: str, text: str) -> N
 
 def journal_entries(conn: sqlite3.Connection, date_from: str, date_to: str) -> list[dict]:
     rows = conn.execute("SELECT * FROM journal WHERE date >= ? AND date <= ? ORDER BY date", (date_from, date_to)).fetchall()
-    return [{"date": r["date"], "type": r["type"] or "entry", "tags": json.loads(r["tags"] or "[]"), "text": r["text"]} for r in rows]
+    links = {}
+    for link in conn.execute(
+        "SELECT j.date, n.id, n.title FROM journal_nodes j JOIN nodes n ON n.id = j.node_id "
+        "WHERE j.date >= ? AND j.date <= ? ORDER BY n.id", (date_from, date_to)
+    ):
+        links.setdefault(link["date"], []).append({"id": link["id"], "title": link["title"]})
+    return [{"date": r["date"], "type": r["type"] or "entry", "tags": json.loads(r["tags"] or "[]"),
+             "text": r["text"], **({"relatedNodes": links[r["date"]]} if r["date"] in links else {})}
+            for r in rows]
 
 
 # ---------------------------------------------------------------- векторы
