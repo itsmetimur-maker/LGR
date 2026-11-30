@@ -12,9 +12,15 @@ NODE_TYPES = {
     "metric": "Метрика",
     "barrier": "Барьер",
     "resource": "Ресурс",
+    "element": "Элемент",
 }
 
+ELEMENT_NATURES = {"entity": "Сущность", "property": "Свойство", "state": "Состояние",
+                   "process": "Процесс", "event": "Событие", "intention": "Намерение",
+                   "representation": "Представление"}
+
 EDGE_TYPES = {
+    "relates": "относится к",
     "part": "часть",
     "influences": "влияет",
     "requires": "требует",

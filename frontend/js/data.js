@@ -8,9 +8,12 @@ const TYPES = {
   skill:    {label:'Навык / качество', short:'Навык', shape:'round-diamond', icon:'✦'},
   metric:   {label:'Метрика',     short:'Метрика',  shape:'barrel',          icon:'∿'},
   barrier:  {label:'Барьер',      short:'Барьер',   shape:'round-triangle',  icon:'▲'},
+  element:  {label:'Элемент', short:'Элемент', shape:'round-rectangle', icon:'◇'},
   resource: {label:'Ресурс',      short:'Ресурс',   shape:'round-pentagon',  icon:'⬟'},
 };
+const ELEMENT_NATURES = {entity:'Сущность',property:'Свойство',state:'Состояние',process:'Процесс',event:'Событие',intention:'Намерение',representation:'Представление'};
 const EDGE_TYPES = {
+  relates:    {label:'относится к', hint:'Смысловая связь без утверждения о влиянии, зависимости или расходе'},
   part:       {label:'часть',      hint:'подцель → цель, действие → цель, цель → сфера'},
   influences: {label:'влияет',     hint:'вес +: усиливает / приводит к; вес −: ослабляет'},
   requires:   {label:'требует',    hint:'A требует B: A нельзя начать, пока не готово B'},
@@ -189,6 +192,7 @@ const D = {
 function makeNode(type, title, extra={}){
   const now = Date.now();
   const n = {id: uid(type.slice(0,2)), type, title: title || 'Без названия', desc:'', tags:[], importance:3, status:'active', created: now, updated: now, ...extra};
+  if (type === 'element') { delete n.status; delete n.importance; }
   if (type === 'sphere') { n.color = n.color || SPHERE_COLORS[D.nodes('sphere', true).length % SPHERE_COLORS.length]; n.share = n.share ?? 25; delete n.status; }
   if (type === 'habit') n.schedule = n.schedule || {mode:'days', days:[1,2,3,4,5,6,7]};
   if (type === 'metric') Object.assign(n, {unit:'', kind:'number', agg:'avg', better:'up', daily:true}, extra);
@@ -239,7 +243,7 @@ const Ops = {
     let edge;
     Store.change(`Связь «${D.node(source).title}» —${EDGE_TYPES[type].label}→ «${D.node(target).title}»`, s => {
       if (type === 'part') s.edges = s.edges.filter(e => !(e.source === source && e.type === 'part')); // один родитель
-      edge = {id: uid('e'), source, target, type, weight: weight ?? (type === 'influences' ? 0.6 : 1), origin}; s.edges.push(edge);
+      edge = {id: uid('e'), source, target, type, weight: type === 'relates' ? 1 : (weight ?? (type === 'influences' ? 0.6 : 1)), origin}; s.edges.push(edge);
     }, {ids:[source, target], origin});
     return edge;
   },

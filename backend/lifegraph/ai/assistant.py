@@ -17,14 +17,14 @@ from pathlib import Path
 from typing import Callable
 
 from .. import db, device, repo
-from ..catalog import EDGE_TYPES, JOURNAL_TYPES, NODE_TYPES, STATUSES
+from ..catalog import EDGE_TYPES, ELEMENT_NATURES, JOURNAL_TYPES, NODE_TYPES, STATUSES
 from ..config import Config
 from . import kb, memory, web
 from .ollama import Ollama, OllamaError
 
 PROMPTS = Path(__file__).parent / "prompts"
 TYPE_RU = {"sphere": "сфера", "goal": "цель", "action": "действие", "habit": "привычка", "skill": "навык",
-           "metric": "метрика", "barrier": "барьер", "resource": "ресурс"}
+           "metric": "метрика", "barrier": "барьер", "resource": "ресурс", "element": "элемент"}
 STATUS_RU = {"idea": "идея", "active": "активно", "paused": "пауза", "done": "достигнуто", "dropped": "отказ"}
 WEEKDAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
 MODES = ("assistant", "journal", "review", "audit")
@@ -232,6 +232,8 @@ class Assistant:
 
         def line(n):
             parts = [key_of[n["id"]], TYPE_RU[n["type"]], n["title"]]
+            if n["type"] == "element" and n.get("nature") in ELEMENT_NATURES:
+                parts.append("природа: " + ELEMENT_NATURES[n["nature"]])
             sp = sphere(n["id"])
             if sp and sp["id"] != n["id"]:
                 parts.append(f"сфера: {sp['title']}")
@@ -941,7 +943,7 @@ class Assistant:
                     out.append(cmd); idx_map[i] = f"${len(out) - 1}"; created_types[f"${len(out) - 1}"] = t
                 elif op == "link":
                     s_, t_ = ref(c.get("source")), ref(c.get("target"))
-                    et = c.get("edge_type") or c.get("type") or "influences"
+                    et = c.get("edge_type") or c.get("type") or "relates"
                     if "!" in (s_, t_) or not s_ or not t_:
                         raise ValueError("связь ссылается на неизвестный узел")
                     if et not in EDGE_TYPES:
@@ -950,9 +952,9 @@ class Assistant:
                     w = float(w) if isinstance(w, (int, float)) else (0.6 if et == "influences" else 1.0)
                     if et == "influences":
                         w = round(w, 2)
-                    repo.validate_edge_weight(et, w)
+                    w = repo.validate_edge_weight(et, w)
                     if et == "part" and type_of(t_) not in ("goal", "sphere"):
-                        et = "influences"; w = 0.6         # «часть» возможна только для цели/сферы — по смыслу это «влияет»
+                        et = "relates"; w = 1.0  # Не превращаем неверное включение в утверждение о влиянии.
                     if not s_.startswith("$") and not t_.startswith("$"):
                         repo.validate_new_edge(conn, s_, t_, et, w)
                     else:

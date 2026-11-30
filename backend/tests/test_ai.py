@@ -602,11 +602,11 @@ def test_auto_corrections(env):
     c.post("/api/ai/chat", json={"text": "x"}); call = fake.calls[-1]
     k = lambda t: node_key(call, t)
     fake.replies = [json.dumps({"reply": "ок", "commands": [
-        {"op": "link", "source": k("Пробежка"), "target": k("Выносливость"), "edge_type": "part"},      # «часть» к навыку → «влияет»
+        {"op": "link", "source": k("Пробежка"), "target": k("Выносливость"), "edge_type": "part"},      # «часть» к навыку → нейтральная связь, не влияние
         {"op": "update_node", "id": k("Пробежка"), "status": "done"},                                     # «сделал» привычку → отметка
     ]}, ensure_ascii=False)]
     r = c.post("/api/ai/chat", json={"text": "x"}).json()
-    assert r["commands"] == [{"op": "link", "source": "run", "target": "end", "type": "influences", "weight": 0.6},
+    assert r["commands"] == [{"op": "link", "source": "run", "target": "end", "type": "relates", "weight": 1.0},
                              {"op": "check", "id": "run", "date": "2026-11-10"}]
 
 
@@ -886,3 +886,14 @@ def test_model_change_marks_proactive_review_due(env):
                "desc": "Новое описание: прогулка после обеда для восстановления."}
     assert c.post("/api/sync", json={"nodes": {"upsert": [updated]}}).status_code == 200
     assert c.get("/api/ai/status").json()["suggestionDue"] is True
+
+
+def test_life_system_neutral_element_in_ai_context(env):
+    c, fake, _ = env
+    assert c.post("/api/sync", json={"nodes": {"upsert": [{"id": "interest", "type": "element", "title": "Интерес к философии", "nature": "intention"}]}}).status_code == 200
+    c.post("/api/ai/chat", json={"text": "Интерес к философии"})
+    call = fake.calls[-1]
+    k = node_key(call, "Интерес к философии")
+    fake.replies = [json.dumps({"reply": "Предлагаю связь", "commands": [{"op": "link", "source": k, "target": node_key(call, "Выносливость"), "edge_type": "relates"}]}, ensure_ascii=False)]
+    result = c.post("/api/ai/chat", json={"text": "Свяжи элементы"}).json()
+    assert result["commands"] == [{"op": "link", "source": "interest", "target": "end", "type": "relates", "weight": 1.0}]

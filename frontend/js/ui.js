@@ -124,8 +124,12 @@ const Panel = {
   props(n){
     const F = (k, label, type='text', extra='') => this.fld(label, `<input class="inp" type="${type}" value="${esc(n[k] ?? '')}" data-ch="field" data-id="${n.id}" data-k="${k}" ${extra}>`);
     let h = '';
-    if (n.type !== 'sphere') h += `<div class="row" style="margin-bottom:10px;gap:10px"><select class="inp" style="flex:1" data-ch="field" data-id="${n.id}" data-k="status">${Object.entries(STATUSES).map(([k,v]) => `<option value="${k}" ${n.status===k?'selected':''}>${v}</option>`).join('')}</select>
+    if (!['sphere','element'].includes(n.type)) h += `<div class="row" style="margin-bottom:10px;gap:10px"><select class="inp" style="flex:1" data-ch="field" data-id="${n.id}" data-k="status">${Object.entries(STATUSES).map(([k,v]) => `<option value="${k}" ${n.status===k?'selected':''}>${v}</option>`).join('')}</select>
       <span class="stars" title="Важность">${[1,2,3,4,5].map(k => `<button class="${(n.importance||0)>=k?'on':''}" data-act="imp" data-id="${n.id}" data-v="${k}">★</button>`).join('')}</span></div>`;
+    if (n.type === 'element') {
+      h += this.fld('Природа (необязательно)', `<select class="inp" data-ch="field" data-id="${esc(n.id)}" data-k="nature"><option value="">Не уточнять</option>${Object.entries(ELEMENT_NATURES).map(([k,v]) => `<option value="${k}" ${n.nature===k?'selected':''}>${v}</option>`).join('')}</select>`);
+      h += '<div class="muted small" style="margin-bottom:10px">Роль элемента определяется его связями. Не нужно назначать ему цель, срок или числовой вес.</div>';
+    }
     if (n.type === 'goal') {
       const me = D.inc(n.id, 'measures')[0]; const pr = Analytics.progress(n.id);
       h += this.fld('Критерий готовности', `<textarea class="inp" rows="2" data-ch="field" data-id="${n.id}" data-k="criterion" placeholder="Как поймёте, что цель достигнута?">${esc(n.criterion||'')}</textarea>`);
@@ -186,15 +190,15 @@ const Panel = {
     return `<div class="small muted">Исходящие (${out.length})</div>${out.map(e => row(e, 'out')).join('') || '<div class="faint small">нет</div>'}
       <div class="small muted" style="margin-top:12px">Входящие (${inc.length})</div>${inc.map(e => row(e, 'in')).join('') || '<div class="faint small">нет</div>'}
       <div class="card" style="margin-top:14px;padding:10px 12px"><div class="small" style="font-weight:600;margin-bottom:6px">Новая связь от этого узла</div>
-        <div class="row" style="margin-bottom:6px"><select class="inp" id="nlType">${Object.entries(EDGE_TYPES).map(([k,v]) => `<option value="${k}" ${k===(n.type==='metric'?'measures':'influences')?'selected':''}>${v.label}</option>`).join('')}</select><input class="inp" id="nlW" type="number" step="0.1" value="0.6" style="width:70px" title="Вес"></div>
+        <div class="row" style="margin-bottom:6px"><select class="inp" id="nlType">${Object.entries(EDGE_TYPES).map(([k,v]) => `<option value="${k}" ${k===(n.type==='metric'?'measures':'relates')?'selected':''}>${v.label}</option>`).join('')}</select><input class="inp" id="nlW" type="number" step="0.1" value="0.6" style="width:70px" title="Вес"></div>
         <input class="inp" id="nlTarget" list="nlList" placeholder="Начните вводить название узла…"><datalist id="nlList">${D.nodes().filter(x => x.id !== n.id).map(x => `<option value="${esc(x.title)}">${TYPES[x.type].short}</option>`).join('')}</datalist>
         <div class="row" style="margin-top:8px"><button class="btn sm primary" data-act="addLink" data-id="${n.id}">Добавить</button><button class="btn sm" data-act="link" data-id="${n.id}">Выбрать на графе</button></div>
-        <div class="faint small" style="margin-top:6px" id="nlHint">${esc(EDGE_TYPES[n.type==='metric'?'measures':'influences'].hint)}</div></div>`;
+        <div class="faint small" style="margin-top:6px" id="nlHint">${esc(EDGE_TYPES[n.type==='metric'?'measures':'relates'].hint)}</div></div>`;
   },
   calc(n){
     const pr = Analytics.progress(n.id); let h = '';
     h += `<div class="card" style="padding:10px 12px;margin-bottom:10px"><b>Прогресс: ${pr ? pct(pr.value) : '—'}</b><div class="explain">${pr ? esc(pr.method) + (pr.parts ? '<br>' + pr.parts.map(esc).join('<br>') : '') : 'Для этого узла прогресс не считается: нет метрики, составных частей или уровня.'}</div></div>`;
-    h += `<div class="card" style="padding:10px 12px;margin-bottom:10px"><b>Влияние: ${Math.round(Analytics.inf(n.id))} / 100</b><div class="explain">${esc(Analytics.explainInfluence(n.id))}</div></div>`;
+    h += `<div class="card" style="padding:10px 12px;margin-bottom:10px"><b>Значимость относительно целей: ${Analytics.influence().seeds ? Math.round(Analytics.inf(n.id)) + ' / 100' : '—'}</b><div class="explain">${esc(Analytics.explainInfluence(n.id))}</div></div>`;
     if (n.type === 'goal') {
       const f = Analytics.forecast(n.id); const bp = Analytics.barrierPressure(n.id);
       h += `<div class="card" style="padding:10px 12px;margin-bottom:10px"><div class="row"><b>Прогноз</b> ${fcPill(f)}</div><div class="explain">${esc(f?.text || '')}${f?.slope != null ? `<br>Темп по тренду: ${fmtNum(f.slope*7)} ${esc(f.metric.unit)}/нед${f.need ? ` · нужен: ${fmtNum(f.need*7)} ${esc(f.metric.unit)}/нед` : ''}<br>Диапазон (квартили наклонов): ${f.etaFast ? fmtDate(f.etaFast) : '—'} … ${f.etaSlow ? fmtDate(f.etaSlow) : 'не достигается'}` : ''}</div>
@@ -223,7 +227,7 @@ const Panel = {
       <div class="row"><button class="btn sm" data-act="flipEdge" data-id="${e.id}">⇄ Развернуть</button><button class="btn sm danger" data-act="delEdge" data-id="${e.id}">Удалить связь</button></div></div>`;
   },
   after(){
-    const tSel = $('#nlType'); if (tSel) tSel.onchange = () => { $('#nlHint').textContent = EDGE_TYPES[tSel.value].hint; };
+    const tSel = $('#nlType'); if (tSel) { const upd = () => { $('#nlHint').textContent = EDGE_TYPES[tSel.value].hint; $('#nlW').style.display = ['influences','uses','part'].includes(tSel.value) ? '' : 'none'; }; tSel.onchange = upd; upd(); }
   }
 };
 
@@ -281,7 +285,7 @@ const UI = {
 
   linkDialog(from, to){
     const a = D.node(from), b = D.node(to);
-    let type = a.type === 'metric' ? 'measures' : b.type === 'resource' ? 'uses' : (b.type === 'goal' || b.type === 'sphere') && ['goal','action','habit'].includes(a.type) ? 'part' : 'influences';
+    let type = a.type === 'metric' ? 'measures' : b.type === 'resource' ? 'uses' : (b.type === 'goal' || b.type === 'sphere') && ['goal','action','habit'].includes(a.type) ? 'part' : 'relates';
     this.open(`<h3>Связь</h3><div style="margin-bottom:12px">${icon(a)} <b>${esc(a.title)}</b> → ${icon(b)} <b>${esc(b.title)}</b></div>
       <label class="fld"><span>Тип связи</span><select class="inp" id="lType">${Object.entries(EDGE_TYPES).map(([k,v]) => `<option value="${k}" ${k===type?'selected':''}>${v.label} — ${v.hint}</option>`).join('')}</select></label>
       <label class="fld" id="lWWrap"><span>Вес: <b id="lWv">+0.6</b></span><input type="range" id="lW" min="-1" max="1" step="0.1" value="0.6" style="width:100%"></label>

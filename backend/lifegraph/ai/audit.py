@@ -201,7 +201,7 @@ def review_evidence(ai, days: int) -> list[str]:
     ]
     type_names = {
         "sphere": "сферы", "goal": "цели", "action": "действия", "habit": "привычки",
-        "skill": "навыки", "metric": "метрики", "barrier": "барьеры", "resource": "ресурсы",
+        "skill": "навыки", "metric": "метрики", "barrier": "барьеры", "resource": "ресурсы", "element": "элементы",
     }
     counts = [f"{type_names.get(kind, kind)}: {count}"
               for kind, count in sorted(inventory["nodes_by_type"].items())]

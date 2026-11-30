@@ -275,8 +275,8 @@ const Chat = {
 • «Поставь на паузу …» · «Убери …»`;
 
     // --- создание узла
-    if ((m = t.match(/^(добавь|создай|заведи|запиши|новая|новый|новое)\s+(цель|подцель|действие|задачу|шаг|привычку|навык|качество|метрику|показатель|барьер|ограничение|ресурс|сферу)\s*[:\-—]?\s+(.+)$/i))) {
-      const tw = m[2].toLowerCase(); const type = ({цель:'goal', подцель:'goal', действие:'action', задачу:'action', шаг:'action', привычку:'habit', навык:'skill', качество:'skill', метрику:'metric', показатель:'metric', барьер:'barrier', ограничение:'barrier', ресурс:'resource', сферу:'sphere'})[tw];
+    if ((m = t.match(/^(добавь|создай|заведи|запиши|новая|новый|новое)\s+(цель|подцель|действие|задачу|шаг|привычку|навык|качество|метрику|показатель|барьер|ограничение|ресурс|сферу|элемент)\s*[:\-—]?\s+(.+)$/i))) {
+      const tw = m[2].toLowerCase(); const type = ({цель:'goal', подцель:'goal', действие:'action', задачу:'action', шаг:'action', привычку:'habit', навык:'skill', качество:'skill', метрику:'metric', показатель:'metric', барьер:'barrier', ограничение:'barrier', ресурс:'resource', сферу:'sphere', элемент:'element'})[tw];
       let rest = m[3]; let parent = null; let pinfo = '';
       const pm = rest.match(/\s+(?:в\s+сфер[еуы]|в\s+цел[ьи]|к\s+цели|для\s+цели|в\s+рамках|как\s+часть)\s+(.+)$/i);
       if (pm) { rest = rest.slice(0, pm.index); const r = this.ref(pm[1]); const p = r.list.find(n => ['goal','sphere'].includes(n.type)); if (p) parent = p.id; else pinfo = `<br><span class="small muted">Родитель «${esc(pm[1])}» не найден — узел будет вне иерархии.</span>`; }
@@ -286,7 +286,6 @@ const Chat = {
       const sim = D.findByTitle(title).filter(x => x.score < 100).slice(0, 3).map(x => x.n);
       const dup = D.findByTitle(title).find(x => x.score >= 100);
       if (dup) return `Узел «${esc(dup.n.title)}» уже есть (${TYPES[dup.n.type].short.toLowerCase()}). <a href="#" data-act="sel" data-id="${dup.n.id}">Открыть</a>`;
-      if (sim.length && type !== 'sphere') sim.forEach(s => { if (s.type === 'goal' && type !== 'goal' && !parent) cmds.push({op:'link', source:'$0', target: s.id, type: ['action','habit'].includes(type) ? 'part' : 'influences', weight: 0.6}); else if (type === 'goal' && ['skill','habit','action'].includes(s.type)) cmds.push({op:'link', source: s.id, target:'$0', type:'influences', weight: 0.6}); else if (type === 'skill' && s.type === 'goal') cmds.push({op:'link', source:'$0', target: s.id, type:'influences', weight: 0.6}); });
       const extraNote = cmds.length > 1 ? `<br><span class="small muted">Нашёл похожие узлы и предлагаю сразу связать — лишнее можно убрать после применения.</span>` : '';
       return this.card(`Понял: новый узел типа «${TYPES[type].label}».${pinfo}${extraNote}`, cmds);
     }
@@ -304,13 +303,13 @@ const Chat = {
       if (rb.ambiguous) return this.choose(rb, rebuildB);
       const cmds = []; let note = '';
       let A = ra.top?.n.id, B = rb.top?.n.id;
-      if (!A) { const ty = ra.type || 'skill'; cmds.push({op:'create_node', type: ty, title: cap(ra.q)}); A = '$0'; note += `${TYPES[ty].label} «${esc(cap(ra.q))}» не найден — предлагаю создать. `; }
-      if (!B) { const ty = rb.type || 'goal'; cmds.push({op:'create_node', type: ty, title: cap(rb.q)}); B = '$' + (cmds.length - 1); note += `${TYPES[ty].label} «${esc(cap(rb.q))}» не найден — предлагаю создать. `; }
+      if (!A) { const ty = ra.type || 'element'; cmds.push({op:'create_node', type: ty, title: cap(ra.q)}); A = '$0'; note += `${TYPES[ty].label} «${esc(cap(ra.q))}» не найден — предлагаю создать. `; }
+      if (!B) { const ty = rb.type || 'element'; cmds.push({op:'create_node', type: ty, title: cap(rb.q)}); B = '$' + (cmds.length - 1); note += `${TYPES[ty].label} «${esc(cap(rb.q))}» не найден — предлагаю создать. `; }
       if (ra.typeMiss) note += `Вместо типа «${TYPES[ra.type].short}» нашёл ${TYPES[ra.top.n.type].short.toLowerCase()} «${esc(ra.top.n.title)}». `;
       if (rb.typeMiss) note += `Вместо типа «${TYPES[rb.type].short}» нашёл ${TYPES[rb.top.n.type].short.toLowerCase()} «${esc(rb.top.n.title)}». `;
       const ta = A.startsWith('$') ? cmds[+A.slice(1)].type : D.node(A).type, tb = B.startsWith('$') ? cmds[+B.slice(1)].type : D.node(B).type;
-      if (!etype) etype = ta === 'metric' ? 'measures' : tb === 'resource' ? 'uses' : 'influences';
-      if (etype === 'part' && !['goal','sphere'].includes(tb)) etype = 'influences';
+      if (!etype) etype = /(ослабля|меша|негатив|вредит|тормоз|усилива|помога|влияет)/i.test(t) ? 'influences' : 'relates';
+      if (etype === 'part' && !['goal','sphere'].includes(tb)) etype = 'relates';
       if (!A.startsWith('$') && !B.startsWith('$')) { const err = validateEdge(A, B, etype); if (err) return `Не получится: ${esc(err)}.`; }
       cmds.push({op:'link', source: A, target: B, type: etype, weight: etype === 'influences' ? weight : 1});
       return this.card(note ? note : 'Предлагаю связь:', cmds, etype === 'influences' ? 'вес можно поменять потом в свойствах связи' : '');

@@ -392,3 +392,20 @@ def test_journal_link_migration_preserves_existing_entries(tmp_path, monkeypatch
     with db.reader(cfg) as conn:
         assert conn.execute("SELECT text FROM journal").fetchone()[0] == "Старая запись"
         assert conn.execute("SELECT COUNT(*) FROM journal_nodes").fetchone()[0] == 0
+
+
+def test_life_system_elements_and_noncausal_relations(client):
+    date = "2026-11-09"
+    a = {"id": "interest", "type": "element", "title": "Интерес к философии", "nature": "intention"}
+    b = {"id": "belief", "type": "element", "title": "Убеждение", "nature": "representation"}
+    edge = {"id": "relation", "type": "relates", "source": a["id"], "target": b["id"], "weight": 0.4}
+    assert client.post("/api/sync", json={"nodes": {"upsert": [a, b]}, "edges": {"upsert": [edge]}, "journal": {"upsert": {date: {"text": "Размышление", "nodeIds": ["interest"]}}}}).status_code == 200
+    state = client.get("/api/state").json()
+    assert state["nodes"][0]["type"] == "element"
+    assert {n["nature"] for n in state["nodes"]} == {"intention", "representation"}
+    assert state["edges"][0]["weight"] == 1
+    assert state["journal"][date]["nodeIds"] == ["interest"]
+    assert client.post("/api/import", json=client.get("/api/export").json()).status_code == 200
+    assert len(client.get("/api/state").json()["nodes"]) == 2
+    assert client.post("/api/sync", json={"nodes": {"upsert": [{**a, "nature": "invalid"}]}}).status_code == 400
+    assert client.get("/api/nodes/interest").json()["nature"] == "intention"

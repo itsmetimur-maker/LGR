@@ -174,12 +174,12 @@ const Analytics = {
   },
   inf(id){ return this.influence().score.get(id)?.score ?? 0; },
   explainInfluence(id){
-    const I = this.influence(); const sc = I.score.get(id); if (!sc) return 'Узел не участвует в расчёте (архив или «отказался»).';
+    const I = this.influence(); if (!I.seeds) return 'Нет активных целей: показатель значимости относительно целей не рассчитывается.'; const sc = I.score.get(id); if (!sc) return 'Узел не участвует в расчёте (архив или «отказался»).';
     const n0 = D.node(id); if (n0.type === 'sphere') { const gs = D.children(id).filter(g => g.type === 'goal'); return `Сфера не получает влияние напрямую — она объединяет цели. Целей в сфере: ${gs.length}, активных: ${gs.filter(g => g.status === 'active').length}, суммарная важность активных: ${gs.filter(g => g.status === 'active').reduce((a,g)=>a+(g.importance||3),0)}.`; }
     const c = (I.contrib.get(id) || []).sort((a,b) => b.amount - a.amount); const tot = c.reduce((a,x)=>a+x.amount,0) || 1;
     const top = c.filter(x => x.amount / tot >= 0.03).slice(0, 4).map(x => `«${D.node(x.from).title}» — ${Math.round(100*x.amount/tot)}%`).join(', ');
     const n = D.node(id);
-    let s = `Влияние ${Math.round(sc.score)} из 100. Считается как personalized PageRank: «значимость» стартует в активных целях пропорционально их важности и перетекает к тому, что на них работает (связи «часть», «влияет» с весом +, «требует», «измеряет»).`;
+    let s = `Значимость относительно активных целей: ${Math.round(sc.score)} из 100. Это не общая оценка значимости элемента в жизни. Считается как personalized PageRank: «значимость» стартует в активных целях пропорционально их важности и перетекает к тому, что на них работает (связи «часть», «влияет» с весом +, «требует», «измеряет»).`;
     if (n.type === 'goal' && n.status === 'active') s += ` Узел — активная цель, поэтому получает долю напрямую (важность ${n.importance}).`;
     if (top) s += ` Основные источники: ${top}.`;
     return s;
@@ -249,7 +249,6 @@ const Analytics = {
       const add = (sev, title, text, ids, fix) => out.push({id: title + ids.join(), sev, title, text, ids, fix});
       const goals = D.nodes('goal');
       const active = goals.filter(g => g.status === 'active');
-      const servesGoal = id => { const seen = new Set(); const st2 = [id]; while (st2.length) { const x = st2.pop(); if (seen.has(x)) continue; seen.add(x); for (const e of D.out(x)) { if (e.type === 'influences' && e.weight <= 0) continue; if (e.type === 'uses' || e.type === 'requires') continue; const t = D.node(e.target); if (t.type === 'goal' || t.type === 'sphere') return true; st2.push(t.id); } } return false; };
       for (const g of active) {
         const hasWork = D.inc(g.id, 'part').some(e => ['action','habit','goal'].includes(D.node(e.source).type)) || D.inc(g.id, 'influences').some(e => e.weight > 0 && ['action','habit','skill'].includes(D.node(e.source).type));
         if (!hasWork) add('bad', `Цель без действий: «${g.title}»`, 'К активной цели не ведёт ни одно действие, привычка или подцель — непонятно, что делать дальше.', [g.id], {label:'Добавить первый шаг', act:'addStep', id:g.id});
@@ -257,8 +256,6 @@ const Analytics = {
         if (g.deadline && g.deadline < T) add('bad', `Срок прошёл: «${g.title}»`, `Срок был ${fmtDateY(g.deadline)}, цель всё ещё активна. Перенесите срок, поставьте на паузу или откажитесь осознанно.`, [g.id], {label:'Открыть свойства', act:'select', id:g.id});
         const f = this.forecast(g.id); if (f && f.status === 'bad' && f.eta !== undefined) add('warn', `Прогноз: не успеваю — «${g.title}»`, f.text, [g.id], {label:'Подробнее', act:'select', id:g.id});
       }
-      for (const n of D.nodes().filter(n => (n.type === 'action' || n.type === 'habit') && n.status !== 'done' && n.status !== 'dropped'))
-        if (!servesGoal(n.id)) add('warn', `${TYPES[n.type].short} без цели: «${n.title}»`, 'Не ведёт ни к одной цели. Свяжите с целью или уберите, если не нужно.', [n.id], {label:'В архив', act:'archive', id:n.id});
       if (active.length > st.wipLimit) add('warn', `Перегруз: ${active.length} активных целей`, `Больше лимита ${st.wipLimit}. Параллельная работа над многими целями снижает шанс довести каждую. Поставьте часть на паузу.`, active.map(g => g.id), {label:'Показать цели', act:'view', id:'tree'});
       for (const r of D.nodes('resource')) {
         const used = D.inc(r.id, 'uses').filter(e => !['done','dropped','paused'].includes(D.node(e.source).status)).reduce((a, e) => a + (e.weight || 0), 0);

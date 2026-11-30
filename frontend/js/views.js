@@ -170,11 +170,11 @@ const Views = {
         </div>${kids.length && open ? `<div class="tchildren">${kids.map(k => node(k, depth+1)).join('')}</div>` : ''}`;
       };
       const spheres = D.nodes('sphere');
-      const orphans = D.nodes().filter(n => ['goal','action','habit'].includes(n.type) && !D.parent(n.id) && visible(n));
+      const orphans = D.nodes().filter(n => ['goal','action','habit','element'].includes(n.type) && !D.parent(n.id) && visible(n));
       const skills = D.nodes('skill'), barriers = D.nodes('barrier'), res = D.nodes('resource');
       return `<div style="display:grid;grid-template-columns:minmax(0,1.7fr) minmax(280px,1fr);gap:16px;align-items:start">
         <div><div class="tree" id="tree">${spheres.map(s => node(s, 0)).join('')}
-          ${orphans.length ? `<div class="tnode" style="margin-top:6px"><span class="tg"></span><span class="tt muted">Вне иерархии — перетащите на цель или сферу</span></div><div class="tchildren">${orphans.map(o => node(o, 1)).join('')}</div>` : ''}</div>
+          ${orphans.length ? `<div class="tnode" style="margin-top:6px"><span class="tg"></span><span class="tt muted">Самостоятельные элементы</span></div><div class="tchildren">${orphans.map(o => node(o, 1)).join('')}</div>` : ''}</div>
           <div class="faint small" style="margin-top:6px">Перетаскивание строки на цель или сферу меняет родителя (связь «часть»). Двойной клик по названию в панели справа — переименование.</div></div>
         <div style="display:flex;flex-direction:column;gap:14px">
           <div class="card"><h3>✦ Навыки и качества <button class="btn sm ghost" style="margin-left:auto" data-act="new" data-type="skill">+</button></h3>

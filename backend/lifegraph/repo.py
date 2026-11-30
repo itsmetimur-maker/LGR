@@ -9,7 +9,7 @@ import time
 from collections import deque
 from typing import Any
 
-from .catalog import CHECK_RESULTS, EDGE_TYPES, JOURNAL_TYPES, NODE_COLUMNS, NODE_TYPES, STATUSES
+from .catalog import CHECK_RESULTS, EDGE_TYPES, ELEMENT_NATURES, JOURNAL_TYPES, NODE_COLUMNS, NODE_TYPES, STATUSES
 
 LOG_LIMIT = 400
 
@@ -35,6 +35,8 @@ def node_to_row(n: dict) -> dict:
         raise ValidationError("У узла нет корректного id")
     if n.get("type") not in NODE_TYPES:
         raise ValidationError(f"Неизвестный тип узла: {n.get('type')!r}")
+    if n["type"] == "element" and n.get("nature") not in (None, "", *ELEMENT_NATURES):
+        raise ValidationError("Неизвестная природа элемента")
     title = n.get("title")
     if not isinstance(title, str) or not title.strip():
         raise ValidationError(f"У узла {nid} пустое название")
@@ -120,7 +122,7 @@ def validate_edge_weight(etype: str, weight: Any) -> float:
         raise ValidationError("Вес связи «часть» должен быть больше нуля")
     if etype == "uses" and w < 0:
         raise ValidationError("Расход ресурса в связи «использует» не может быть отрицательным")
-    return w
+    return 1.0 if etype == "relates" else w
 
 
 def validate_edge_types(source_type: str, target_type: str, etype: str) -> None:

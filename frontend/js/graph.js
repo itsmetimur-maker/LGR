@@ -76,6 +76,7 @@ const Graph = {
       {selector:'node.external', style:{'border-style':'dashed','border-width':2,'opacity':0.82}},
       {selector:'edge', style:{'width':1.2,'curve-style':'unbundled-bezier','control-point-distances':34,'control-point-weights':0.5,'line-style':'dashed','line-color':muted,'line-opacity':0.32,'target-arrow-color':mix(muted,text,0.28),'target-arrow-opacity':0.82,'target-arrow-shape':'triangle','arrow-scale':0.9,
         'label':'','font-size':10,'color':muted,'text-background-color':surf,'text-background-opacity':1,'text-background-padding':2}},
+      {selector:'edge.relates', style:{'line-style':'dotted','line-opacity':0.65,'target-arrow-shape':'vee','width':1.4}},
       {selector:'edge.part', style:{'curve-style':'round-taxi','taxi-direction':'auto','taxi-turn':'50%','taxi-radius':11,'line-style':'solid','line-color':border,'line-opacity':0.92,'target-arrow-color':mix(border,text,0.25),'target-arrow-opacity':0.95,'target-arrow-shape':'triangle-backcurve','arrow-scale':0.9,'width':2,'opacity':0.92}},
       {selector:'edge.neg', style:{'line-color':bad,'target-arrow-color':mix(bad,text,0.25),'target-arrow-opacity':0.82,'line-style':'dashed','target-arrow-shape':'tee','arrow-scale':0.9}},
       {selector:'edge.requires', style:{'line-style':'dotted','target-arrow-color':mix(muted,text,0.28),'target-arrow-opacity':0.82,'target-arrow-shape':'chevron','arrow-scale':0.9,'width':2}},
