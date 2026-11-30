@@ -170,6 +170,16 @@ const Chat = {
     if (r.commands && r.commands.length) html = this.card(html, r.commands, 'предложено ИИ — проверьте перед применением');
     if (r.notes && r.notes.length) html += `<div class="faint small" style="margin-top:6px">${r.notes.map(esc).join('<br>')}</div>`;
     if (r.sources && r.sources.length) html += `<div class="small" style="margin-top:8px"><span class="muted">Источники:</span>${r.sources.map(x => `<div>[${esc(x.key)}] ${AI.srcLink(x)}</div>`).join('')}</div>`;
+    if (r.auditComplete === false && Array.isArray(r.auditDiagnostics) && r.auditDiagnostics.length) {
+      const failed = [...r.auditDiagnostics].reverse().find(x => !x.complete || x.validationError);
+      if (failed) {
+        const details = [
+          failed.validationError || 'Проверка структуры не пройдена.',
+          failed.responseExcerpt ? 'Фрагмент ответа модели (до 600 символов):\n' + failed.responseExcerpt : ''
+        ].filter(Boolean).join('\n\n');
+        html += `<details class="faint small" style="margin-top:8px"><summary>Диагностика неудачного прохода ${esc(failed.pass || '')}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0">${esc(details)}</pre></details>`;
+      }
+    }
     const st = r.stats || {};
     html += `<div class="faint small" style="margin-top:6px">${esc(st.model || '')} · ${st.ms ? fmtNum(st.ms / 1000) + ' с' : ''}${st.tokensPerSec ? ' · ' + fmtNum(st.tokensPerSec) + ' ток/с' : ''}</div>`;
     return html;

@@ -326,3 +326,18 @@ def test_remote_bind_is_restricted_to_loopback():
     assert launcher.is_loopback_host("localhost")
     assert not launcher.is_loopback_host("0.0.0.0")
     assert not launcher.is_loopback_host("192.168.1.10")
+
+
+def test_navigation_excludes_removed_module_and_keeps_graph_controls(cfg):
+    with TestClient(create_app(cfg)) as c:
+        assert c.get("/").status_code == 200
+        ui = c.get("/js/ui.js").text
+        views = c.get("/js/views.js").text
+        assert "Задачи и решения" not in ui
+        assert "reasoning-mode" not in ui
+        assert "Снять фокус" in views
+        assert "Внешние связи" in views
+        assert "Оргструктура" in views
+        assert c.get("/js/reasoning.js").status_code == 404
+        assert c.get("/api/ai/status").status_code == 200
+        assert not any("reasoning" in getattr(route, "path", "") for route in c.app.routes)

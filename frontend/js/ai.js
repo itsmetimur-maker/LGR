@@ -34,7 +34,7 @@ const AI = {
   },
 
   /** Сжатая сводка аналитики для модели: ИИ объясняет готовые цифры, а не считает сам */
-  snapshot(){
+  snapshot(days=30){
     const goals = D.nodes('goal').filter(g => ['active', 'idea', 'paused'].includes(g.status)).map(g => {
       const p = Analytics.progress(g.id), f = Analytics.forecast(g.id);
       return {id: g.id, title: g.title, progress: p ? round(p.value, 2) : null, forecast: f ? f.text : ''};
@@ -42,13 +42,16 @@ const AI = {
     const I = Analytics.influence();
     const influence = D.nodes().filter(n => !['goal', 'sphere'].includes(n.type)).map(n => ({id: n.id, title: n.title, score: Math.round(I.score.get(n.id)?.score || 0)}))
       .sort((a, b) => b.score - a.score).slice(0, 8);
-    const corr = Analytics.correlations().pairs.filter(p => Math.abs(p.rho) >= 0.3).sort((a, b) => Math.abs(b.rho) - Math.abs(a.rho)).slice(0, 4)
+    const comparison = Analytics.periodComparison(days);
+    const corr = Analytics.correlations(days).pairs.filter(p => Math.abs(p.rho) >= 0.3).sort((a, b) => Math.abs(b.rho) - Math.abs(a.rho)).slice(0, 4)
       .map(p => `«${p.a.title}» → «${p.b.title}»${p.lag ? ` через ${p.lag} дн.` : ''}: ${fmtNum(p.rho)}`);
     return {
       goals,
       diagnostics: Analytics.diagnostics().slice(0, 10).map(d => ({title: d.title, text: d.text})),
-      habits: D.nodes('habit').map(h => ({id: h.id, title: h.title, rate: Analytics.adherence(h.id)?.rate ?? null})),
-      balance: Analytics.sphereBalance(28).map(b => ({sphere: b.sphere.title, actual: round(b.actual, 2), desired: round(b.desired, 2)})),
+      periodComparison: comparison,
+      correlationInfo: {days, minMatchedPoints: 30, windowCanSupportCorrelation: days >= 30, availablePairs: Analytics.correlations(days).pairs.length},
+      habits: D.nodes('habit').map(h => ({id: h.id, title: h.title, rate: Analytics.adherence(h.id, days)?.rate ?? null})),
+      balance: Analytics.sphereBalance(days).map(b => ({sphere: b.sphere.title, actual: b.count ? round(b.actual, 2) : null, desired: round(b.desired, 2), count: b.count})),
       influence, correlations: corr,
     };
   },
@@ -69,7 +72,8 @@ const AI = {
     finally { this.llmBusy = false; this.renderBar(); release(); }
   },
   ask(mode, text, webQueries){
-    return this.withLLM(() => this.post('api/ai/chat', {mode, text, analytics: this.snapshot(), focus: App.sel?.kind === 'node' ? App.sel.id : null,
+    const period = mode === 'assistant' ? 30 : this.days;
+    return this.withLLM(() => this.post('api/ai/chat', {mode, text, analytics: this.snapshot(period), focus: App.sel?.kind === 'node' ? App.sel.id : null,
       days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null}));
   },
 
@@ -176,8 +180,9 @@ const AI = {
   },
 
   async queue(mode, text){
+    const period = mode === 'assistant' ? 30 : this.days;
     const r = await fetch('api/ai/queue', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({mode, text, days: mode === 'assistant' ? null : this.days, analytics: this.snapshot()})});
+      body: JSON.stringify({mode, text, days: mode === 'assistant' ? null : this.days, analytics: this.snapshot(period)})});
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'ошибка');
     await this.refresh();
   },

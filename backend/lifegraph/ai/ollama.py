@@ -66,9 +66,12 @@ class Ollama:
         msg = r.get("message") or {}
         ev, evd = r.get("eval_count", 0), r.get("eval_duration", 0)
         return {"content": msg.get("content", ""), "thinking": msg.get("thinking", ""),
+                "doneReason": r.get("done_reason"),
                 "ms": round((time.perf_counter() - t0) * 1000), "loadMs": round(r.get("load_duration", 0) / 1e6),
                 "promptMs": round(r.get("prompt_eval_duration", 0) / 1e6), "promptTokens": r.get("prompt_eval_count", 0),
-                "evalTokens": ev, "tokensPerSec": round(ev / (evd / 1e9), 1) if evd else None}
+                "evalTokens": ev, "tokensPerSec": round(ev / (evd / 1e9), 1) if evd else None,
+                "requestedNumPredict": body["options"].get("num_predict"),
+                "responseModel": r.get("model")}
 
     def embed(self, model: str, texts: list[str], cpu: bool = True) -> list[list[float]]:
         """Векторы текстов. По умолчанию модель поиска считается на процессоре (num_gpu=0), чтобы не вытеснять

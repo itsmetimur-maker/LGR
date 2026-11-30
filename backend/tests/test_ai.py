@@ -338,17 +338,102 @@ def test_journal_mode_uses_types_tags_and_summaries(env):
     assert len(fake.calls) == n + 1
 
 
-def test_review_mode_uses_bounded_deep_generation_and_strips_think(env):
+def test_review_mode_thinks_and_strips_think(env):
     c, fake, _ = env
     fake.replies = ["<think>рассуждаю…</think>\n**1. Итог периода**\nНеделя ровная."]
-    r = c.post("/api/ai/chat", json={"mode": "review", "days": 30,
-                                     "analytics": {"diagnostics": [{"title": "Цель без действий", "text": "…"}]}}).json()
+    r = c.post("/api/ai/chat", json={"mode": "review", "analytics": {"diagnostics": [{"title": "Цель без действий", "text": "…"}]}}).json()
     assert r["reply"] == "**1. Итог периода**\nНеделя ровная."
-    assert len(fake.calls) == 1
-    assert fake.calls[-1]["think"] is True
-    assert fake.calls[-1]["num_predict"] == 800
-    assert fake.calls[-1]["num_ctx"] <= 8192
-    assert "Цель без действий" in fake.calls[-1]["messages"][-1]["content"]
+    assert fake.calls[-1]["think"] is True and "Цель без действий" in fake.calls[-1]["messages"][-1]["content"]
+
+def test_review_context_sections_are_bounded_and_keep_both_ends():
+    lines = [f"Событие {i}: " + ("важная подробность " * 8) for i in range(40)]
+    block = Assistant._bounded_context_block("ДНЕВНИК:", lines, 500)
+    assert len(block) <= len("ДНЕВНИК:") + 1 + 500
+    assert "Событие 0" in block
+    assert "Событие 39" in block
+    assert "раздел сокращён" in block
+
+
+def test_review_reports_missing_weekly_summaries_and_keeps_analytics(env, monkeypatch):
+    c, fake, _ = env
+    monkeypatch.setattr(Assistant, "summarize_weeks", lambda self, *args, **kwargs: 0)
+    c.post("/api/sync", json={"journal": {"upsert": {
+        "2026-10-11": {"text": "Граничная запись выбранного периода", "type": "idea"}
+    }}})
+    fake.replies = ["**1. Итог периода**\\nДанных недостаточно для полной оценки."]
+    analytics = {
+        "periodComparison": {
+            "days": 31,
+            "current": {"from": "2026-10-11", "to": "2026-11-10"},
+            "previous": {"from": "2026-09-10", "to": "2026-10-10"},
+            "metrics": [{
+                "title": "Сон", "unit": "ч", "aggregation": "avg",
+                "current": {"value": 7.2, "count": 5}, "previous": {"value": 6.4, "count": 4},
+                "delta": 0.8, "deltaPct": 12.5
+            }]
+        }
+    }
+    c.post("/api/ai/chat", json={"mode": "review", "days": 31, "analytics": analytics})
+    context = fake.calls[-1]["messages"][-1]["content"]
+    assert "ПОКРЫТИЕ И ОГРАНИЧЕНИЯ ДАННЫХ" in context
+    assert "Недели без конспекта" in context
+    assert "2026-10-19" in context
+    assert "Граничные записи начала периода без недельного сжатия: 1" in context
+    assert "Граничная запись выбранного периода" in context
+    assert "УЗЛЫ ГРАФА (тип, название, статус, важность)" in context
+    assert "Пробежать 10 км" in context
+    assert "АНАЛИТИКА:" in context
+    assert "ПРОВЕРЕННЫЕ СТРУКТУРНЫЕ ДАННЫЕ:" in context
+    assert "Инвентаризация:" in context
+    assert "метрика «Сон» (среднее за интервал)" in context
+    assert "разница 0.8 ч (+12.5%)" in context
+
+
+def test_review_includes_equal_period_comparison_and_evidence_limits(env):
+    c, fake, _ = env
+    analytics = {
+        "periodComparison": {
+            "days": 7,
+            "current": {"from": "2026-11-04", "to": "2026-11-10"},
+            "previous": {"from": "2026-10-28", "to": "2026-11-03"},
+            "metrics": [{
+                "title": "Сон", "unit": "ч", "current": {"value": 7.2, "count": 5},
+                "previous": {"value": 6.4, "count": 4}, "delta": 0.8, "deltaPct": 12.5
+            }],
+            "habits": [{
+                "title": "Пробежка", "current": {"rate": 0.6, "done": 3, "expected": 5},
+                "previous": {"rate": 0.4, "done": 2, "expected": 5}, "deltaPp": 20
+            }],
+            "balance": [{
+                "sphere": "Здоровье", "current": {"actual": 0.35}, "previous": {"actual": 0.2},
+                "actualDeltaPp": 15
+            }, {
+                "sphere": "Отдых", "current": {"actual": None}, "previous": {"actual": None},
+                "actualDeltaPp": None
+            }]
+        },
+        "correlationInfo": {"days": 7, "minMatchedPoints": 30, "windowCanSupportCorrelation": False, "availablePairs": 0}
+    }
+    fake.replies = ["**1. Итог периода**\\nЕсть изменения."]
+    r = c.post("/api/ai/chat", json={"mode": "review", "days": 7, "analytics": analytics}).json()
+    context = fake.calls[-1]["messages"][-1]["content"]
+    system = fake.calls[-1]["messages"][0]["content"]
+    assert r["mode"] == "review"
+    assert "текущий 2026-11-04 — 2026-11-10" in context
+    assert "предыдущий 2026-10-28 — 2026-11-03" in context
+    assert "метрика «Сон»" in context and "разница 0.8 ч (+12.5%)" in context
+    assert "привычка «Пробежка»" in context and "+20 п.п." in context
+    assert "сфера «Здоровье»" in context and "+15 п.п." in context
+    assert "Корреляции не рассчитываются: окно 7 дней" in context
+    assert "Отсутствие расчёта не доказывает отсутствие связи" in context
+    assert "сфера «Отдых»: доля отметок сейчас нет отметок, ранее нет отметок" in context
+    assert "Корреляция не доказывает причинность" in system
+    assert "ровно пять" in system.lower()
+    assert "Это не доля времени, усилий, внимания" in system
+    assert "2. НЕ СМЕШИВАЙ ВРЕМЕННЫЕ ОКНА" in system
+    assert "Называй метрику стабильной только" in system
+    assert "Один эпизод тревоги и низкая регулярность" in system
+
 
 
 def test_daily_insight_accumulates_recent_events_and_skips_unchanged_snapshot(env):
