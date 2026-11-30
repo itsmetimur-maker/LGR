@@ -23,16 +23,6 @@ from . import VERSION, db, device, repo
 from .ai import kb, memory
 from .ai.assistant import AIUnavailable, Assistant
 from .ai.ollama import OllamaError
-from .ai.reasoning_analysis import analyze_map
-from .ai.reasoning_next_step import suggest_next_step
-from .ai.reasoning_variants import propose_variants
-from .ai.reasoning_comparison import compare_alternatives
-from .ai.reasoning_claims import inspect_claim
-from .ai.reasoning_core import build_reasoning_case
-from .ai.reasoning_planner import solve_reasoning_plan
-from .ai.reasoning_formalization import propose_formalization
-from .ai.reasoning_decision_chain import build_decision_chain
-from .ai.reasoning_orchestrator import run_reasoning_session
 from .catalog import EDGE_TYPES, NODE_TYPES
 from .config import Config, default_data_dir, frontend_dir
 
@@ -253,36 +243,6 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         except (ValueError, TypeError) as e:
             raise HTTPException(400, str(e)) from None
 
-    async def reasoning_analysis(request):
-        return ok(await ai_call(analyze_map, ai, await body(request)))
-
-    async def reasoning_next_step(request):
-        return ok(await ai_call(suggest_next_step, ai, await body(request)))
-
-    async def reasoning_variants(request):
-        return ok(await ai_call(propose_variants, ai, await body(request)))
-
-    async def reasoning_compare(request):
-        return ok(await ai_call(compare_alternatives, ai, await body(request)))
-
-    async def reasoning_inspect_claim(request):
-        return ok(await ai_call(inspect_claim, ai, await body(request)))
-
-    async def reasoning_case(request):
-        return ok(await ai_call(build_reasoning_case, await body(request)))
-
-    async def reasoning_plan(request):
-        return ok(await ai_call(solve_reasoning_plan, await body(request)))
-
-    async def reasoning_formalize(request):
-        return ok(await ai_call(propose_formalization, ai, await body(request)))
-
-    async def reasoning_decision_chain(request):
-        return ok(await ai_call(build_decision_chain, await body(request)))
-
-    async def reasoning_orchestrate(request):
-        return ok(await ai_call(run_reasoning_session, ai, await body(request)))
-
     async def ai_chat(request):
         d = await body(request)
         if not isinstance(d, dict):
@@ -397,16 +357,6 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         Route("/api/nodes/{id}", node_delete, methods=["DELETE"]),
         Route("/api/edges", edges_list, methods=["GET"]), Route("/api/edges", edge_create, methods=["POST"]),
         Route("/api/edges/{id}", edge_delete, methods=["DELETE"]),
-        Route("/api/ai/reasoning", reasoning_analysis, methods=["POST"]),
-        Route("/api/ai/reasoning/next-step", reasoning_next_step, methods=["POST"]),
-        Route("/api/ai/reasoning/variants", reasoning_variants, methods=["POST"]),
-        Route("/api/ai/reasoning/compare", reasoning_compare, methods=["POST"]),
-        Route("/api/ai/reasoning/inspect-claim", reasoning_inspect_claim, methods=["POST"]),
-        Route("/api/reasoning/case", reasoning_case, methods=["POST"]),
-        Route("/api/reasoning/plan", reasoning_plan, methods=["POST"]),
-        Route("/api/ai/reasoning/formalize", reasoning_formalize, methods=["POST"]),
-        Route("/api/reasoning/decision-chain", reasoning_decision_chain, methods=["POST"]),
-        Route("/api/reasoning/orchestrate", reasoning_orchestrate, methods=["POST"]),
         Route("/api/ai/status", ai_status), Route("/api/ai/config", ai_config_get, methods=["GET"]),
         Route("/api/ai/config", ai_config_put, methods=["PUT"]), Route("/api/ai/chat", ai_chat, methods=["POST"]),
         Route("/api/ai/history", ai_history, methods=["GET"]), Route("/api/ai/history", ai_history_clear, methods=["DELETE"]),
