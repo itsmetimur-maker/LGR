@@ -43,7 +43,10 @@ with tempfile.TemporaryDirectory() as work:
             browser=pw.chromium.launch(headless=True)
             page=browser.new_page(viewport={"width":1440,"height":900})
             errors=[]
-            page.on("pageerror",lambda e: errors.append(str(e)))
+            def log_page_error(error):
+                errors.append(str(error))
+                print("Browser error:",error,flush=True)
+            page.on("pageerror",log_page_error)
             page.goto(URL)
             expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
             expect(page.locator("#navItems .nav-item")).to_have_count(5)

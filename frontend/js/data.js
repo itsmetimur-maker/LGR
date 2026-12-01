@@ -165,7 +165,7 @@ const D = {
     for (const e of this.out(id)) { if (e.type === 'part') continue; if (e.type==='influences' && e.weight < 0) continue; const s = this.sphereOf(e.target, seen); if (s) return s; }
     return null;
   },
-  color(id){ const s = this.sphereOf(id); return s ? s.color : '#8a8a90'; },
+  color(id){ const s = this.sphereOf(id); return s?.color || '#8a8a90'; },
   check(date, id){ return this.s.checks[date + '|' + id]; },
   metricVal(mid, date){ const m = this.s.metricValues[mid]; return m ? m[date] : undefined; },
   isScheduled(h, date){
