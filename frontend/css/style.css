@@ -292,3 +292,14 @@ svg text{font-family:var(--font)}
 .help-results summary { cursor:pointer; font-weight:600; padding:5px 0; }
 .help-entry { padding:8px 0 8px 12px; line-height:1.5; font-size:13px; }
 .help-entry div { color:var(--muted); margin-top:3px; }
+
+/* Подробные статьи открываются по названию, не перегружая общий список. */
+#modal .help-dialog { width:min(820px,calc(100vw - 32px)); max-width:820px; }
+.help-dialog .help-results { max-height:min(62vh,600px); }
+.help-results .help-article { margin:2px 0 2px 10px; padding:4px 8px; border-bottom:1px solid var(--border); }
+.help-article > summary { font-weight:500; color:var(--text); }
+.help-article-lead { color:var(--muted); line-height:1.55; margin:4px 0 12px; }
+.help-article-body { padding:0 6px 6px; font-size:13px; line-height:1.65; }
+.help-article-body h4 { font-size:13px; margin:14px 0 4px; }
+.help-article-body p { margin:0 0 8px; }
+.help-example { border-left:3px solid var(--accent); background:var(--surface2); padding:10px 12px; border-radius:4px; overflow-wrap:anywhere; }

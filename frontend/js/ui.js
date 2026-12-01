@@ -109,7 +109,7 @@ const Panel = {
       ${diags.slice(0, 6).map(d => `<div class="lnk"><span class="sw" style="background:var(--${d.sev==='bad'?'bad':d.sev==='warn'?'warn':'accent'})"></span><span class="nm" data-act="diagShow" data-ids="${d.ids.join(',')}" title="${esc(d.text)}">${esc(d.title)}</span></div>`).join('') || '<div class="muted small">Не найдено</div>'}
       ${diags.length > 6 ? `<a href="#" data-act="view" data-v="analytics" class="small">Все ${diags.length} →</a>` : ''}
       <div class="section-title">Быстрые действия</div>
-      <div class="row wrap"><button class="btn sm" data-act="quick">Быстрый ввод · Ctrl+K</button><button class="btn sm" data-act="new" data-type="goal">+ Цель</button><button class="btn sm" data-act="chatFocus">Спросить ИИ · /</button></div>
+      <div class="row wrap"><button class="btn sm" data-act="quick">Быстрый ввод · Ctrl+B (И)</button><button class="btn sm" data-act="new" data-type="goal">+ Цель</button><button class="btn sm" data-act="chatFocus">Спросить ИИ · /</button></div>
       <div class="explain" style="margin-top:14px">Легенда графа: форма — тип узла, цвет — сфера, размер — влияние, заливка — прогресс. Сплошная стрелка — «влияет +», красный пунктир — «ослабляет», точки — «требует», синий пунктир — «измеряет».</div>`;
   },
   node(n){
@@ -655,7 +655,12 @@ document.addEventListener('change', e => { const t = e.target.closest('[data-ch]
 document.addEventListener('input', e => { const t = e.target; if (t.type === 'range' && t.dataset.ch === 'eweight') { const b = t.closest('label')?.querySelector('b'); if (b) b.textContent = (t.value > 0 ? '+' : '') + t.value; } if (t.type === 'range' && t.dataset.ch === 'fieldNum') { const b = t.closest('label')?.querySelector('b'); if (b) b.textContent = t.dataset.k === 'probability' ? Math.round(t.value*100) + '%' : t.value; } });
 document.addEventListener('keydown', e => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return UI.quick(); }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey &&
+      (e.code === 'KeyB' || ['b','и'].includes(e.key.toLowerCase()))) {
+    e.preventDefault();
+    if (!e.repeat) return UI.quick();
+    return;
+  }
   if (e.key === 'Escape') { if ($('#modal').classList.contains('open')) return UI.close(); if (Graph.linkFrom) return Graph.endLink(); if (Graph.highlighted || Graph.focusId) { Graph.highlighted = null; Graph.focusId = null; Graph.applyView(); if (App.view === 'graph') App.renderView(); return; } if (typing) return document.activeElement.blur(); return App.select(null); }
   if (typing) return;
   if (App.view === 'graph' && !e.ctrlKey && !e.metaKey && !e.altKey) {
