@@ -415,7 +415,7 @@ const Views = {
           ${Store.server ? 'LifeGraph, этап 0: локальный сервер + база SQLite. Сервер доступен только с этого компьютера.' : 'Автономный режим: файл открыт без сервера, данные хранятся в браузере.'}<br>
           <b>ИИ-чат имитируется правилами</b> — разбор фраз по шаблонам с тем же форматом JSON-команд и карточкой подтверждения, что и в будущей версии с локальной LLM.<br>
           Граф — Cytoscape.js + раскладка fCoSE (MIT). Аналитика — personalized PageRank, регрессия Тейла–Сена, корреляция Спирмена, правила диагностики.<br>
-          <b>Горячие клавиши:</b> <code>Ctrl+B (И)</code> быстрый ввод · <code>/</code> чат · <code>Ctrl+Z</code>/<code>Ctrl+Y</code> отмена/повтор · <code>F</code> фокус · <code>Del</code> в архив · <code>Esc</code> сброс · <code>1–7</code> разделы.</div></div>
+          <b>Горячие клавиши:</b> <code>Ctrl+B (И)</code> быстрый ввод · <code>/</code> чат · <code>Ctrl+Z</code>/<code>Ctrl+Y</code> отмена/повтор · <code>F</code> фокус · <code>Del</code> в архив · <code>Esc</code> сброс · <code>1–5</code> основные разделы.</div></div>
       </div>`;
     },
     async after(){

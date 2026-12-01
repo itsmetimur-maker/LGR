@@ -126,6 +126,7 @@ function migrate(s){
     else delete e.nodeIds;
   }
   s.discoveries = Array.isArray(s.discoveries) ? s.discoveries : [];
+  s.inbox = Array.isArray(s.inbox) ? s.inbox : [];
   for (const item of s.discoveries) item.nodeIds = [...new Set((item.nodeIds || []).filter(id => nodeIds.has(id)))].sort();
   s.views = s.views || [];
   return s;
@@ -287,6 +288,21 @@ const Ops = {
       const e = {...(s.journal[date] || {}), text, t: Date.now(), ...extra};
       if (!e.type || e.type === 'entry') delete e.type; if (!e.tags || !e.tags.length) delete e.tags;
       s.journal[date] = e; }, {kind:'journal'}); },
+  saveInbox(text, id=null){
+    if (typeof text !== 'string' || !text.trim() || text.length > 20000) return false;
+    const old = id ? D.s.inbox.find(x=>x.id===id) : null;
+    if(id && !old) return false;
+    const t = old?.t || Date.now();
+    const item = {id:id || uid('inbox'), text:text.trim(), t, updated:Math.max(t, Date.now())};
+    Store.change(old?'Уточнена входящая запись':'Добавлена входящая запись', s=>{
+      if(old) s.inbox = s.inbox.map(x=>x.id===id?item:x); else s.inbox.push(item);
+    }, {kind:'inbox'});
+    return item;
+  },
+  removeInbox(id){
+    if(!D.s.inbox.some(x=>x.id===id)) return;
+    Store.change('Удалена входящая запись', s=>{s.inbox=s.inbox.filter(x=>x.id!==id);}, {kind:'inbox'});
+  },
   saveDiscovery({id=null, date, text, source='', application='', nodeIds=[]}){
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || iso(parseISO(date)) !== date || date > todayISO()) return false;
     if (typeof text !== 'string' || !text.trim() || text.length > 20000 || typeof source !== 'string' || source.length > 2000 || typeof application !== 'string' || application.length > 4000) return false;

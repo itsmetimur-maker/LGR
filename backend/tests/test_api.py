@@ -460,3 +460,50 @@ def test_discoveries_lifecycle(client, cfg):
     assert saved()["d1"]["text"] == "Новая мысль"
     assert client.post("/api/sync", json={"discoveries": {"delete": ["d1"]}}).status_code == 200
     assert set(saved()) == {"d2"}
+
+
+def test_inbox_roundtrip_validation_and_independent_journal(client):
+    a = {"id": "i1", "text": "Первая свободная мысль", "t": 1000, "updated": 1000}
+    b = {"id": "i2", "text": "Вторая мысль", "t": 2000, "updated": 2000}
+    assert client.post("/api/sync", json={"inbox": {"upsert": [a,b]}}).status_code == 200
+    def saved():
+        return client.get("/api/state").json()["inbox"]
+    assert saved() == [b,a]
+    assert client.get("/api/state").json()["journal"] == {}
+    assert client.get("/api/state").json()["discoveries"] == []
+    a2 = {**a,"text":"Уточнение","updated":3000}
+    assert client.post("/api/sync", json={"inbox":{"upsert":[a2]}}).status_code == 200
+    assert saved() == [b,a2]
+    for invalid in ({**b,"text":" "},{**b,"t":5000},{**b,"t":1001},{**b,"id":""}):
+        assert client.post("/api/sync", json={"inbox":{"delete":["i1"],"upsert":[invalid]}}).status_code == 400
+        assert saved() == [b,a2]
+    exported=client.get("/api/export").json()
+    assert exported["inbox"] == [b,a2]
+    assert client.post("/api/import",json=exported).status_code == 200
+    assert saved() == [b,a2]
+    assert client.post("/api/sync",json={"inbox":{"delete":["i1"]}}).status_code == 200
+    assert saved()==[b]
+
+
+def test_inbox_migration_preserves_existing_model(tmp_path, monkeypatch):
+    cfg=Config(tmp_path/"legacy")
+    migrations=db.available_migrations()
+    with monkeypatch.context() as patch:
+        patch.setattr(db,"available_migrations",lambda:[(n,p) for n,p in migrations if n<=6])
+        db.migrate(cfg)
+    with db.session(cfg) as conn:
+        conn.execute("INSERT INTO journal (date,text,t) VALUES (?,?,?)",("2026-11-09","Старая запись",1))
+    db.migrate(cfg)
+    with db.reader(cfg) as conn:
+        assert conn.execute("SELECT text FROM journal").fetchone()[0]=="Старая запись"
+        assert conn.execute("SELECT COUNT(*) FROM inbox").fetchone()[0]==0
+        assert db.schema_version(conn)==7
+
+
+def test_inbox_available_to_assistant_as_unclassified_notes(client,cfg):
+    from lifegraph.ai.assistant import Assistant
+    item={"id":"i1","text":"Наблюдение о проекте","t":1700000000000,"updated":1700000000000}
+    assert client.post("/api/sync",json={"inbox":{"upsert":[item]}}).status_code==200
+    with db.reader(cfg) as conn:
+        lines=Assistant._inbox_lines(conn,"проект")
+    assert len(lines)==1 and "Наблюдение о проекте" in lines[0]

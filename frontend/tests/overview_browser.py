@@ -1,0 +1,88 @@
+"""Browser acceptance check on isolated data (not the user's real database)."""
+import datetime
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+ROOT=Path(__file__).resolve().parents[2]
+URL="http://127.0.0.1:8899/"
+today=datetime.date.today().isoformat()
+def api(path, body=None):
+    data=None if body is None else json.dumps(body).encode()
+    req=urllib.request.Request(URL+"api/"+path,data=data,headers={"Content-Type":"application/json"})
+    with urllib.request.urlopen(req,timeout=5) as r:
+        return json.load(r)
+
+with tempfile.TemporaryDirectory() as work:
+    server=subprocess.Popen([sys.executable,str(ROOT/"backend/run.py"),"--data",work,"--port","8899","--no-browser"],cwd=ROOT)
+    try:
+        for i in range(80):
+            if server.poll() is not None:
+                raise RuntimeError("Server exited")
+            try:
+                api("health")
+                break
+            except OSError:
+                time.sleep(.2)
+        else:
+            raise RuntimeError("Server not ready")
+        api("sync",{"nodes":{"upsert":[
+            {"id":"sphere","type":"sphere","title":"Работа"},
+            {"id":"task","type":"action","title":"Проверить проект","status":"active","due":today},
+            {"id":"goal","type":"goal","title":"Развитие проекта","status":"active","deadline":today}
+        ]},"edges":{"upsert":[{"id":"e","source":"goal","target":"sphere","type":"part","weight":1}]},
+        "journal":{"upsert":{today:{"text":"Запись для обзора"}}},
+        "settings":{"theme":"dark"}})
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(headless=True)
+            page=browser.new_page(viewport={"width":1440,"height":900})
+            errors=[]
+            page.on("pageerror",lambda e: errors.append(str(e)))
+            page.goto(URL)
+            expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
+            expect(page.locator("#navItems .nav-item")).to_have_count(5)
+            expect(page.locator(".ov-card")).to_have_count(5)
+            expect(page.locator(".ov-inbox")).to_have_count(1)
+            expect(page.locator(".ov-map line")).to_have_count(1)
+            expect(page.locator(".ov-events")).to_contain_text("Запись для обзора")
+            expect(page.locator(".ov-today")).to_contain_text("Проверить проект")
+            page.locator("#overviewInbox").fill("Свободная мысль <не разметка>")
+            page.locator("#overviewInbox").press("Control+Enter")
+            expect(page.locator(".ov-note")).to_contain_text("Свободная мысль <не разметка>")
+            expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
+            assert api("state")["inbox"][0]["text"]=="Свободная мысль <не разметка>"
+            page.reload()
+            expect(page.locator(".ov-note")).to_contain_text("Свободная мысль")
+            page.locator('[data-act="overviewCheck"][data-id="task"]').click()
+            expect(page.locator('[data-act="overviewCheck"][data-id="task"]')).to_have_attribute("aria-pressed","true")
+            expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
+            page.locator('[data-act="inboxAll"]').click()
+            expect(page.locator("#knowledgeItems")).to_contain_text("Свободная мысль")
+            page.locator("#knowledgeSearch").fill("несуществующий")
+            expect(page.locator("#knowledgeItems")).to_contain_text("Записи не найдены")
+            page.locator("#knowledgeSearch").fill("")
+            page.locator('#knowledgeItems [data-act="inboxEdit"]').click()
+            page.locator("#inboxEditText").fill("Уточнённая мысль")
+            page.locator("#inboxEditSave").click()
+            expect(page.locator("#knowledgeItems")).to_contain_text("Уточнённая мысль")
+            page.locator('#navItems [data-v="overview"]').click()
+            expect(page.locator(".ov-note")).to_contain_text("Уточнённая мысль")
+            page.locator('.ov-today a[data-v="today"]').click()
+            expect(page.locator("#journalBox")).to_be_visible()
+            page.locator('#navItems [data-v="graph"]').click()
+            expect(page.locator("#cy")).to_be_visible()
+            page.locator('#navItems [data-v="overview"]').click()
+            page.set_viewport_size({"width":800,"height":900})
+            assert page.locator(".ov-layout").evaluate("(el)=>el.scrollWidth <= el.clientWidth+2")
+            assert not errors, errors
+            browser.close()
+        print("Browser acceptance passed")
+    finally:
+        server.terminate()
+        server.wait(timeout=15)

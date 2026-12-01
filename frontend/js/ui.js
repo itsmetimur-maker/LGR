@@ -12,34 +12,38 @@ function download(data, name, type='application/octet-stream'){
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 
-const VIEW_ORDER = ['today','graph','tree','journal','metrics','analytics','settings'];
-const NAV = {today:['☀','Сегодня'], graph:['⬡','Граф'], tree:['◆','Цели и навыки'], journal:['✎','Журнал'], metrics:['∿','Метрики'], analytics:['▦','Аналитика'], settings:['⚙','Настройки']};
+const PRIMARY_VIEWS = ['overview','graph','journal','knowledge','analytics'];
+const VIEW_ORDER = [...PRIMARY_VIEWS,'today','tree','metrics','settings'];
+const NAV = {overview:['⌂','Обзор'],knowledge:['◇','Знания'],today:['☀','Сегодня'], graph:['⬡','Граф'], tree:['◆','Цели и навыки'], journal:['✎','Журнал'], metrics:['∿','Метрики'], analytics:['▦','Аналитика'], settings:['⚙','Настройки']};
 
 const App = {
-  view: 'today', sel: null, day: todayISO(), panelTab: 'props',
+  view: 'overview', sel: null, day: todayISO(), panelTab: 'props',
   async init(){
     try { await Store.load(); }
     catch(e){ document.body.innerHTML = `<div class="empty" style="padding:60px">Не удалось загрузить данные с сервера: ${esc(e.message)}.<br>Проверьте, что окно сервера LifeGraph открыто, и обновите страницу (F5).</div>`; return; }
     this.applyTheme();
-    $('#navItems').innerHTML = VIEW_ORDER.map((v, i) => `<button class="nav-item" data-act="view" data-v="${v}"><span class="ic">${NAV[v][0]}</span><span class="lbl">${NAV[v][1]}</span><span class="kbd">${i+1}</span></button>`).join('');
+    $('#navItems').innerHTML = PRIMARY_VIEWS.map((v, i) => `<button class="nav-item" data-act="view" data-v="${v}" title="${NAV[v][1]}"><span class="ic">${NAV[v][0]}</span><span class="lbl">${NAV[v][1]}</span><span class="kbd">${i+1}</span></button>`).join('');
     Graph.init();
     Store.on(kind => this.onChange(kind));
     Graph.needsLayout = true; Graph.sync();
     Chat.init();
-    const v = location.hash.slice(1); this.setView(VIEW_ORDER.includes(v) ? v : 'today');
+    const v = location.hash.slice(1); this.setView(VIEW_ORDER.includes(v) ? v : 'overview');
+    if(this.view==='overview') Chat.setSize('collapsed');
     this.renderPanel(); this.renderFoot();
-    if (Store.server && !D.s.nodes.length) UI.welcome();
+    if (Store.server && !D.s.nodes.length && !(D.s.inbox||[]).length && !Object.keys(D.s.journal||{}).length && !(D.s.discoveries||[]).length) UI.welcome();
   },
   applyTheme(){ document.documentElement.dataset.theme = D.s.settings.theme || 'light'; },
   onChange(kind){
     if (kind === 'reset') { this.applyTheme(); Graph.restyle(); if (this.sel && !(this.sel.kind === 'node' ? D.node(this.sel.id) : D.s.edges.find(e => e.id === this.sel.id))) this.sel = null; if (typeof Chat !== 'undefined') Chat.renderPrompts(); }
     Graph.sync();
-    if (this.view !== 'graph' && kind !== 'journal') this.renderView();
+    if (this.view !== 'graph' && (kind !== 'journal' || this.view === 'overview')) this.renderView();
     if (this.view === 'graph') $('#toolbar').innerHTML = Views.graph.toolbar();
     this.renderPanel(); this.renderFoot();
   },
   setView(v){
-    this.view = v; history.replaceState(null, '', '#' + v); this.renderChatContext();
+    if (!VIEW_ORDER.includes(v) || !Views[v]) return;
+    if(v==='today' && this.view==='overview') this.day=todayISO();
+    this.view = v; $('#app').classList.toggle('overview-active',v==='overview'); history.replaceState(null, '', '#' + v); this.renderChatContext();
     $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.v === v));
     const isG = v === 'graph'; $('#graphWrap').style.display = isG ? 'block' : 'none'; $('#view').style.display = isG ? 'none' : 'block';
     if (isG) { Graph.resize(); if (Graph.needsLayout) { Graph.needsLayout = false; this._fitted = true; setTimeout(() => Graph.layout({randomize: true}), 30); } else { this._fitted = true; setTimeout(() => Graph.fit(), 50); } Graph.selectNode(this.sel?.kind === 'node' ? this.sel.id : null); }
@@ -49,7 +53,11 @@ const App = {
     const V = Views[this.view];
     $('#viewTitle').textContent = V.title; $('#toolbar').innerHTML = V.toolbar ? V.toolbar() : '';
     if (this.view === 'graph') { Views.graph.after?.(); this.bindGraphSearch(); return; }
-    const sc = $('#view').scrollTop; $('#view').innerHTML = V.render(); $('#view').scrollTop = sc; V.after?.();
+    const sc = $('#view').scrollTop;
+    const active=document.activeElement, restoreInbox=this.view==='overview'&&active?.id==='overviewInbox';
+    const selection=restoreInbox?[active.selectionStart,active.selectionEnd]:null;
+    $('#view').innerHTML = V.render(); $('#view').scrollTop = sc; V.after?.();
+    if(restoreInbox){const input=$('#overviewInbox');input?.focus({preventScroll:true});if(input&&selection) input.setSelectionRange(...selection);}
   },
   bindGraphSearch(){
     const s = $('#graphSearch'); if (!s) return; let list = [];
@@ -249,6 +257,12 @@ const Panel = {
 
 /* ================= Диалоги ================= */
 const UI = {
+  inboxEdit(id){
+    const item=(D.s.inbox||[]).find(x=>x.id===id);if(!item)return;
+    this.open(`<h3>Входящая запись · ${esc(fmtTime(item.t))}</h3><textarea class="inp" id="inboxEditText" rows="7" maxlength="20000" autofocus>${esc(item.text)}</textarea><div id="inboxEditError" class="small" role="alert"></div><div class="actions"><button class="btn danger" id="inboxDelete">Удалить</button><span style="flex:1"></span><button class="btn" data-close>Отмена</button><button class="btn primary" id="inboxEditSave">Сохранить</button></div>`);
+    $('#inboxEditSave').onclick=()=>{if(!Ops.saveInbox($('#inboxEditText').value,id)){ $('#inboxEditError').textContent='Введите текст записи.';return;}this.close();toast('Запись сохранена',null,true);};
+    $('#inboxDelete').onclick=()=>{this.close();Ops.removeInbox(id);toast('Запись удалена. Можно отменить',null,true);};
+  },
   discoveryEdit(id){
     const item = (D.s.discoveries || []).find(x=>x.id===id); if (!item) return;
     const chosen = new Set(item.nodeIds || []);
@@ -400,7 +414,7 @@ const UI = {
       const v = inp.value; const p = parse(v); items = [];
       if (p && p.title) items.push({kind:'create', p, label: `Создать: ${TYPES[p.type].icon} <b>${esc(p.title)}</b> <span class="faint">${TYPES[p.type].short}${p.parent ? ' → ' + esc(p.parent.title) : ''}${p.tags.length ? ' · #' + p.tags.map(esc).join(' #') : ''}${p.imp ? ' · важность ' + p.imp : ''}${p.due ? ' · до ' + fmtDate(p.due) : ''}</span>`});
       else if (v.trim()) { D.findByTitle(v).slice(0, 8).forEach(x => items.push({kind:'go', id: x.n.id, label: `${icon(x.n)} ${esc(x.n.title)} <span class="faint small">${TYPES[x.n.type].short}</span>`})); items.push({kind:'chat', label: `Спросить ИИ-чат: «${esc(v)}»`}); }
-      else VIEW_ORDER.forEach((vv, i) => items.push({kind:'view', v: vv, label: `${NAV[vv][0]} Перейти: ${NAV[vv][1]} <span class="faint small">${i+1}</span>`}));
+      else VIEW_ORDER.forEach((vv, i) => items.push({kind:'view', v: vv, label: `${NAV[vv][0]} Перейти: ${NAV[vv][1]} <span class="faint small">${i<PRIMARY_VIEWS.length?i+1:''}</span>`}));
       idx = Math.min(idx, items.length - 1); if (idx < 0) idx = 0;
       $('#qkList').innerHTML = items.map((it, i) => `<div class="qk-item ${i===idx?'on':''}" data-qi="${i}">${it.label}</div>`).join('');
       $$('[data-qi]').forEach(el => el.onclick = () => { idx = +el.dataset.qi; run(); });
@@ -464,6 +478,13 @@ let stressBackup = null;
 const Act = {
   help: () => Help.open(),
   helpGraph: () => HelpGraph.open(),
+  inboxAdd: () => {const input=$('#overviewInbox');if(!input)return;const value=input.value;if(!value.trim()){input.focus();return;}Views.overview.draft='';if(!Ops.saveInbox(value)){Views.overview.draft=value;toast('Введите непустую запись до 20000 символов','bad');return;}$('#overviewInbox')?.focus();toast('Добавлено в Inbox',null,true);},
+  inboxEdit: d=>UI.inboxEdit(d.id),
+  inboxAll: ()=>{Views.knowledge.mode='inbox';Views.knowledge.q='';App.setView('knowledge');},
+  knowledgeMode: d=>{if(!['inbox','discoveries'].includes(d.v))return;Views.knowledge.mode=d.v;Views.knowledge.q='';App.renderView();},
+  overviewCheck: d=>Ops.setCheck(todayISO(),d.id,d.r||null),
+  overviewPlan: ()=>{App.day=todayISO();UI.planDay();},
+  overviewHistory: d=>{App.select(d.id);App.panelTab='hist';App.renderPanel();},
   view: d => App.setView(d.v), sel: d => App.select(d.id), selEdge: d => App.selectEdge(d.id), ptab: d => { App.panelTab = d.v; App.renderPanel(); },
   new: d => UI.createDialog({type: d.type || 'goal', parent: App.sel?.kind === 'node' && ['goal','sphere'].includes(D.node(App.sel.id)?.type) && d.type !== 'sphere' && d.type !== 'metric' ? App.sel.id : null, due: d.due}),
   addChild: d => UI.createDialog({type: D.node(d.id).type === 'sphere' ? 'goal' : 'action', parent: d.id}),
@@ -703,7 +724,7 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); return Store.redo(); }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === '/') { e.preventDefault(); return Chat.open(true); }
-  if (/^[1-7]$/.test(e.key)) return App.setView(VIEW_ORDER[+e.key - 1]);
+  if (/^[1-5]$/.test(e.key)) return App.setView(PRIMARY_VIEWS[+e.key - 1]);
   if (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'а') return Act.focus();
   if ((e.key === 'Delete' || e.key === 'Backspace') && App.sel?.kind === 'node') return Act.archive({id: App.sel.id});
   if ((e.key === 'Delete' || e.key === 'Backspace') && App.sel?.kind === 'edge') return Act.delEdge({id: App.sel.id});

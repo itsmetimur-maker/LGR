@@ -446,3 +446,21 @@ def test_live_publish_api_requires_session_and_preserves_local_state(pair):
         assert get(a)[0] == "live change"
     exchange(b, folder)
     assert get(b)[0] == "live change"
+
+
+def test_inbox_in_encrypted_cloud_snapshot(pair):
+    from lifegraph import repo
+    a,b,folder=pair
+    item={"id":"i1","text":"Личная свободная мысль","t":1700000000000,"updated":1700000000000}
+    with db.session(a) as conn:
+        repo.apply_sync(conn,{"inbox":{"upsert":[item]}})
+    exchange(a,folder,initialize=True)
+    exchange(b,folder)
+    with db.reader(b) as conn:
+        assert repo.list_inbox(conn)==[item]
+    with db.session(b) as conn:
+        repo.apply_sync(conn,{"inbox":{"upsert":[{**item,"text":"Уточнение","updated":1700000000001}]}})
+    exchange(b,folder)
+    exchange(a,folder)
+    with db.reader(a) as conn:
+        assert repo.list_inbox(conn)[0]["text"]=="Уточнение"

@@ -27,6 +27,7 @@ const Server = {
       checks: new Map(Object.entries(s.checks || {}).map(([k, v]) => [k, J(v)])), mv,
       journal: new Map(Object.entries(s.journal || {}).map(([k, v]) => [k, J(v)])),
       discoveries: new Map((s.discoveries || []).map(x => [x.id, J(x)])),
+      inbox: new Map((s.inbox || []).map(x => [x.id, J(x)])),
       reviews: new Map(Object.entries(s.reviews || {}).map(([k, v]) => [k, J(v)])),
       settings: J(s.settings || {}), logKeys: new Set((s.log || []).map(l => l.t + '|' + l.label)),
     };
@@ -46,6 +47,8 @@ const Server = {
     if (jd.up.length || jd.del.length) ops.journal = {upsert: Object.fromEntries(jd.up.map(k => [k, s.journal[k]])), delete: jd.del};
     const dd = mapDiff(prev.discoveries, cur.discoveries);
     if (dd.up.length || dd.del.length) { const byId = new Map((s.discoveries || []).map(x => [x.id, x])); ops.discoveries = {upsert: dd.up.map(id => byId.get(id)), delete: dd.del}; }
+    const ib = mapDiff(prev.inbox, cur.inbox);
+    if(ib.up.length || ib.del.length){const byId=new Map((s.inbox || []).map(x=>[x.id,x]));ops.inbox={upsert:ib.up.map(id=>byId.get(id)),delete:ib.del};}
     const rd = mapDiff(prev.reviews, cur.reviews);
     if (rd.up.length || rd.del.length) ops.reviews = {upsert: Object.fromEntries(rd.up.map(k => [k, s.reviews[k]])), delete: rd.del};
     if (prev.settings !== cur.settings) { ops.settings = s.settings; n++; }

@@ -357,6 +357,43 @@ def upsert_discovery(conn: sqlite3.Connection, item: dict) -> None:
                      [(ident, nid) for nid in sorted(set(ids))])
 
 
+# ---------------------------------------------------------------- свободные входящие записи
+def list_inbox(conn: sqlite3.Connection) -> list[dict]:
+    return [dict(row) for row in conn.execute(
+        "SELECT id, text, t, updated FROM inbox ORDER BY t DESC, id")]
+
+
+def apply_inbox(conn: sqlite3.Connection, changes: dict) -> int:
+    if not isinstance(changes, dict):
+        raise ValidationError("Изменения Inbox должны быть объектом")
+    up, delete = changes.get("upsert", []), changes.get("delete", [])
+    if not isinstance(up, list) or not isinstance(delete, list):
+        raise ValidationError("Некорректный список входящих записей")
+    def valid_id(value):
+        return isinstance(value, str) and 0 < len(value) <= 64
+    for ident in delete:
+        if not valid_id(ident):
+            raise ValidationError("Некорректный идентификатор входящей записи")
+        conn.execute("DELETE FROM inbox WHERE id = ?", (ident,))
+    for item in up:
+        if not isinstance(item, dict) or not valid_id(item.get("id")):
+            raise ValidationError("Некорректная входящая запись")
+        text = item.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > 20000:
+            raise ValidationError("Введите непустую входящую запись до 20000 символов")
+        t, updated = item.get("t"), item.get("updated")
+        if type(t) is not int or type(updated) is not int or not 0 < t <= updated <= 9223372036854775807:
+            raise ValidationError("Некорректное время входящей записи")
+        previous = conn.execute("SELECT t FROM inbox WHERE id = ?", (item["id"],)).fetchone()
+        if previous is not None and (previous["t"] != t):
+            raise ValidationError("Время создания входящей записи нельзя изменить")
+        conn.execute(
+            "INSERT INTO inbox (id, text, t, updated) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET text=excluded.text, updated=excluded.updated",
+            (item["id"], text.strip(), t, updated))
+    return len(up) + len(delete)
+
+
 # ---------------------------------------------------------------- полное состояние (формат интерфейса)
 def load_state(conn: sqlite3.Connection) -> dict:
     checks = {f"{r['date']}|{r['node_id']}": {"result": r["result"], "t": r["t"] or 0}
@@ -383,7 +420,7 @@ def load_state(conn: sqlite3.Connection) -> dict:
            for r in conn.execute("SELECT * FROM change_log ORDER BY t DESC, id DESC LIMIT ?", (LOG_LIMIT,))]
     srow = conn.execute("SELECT value FROM settings WHERE key = 'app'").fetchone()
     return {"version": 1, "nodes": list_nodes(conn), "edges": list_edges(conn), "checks": checks,
-            "metricValues": mv, "journal": journal, "discoveries": list_discoveries(conn), "reviews": reviews, "log": log,
+            "metricValues": mv, "journal": journal, "discoveries": list_discoveries(conn), "inbox": list_inbox(conn), "reviews": reviews, "log": log,
             "settings": json.loads(srow["value"]) if srow else {}}
 
 
@@ -452,6 +489,9 @@ def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
     for item in ds.get("upsert") or []:
         upsert_discovery(conn, item)
 
+    if "inbox" in ops:
+        stats["inbox"] = apply_inbox(conn, ops["inbox"])
+
     rv = ops.get("reviews") or {}
     for w in rv.get("delete") or []:
         conn.execute("DELETE FROM reviews WHERE week = ?", (w,))
@@ -477,7 +517,7 @@ def replace_all(conn: sqlite3.Connection, state: dict) -> dict:
     """Полная замена данных (импорт JSON). Связи с отсутствующими узлами пропускаются."""
     if not isinstance(state.get("nodes"), list) or not isinstance(state.get("edges"), list):
         raise ValidationError("В файле нет списков nodes и edges")
-    for t in ("change_log", "reviews", "discoveries", "journal", "metric_values", "checks", "edges", "nodes", "settings"):
+    for t in ("change_log", "reviews", "inbox", "discoveries", "journal", "metric_values", "checks", "edges", "nodes", "settings"):
         conn.execute(f"DELETE FROM {t}")
     ids = {n.get("id") for n in state["nodes"]}
     skipped = sum(1 for e in state["edges"] if e.get("source") not in ids or e.get("target") not in ids)
@@ -488,6 +528,7 @@ def replace_all(conn: sqlite3.Connection, state: dict) -> dict:
         "metricValues": {"upsert": [[m, d, v] for m, vals in (state.get("metricValues") or {}).items() if m in ids for d, v in vals.items()]},
         "journal": {"upsert": state.get("journal") or {}},
         "discoveries": {"upsert": state.get("discoveries") or []},
+        "inbox": {"upsert": state.get("inbox", [])},
         "reviews": {"upsert": state.get("reviews") or {}},
         "settings": state.get("settings") or {},
         "log": list(reversed(state.get("log") or [])),

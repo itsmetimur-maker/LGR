@@ -331,3 +331,60 @@ svg text{font-family:var(--font)}
 .hg-item { display:flex; flex-direction:column; gap:3px; width:100%; text-align:left; color:var(--text); background:var(--surface2); border:1px solid var(--border); border-radius:7px; padding:7px 10px; margin:5px 0; cursor:pointer; font:inherit; }
 .hg-item:hover,.hg-item:focus-visible { border-color:var(--accent); }
 @media(max-width:760px){.hg-content{grid-template-columns:1fr;grid-template-rows:minmax(180px,1fr) minmax(150px,1fr)} #modal .help-graph-dialog{padding:10px;gap:6px}.hg-head h3{flex-basis:100%}}
+
+/* ---------- Лаконичный обзор жизни ---------- */
+#app.overview-active #view{padding:18px 22px 26px}
+.ov-dashboard{max-width:1500px;margin:0 auto;--ov-border:var(--border);--ov-card:var(--surface);--ov-accent:var(--accent)}
+html[data-theme=dark] .ov-dashboard{--ov-border:#303943;--ov-card:#1a222b;--ov-accent:#7cc4e7}
+html[data-theme=dark] #app.overview-active #main{background:#121920}
+.ov-toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px}
+.ov-toolbar a,.ov-head a,.ov-link,.ov-footer a{color:var(--ov-accent,var(--accent));text-decoration:none;font-size:12px}
+.ov-toolbar a:hover,.ov-head a:hover,.ov-link:hover,.ov-footer a:hover{text-decoration:underline}
+.ov-hero{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:0 0 17px;padding:8px 0 9px;border-bottom:1px solid var(--ov-border)}
+.ov-hero h2{font-size:clamp(23px,2.4vw,32px);line-height:1.15;letter-spacing:-.03em;margin:4px 0 8px;font-weight:650}
+.ov-hero p{margin:0;color:var(--muted);max-width:760px;font-size:13px}
+.ov-date{font-size:13px;color:var(--muted);text-transform:capitalize}
+.ov-hero-side{text-align:right;font-size:12px;color:var(--muted);white-space:nowrap;line-height:1.8}
+.ov-layout{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);grid-template-areas:"today events" "today map" "inbox map" "inbox orient";gap:12px;align-items:stretch}
+.ov-card{min-width:0;background:var(--ov-card);border:1px solid var(--ov-border);border-radius:11px;padding:14px 16px}
+.ov-today{grid-area:today}.ov-events{grid-area:events}.ov-inbox{grid-area:inbox}.ov-map-card{grid-area:map}.ov-orient{grid-area:orient}
+.ov-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.ov-head h3{margin:0;font-size:17px;font-weight:620;letter-spacing:-.015em}
+.ov-head h3 span{font-size:12px;color:var(--muted);font-weight:400;margin-left:4px}
+.ov-link,.ov-text{border:0;background:transparent;padding:0;cursor:pointer;text-align:left;overflow-wrap:anywhere;min-width:0}
+.ov-text:hover{color:var(--ov-accent,var(--accent))}
+.ov-today-body{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:15px}
+.ov-focus{border-left:1px solid var(--ov-border);padding-left:15px;min-width:0}
+.ov-task{display:flex;gap:9px;align-items:center;padding:8px 0;min-height:36px;border-bottom:1px solid var(--ov-border)}
+.ov-task:last-of-type{border-bottom:0}
+.ov-task .ov-text{flex:1;font-size:13px}.ov-task.completed .ov-text{color:var(--muted);text-decoration:line-through}
+.ov-check{flex:none;width:20px;height:20px;padding:0;border-radius:4px;border:1px solid var(--muted);background:none;cursor:pointer;line-height:18px}
+.ov-check.checked{color:var(--ov-accent);border-color:var(--ov-accent);background:var(--accent-weak)}
+.ov-due{font-size:11px;color:var(--warn)}
+.ov-caption,.ov-eyebrow,.ov-empty{color:var(--muted);font-size:12px}
+.ov-caption{margin-top:7px}.ov-empty{padding:12px 0;line-height:1.5}
+.ov-eyebrow{display:block;font-size:11px}.ov-focus-title{font-size:17px;font-weight:600;line-height:1.35;margin-top:8px}
+.ov-metric{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;padding-top:10px;margin-top:10px;border-top:1px solid var(--ov-border)}
+.ov-metric small{font-size:11px;color:var(--muted)}.ov-metric>small{flex-basis:100%}
+.ov-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:12px}
+.ov-footer small{font-size:10px;opacity:.8}.ov-input{min-height:92px!important;resize:vertical}
+.ov-note{display:flex;gap:10px;align-items:baseline;border-top:1px solid var(--ov-border);padding:9px 0;margin-top:7px}
+.ov-note .ov-text{flex:1;white-space:pre-wrap;font-size:13px}.ov-note time,.ov-orient-row time{font-size:11px;color:var(--muted);white-space:nowrap}
+.ov-timeline{margin-top:6px}.ov-event{display:grid;grid-template-columns:66px 10px minmax(0,1fr);align-items:start;gap:8px;padding:6px 0}
+.ov-event time{font-size:11px;color:var(--muted);padding-top:2px}.ov-event i{width:7px;height:7px;border-radius:50%;background:var(--ov-accent);margin-top:6px}
+.ov-event .ov-text{display:block;font-size:12px;line-height:1.35}
+.ov-map{position:relative;height:calc(var(--map-rows,3) * 47px);min-height:105px;margin:6px 0 10px}
+.ov-map svg{position:absolute;width:100%;height:100%;inset:0;pointer-events:none}
+.ov-map line{stroke:var(--ov-accent);stroke-opacity:.55;stroke-width:1.3;vector-effect:non-scaling-stroke}
+.ov-map line.ov-negative{stroke:var(--warn);stroke-dasharray:3 3}
+.ov-map-node{position:absolute;transform:translate(-50%,-50%);border:1px solid var(--ov-border);background:var(--surface2);border-radius:20px;width:43%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:7px 10px;font-size:12px;cursor:pointer}
+.ov-map-node.root{border-color:var(--ov-accent)}.ov-map-node span{color:var(--ov-accent);margin-right:5px}
+.ov-map-node:hover{border-color:var(--ov-accent)}
+.ov-orient-row{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--ov-border);padding:9px 0}
+.ov-orient-row:last-child{border:0}.ov-orient-row .ov-text{flex:1;font-size:13px}.ov-mark{color:var(--ov-accent)}
+.knowledge-card{max-width:1000px;margin:auto}.knowledge-card #knowledgeSearch{margin:12px 0}
+.knowledge-note>div:nth-child(2){white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}
+.nav-secondary{font-size:12px}
+@media(max-width:1250px){.ov-today-body{grid-template-columns:1fr}.ov-focus{border-left:0;border-top:1px solid var(--ov-border);padding:12px 0 0}.ov-focus-title{font-size:15px}}
+@media(max-width:900px){.ov-layout{grid-template-columns:1fr;grid-template-areas:"today" "inbox" "events" "map" "orient"}.ov-hero-side{display:none}.ov-toolbar{gap:7px}.ov-card{padding:12px}}
+@media(max-width:520px){#app.overview-active #view{padding:12px 8px}.ov-task{flex-wrap:wrap}.ov-head h3{font-size:15px}.ov-footer small{display:none}}
