@@ -235,6 +235,26 @@ const Ops = {
     const n = D.node(id); if (!n) return;
     Store.change(label || `Изменён узел «${n.title}»`, s => { const x = s.nodes.find(q => q.id === id); Object.assign(x, patch, {updated: Date.now()}); }, {ids:[id], kind: 'node'});
   },
+  recordSemanticChange(id, {date, after, reason='', journalDate=''}){
+    const n = D.node(id);
+    if (!n || n.archived) return false;
+    const before = n.desc || '';
+    if (typeof after !== 'string' || after.length > 20000 || before.length > 20000 || typeof reason !== 'string' || reason.length > 4000) return false;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || iso(parseISO(date)) !== date || date > todayISO()) return false;
+    if (before.trim() === after.trim() || !after.trim()) return false;
+    const entry = journalDate ? D.s.journal[journalDate] : null;
+    if (journalDate && (!entry || !(entry.nodeIds || []).includes(id))) return false;
+    const t = Date.now();
+    const change = {id:uid('rev'), date, t, before, after:after.trim(), reason:reason.trim()};
+    if (entry) change.source = {date:journalDate, text:entry.text};
+    Store.change(`Зафиксировано смысловое изменение «${n.title}»`, s => {
+      const current = s.nodes.find(x => x.id === id);
+      current.semanticHistory = [...(current.semanticHistory || []), change];
+      current.desc = change.after;
+      current.updated = t;
+    }, {ids:[id], kind:'node'});
+    return true;
+  },
   archive(id){ const n = D.node(id); if (!n) return; Store.change(`В архив: «${n.title}»`, s => { s.nodes.find(q => q.id===id).archived = true; }, {ids:[id]}); },
   restore(id){ const n = D.node(id); Store.change(`Восстановлен «${n.title}»`, s => { s.nodes.find(q => q.id===id).archived = false; }, {ids:[id]}); },
   purge(id){ const n = D.node(id); Store.change(`Удалён навсегда «${n.title}»`, s => { s.nodes = s.nodes.filter(q => q.id !== id); s.edges = s.edges.filter(e => e.source !== id && e.target !== id); for (const entry of Object.values(s.journal)) if (entry.nodeIds) entry.nodeIds = entry.nodeIds.filter(x => x !== id); }, {ids:[id]}); },

@@ -1,6 +1,7 @@
 """Работа с данными: чтение/запись узлов и связей, проверки целостности, пакетная синхронизация."""
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import secrets
@@ -27,6 +28,40 @@ def new_id(prefix: str) -> str:
 
 
 # ---------------------------------------------------------------- узлы
+def validate_semantic_history(history: Any) -> None:
+    """Снимки явно зафиксированных пользователем смысловых изменений."""
+    if not isinstance(history, list):
+        raise ValidationError("История смысловых изменений должна быть списком")
+    ids = set()
+    for item in history:
+        if not isinstance(item, dict):
+            raise ValidationError("Некорректная запись смыслового изменения")
+        ident = item.get("id")
+        if not isinstance(ident, str) or not ident or len(ident) > 64 or ident in ids:
+            raise ValidationError("Некорректный или повторяющийся идентификатор изменения")
+        ids.add(ident)
+        date = item.get("date")
+        try:
+            if not isinstance(date, str) or dt.date.fromisoformat(date).isoformat() != date:
+                raise ValueError()
+        except ValueError:
+            raise ValidationError("Некорректная дата смыслового изменения") from None
+        if type(item.get("t")) is not int or item["t"] <= 0:
+            raise ValidationError("Некорректное время фиксации изменения")
+        for key, limit in (("before", 20000), ("after", 20000), ("reason", 4000)):
+            if not isinstance(item.get(key), str) or len(item[key]) > limit:
+                raise ValidationError("Некорректный текст смыслового изменения")
+        if not item["after"].strip() or item["before"].strip() == item["after"].strip():
+            raise ValidationError("Новое описание должно отличаться от предыдущего")
+        if "source" in item:
+            src = item["source"]
+            try:
+                if not isinstance(src, dict) or not isinstance(src.get("date"), str) or dt.date.fromisoformat(src["date"]).isoformat() != src["date"] or not isinstance(src.get("text"), str):
+                    raise ValueError()
+            except ValueError:
+                raise ValidationError("Некорректный снимок записи журнала") from None
+
+
 def node_to_row(n: dict) -> dict:
     if not isinstance(n, dict):
         raise ValidationError("Узел должен быть объектом")
@@ -49,6 +84,8 @@ def node_to_row(n: dict) -> dict:
     tags = n.get("tags") or []
     if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
         raise ValidationError(f"Теги узла «{title}» должны быть списком строк")
+    if "semanticHistory" in n:
+        validate_semantic_history(n["semanticHistory"])
     pos = n.get("pos") or {}
     props = {k: v for k, v in n.items() if k not in NODE_COLUMNS}
     return {

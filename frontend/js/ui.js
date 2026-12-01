@@ -171,6 +171,7 @@ const Panel = {
     }
     h += this.fld('Теги через запятую', `<input class="inp" value="${esc((n.tags||[]).join(', '))}" data-ch="tags" data-id="${n.id}" placeholder="например: бег, ОТК">`);
     h += this.fld('Описание', `<textarea class="inp" rows="3" data-ch="field" data-id="${n.id}" data-k="desc">${esc(n.desc||'')}</textarea>`);
+    if (!n.archived) h += `<button class="btn sm" style="margin-bottom:8px" data-act="semanticChange" data-id="${esc(n.id)}">Зафиксировать изменение</button>`
     h += `<div class="row wrap" style="margin-top:4px">
       <button class="btn sm" data-act="link" data-id="${n.id}">⟶ Связать</button>
       <button class="btn sm" data-act="focusOn" data-id="${n.id}">◎ Фокус на графе</button>
@@ -214,7 +215,17 @@ const Panel = {
     const linked = `<div class="section-title">Связанные записи журнала ${observations.length ? '· ' + observations.length : ''}</div>` +
       (observations.slice(0, 20).map(([date, e]) => `<div class="entry"><button class="btn sm" data-act="journalOpen" data-d="${esc(date)}">${fmtDateY(date)} →</button><div style="white-space:pre-wrap;margin-top:5px">${esc(e.text.length > 240 ? e.text.slice(0,240) + '…' : e.text)}</div></div>`).join('') || '<div class="muted small">Нет связанных записей. Привязка необязательна.</div>') +
       (observations.length > 20 ? '<div class="muted small">Показаны 20 последних записей. Остальные доступны в журнале по названию элемента.</div>' : '');
-    return linked + '<div class="section-title">Изменения узла</div>' + (items.map(l => `<div class="log-item"><time>${fmtTime(l.t)}</time><span>${l.origin==='ai'?'<span class="pill acc">ИИ</span> ':''}${esc(l.label)}</span></div>`).join('') || '<div class="muted small">Изменений пока нет. Здесь появляется каждое действие с этим узлом — включая изменения, сделанные через ИИ-чат.</div>');
+    const revisions = [...(n.semanticHistory || [])].sort((a,b) => b.date.localeCompare(a.date) || b.t-a.t);
+    const evolution = `<div class="section-title">Смысловые изменения ${revisions.length ? '· '+revisions.length : ''}</div>
+      ${n.archived ? '' : `<button class="btn sm" data-act="semanticChange" data-id="${esc(n.id)}">+ Зафиксировать изменение</button>`}
+      <div class="muted small" style="margin:6px 0">Изменения, которые вы сами отметили как значимые. Обычная правка текста не создаёт такую запись.</div>` +
+      (revisions.map(r => `<div class="entry"><b>${fmtDateY(r.date)}</b>
+        <div class="faint small">Было</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r.before || 'Описание отсутствовало')}</div>
+        <div class="faint small" style="margin-top:5px">Стало</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r.after)}</div>
+        ${r.reason ? `<div class="faint small" style="margin-top:5px">Почему изменилось</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r.reason)}</div>` : ''}
+        ${r.source ? `<details style="margin-top:8px"><summary class="small">Основание · ${fmtDateY(r.source.date)}</summary><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r.source.text)}</div>${D.s.journal[r.source.date]?.text === r.source.text ? `<button class="btn sm" data-act="journalOpen" data-d="${esc(r.source.date)}">Открыть запись →</button>` : '<div class="faint small">Сохранённый текст на момент фиксации; исходная запись изменена или удалена.</div>'}</details>` : ''}
+        <div class="faint small" style="margin-top:5px">Зафиксировано ${fmtTime(r.t)}</div></div>`).join('') || '<div class="muted small">Пока нет смысловых изменений.</div>');
+    return evolution + linked + '<div class="section-title">Техническая история узла</div>' + (items.map(l => `<div class="log-item"><time>${fmtTime(l.t)}</time><span>${l.origin==='ai'?'<span class="pill acc">ИИ</span> ':''}${esc(l.label)}</span></div>`).join('') || '<div class="muted small">Изменений пока нет. Здесь появляется каждое действие с этим узлом — включая изменения, сделанные через ИИ-чат.</div>');
   },
   edge(e){
     if (!e) return this.overview(); const a = D.node(e.source), b = D.node(e.target);
@@ -233,6 +244,27 @@ const Panel = {
 
 /* ================= Диалоги ================= */
 const UI = {
+  semanticChange(id){
+    const n = D.node(id); if (!n || n.archived) return;
+    const entries = Object.entries(D.s.journal).filter(([,e]) => (e.nodeIds || []).includes(id)).sort((a,b)=>b[0].localeCompare(a[0]));
+    this.open(`<h3>Изменение · ${esc(n.title)}</h3>
+      <div class="muted small" style="margin-bottom:10px">Зафиксируйте существенное изменение, а не исправление текста. Новое описание станет текущим; прежнее сохранится в истории.</div>
+      <label class="fld"><span>Дата изменения</span><input class="inp" id="semanticDate" type="date" value="${todayISO()}" max="${todayISO()}"></label>
+      <label class="fld"><span>Было</span><textarea class="inp" rows="3" readonly>${esc(n.desc||'')}</textarea></label>
+      <label class="fld"><span>Стало</span><textarea class="inp" id="semanticAfter" rows="4" maxlength="20000" autofocus>${esc(n.desc||'')}</textarea></label>
+      <label class="fld"><span>Почему изменилось (необязательно)</span><textarea class="inp" id="semanticReason" rows="2" maxlength="4000" placeholder="Например, новый опыт или наблюдение"></textarea></label>
+      ${entries.length ? `<label class="fld"><span>Связанное наблюдение (необязательно)</span><select class="inp" id="semanticSource"><option value="">Не выбирать</option>${entries.map(([date,e])=>`<option value="${esc(date)}">${fmtDateY(date)} · ${esc(e.text.slice(0,75))}</option>`).join('')}</select></label>` : ''}
+      <div class="small" id="semanticError" style="color:var(--bad)"></div>
+      <div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="semanticSave">Зафиксировать</button></div>`);
+    $('#semanticSave').onclick = () => {
+      const after = $('#semanticAfter').value;
+      if (!Ops.recordSemanticChange(id,{date:$('#semanticDate').value,after,reason:$('#semanticReason').value,journalDate:$('#semanticSource')?.value || ''})) {
+        $('#semanticError').textContent = 'Укажите корректную дату и новое непустое описание, отличающееся от прежнего. Если источник изменился, откройте диалог заново.';
+        return;
+      }
+      this.close(); App.panelTab = 'hist'; App.renderPanel(); toast('Изменение зафиксировано', null, true);
+    };
+  },
   journalNodes(date){
     const entry = D.s.journal[date];
     if (!entry || !entry.text.trim()) return toast('Сначала внесите текст записи');
@@ -422,6 +454,7 @@ const Act = {
   metric: d => Ops.setMetric(d.id, App.day, d.v === '' ? '' : Number(d.v)),
   day: d => { App.day = d.d === '0' ? todayISO() : addDays(App.day, +d.d); if (App.day > todayISO()) App.day = todayISO(); App.renderView(); },
   openDay: d => { App.day = d.d; App.setView('today'); },
+  semanticChange: d => UI.semanticChange(d.id),
   journalNodes: d => UI.journalNodes(d.d),
   journalUnlink: d => {
     const entry = D.s.journal[d.d];

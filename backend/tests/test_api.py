@@ -409,3 +409,24 @@ def test_life_system_elements_and_noncausal_relations(client):
     assert len(client.get("/api/state").json()["nodes"]) == 2
     assert client.post("/api/sync", json={"nodes": {"upsert": [{**a, "nature": "invalid"}]}}).status_code == 400
     assert client.get("/api/nodes/interest").json()["nature"] == "intention"
+
+
+def test_semantic_history_roundtrip_and_validation(client, cfg):
+    date = "2026-11-09"
+    entry = {"id": "rev1", "date": date, "t": 1000, "before": "Работа прежде всего источник дохода",
+             "after": "Работа также возможность развития", "reason": "Новый опыт",
+             "source": {"date": date, "text": "Освоил новый способ работы"}}
+    n = {"id": "work", "type": "element", "title": "Работа", "desc": entry["after"],
+         "semanticHistory": [entry]}
+    assert client.post("/api/sync", json={"nodes": {"upsert": [n]},
+        "journal": {"upsert": {date: {"text": entry["source"]["text"], "nodeIds": ["work"]}}}}).status_code == 200
+    assert client.get("/api/nodes/work").json()["semanticHistory"] == [entry]
+    assert client.patch("/api/nodes/work", json={"desc": "Исправлено оформление текста"}).status_code == 200
+    assert client.get("/api/nodes/work").json()["semanticHistory"] == [entry]
+    assert client.post("/api/sync", json={"journal": {"delete": [date]}}).status_code == 200
+    assert client.get("/api/nodes/work").json()["semanticHistory"] == [entry]
+    assert client.post("/api/import", json=client.get("/api/export").json()).status_code == 200
+    assert client.get("/api/nodes/work").json()["semanticHistory"] == [entry]
+    for invalid in (None, {}, [entry, entry], [{**entry, "date": "2026-02-30"}], [{**entry, "after": entry["before"]}], [{**entry, "source": {"date": date}}]):
+        assert client.patch("/api/nodes/work", json={"semanticHistory": invalid}).status_code == 400
+        assert client.get("/api/nodes/work").json()["semanticHistory"] == [entry]

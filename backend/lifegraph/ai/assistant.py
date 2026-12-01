@@ -283,6 +283,22 @@ class Assistant:
         ]
 
     @staticmethod
+    def _semantic_history_text(nodes: dict, date_from: str | None = None, date_to: str | None = None) -> list[str]:
+        rows = []
+        for n in nodes.values():
+            for r in n.get("semanticHistory") or []:
+                if date_from and r["date"] < date_from or date_to and r["date"] > date_to:
+                    continue
+                source = r.get("source")
+                line = f"- {r['date']} · «{n['title']}»: было «{r['before']}»; стало «{r['after']}»"
+                if r.get("reason"):
+                    line += f"; пояснение пользователя: {r['reason']}"
+                if source:
+                    line += f"; основание — снимок личной записи от {source['date']}: {source['text']}"
+                rows.append((r["date"], r["t"], line))
+        return [line for _, _, line in sorted(rows, reverse=True)]
+
+    @staticmethod
     def _bounded_context_block(title: str, lines: list[str], limit: int) -> str:
         """Сокращает раздел, сохраняя начало, конец и явную отметку о пропуске."""
         content = []
@@ -710,6 +726,9 @@ class Assistant:
                         *(self._relationships_text(conn, nodes) or ["(связей нет)"]),
                         "", "УЗЛЫ (ключ | тип | название | детали):", *lines,
                         "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
+                semantic_history = self._semantic_history_text(nodes)
+                if semantic_history:
+                    base.append(self._bounded_context_block("СМЫСЛОВЫЕ ИЗМЕНЕНИЯ, ЗАФИКСИРОВАННЫЕ ПОЛЬЗОВАТЕЛЕМ (не технические правки):", semantic_history, 2200))
                 # 2) переменная часть — в конце, вместе с запросом
                 tail = [head]
                 if extra_lines:
@@ -815,6 +834,7 @@ class Assistant:
                     for n in sorted(graph_nodes.values(), key=lambda item: (item["type"], item["title"]))
                 ] or ["(узлов нет)"]
                 graph_descriptions = self._descriptions_text(graph_nodes) or ["(описаний нет)"]
+                semantic_history = self._semantic_history_text(graph_nodes, d_from.isoformat(), today.isoformat())
                 graph_edges = self._relationships_text(conn, graph_nodes) or ["(связей нет)"]
             coverage = [
                 f"Старые недели с дневниковыми записями: {len(weeks_with_entries)}; представлены конспектами: {len(older)}; без конспекта: {len(missing_summaries)}.",
@@ -833,6 +853,7 @@ class Assistant:
                 ("МЕТРИКИ (средние по неделям):", metric_lines or ["(нет измерений за период)"], 1500),
                 ("УЗЛЫ ГРАФА (тип, название, статус, важность):", graph_inventory, 1900),
                 ("ОПИСАНИЯ ЭЛЕМЕНТОВ ГРАФА:", graph_descriptions, 1300),
+                ("СМЫСЛОВЫЕ ИЗМЕНЕНИЯ, ЗАФИКСИРОВАННЫЕ ПОЛЬЗОВАТЕЛЕМ ЗА ПЕРИОД:", semantic_history, 1500),
                 ("СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:", graph_edges, 1600),
             ]
             body_parts = [head, f"Период: {d_from.isoformat()} — {today.isoformat()} ({period} дн.)."]
