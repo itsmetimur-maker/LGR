@@ -50,7 +50,21 @@ with tempfile.TemporaryDirectory() as work:
             page.goto(URL)
             expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
             expect(page.locator("#navItems .nav-item")).to_have_count(5)
-            expect(page.locator(".ov-card")).to_have_count(5)
+            expect(page.locator(".ov-card")).to_have_count(6)
+            expect(page.locator(".ov-hero h2")).not_to_contain_text("Моя жизнь")
+            expect(page.locator(".ov-hero h2")).to_contain_text(str(datetime.date.today().year))
+            expect(page.locator(".ov-left .ov-opening + .ov-inbox")).to_be_visible()
+            for width,height in [(1440,900),(1366,768),(1600,790)]:
+                page.set_viewport_size({"width":width,"height":height})
+                assert page.locator("#view").evaluate("(el)=>el.scrollHeight <= el.clientHeight+2"), (width,height)
+                assert page.locator(".ov-dashboard").evaluate("""el=>{
+                    const bounds=document.querySelector('#view').getBoundingClientRect();
+                    return [...el.querySelectorAll('.ov-card')].every(c=>{
+                        const r=c.getBoundingClientRect();
+                        return r.height>0 && r.bottom<=bounds.bottom+2 && r.top>=bounds.top-2;
+                    });
+                }"""), (width,height)
+            page.set_viewport_size({"width":1440,"height":900})
             expect(page.locator(".ov-inbox")).to_have_count(1)
             expect(page.locator(".ov-map line")).to_have_count(1)
             expect(page.locator(".ov-events")).to_contain_text("Запись для обзора")
