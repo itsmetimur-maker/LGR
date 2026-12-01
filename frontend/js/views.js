@@ -73,8 +73,8 @@ const Views = {
         const v = D.metricVal(m.id, day);
         const inp = m.kind === 'scale' ? `<div class="scale">${[1,2,3,4,5,6,7,8,9,10].map(k => `<button class="${v===k?'on':''}" data-act="metric" data-id="${m.id}" data-v="${v===k?'':k}">${k}</button>`).join('')}</div>`
           : m.kind === 'bool' ? `<div class="seg"><button class="${v===1?'on':''}" data-act="metric" data-id="${m.id}" data-v="${v===1?'':1}">да</button><button class="${v===0?'on':''}" data-act="metric" data-id="${m.id}" data-v="${v===0?'':0}">нет</button></div>`
-          : `<input class="inp sm" type="number" step="any" style="width:110px" value="${v ?? ''}" data-ch="metric" data-id="${m.id}" placeholder="${esc(m.unit)}">`;
-        return `<div class="metric-inp" style="grid-template-columns:1fr ${m.kind==='scale'?'250px':'120px'}"><div><span data-act="sel" data-id="${m.id}" style="cursor:pointer">${esc(m.title)}</span> <span class="faint small">${esc(m.unit)}</span></div>${inp}</div>`;
+          : `<input class="inp sm" type="number" step="any" value="${v ?? ''}" data-ch="metric" data-id="${m.id}" placeholder="${esc(m.unit)}">`;
+        return `<div class="metric-inp${m.kind==='scale'?' metric-inp-scale':''}"><div class="metric-name"><span data-act="sel" data-id="${m.id}" style="cursor:pointer">${esc(m.title)}</span> <span class="faint small">${esc(m.unit)}</span></div>${inp}</div>`;
       };
       const diags = Analytics.diagnostics().slice(0, 4);
       const risky = D.nodes('goal').filter(g => g.status === 'active').map(g => ({g, f: Analytics.forecast(g.id)})).filter(x => x.f && (x.f.status === 'bad' || x.f.status === 'warn'));
@@ -92,7 +92,7 @@ const Views = {
           ${items.length ? items.map(row).join('') : '<div class="empty">На этот день ничего не запланировано</div>'}
           <div class="row wrap" style="margin-top:10px"><button class="btn sm primary" data-act="planDay">+ Составить план списком</button><button class="btn sm" data-act="new" data-type="action" data-due="${day}">+ Действие</button><button class="btn sm" data-act="new" data-type="habit">+ Привычка</button></div>
         </div>
-        <div class="card"><h3>Метрики дня <span class="sub">вводятся за ${fmtDate(day)}</span></h3>
+        <div class="card day-metrics"><h3>Метрики дня <span class="sub">вводятся за ${fmtDate(day)}</span></h3>
           ${metrics.filter(m => m.daily !== false).map(mrow).join('')}
           <details style="margin-top:8px"><summary class="muted small" style="cursor:pointer">Нерегулярные метрики (${metrics.filter(m => m.daily === false).length})</summary>${metrics.filter(m => m.daily === false).map(mrow).join('')}</details>
         </div>

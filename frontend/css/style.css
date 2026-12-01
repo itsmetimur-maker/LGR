@@ -113,9 +113,15 @@ table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .tick.done{background:var(--good);border-color:var(--good);color:#fff}
 .tick.partial{background:var(--warn);border-color:var(--warn);color:#fff}
 .tick.skip{border-color:var(--bad);color:var(--bad)}
-.metric-inp{display:grid;grid-template-columns:1fr 120px;gap:8px;align-items:center;padding:5px 0}
-.scale{display:flex;gap:2px}
-.scale button{width:22px;height:24px;border:1px solid var(--border);background:var(--surface);border-radius:4px;cursor:pointer;font-size:11px;padding:0}
+.metric-inp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,120px);gap:8px;align-items:center;padding:5px 0;min-width:0}
+.day-metrics{min-width:0}
+.metric-inp .metric-name{min-width:0;overflow-wrap:anywhere}
+.metric-inp>.inp,.metric-inp>.seg{min-width:0;max-width:100%;box-sizing:border-box}
+.metric-inp-scale{display:flex;flex-wrap:wrap;column-gap:8px;row-gap:4px}
+.metric-inp-scale .metric-name{flex:1 1 100px}
+.metric-inp-scale .scale{flex:0 1 238px;max-width:100%}
+.scale{display:flex;flex-wrap:wrap;gap:2px;min-width:0}
+.scale button{flex:0 0 22px;width:22px;height:24px;box-sizing:border-box;border:1px solid var(--border);background:var(--surface);border-radius:4px;cursor:pointer;font-size:11px;padding:0}
 .scale button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
 .progress-ring{font-size:28px;font-weight:700}
 
