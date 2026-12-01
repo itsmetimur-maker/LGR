@@ -20,7 +20,7 @@
     </div>
   </nav>
   <main id="main">
-    <header id="topbar"><h1 id="viewTitle"></h1><div id="toolbar"></div></header>
+    <header id="topbar"><h1 id="viewTitle"></h1><div id="toolbar"></div><button class="btn sm help-button" data-act="help" title="Справка · Alt + наведение" aria-label="Справка LifeGraph">? Справка</button></header>
     <section id="view"></section>
     <div id="graphWrap">
       <div id="cy"></div>
@@ -29,7 +29,7 @@
       <div class="graph-stats" id="graphStats"></div>
       <details class="graph-overlay"><summary class="small" style="cursor:pointer">Легенда</summary>
         <div class="legend">
-          <span>◎ сфера</span><span>◆ цель</span><span>☐ действие</span><span>↻ привычка</span><span>✦ навык</span><span>∿ метрика</span><span>▲ барьер</span><span>⬟ ресурс</span>
+          <span>◎ сфера</span><span>◆ цель</span><span>☐ действие</span><span>↻ привычка</span><span>✦ навык</span><span>∿ метрика</span><span>▲ барьер</span><span>⬟ ресурс</span><span>◇ элемент</span>
         </div>
         <div class="legend" style="margin-top:4px">
           <span><svg width="26" height="8"><line x1="0" y1="4" x2="26" y2="4" stroke="currentColor" stroke-width="2"/></svg>влияет +</span>
@@ -71,6 +71,7 @@
 <script src="js/ui.js"></script>
 <script src="js/ai.js"></script>
 <script src="js/chat.js"></script>
+<script src="js/help.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

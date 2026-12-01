@@ -52,6 +52,11 @@ const Graph = {
     cy.on('select unselect', 'node', () => this.updateNodeActions());
     cy.on('mouseover', 'node', ev => { $('#cy').style.cursor = 'pointer'; });
     cy.on('mouseout', 'node', () => { $('#cy').style.cursor = ''; });
+    cy.on('mouseover mousemove', 'node', ev => Help.graphHover('node', ev.target.id(), ev.originalEvent));
+    cy.on('mouseover mousemove', 'edge', ev => Help.graphHover('edge', ev.target.id(), ev.originalEvent));
+    cy.on('mouseout', 'node, edge', () => Help.graphLeave());
+    cy.on('grab', 'node', () => Help.graphLeave());
+    cy.on('pan zoom', () => Help.graphLeave());
     this.ready = true;
   },
 

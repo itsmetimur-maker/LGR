@@ -314,8 +314,8 @@ const Views = {
         <table class="tbl"><tr><th>Цель</th><th>Сфера</th><th style="width:150px">Прогресс</th><th>Прогноз</th><th>Ожидаемо</th><th>Срок</th><th class="num" title="Сумма |вес| × вероятность барьеров">Давление барьеров</th><th class="num">Влияние</th></tr>
         ${goals.sort((a,b) => (b.importance||0)-(a.importance||0)).map(g => { const p = Analytics.progress(g.id); const f = Analytics.forecast(g.id); const bp = Analytics.barrierPressure(g.id);
           return `<tr class="click" data-act="sel" data-id="${g.id}"><td>${'★'.repeat(g.importance||0)}<span class="faint">${'★'.repeat(5-(g.importance||0))}</span> ${esc(g.title)} ${g.status!=='active'?statusPill(g.status):''}</td><td>${sphereChip(g.id)}</td>
-            <td><div class="row">${progBar(p?.value, D.color(g.id))}<span class="small">${pct(p?.value)}</span></div></td><td>${fcPill(f)}</td><td class="small">${f?.eta ? fmtDateY(f.eta) : '—'}</td><td class="small">${fmtDateY(g.deadline)}</td>
-            <td class="num">${bp.value ? `<span style="color:var(--bad)">${fmtNum(bp.value)}</span>` : '—'}</td><td class="num">${Math.round(Analytics.inf(g.id))}</td></tr>`; }).join('')}</table></div>
+            <td data-help="progress"><div class="row">${progBar(p?.value, D.color(g.id))}<span class="small">${pct(p?.value)}</span></div></td><td data-help="forecast">${fcPill(f)}</td><td class="small" data-help="eta">${f?.eta ? fmtDateY(f.eta) : '—'}</td><td class="small" data-help="deadline">${fmtDateY(g.deadline)}</td>
+            <td class="num" data-help="pressure">${bp.value ? `<span style="color:var(--bad)">${fmtNum(bp.value)}</span>` : '—'}</td><td class="num" data-help="influence">${Math.round(Analytics.inf(g.id))}</td></tr>`; }).join('')}</table></div>
       <div class="grid2" style="margin-top:16px">
         <div class="card"><h3>Слабые места <span class="sub">${diags.length} находок · пороги — в настройках</span></h3>
           ${diags.map(d => `<div class="diag"><span class="sev" style="background:var(--${d.sev==='bad'?'bad':d.sev==='warn'?'warn':'accent'})"></span><div class="body"><b>${esc(d.title)}</b><span class="small muted">${esc(d.text)}</span>
@@ -333,14 +333,14 @@ const Views = {
       <div class="grid2" style="margin-top:16px">
         <div class="card"><h3>Связи между метриками <span class="sub">Спирмен, без сдвига; ≥30 пар значений</span></h3>
           ${C.metrics.length < 2 ? '<div class="empty">Нужно хотя бы две ежедневные метрики с 30+ значениями</div>' : `<table class="tbl corr"><tr><th></th>${C.metrics.map(m => `<th style="text-align:center">${esc(m.title).slice(0,8)}</th>`).join('')}</tr>
-            ${C.metrics.map(a => `<tr><th>${esc(a.title)}</th>${C.metrics.map(b => { if (a.id === b.id) return '<td class="c faint">—</td>'; const r = Analytics.rho(a.id, b.id, 0)?.rho ?? 0; return `<td class="c" style="${cc(r)}">${fmtNum(r)}</td>`; }).join('')}</tr>`).join('')}</table>
+            ${C.metrics.map(a => `<tr><th>${esc(a.title)}</th>${C.metrics.map(b => { if (a.id === b.id) return '<td class="c faint">—</td>'; const r = Analytics.rho(a.id, b.id, 0)?.rho ?? 0; return `<td class="c" data-help="corr" style="${cc(r)}">${fmtNum(r)}</td>`; }).join('')}</tr>`).join('')}</table>
             <div class="section-title">Самые заметные связи (с учётом сдвига)</div>
             ${bestCorr.map(p => `<div class="small" style="margin:4px 0">«${esc(p.a.title)}» → «${esc(p.b.title)}»${p.lag ? ` через ${p.lag} дн.` : ' в тот же день'}: <b>${fmtNum(p.rho)}</b> <span class="faint">(n=${p.n})</span></div>`).join('') || '<div class="muted small">Связей сильнее |0,3| нет</div>'}
             <div class="explain">Корреляция ≠ причина. Это подсказка, какую гипотезу проверить на себе (например, «больше сна → выше продуктивность на следующий день»).</div>`}</div>
         <div class="card"><h3>Регулярность привычек <span class="sub">28 дней</span></h3>
           <table class="tbl"><tr><th>Привычка</th><th>Расписание</th><th style="width:130px">Выполнено</th><th class="num">Серия</th></tr>
           ${habits.map(x => `<tr class="click" data-act="sel" data-id="${x.h.id}"><td>${esc(x.h.title)}</td><td class="small muted">${x.h.schedule?.mode==='perWeek' ? x.h.schedule.n + ' раз в нед.' : x.h.schedule.days.length === 7 ? 'ежедневно' : x.h.schedule.days.map(d => WD[d-1]).join(', ')}</td>
-            <td><div class="row">${progBar(x.a.rate, x.a.rate < 0.4 ? 'var(--bad)' : x.a.rate < 0.7 ? 'var(--warn)' : 'var(--good)')}<span class="small">${pct(x.a.rate)}</span></div></td><td class="num">${x.a.streak}</td></tr>`).join('')}</table></div>
+            <td><div class="row">${progBar(x.a.rate, x.a.rate < 0.4 ? 'var(--bad)' : x.a.rate < 0.7 ? 'var(--warn)' : 'var(--good)')}<span class="small">${pct(x.a.rate)}</span></div></td><td class="num" data-help="streak">${x.a.streak}</td></tr>`).join('')}</table></div>
       </div>`;
     }
   },

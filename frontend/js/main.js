@@ -1,2 +1,2 @@
 'use strict';
-window.addEventListener('DOMContentLoaded', () => App.init());
+window.addEventListener('DOMContentLoaded', () => { Help.init(); App.init(); });

@@ -198,8 +198,8 @@ const Panel = {
   },
   calc(n){
     const pr = Analytics.progress(n.id); let h = '';
-    h += `<div class="card" style="padding:10px 12px;margin-bottom:10px"><b>Прогресс: ${pr ? pct(pr.value) : '—'}</b><div class="explain">${pr ? esc(pr.method) + (pr.parts ? '<br>' + pr.parts.map(esc).join('<br>') : '') : 'Для этого узла прогресс не считается: нет метрики, составных частей или уровня.'}</div></div>`;
-    h += `<div class="card" style="padding:10px 12px;margin-bottom:10px"><b>Значимость относительно целей: ${Analytics.influence().seeds ? Math.round(Analytics.inf(n.id)) + ' / 100' : '—'}</b><div class="explain">${esc(Analytics.explainInfluence(n.id))}</div></div>`;
+    h += `<div class="card" style="padding:10px 12px;margin-bottom:10px"><b data-help="progress">Прогресс: ${pr ? pct(pr.value) : '—'}</b><div class="explain">${pr ? esc(pr.method) + (pr.parts ? '<br>' + pr.parts.map(esc).join('<br>') : '') : 'Для этого узла прогресс не считается: нет метрики, составных частей или уровня.'}</div></div>`;
+    h += `<div class="card" style="padding:10px 12px;margin-bottom:10px"><b data-help="influence">Значимость относительно целей: ${Analytics.influence().seeds ? Math.round(Analytics.inf(n.id)) + ' / 100' : '—'}</b><div class="explain">${esc(Analytics.explainInfluence(n.id))}</div></div>`;
     if (n.type === 'goal') {
       const f = Analytics.forecast(n.id); const bp = Analytics.barrierPressure(n.id);
       h += `<div class="card" style="padding:10px 12px;margin-bottom:10px"><div class="row"><b>Прогноз</b> ${fcPill(f)}</div><div class="explain">${esc(f?.text || '')}${f?.slope != null ? `<br>Темп по тренду: ${fmtNum(f.slope*7)} ${esc(f.metric.unit)}/нед${f.need ? ` · нужен: ${fmtNum(f.need*7)} ${esc(f.metric.unit)}/нед` : ''}<br>Диапазон (квартили наклонов): ${f.etaFast ? fmtDate(f.etaFast) : '—'} … ${f.etaSlow ? fmtDate(f.etaSlow) : 'не достигается'}` : ''}</div>
@@ -459,6 +459,7 @@ const IO = {
 /* ================= Обработчики событий ================= */
 let stressBackup = null;
 const Act = {
+  help: () => Help.open(),
   view: d => App.setView(d.v), sel: d => App.select(d.id), selEdge: d => App.selectEdge(d.id), ptab: d => { App.panelTab = d.v; App.renderPanel(); },
   new: d => UI.createDialog({type: d.type || 'goal', parent: App.sel?.kind === 'node' && ['goal','sphere'].includes(D.node(App.sel.id)?.type) && d.type !== 'sphere' && d.type !== 'metric' ? App.sel.id : null, due: d.due}),
   addChild: d => UI.createDialog({type: D.node(d.id).type === 'sphere' ? 'goal' : 'action', parent: d.id}),

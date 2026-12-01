@@ -281,3 +281,14 @@ svg text{font-family:var(--font)}
 .journal-node-chip>.btn:first-child{min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:left}
 .journal-node-chip>.journal-node-unlink{flex:none;padding:3px 8px;font-size:15px;line-height:1.2;color:var(--muted)}
 .journal-node-chip>.journal-node-unlink:hover{color:var(--bad);background:var(--surface2)}
+
+/* Контекстная справка: подсказка не перехватывает мышь и не меняет размеры панелей. */
+.help-button { flex:0 0 auto; align-self:center; margin-left:6px; white-space:nowrap; }
+#helpHint { position:fixed; z-index:2147483647; max-width:min(360px,calc(100vw - 16px)); width:max-content; box-sizing:border-box; padding:10px 12px; border:1px solid var(--border); border-radius:8px; color:var(--text); background:var(--surface); box-shadow:0 4px 20px #0003; font-size:12px; line-height:1.45; pointer-events:none; overflow-wrap:anywhere; }
+#helpHint[hidden] { display:none !important; }
+#helpHint strong { display:block; font-size:13px; margin-bottom:4px; }
+.help-results { max-height:min(55vh,480px); overflow:auto; margin:10px 0; padding-right:4px; }
+.help-results details { border-bottom:1px solid var(--border); padding:7px 0; }
+.help-results summary { cursor:pointer; font-weight:600; padding:5px 0; }
+.help-entry { padding:8px 0 8px 12px; line-height:1.5; font-size:13px; }
+.help-entry div { color:var(--muted); margin-top:3px; }
