@@ -225,7 +225,9 @@ const Panel = {
         ${r.reason ? `<div class="faint small" style="margin-top:5px">Почему изменилось</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r.reason)}</div>` : ''}
         ${r.source ? `<details style="margin-top:8px"><summary class="small">Основание · ${fmtDateY(r.source.date)}</summary><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r.source.text)}</div>${D.s.journal[r.source.date]?.text === r.source.text ? `<button class="btn sm" data-act="journalOpen" data-d="${esc(r.source.date)}">Открыть запись →</button>` : '<div class="faint small">Сохранённый текст на момент фиксации; исходная запись изменена или удалена.</div>'}</details>` : ''}
         <div class="faint small" style="margin-top:5px">Зафиксировано ${fmtTime(r.t)}</div></div>`).join('') || '<div class="muted small">Пока нет смысловых изменений.</div>');
-    return evolution + linked + '<div class="section-title">Техническая история узла</div>' + (items.map(l => `<div class="log-item"><time>${fmtTime(l.t)}</time><span>${l.origin==='ai'?'<span class="pill acc">ИИ</span> ':''}${esc(l.label)}</span></div>`).join('') || '<div class="muted small">Изменений пока нет. Здесь появляется каждое действие с этим узлом — включая изменения, сделанные через ИИ-чат.</div>');
+    const discoveries = (D.s.discoveries || []).filter(x=>(x.nodeIds || []).includes(n.id)).sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t);
+    const learned = '<div class="section-title">Связанные открытия</div>' + (discoveries.slice(0,20).map(x=>discoveryEntry(x,true)).join('') || '<div class="muted small">Нет связанных открытий.</div>') + (discoveries.length>20 ? '<div class="faint small">Показаны 20 последних. Остальные доступны в журнале по названию элемента.</div>' : '');
+    return evolution + linked + learned + '<div class="section-title">Техническая история узла</div>' + (items.map(l => `<div class="log-item"><time>${fmtTime(l.t)}</time><span>${l.origin==='ai'?'<span class="pill acc">ИИ</span> ':''}${esc(l.label)}</span></div>`).join('') || '<div class="muted small">Изменений пока нет. Здесь появляется каждое действие с этим узлом — включая изменения, сделанные через ИИ-чат.</div>');
   },
   edge(e){
     if (!e) return this.overview(); const a = D.node(e.source), b = D.node(e.target);
@@ -244,6 +246,29 @@ const Panel = {
 
 /* ================= Диалоги ================= */
 const UI = {
+  discoveryEdit(id){
+    const item = (D.s.discoveries || []).find(x=>x.id===id); if (!item) return;
+    const chosen = new Set(item.nodeIds || []);
+    const candidates = D.nodes(undefined,true).filter(n=>!n.archived || chosen.has(n.id)).sort((a,b)=>a.title.localeCompare(b.title,'ru'));
+    this.open(`<h3>Открытие · ${fmtDateY(item.date)}</h3>
+      <label class="fld"><span>Что узнал нового?</span><textarea class="inp" id="discEditText" rows="4" maxlength="20000" autofocus>${esc(item.text)}</textarea></label>
+      <label class="fld"><span>Источник (необязательно)</span><input class="inp" id="discSource" maxlength="2000" value="${esc(item.source || '')}" placeholder="Книга, автор, разговор, собственное наблюдение"></label>
+      <label class="fld"><span>Применение / результат (необязательно)</span><textarea class="inp" id="discApplication" rows="3" maxlength="4000" placeholder="Как можно использовать? Что уже попробовал, что получилось?">${esc(item.application || '')}</textarea></label>
+      <div class="section-title">Связанные элементы (необязательно)</div>
+      <input class="inp" id="discSearch" placeholder="Найти элемент…">
+      <div id="discOptions" style="max-height:150px;overflow:auto;margin-top:8px"></div>
+      <div id="discError" class="small" style="color:var(--bad)"></div>
+      <div class="actions"><button class="btn danger" id="discDelete">Удалить</button><span style="flex:1"></span><button class="btn" data-close>Отмена</button><button class="btn primary" id="discSave">Сохранить</button></div>`);
+    const search=$('#discSearch'), list=$('#discOptions');
+    const render=()=>{const q=norm(search.value);list.innerHTML=candidates.filter(n=>!q||norm(n.title).includes(q)).map(n=>`<label class="chk" style="display:flex;padding:5px 0"><input type="checkbox" value="${esc(n.id)}" ${chosen.has(n.id)?'checked':''}> ${esc(n.title)} ${n.archived?'(архив)':''}</label>`).join('') || '<div class="muted small">Элементы не найдены</div>';};
+    list.addEventListener('change',e=>{const t=e.target;if(t.type==='checkbox')t.checked?chosen.add(t.value):chosen.delete(t.value);});
+    search.addEventListener('input',render);render();
+    $('#discSave').onclick=()=>{
+      if(!Ops.saveDiscovery({id,date:item.date,text:$('#discEditText').value,source:$('#discSource').value,application:$('#discApplication').value,nodeIds:[...chosen]})){ $('#discError').textContent='Введите непустой текст открытия.';return; }
+      this.close();toast('Открытие сохранено',null,true);
+    };
+    $('#discDelete').onclick=()=>{this.close();Ops.removeDiscovery(id);toast('Открытие удалено. Можно отменить',null,true);};
+  },
   semanticChange(id){
     const n = D.node(id); if (!n || n.archived) return;
     const entries = Object.entries(D.s.journal).filter(([,e]) => (e.nodeIds || []).includes(id)).sort((a,b)=>b[0].localeCompare(a[0]));
@@ -454,6 +479,11 @@ const Act = {
   metric: d => Ops.setMetric(d.id, App.day, d.v === '' ? '' : Number(d.v)),
   day: d => { App.day = d.d === '0' ? todayISO() : addDays(App.day, +d.d); if (App.day > todayISO()) App.day = todayISO(); App.renderView(); },
   openDay: d => { App.day = d.d; App.setView('today'); },
+  discoveryAdd: d => {
+    const t=$('#discoveryText'); if(!t || !t.value.trim()) return t?.focus();
+    if(Ops.saveDiscovery({date:d.d,text:t.value})) toast('Открытие сохранено',null,true);
+  },
+  discoveryEdit: d => UI.discoveryEdit(d.id),
   semanticChange: d => UI.semanticChange(d.id),
   journalNodes: d => UI.journalNodes(d.d),
   journalUnlink: d => {

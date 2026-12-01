@@ -302,6 +302,61 @@ def add_log(conn: sqlite3.Connection, label: str, ids: list[str] | None = None, 
                  (t or now_ms(), str(label)[:500], json.dumps(ids or [], ensure_ascii=False), origin or "user"))
 
 
+# ---------------------------------------------------------------- открытия дня
+def list_discoveries(conn: sqlite3.Connection, date_from: str | None = None, date_to: str | None = None) -> list[dict]:
+    sql = "SELECT * FROM discoveries WHERE 1=1"
+    params = []
+    if date_from is not None:
+        sql += " AND date >= ?"; params.append(date_from)
+    if date_to is not None:
+        sql += " AND date <= ?"; params.append(date_to)
+    links = {}
+    for r in conn.execute("SELECT discovery_id, node_id FROM discovery_nodes ORDER BY node_id"):
+        links.setdefault(r["discovery_id"], []).append(r["node_id"])
+    return [{"id": r["id"], "date": r["date"], "text": r["text"], "source": r["source"],
+             "application": r["application"], "t": r["t"], "updated": r["updated"],
+             "nodeIds": links.get(r["id"], [])}
+            for r in conn.execute(sql + " ORDER BY date DESC, t DESC, id", params)]
+
+
+def upsert_discovery(conn: sqlite3.Connection, item: dict) -> None:
+    if not isinstance(item, dict):
+        raise ValidationError("Открытие должно быть объектом")
+    ident = item.get("id")
+    if not isinstance(ident, str) or not ident or len(ident) > 64:
+        raise ValidationError("Некорректный идентификатор открытия")
+    date = item.get("date")
+    try:
+        if not isinstance(date, str) or dt.date.fromisoformat(date).isoformat() != date:
+            raise ValueError()
+    except ValueError:
+        raise ValidationError("Некорректная дата открытия") from None
+    content = {}
+    for field, limit in (("text", 20000), ("source", 2000), ("application", 4000)):
+        v = item.get(field, "")
+        if not isinstance(v, str) or len(v) > limit:
+            raise ValidationError("Некорректный текст открытия")
+        content[field] = v.strip()
+    if not content["text"]:
+        raise ValidationError("Текст открытия не должен быть пустым")
+    t, updated = item.get("t", now_ms()), item.get("updated", now_ms())
+    if type(t) is not int or type(updated) is not int or not 0 < t <= updated <= 9223372036854775807:
+        raise ValidationError("Некорректное время записи открытия")
+    ids = item.get("nodeIds", [])
+    if not isinstance(ids, list) or not all(isinstance(n, str) and n for n in ids):
+        raise ValidationError("Связанные элементы открытия должны быть списком идентификаторов")
+    for nid in set(ids):
+        _require_node(conn, nid, "открытия")
+    conn.execute(
+        "INSERT INTO discoveries (id, date, text, source, application, t, updated) VALUES (?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET date=excluded.date, text=excluded.text, source=excluded.source, "
+        "application=excluded.application, updated=excluded.updated",
+        (ident, date, content["text"], content["source"], content["application"], t, updated))
+    conn.execute("DELETE FROM discovery_nodes WHERE discovery_id = ?", (ident,))
+    conn.executemany("INSERT INTO discovery_nodes (discovery_id, node_id) VALUES (?, ?)",
+                     [(ident, nid) for nid in sorted(set(ids))])
+
+
 # ---------------------------------------------------------------- полное состояние (формат интерфейса)
 def load_state(conn: sqlite3.Connection) -> dict:
     checks = {f"{r['date']}|{r['node_id']}": {"result": r["result"], "t": r["t"] or 0}
@@ -328,7 +383,7 @@ def load_state(conn: sqlite3.Connection) -> dict:
            for r in conn.execute("SELECT * FROM change_log ORDER BY t DESC, id DESC LIMIT ?", (LOG_LIMIT,))]
     srow = conn.execute("SELECT value FROM settings WHERE key = 'app'").fetchone()
     return {"version": 1, "nodes": list_nodes(conn), "edges": list_edges(conn), "checks": checks,
-            "metricValues": mv, "journal": journal, "reviews": reviews, "log": log,
+            "metricValues": mv, "journal": journal, "discoveries": list_discoveries(conn), "reviews": reviews, "log": log,
             "settings": json.loads(srow["value"]) if srow else {}}
 
 
@@ -391,6 +446,12 @@ def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
                          [(d, nid) for nid in sorted(set(node_ids))])
         stats["journal"] += 1
 
+    ds = ops.get("discoveries") or {}
+    for ident in ds.get("delete") or []:
+        conn.execute("DELETE FROM discoveries WHERE id = ?", (ident,))
+    for item in ds.get("upsert") or []:
+        upsert_discovery(conn, item)
+
     rv = ops.get("reviews") or {}
     for w in rv.get("delete") or []:
         conn.execute("DELETE FROM reviews WHERE week = ?", (w,))
@@ -416,7 +477,7 @@ def replace_all(conn: sqlite3.Connection, state: dict) -> dict:
     """Полная замена данных (импорт JSON). Связи с отсутствующими узлами пропускаются."""
     if not isinstance(state.get("nodes"), list) or not isinstance(state.get("edges"), list):
         raise ValidationError("В файле нет списков nodes и edges")
-    for t in ("change_log", "reviews", "journal", "metric_values", "checks", "edges", "nodes", "settings"):
+    for t in ("change_log", "reviews", "discoveries", "journal", "metric_values", "checks", "edges", "nodes", "settings"):
         conn.execute(f"DELETE FROM {t}")
     ids = {n.get("id") for n in state["nodes"]}
     skipped = sum(1 for e in state["edges"] if e.get("source") not in ids or e.get("target") not in ids)
@@ -426,6 +487,7 @@ def replace_all(conn: sqlite3.Connection, state: dict) -> dict:
         "checks": {"upsert": {k: v for k, v in (state.get("checks") or {}).items() if k.partition("|")[2] in ids}},
         "metricValues": {"upsert": [[m, d, v] for m, vals in (state.get("metricValues") or {}).items() if m in ids for d, v in vals.items()]},
         "journal": {"upsert": state.get("journal") or {}},
+        "discoveries": {"upsert": state.get("discoveries") or []},
         "reviews": {"upsert": state.get("reviews") or {}},
         "settings": state.get("settings") or {},
         "log": list(reversed(state.get("log") or [])),

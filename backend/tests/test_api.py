@@ -430,3 +430,33 @@ def test_semantic_history_roundtrip_and_validation(client, cfg):
     for invalid in (None, {}, [entry, entry], [{**entry, "date": "2026-02-30"}], [{**entry, "after": entry["before"]}], [{**entry, "source": {"date": date}}]):
         assert client.patch("/api/nodes/work", json={"semanticHistory": invalid}).status_code == 400
         assert client.get("/api/nodes/work").json()["semanticHistory"] == [entry]
+
+
+def test_discoveries_lifecycle(client, cfg):
+    date = "2026-11-09"
+    n = {"id": "interest", "type": "element", "title": "Интерес"}
+    item = {"id": "d1", "date": date, "text": "Новая мысль", "source": "Книга",
+            "application": "", "t": 1000, "updated": 1000, "nodeIds": ["interest", "interest"]}
+    second = {**item, "id": "d2", "text": "Другая мысль", "nodeIds": []}
+    assert client.post("/api/sync", json={"nodes": {"upsert": [n]}, "discoveries": {"upsert": [item, second]}}).status_code == 200
+    def saved():
+        return {x["id"]: x for x in client.get("/api/state").json()["discoveries"]}
+    assert len(saved()) == 2
+    assert saved()["d1"]["nodeIds"] == ["interest"]
+    assert client.get("/api/state").json()["journal"] == {}
+    changed = {**saved()["d1"], "application": "Попробовал применить", "updated": 2000}
+    assert client.post("/api/sync", json={"discoveries": {"upsert": [changed]}}).status_code == 200
+    assert saved()["d1"]["application"] == changed["application"]
+    assert client.patch("/api/nodes/interest", json={"title": "Переименован"}).status_code == 200
+    assert saved()["d1"]["nodeIds"] == ["interest"]
+    for bad in ({**changed, "text": " "}, {**changed, "date": "2026-02-30"}, {**changed, "nodeIds": ["missing"]}):
+        assert client.post("/api/sync", json={"discoveries": {"upsert": [bad]}}).status_code == 400
+        assert saved()["d1"]["text"] == "Новая мысль"
+    exported = client.get("/api/export").json()
+    assert client.post("/api/import", json=exported).status_code == 200
+    assert saved()["d1"]["application"] == "Попробовал применить"
+    assert client.post("/api/sync", json={"nodes": {"delete": ["interest"]}}).status_code == 200
+    assert saved()["d1"]["nodeIds"] == []
+    assert saved()["d1"]["text"] == "Новая мысль"
+    assert client.post("/api/sync", json={"discoveries": {"delete": ["d1"]}}).status_code == 200
+    assert set(saved()) == {"d2"}

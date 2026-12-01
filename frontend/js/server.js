@@ -26,6 +26,7 @@ const Server = {
       nodes: new Map(s.nodes.map(n => [n.id, J(n)])), edges: new Map(s.edges.map(e => [e.id, J(e)])),
       checks: new Map(Object.entries(s.checks || {}).map(([k, v]) => [k, J(v)])), mv,
       journal: new Map(Object.entries(s.journal || {}).map(([k, v]) => [k, J(v)])),
+      discoveries: new Map((s.discoveries || []).map(x => [x.id, J(x)])),
       reviews: new Map(Object.entries(s.reviews || {}).map(([k, v]) => [k, J(v)])),
       settings: J(s.settings || {}), logKeys: new Set((s.log || []).map(l => l.t + '|' + l.label)),
     };
@@ -43,6 +44,8 @@ const Server = {
     if (md.up.length || md.del.length) ops.metricValues = {upsert: md.up.map(k => { const [m, d] = k.split('|'); return [m, d, cur.mv.get(k)]; }), delete: md.del.map(k => k.split('|'))};
     const jd = mapDiff(prev.journal, cur.journal);
     if (jd.up.length || jd.del.length) ops.journal = {upsert: Object.fromEntries(jd.up.map(k => [k, s.journal[k]])), delete: jd.del};
+    const dd = mapDiff(prev.discoveries, cur.discoveries);
+    if (dd.up.length || dd.del.length) { const byId = new Map((s.discoveries || []).map(x => [x.id, x])); ops.discoveries = {upsert: dd.up.map(id => byId.get(id)), delete: dd.del}; }
     const rd = mapDiff(prev.reviews, cur.reviews);
     if (rd.up.length || rd.del.length) ops.reviews = {upsert: Object.fromEntries(rd.up.map(k => [k, s.reviews[k]])), delete: rd.del};
     if (prev.settings !== cur.settings) { ops.settings = s.settings; n++; }

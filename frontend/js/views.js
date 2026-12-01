@@ -25,6 +25,25 @@ function journalNodeControls(date){
   return `<div class="row wrap" style="margin-top:8px">${chips}<button class="btn sm" data-act="journalNodes" data-d="${esc(date)}">Связать с элементами</button></div>`;
 }
 
+function discoveryEntry(item, showDate=false){
+  return `<div class="entry" style="overflow-wrap:anywhere">
+    ${showDate ? `<button class="btn sm" data-act="journalOpen" data-d="${esc(item.date)}">${fmtDateY(item.date)} →</button>` : ''}
+    <div style="white-space:pre-wrap;margin:5px 0">${esc(item.text)}</div>
+    ${item.source ? `<div class="muted small">Источник: ${esc(item.source)}</div>` : ''}
+    ${item.application ? `<div class="small" style="margin-top:5px"><b>Применение / результат:</b> ${esc(item.application)}</div>` : ''}
+    <div class="row wrap" style="margin-top:6px">${(item.nodeIds || []).map(id=>D.node(id)).filter(Boolean).map(n=>`<button class="btn sm" data-act="sel" data-id="${esc(n.id)}">${esc(n.title)}${n.archived?' (архив)':''}</button>`).join('')}
+      <button class="btn sm ghost" data-act="discoveryEdit" data-id="${esc(item.id)}">Изменить / связать</button>
+    </div>
+  </div>`;
+}
+function discoveriesForDay(date){
+  const items = (D.s.discoveries || []).filter(x=>x.date===date).sort((a,b)=>a.t-b.t);
+  return `<div class="muted small" style="margin-bottom:8px">Новая мысль, фраза, знание или наблюдение. Можно сохранить без цели и привязки.</div>
+    <textarea class="inp" id="discoveryText" rows="3" maxlength="20000" placeholder="Что сегодня узнал нового?"></textarea>
+    <div class="row wrap" style="margin:6px 0"><button class="btn sm primary" data-act="discoveryAdd" data-d="${esc(date)}">+ Записать открытие</button></div>
+    ${items.map(x=>discoveryEntry(x)).join('') || '<div class="faint small">За этот день открытий пока нет.</div>'}`;
+}
+
 const Views = {
   /* ---------------- Сегодня ---------------- */
   today: {
@@ -84,6 +103,7 @@ const Views = {
           ${journalNodeControls(day)}
           <div class="muted small" id="journalState" style="margin-top:4px">${j ? 'Сохранено' : 'Сохраняется автоматически'}</div>
         </div>
+        <div class="card"><h3>Открытия дня</h3>${discoveriesForDay(day)}</div>
         <div class="card"><h3>Требует внимания <button class="btn sm" style="margin-left:auto" data-act="review">Обзор недели</button></h3>
           ${risky.map(x => `<div class="task"><div class="t" data-act="sel" data-id="${x.g.id}"><b>${esc(x.g.title)}</b><div class="small muted">${esc(x.f.text)}</div></div>${fcPill(x.f)}</div>`).join('')}
           ${diags.map(d => `<div class="task"><span class="sw" style="background:var(--${d.sev==='bad'?'bad':d.sev==='warn'?'warn':'accent'})"></span><div class="t" data-act="diagShow" data-ids="${d.ids.join(',')}"><b>${esc(d.title)}</b></div></div>`).join('')}
@@ -211,25 +231,29 @@ const Views = {
     render(){
       const T = todayISO(); const weeks = 18; const start = addDays(T, -(weeks * 7 - 1) - (weekday(T) - 1) + (7 - 7)); const s0 = addDays(addDays(T, -(weekday(T)-1)), -(weeks-1)*7);
       let cells = '';
-      for (let i = 0; i < weeks * 7; i++) { const d = addDays(s0, i); if (d > T) { cells += '<i style="visibility:hidden"></i>'; continue; } const sc = this.dayScore(d); const hasJ = !!D.s.journal[d];
+      for (let i = 0; i < weeks * 7; i++) { const d = addDays(s0, i); if (d > T) { cells += '<i style="visibility:hidden"></i>'; continue; } const sc = this.dayScore(d); const hasJ = !!D.s.journal[d] || (D.s.discoveries || []).some(x=>x.date===d);
         const bg = sc == null ? 'var(--surface2)' : `color-mix(in srgb, var(--good) ${Math.round(15 + sc * 85)}%, var(--surface2))`;
         cells += `<i class="${d===App.day?'sel':''}" style="background:${bg};${hasJ?'box-shadow:inset 0 -3px 0 var(--accent)':''}" title="${fmtDate(d)}${sc!=null?': '+pct(sc):''}${hasJ?' · есть запись':''}" data-act="jDay" data-d="${d}"></i>`; }
       const d = App.day; const e = D.s.journal[d];
       const checks = Object.entries(D.s.checks).filter(([k]) => k.startsWith(d + '|')).map(([k, c]) => ({n: D.node(k.split('|')[1]), c})).filter(x => x.n);
       const mvals = D.nodes('metric').map(m => ({m, v: D.metricVal(m.id, d)})).filter(x => x.v != null);
       const q = norm(this.q);
+      const discoveryFeed = (D.s.discoveries || []).filter(x=>!q || norm([x.text,x.source,x.application,...(x.nodeIds || []).map(id=>D.node(id)?.title || '')].join(' ')).includes(q)).sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t).slice(0,40);
       const feed = Object.entries(D.s.journal).filter(([dd, x]) => (!q || norm(x.text + ' ' + (x.tags || []).join(' ') + ' ' + (x.nodeIds || []).map(id => D.node(id)?.title || '').join(' ')).includes(q)) && (!this.ftype || (x.type || 'entry') === this.ftype)).sort((a,b) => a[0] < b[0] ? 1 : -1).slice(0, 40);
       return `<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start">
         <div class="card"><h3>Последние ${weeks} недель <span class="sub">полоска снизу — есть запись</span></h3>
           <div style="display:flex;gap:8px"><div class="heat" style="grid-template-rows:repeat(7,14px)">${WD.map(w=>`<span class="faint" style="font-size:9px;line-height:14px">${w}</span>`).join('')}</div><div class="heat">${cells}</div></div>
           <div class="section-title">Записи ${q ? '· найдено ' + feed.length : ''}</div>
           ${feed.map(([dd, x]) => `<div class="entry"><div class="row"><a href="#" data-act="jDay" data-d="${dd}"><b>${fmtDateY(dd)}</b></a><span class="faint small">${WD[weekday(dd)-1]}</span>${x.type ? `<span class="pill acc">${JOURNAL_TYPES[x.type]}</span>` : ''}${(x.tags || []).map(t => `<span class="tag">#${esc(t)}</span>`).join('')}</div><div style="margin-top:4px;white-space:pre-wrap">${renderMentions(x.text)}</div>${x.nodeIds?.length ? '<div class="row wrap" style="margin-top:6px">' + journalNodeChips(x, dd) + '</div>' : ''}</div>`).join('') || '<div class="empty">Записей нет</div>'}
+          <div class="section-title">Открытия · ${q ? "результаты поиска" : "последние записи"}</div>
+          ${discoveryFeed.map(x=>discoveryEntry(x,true)).join('') || '<div class="muted small">Открытий нет</div>'}
         </div>
         <div class="card" style="position:sticky;top:0"><h3>${fmtDateY(d)} <span class="sub">${['','пн','вт','ср','чт','пт','сб','вс'][weekday(d)]}</span></h3>
           <label class="fld"><span>Запись</span><textarea class="inp" rows="6" data-ch="jText" data-d="${d}" placeholder="Нет записи за этот день">${esc(e?.text || '')}</textarea></label>
           <div class="jmeta"><select class="inp sm" data-ch="jType" data-d="${d}" title="Тип записи">${Object.entries(JOURNAL_TYPES).map(([k, v]) => `<option value="${k}" ${(e?.type || Views.today.pending[d]?.type || 'entry') === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
             <input class="inp sm" style="flex:1;min-width:140px" data-ch="jTags" data-d="${d}" value="${esc((e?.tags || Views.today.pending[d]?.tags || []).join(', '))}" placeholder="теги через запятую: работа, стресс"></div>
           ${journalNodeControls(d)}
+          <div class="section-title">Открытия дня</div>${discoveriesForDay(d)}
           <div class="section-title">Отметки</div>
           ${checks.length ? checks.map(x => `<div class="lnk"><span class="nm" data-act="sel" data-id="${x.n.id}">${TYPES[x.n.type].icon} ${esc(x.n.title)}</span><span class="pill ${x.c.result==='done'?'good':x.c.result==='partial'?'warn':'bad'}">${({done:'сделано',partial:'частично',skip:'пропущено'})[x.c.result]}</span></div>`).join('') : '<div class="muted small">Нет отметок</div>'}
           <div class="section-title">Метрики</div>

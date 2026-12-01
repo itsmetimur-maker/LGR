@@ -139,6 +139,7 @@ class Assistant:
             "nodes": nodes,
             "edges": [e for e in repo.list_edges(conn) if e["source"] in active_ids and e["target"] in active_ids],
             "journal": [dict(r) for r in conn.execute("SELECT date, type, tags, text FROM journal ORDER BY date")],
+            "discoveries": repo.list_discoveries(conn),
             "checks": [dict(r) for r in conn.execute("SELECT date, node_id, result FROM checks ORDER BY date, node_id") if r["node_id"] in active_ids],
             "metrics": [dict(r) for r in conn.execute("SELECT metric_id, date, value FROM metric_values ORDER BY date, metric_id") if r["metric_id"] in active_ids],
         }
@@ -281,6 +282,23 @@ class Assistant:
             for n in nodes.values()
             if str(n.get("desc") or "").strip()
         ]
+
+    @staticmethod
+    def _discovery_lines(conn, date_from=None, date_to=None, query="", focus=None):
+        items = repo.list_discoveries(conn, date_from, date_to)
+        titles = {n["id"]: n["title"] for n in repo.list_nodes(conn)}
+        words = [w[:5] for w in norm(query).split() if len(w) > 3]
+        def describe(item):
+            names = ", ".join(titles.get(nid, nid) for nid in item["nodeIds"])
+            return (f"{item['date']} · открытие: {item['text']}" +
+                    (f"; источник со слов пользователя: {item['source']}" if item["source"] else "") +
+                    (f"; связанные элементы: {names}" if names else "") +
+                    (f"; применение / результат со слов пользователя: {item['application']}" if item["application"] else ""))
+        rows = [(item, describe(item)) for item in items]
+        if words or focus:
+            rows.sort(key=lambda pair: ((2 if focus and focus in pair[0]["nodeIds"] else 0) +
+                                        sum(w in norm(pair[1]) for w in words)), reverse=True)
+        return [line for _, line in rows]
 
     @staticmethod
     def _semantic_history_text(nodes: dict, date_from: str | None = None, date_to: str | None = None) -> list[str]:
@@ -601,6 +619,7 @@ class Assistant:
         with db.reader(self.cfg) as conn:
             nodes = {n["id"]: n for n in repo.list_nodes(conn) if not n.get("archived")}
             journal = memory.journal_entries(conn, date_key, date_key)
+            discovery_lines = self._discovery_lines(conn, date_key, date_key)
             checks = []
             for row in conn.execute(
                 "SELECT date, node_id, result FROM checks WHERE date = ? ORDER BY node_id",
@@ -623,9 +642,9 @@ class Assistant:
             baseline = memory.get_summary(conn, f"daily:baseline:{date_key}")
             previous_state = memory.get_summary(conn, "daily:state")
 
-        events = {"date": date_key, "journal": journal, "checks": checks, "metrics": metrics}
+        events = {"date": date_key, "journal": journal, "checks": checks, "metrics": metrics, "discoveries": discovery_lines}
         source = memory.fingerprint(json.dumps(events, ensure_ascii=False, sort_keys=True, default=str))
-        if not journal and not checks and not metrics:
+        if not journal and not checks and not metrics and not discovery_lines:
             # Удалённые за день записи не должны оставаться в хронике и накопительном состоянии.
             if baseline or previous_scan:
                 with db.session(self.cfg) as conn:
@@ -648,12 +667,14 @@ class Assistant:
 
         # Сохраняем проверяемую ежедневную хронику отдельно от накопительного вывода ИИ.
         by_date = {
+            "discoveries": discovery_lines,
             "journal": journal,
             "checks": checks,
             "metrics": metrics,
         }
         lines = [date_key]
         lines += [f"Дневник ({e['type']}): {e['text'][:500]}" for e in journal]
+        lines += [line[:500] for line in discovery_lines]
         lines += [f"{e['type']} «{e['element']}»: {e['result']}" for e in checks]
         lines += [f"Метрика «{e['metric']}»: {e['value']} {e['unit']}".strip() for e in metrics]
         day_source = memory.fingerprint(json.dumps(by_date, ensure_ascii=False, sort_keys=True, default=str))
@@ -664,6 +685,7 @@ class Assistant:
             "date": date_key,
             "journal": [{"date": e["date"], "type": e["type"], "tags": e["tags"], "text": e["text"][:500]}
                         for e in journal[-12:]],
+            "discoveries": [line[:500] for line in discovery_lines[:8]],
             "habit_and_action_marks": checks[-24:],
             "metric_values": metrics[-24:],
         }
@@ -740,6 +762,9 @@ class Assistant:
                     tail += ["", "ДНЕВНИК: ЛИЧНЫЕ ЗАПИСИ ПОЛЬЗОВАТЕЛЯ (последние дни и записи, близкие к запросу):", *[self._entry_line(e)[:600] for e in recent + extra]]
                 if focus in key_of:
                     tail += ["", f"Пользователь сейчас смотрит на узел {key_of[focus]}."]
+                discovery_lines = self._discovery_lines(conn, query=text, focus=focus)
+                if discovery_lines:
+                    tail.append(self._bounded_context_block("ОТКРЫТИЯ ПОЛЬЗОВАТЕЛЯ (личные записи, не проверенные внешние факты):", discovery_lines, 2200))
                 history = self._history_msgs(conn)
             src, src_notes = self._sources(source_queries, web_queries, use_library)
             if src:
@@ -835,6 +860,7 @@ class Assistant:
                 ] or ["(узлов нет)"]
                 graph_descriptions = self._descriptions_text(graph_nodes) or ["(описаний нет)"]
                 semantic_history = self._semantic_history_text(graph_nodes, d_from.isoformat(), today.isoformat())
+                discovery_lines = self._discovery_lines(conn, d_from.isoformat(), today.isoformat())
                 graph_edges = self._relationships_text(conn, graph_nodes) or ["(связей нет)"]
             coverage = [
                 f"Старые недели с дневниковыми записями: {len(weeks_with_entries)}; представлены конспектами: {len(older)}; без конспекта: {len(missing_summaries)}.",
@@ -853,6 +879,7 @@ class Assistant:
                 ("МЕТРИКИ (средние по неделям):", metric_lines or ["(нет измерений за период)"], 1500),
                 ("УЗЛЫ ГРАФА (тип, название, статус, важность):", graph_inventory, 1900),
                 ("ОПИСАНИЯ ЭЛЕМЕНТОВ ГРАФА:", graph_descriptions, 1300),
+                ("ОТКРЫТИЯ ЗА ПЕРИОД:", discovery_lines, 1800),
                 ("СМЫСЛОВЫЕ ИЗМЕНЕНИЯ, ЗАФИКСИРОВАННЫЕ ПОЛЬЗОВАТЕЛЕМ ЗА ПЕРИОД:", semantic_history, 1500),
                 ("СУЩЕСТВУЮЩИЕ СЕМАНТИЧЕСКИЕ СВЯЗИ:", graph_edges, 1600),
             ]

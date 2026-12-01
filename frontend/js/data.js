@@ -125,6 +125,8 @@ function migrate(s){
     if (Array.isArray(e.nodeIds)) e.nodeIds = [...new Set(e.nodeIds.filter(id => nodeIds.has(id)))].sort();
     else delete e.nodeIds;
   }
+  s.discoveries = Array.isArray(s.discoveries) ? s.discoveries : [];
+  for (const item of s.discoveries) item.nodeIds = [...new Set((item.nodeIds || []).filter(id => nodeIds.has(id)))].sort();
   s.views = s.views || [];
   return s;
 }
@@ -257,7 +259,7 @@ const Ops = {
   },
   archive(id){ const n = D.node(id); if (!n) return; Store.change(`В архив: «${n.title}»`, s => { s.nodes.find(q => q.id===id).archived = true; }, {ids:[id]}); },
   restore(id){ const n = D.node(id); Store.change(`Восстановлен «${n.title}»`, s => { s.nodes.find(q => q.id===id).archived = false; }, {ids:[id]}); },
-  purge(id){ const n = D.node(id); Store.change(`Удалён навсегда «${n.title}»`, s => { s.nodes = s.nodes.filter(q => q.id !== id); s.edges = s.edges.filter(e => e.source !== id && e.target !== id); for (const entry of Object.values(s.journal)) if (entry.nodeIds) entry.nodeIds = entry.nodeIds.filter(x => x !== id); }, {ids:[id]}); },
+  purge(id){ const n = D.node(id); Store.change(`Удалён навсегда «${n.title}»`, s => { s.nodes = s.nodes.filter(q => q.id !== id); s.edges = s.edges.filter(e => e.source !== id && e.target !== id); for (const entry of Object.values(s.journal)) if (entry.nodeIds) entry.nodeIds = entry.nodeIds.filter(x => x !== id); for (const item of s.discoveries || []) item.nodeIds = (item.nodeIds || []).filter(x => x !== id); }, {ids:[id]}); },
   addEdge(source, target, type, weight, origin='user'){
     const err = validateEdge(source, target, type); if (err) { toast(err, 'bad'); return null; }
     let edge;
@@ -285,6 +287,24 @@ const Ops = {
       const e = {...(s.journal[date] || {}), text, t: Date.now(), ...extra};
       if (!e.type || e.type === 'entry') delete e.type; if (!e.tags || !e.tags.length) delete e.tags;
       s.journal[date] = e; }, {kind:'journal'}); },
+  saveDiscovery({id=null, date, text, source='', application='', nodeIds=[]}){
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || iso(parseISO(date)) !== date || date > todayISO()) return false;
+    if (typeof text !== 'string' || !text.trim() || text.length > 20000 || typeof source !== 'string' || source.length > 2000 || typeof application !== 'string' || application.length > 4000) return false;
+    const old = id ? D.s.discoveries.find(x => x.id === id) : null;
+    if (id && !old) return false;
+    const ids = [...new Set(nodeIds.filter(nid => D.node(nid)))].sort();
+    const t = Date.now();
+    const item = {id:id || uid('disc'), date, text:text.trim(), source:source.trim(), application:application.trim(), t:old?.t || t, updated:Math.max(t, old?.t || t), nodeIds:ids};
+    Store.change(old ? 'Уточнено открытие дня' : 'Записано открытие дня', s => {
+      if (old) s.discoveries = s.discoveries.map(x => x.id === id ? item : x);
+      else s.discoveries.push(item);
+    }, {ids:[...new Set([...(old?.nodeIds || []), ...ids])], kind:'discovery'});
+    return item;
+  },
+  removeDiscovery(id){
+    const item = D.s.discoveries.find(x => x.id === id); if (!item) return;
+    Store.change('Удалено открытие дня', s => { s.discoveries = s.discoveries.filter(x => x.id !== id); }, {ids:item.nodeIds, kind:'discovery'});
+  },
   setJournalNodes(date, ids){
     const entry = D.s.journal[date]; if (!entry) return;
     const next = [...new Set(ids.filter(id => D.node(id)))].sort();
