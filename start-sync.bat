@@ -1,5 +1,5 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-call start.bat --cloud-sync %*
+call start.bat --cloud-sync --cloud-setup %*
 exit /b %errorlevel%

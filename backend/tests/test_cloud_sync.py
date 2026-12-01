@@ -282,3 +282,80 @@ def test_cloud_settings_api_only_configures_folder(tmp_path):
         app.state.cloud_sync_session = True
         assert c.get("/api/cloud-sync").json()["sessionEnabled"]
         assert c.post("/api/cloud-sync/configure", json={"folder": str(folder)}).status_code == 409
+
+
+def _wizard_runner():
+    import importlib.util
+    path = Path(__file__).resolve().parents[1] / "run.py"
+    spec = importlib.util.spec_from_file_location("lifegraph_wizard_test", path)
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    return runner
+
+
+def test_wizard_initializes_and_connects_without_commands(pair, monkeypatch):
+    a, b, folder = pair
+    put(a, "first")
+    sync.folder_config(a).unlink()
+    sync.folder_config(b).unlink()
+    runner = _wizard_runner()
+    prompts = iter([str(folder), "1", "да", "да"])
+    monkeypatch.setattr("builtins.input", lambda *_: next(prompts))
+    monkeypatch.setattr(runner.getpass, "getpass", lambda *_: PASSWORD)
+    with sync.local_lock(a):
+        after = runner.prepare_cloud_session(a, interactive_setup=True)
+        assert sync.status(a)["linked"]
+        put(a, "next")
+        after()
+    prompts = iter([str(folder), "2", "да"])
+    with sync.local_lock(b):
+        runner.prepare_cloud_session(b, interactive_setup=True)
+    assert sync.status(b)["linked"] and get(b)[0] == "next"
+
+
+def test_wizard_does_not_replace_independent_local_database(pair, monkeypatch):
+    a, b, folder = pair
+    put(a, "home")
+    db.migrate(b)
+    put(b, "work")
+    exchange(a, folder, initialize=True)
+    runner = _wizard_runner()
+    prompts = iter(["2", "да"])
+    monkeypatch.setattr("builtins.input", lambda *_: next(prompts))
+    monkeypatch.setattr(runner.getpass, "getpass", lambda *_: PASSWORD)
+    with sync.local_lock(b):
+        with pytest.raises(sync.SyncError, match="самостоятельная база"):
+            runner.prepare_cloud_session(b, interactive_setup=True)
+    assert get(b)[0] == "work"
+    assert not sync.status(b)["linked"]
+
+
+def test_wizard_cannot_reinitialize_existing_history(pair, monkeypatch):
+    a, b, folder = pair
+    put(a, "home")
+    db.migrate(b)
+    put(b, "work")
+    exchange(a, folder, initialize=True)
+    runner = _wizard_runner()
+    prompts = iter(["1", "да", "да"])
+    monkeypatch.setattr("builtins.input", lambda *_: next(prompts))
+    monkeypatch.setattr(runner.getpass, "getpass", lambda *_: PASSWORD)
+    with sync.local_lock(b):
+        with pytest.raises(sync.SyncError, match="история уже существует"):
+            runner.prepare_cloud_session(b, interactive_setup=True)
+    assert get(b)[0] == "work"
+    assert len(list(folder.glob("*.lgrsync"))) == 1
+
+
+def test_wizard_cancelled_before_password_or_transfer(pair, monkeypatch):
+    a, _, folder = pair
+    put(a, "local")
+    runner = _wizard_runner()
+    prompts = iter(["1", "да", "нет"])
+    monkeypatch.setattr("builtins.input", lambda *_: next(prompts))
+    monkeypatch.setattr(runner.getpass, "getpass", lambda *_: pytest.fail("Must not request password"))
+    with sync.local_lock(a):
+        with pytest.raises(sync.SyncError, match="отменено"):
+            runner.prepare_cloud_session(a, interactive_setup=True)
+    assert not list(folder.iterdir())
+    assert get(a)[0] == "local"

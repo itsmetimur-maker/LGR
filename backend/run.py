@@ -50,6 +50,70 @@ def open_when_ready(url: str) -> None:
             time.sleep(0.2)
 
 
+def prepare_cloud_session(cfg, *, interactive_setup: bool):
+    """Run first connection under the local lock; return a session exchange function.
+
+    Never adopt an independent local database automatically. The ordinary launcher
+    remains available if the user chooses to stop or a cloud exchange fails.
+    """
+    from lifegraph import cloud_sync
+
+    settings = cloud_sync.read_json(cloud_sync.folder_config(cfg))
+    linked = cloud_sync.baseline_path(cfg).is_file()
+    if not settings.get("folder"):
+        if not interactive_setup or linked:
+            raise cloud_sync.SyncError("Сначала настройте синхронизацию: sync.bat setup.")
+        print("\nПервое подключение LifeGraph к облачной папке.")
+        print("Создайте отдельную папку LifeGraph-Sync в Яндекс Диске, Google Диске или Dropbox.")
+        print("Она должна быть доступна локально на обоих ПК; рабочая база остаётся вне облака.")
+        path = input("Полный путь к облачной папке (Enter — отмена): ").strip().strip('"')
+        if not path:
+            raise cloud_sync.SyncError("Подключение отменено. База не изменена.")
+        folder = Path(path).expanduser()
+        if not folder.is_absolute():
+            raise cloud_sync.SyncError("Укажите полный абсолютный путь к папке.")
+        cloud_sync.configure(cfg, folder)
+        settings = cloud_sync.read_json(cloud_sync.folder_config(cfg))
+    folder = Path(settings["folder"])
+    print("Общая папка:", folder)
+    if not folder.is_dir():
+        raise cloud_sync.SyncError("Облачная папка недоступна. Проверьте клиент облачного диска.")
+    initialize = False
+    if not linked:
+        if not interactive_setup:
+            raise cloud_sync.SyncError("Сначала подключите этот ПК к общей истории через sync.bat.")
+        print("\n1 — Создать общую историю из базы этого компьютера.")
+        print("2 — Подключиться к истории, созданной на другом компьютере.")
+        print("Enter — отменить подключение.")
+        choice = input("Выбор: ").strip()
+        if choice not in ("1", "2"):
+            raise cloud_sync.SyncError("Подключение отменено. База не изменена.")
+        initialize = choice == "1"
+        if initialize:
+            print("Локальная база:", cfg.db_path)
+            print("Создавайте общую историю только на ПК с выбранной основной базой.")
+            if not cfg.db_path.is_file():
+                raise cloud_sync.SyncError("Локальной базы нет. Сначала создайте её обычным запуском LGR.")
+            if input("Подтвердите создание общей истории (ДА): ").strip().casefold() != "да":
+                raise cloud_sync.SyncError("Создание общей истории отменено.")
+        else:
+            print("При отличающейся локальной базе подключение будет остановлено без её замены.")
+    print("Убедитесь, что облачный клиент завершил загрузку общей папки.")
+    if interactive_setup and not linked:
+        if input("Облачная папка полностью загружена? (ДА): ").strip().casefold() != "да":
+            raise cloud_sync.SyncError("Подключение отменено до завершения загрузки.")
+    password = getpass.getpass("Пароль общей истории: ")
+    if initialize and password != getpass.getpass("Повторите пароль: "):
+        raise cloud_sync.SyncError("Пароли не совпадают.")
+    device = socket.gethostname()
+    print("Перед запуском:", cloud_sync.synchronize(cfg, folder, password, device, initialize=initialize))
+
+    def exchange():
+        return cloud_sync.synchronize(cfg, folder, password, device)
+
+    return exchange
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="LifeGraph — локальный сервер")
     ap.add_argument("--host", default="127.0.0.1", help="адрес (по умолчанию только этот компьютер)")
@@ -57,7 +121,10 @@ def main() -> None:
     ap.add_argument("--data", help="папка данных (по умолчанию data/ в проекте)")
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--cloud-sync", action="store_true", help="обмен базой до запуска и после штатной остановки")
+    ap.add_argument("--cloud-setup", action="store_true", help="интерактивное первичное подключение в режиме обмена")
     args = ap.parse_args()
+    if args.cloud_setup and not args.cloud_sync:
+        ap.error("--cloud-setup требует --cloud-sync")
     if not is_loopback_host(args.host):
         ap.error("удалённый запуск запрещён: API пока не защищён аутентификацией; используйте 127.0.0.1 или localhost")
 
@@ -99,17 +166,7 @@ def main() -> None:
             # One password per session; it is not saved or passed as an argument.
             exchange = None
             if args.cloud_sync:
-                settings = cloud_sync.read_json(cloud_sync.folder_config(cfg))
-                if not settings.get("folder"):
-                    raise cloud_sync.SyncError("Сначала настройте синхронизацию: sync.bat setup.")
-                folder = Path(settings["folder"])
-                if not cloud_sync.baseline_path(cfg).is_file():
-                    raise cloud_sync.SyncError("Сначала подключите этот ПК к общей истории через sync.bat.")
-                print("Убедитесь, что облачный клиент завершил загрузку общей папки.")
-                password = getpass.getpass("Пароль общей истории: ")
-                def exchange():
-                    return cloud_sync.synchronize(cfg, folder, password, socket.gethostname())
-                print("Перед запуском:", exchange())
+                exchange = prepare_cloud_session(cfg, interactive_setup=args.cloud_setup)
             if not args.no_browser:
                 threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
             app = create_app(cfg)
