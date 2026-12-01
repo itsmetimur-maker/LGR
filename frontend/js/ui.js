@@ -271,24 +271,24 @@ const UI = {
   },
   semanticChange(id){
     const n = D.node(id); if (!n || n.archived) return;
-    const entries = Object.entries(D.s.journal).filter(([,e]) => (e.nodeIds || []).includes(id)).sort((a,b)=>b[0].localeCompare(a[0]));
     this.open(`<h3>Изменение · ${esc(n.title)}</h3>
-      <div class="muted small" style="margin-bottom:10px">Зафиксируйте существенное изменение, а не исправление текста. Новое описание станет текущим; прежнее сохранится в истории.</div>
-      <label class="fld"><span>Дата изменения</span><input class="inp" id="semanticDate" type="date" value="${todayISO()}" max="${todayISO()}"></label>
-      <label class="fld"><span>Было</span><textarea class="inp" rows="3" readonly>${esc(n.desc||'')}</textarea></label>
-      <label class="fld"><span>Стало</span><textarea class="inp" id="semanticAfter" rows="4" maxlength="20000" autofocus>${esc(n.desc||'')}</textarea></label>
-      <label class="fld"><span>Почему изменилось (необязательно)</span><textarea class="inp" id="semanticReason" rows="2" maxlength="4000" placeholder="Например, новый опыт или наблюдение"></textarea></label>
-      ${entries.length ? `<label class="fld"><span>Связанное наблюдение (необязательно)</span><select class="inp" id="semanticSource"><option value="">Не выбирать</option>${entries.map(([date,e])=>`<option value="${esc(date)}">${fmtDateY(date)} · ${esc(e.text.slice(0,75))}</option>`).join('')}</select></label>` : ''}
+      <div class="muted small" style="margin-bottom:10px">Прежнее описание автоматически сохранится в истории.</div>
+      <label class="fld"><span>Новое описание</span><textarea class="inp" id="semanticAfter" rows="5" maxlength="20000" autofocus>${esc(n.desc||'')}</textarea></label>
+      <details style="margin-bottom:10px"><summary class="muted small" style="cursor:pointer">Уточнить дату и причину (необязательно)</summary>
+        <label class="fld" style="margin-top:8px"><span>Дата изменения</span><input class="inp" id="semanticDate" type="date" value="${todayISO()}" max="${todayISO()}"></label>
+        <label class="fld"><span>Почему изменилось</span><textarea class="inp" id="semanticReason" rows="2" maxlength="4000" placeholder="Например, новый опыт или наблюдение"></textarea></label>
+      </details>
       <div class="small" id="semanticError" style="color:var(--bad)"></div>
       <div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="semanticSave">Зафиксировать</button></div>`);
-    $('#semanticSave').onclick = () => {
-      const after = $('#semanticAfter').value;
-      if (!Ops.recordSemanticChange(id,{date:$('#semanticDate').value,after,reason:$('#semanticReason').value,journalDate:$('#semanticSource')?.value || ''})) {
-        $('#semanticError').textContent = 'Укажите корректную дату и новое непустое описание, отличающееся от прежнего. Если источник изменился, откройте диалог заново.';
+    const save = () => {
+      if (!Ops.recordSemanticChange(id,{date:$('#semanticDate').value,after:$('#semanticAfter').value,reason:$('#semanticReason').value})) {
+        $('#semanticError').textContent = 'Укажите новое непустое описание и корректную дату.';
         return;
       }
-      this.close(); App.panelTab = 'hist'; App.renderPanel(); toast('Изменение зафиксировано', null, true);
+      this.close(); toast('Изменение зафиксировано', null, true);
     };
+    $('#semanticSave').onclick = save;
+    $('#semanticAfter').addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); save(); } });
   },
   journalNodes(date){
     const entry = D.s.journal[date];
