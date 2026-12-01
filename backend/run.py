@@ -86,9 +86,16 @@ def main() -> None:
     print(f"Адрес:    {url}")
     print("Остановить сервер: Ctrl+C или закрыть это окно.\n")
 
-    if not args.no_browser:
-        threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
-    uvicorn.run(create_app(cfg), host=args.host, port=args.port, log_level="warning")
+    from lifegraph.cloud_sync import local_lock, SyncError
+
+    try:
+        with local_lock(cfg):
+            if not args.no_browser:
+                threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
+            uvicorn.run(create_app(cfg), host=args.host, port=args.port, log_level="warning")
+    except SyncError as e:
+        print(e, file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -36,3 +36,14 @@ data/backups/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---------- Локальная синхронизация базы ----------
+*.db-wal
+*.db-shm
+*.lgrsync
+lifegraph.lock
+cloud-sync.json
+cloud-sync-state.json
+sync-recovery/
+lgr-sync-*/
+.cloud-sync*.tmp
