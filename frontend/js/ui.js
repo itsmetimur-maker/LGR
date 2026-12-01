@@ -120,7 +120,10 @@ const Panel = {
       <div class="ptabs">${tabs.map(([k,l]) => `<button class="${t===k?'on':''}" data-act="ptab" data-v="${k}">${l}</button>`).join('')}</div>
       ${t === 'links' ? this.links(n) : t === 'calc' ? this.calc(n) : t === 'hist' ? this.hist(n) : this.props(n)}`;
   },
-  fld(label, html){ return `<label class="fld"><span>${label}</span>${html}</label>`; },
+  fld(label, html){
+    const key = html.match(/data-k="([\w]+)"/)?.[1] || html.match(/data-ch="(etype|eweight|ecomment|tags)"/)?.[1];
+    return `<label class="fld"><span${key ? ' data-help="' + esc(key) + '"' : ''}>${label}</span>${html}</label>`;
+  },
   props(n){
     const F = (k, label, type='text', extra='') => this.fld(label, `<input class="inp" type="${type}" value="${esc(n[k] ?? '')}" data-ch="field" data-id="${n.id}" data-k="${k}" ${extra}>`);
     let h = '';

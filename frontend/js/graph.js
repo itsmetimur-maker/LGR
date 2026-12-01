@@ -37,15 +37,26 @@ const Graph = {
       const actions = $('#graphNodeActions');
       if (actions) { actions.style.display = 'none'; actions.style.pointerEvents = 'none'; }
     });
-    cy.on('dragfree', 'node', ev => {
-      const id = ev.target.id();
-      if (this.reparentDrag) this.reparentDragged(id);
-      else { this.clampDraggedNode(ev.target); this.saveLayoutPositions(); }
-      this.reparentDrag = false;
+    // Cytoscape emits free on every release, dragfree only after real movement.
+    // free precedes dragfree, so preserve the Alt-at-grab flag until dragfree.
+    cy.on('free', 'node', () => {
       this.draggingNode = false;
       const actions = $('#graphNodeActions');
       if (actions) actions.style.pointerEvents = 'auto';
       this.updateNodeActions();
+    });
+    cy.on('dragfree', 'node', ev => {
+      try {
+        const id = ev.target.id();
+        if (this.reparentDrag) this.reparentDragged(id);
+        else { this.clampDraggedNode(ev.target); this.saveLayoutPositions(); }
+      } finally {
+        this.reparentDrag = false;
+        this.draggingNode = false;
+        const actions = $('#graphNodeActions');
+        if (actions) actions.style.pointerEvents = 'auto';
+        this.updateNodeActions();
+      }
     });
     cy.on('pan zoom', () => this.updateNodeActions());
     cy.on('position', 'node', () => this.updateNodeActions());

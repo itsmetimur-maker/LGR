@@ -15,7 +15,7 @@ const HELP_GROUPS = {
 
 const Help = {
   groups: Object.fromEntries(Object.entries(HELP_GROUPS).map(([group, rows]) => [group, Object.fromEntries(rows.split('\n').map(row => { const [key,title,body]=row.split('|'); return [key,{title,body,group}]; }))])),
-  alt:false, point:null, graphTarget:null, tip:null,
+  alt:false, buttons:0, point:null, graphTarget:null, tip:null,
   get(group,key){ return this.groups[group]?.[key] || null; },
   entry(key){ for(const group of Object.values(this.groups)) if(group[key]) return group[key]; return null; },
   action(key){ return this.get('Действия',key); },
@@ -30,7 +30,8 @@ const Help = {
     if(direct){const [group,key]=direct.dataset.help.split(':'); const entry=key?this.get(group,key):this.entry(group);if(entry)return entry;}
     const ctl=el.closest('input,textarea,select,button,[data-act],[data-ch],[data-close],summary,th');
     const label=el.closest('label');
-    const t=ctl || label?.querySelector('input,textarea,select,button') || el;
+    const field=label?.querySelector('input,textarea,select,button');
+    const t=(ctl&&(!label||label.contains(ctl)))?ctl:(field||ctl||el);
     const d=t.dataset||{};
     if(t.closest?.('#discOptions')&&t.type==='checkbox')return this.field('discOptions');
     if(t.closest?.('#journalNodeOptions')&&t.type==='checkbox')return this.field('journalNodeOptions');
@@ -66,28 +67,48 @@ const Help = {
   init(){
     if(this.tip)return;
     const tip=document.createElement('div');tip.id='helpHint';tip.setAttribute('role','tooltip');tip.hidden=true;document.body.appendChild(tip);this.tip=tip;
-    document.addEventListener('pointermove',e=>{this.point={x:e.clientX,y:e.clientY};if(e.buttons){this.hide();return;}this.alt=e.altKey;if(!e.target.closest?.('#cy'))this.graphTarget=null;if(this.alt)this.refresh();else this.hide();},true);
-    document.addEventListener('keydown',e=>{if(e.key==='Alt'||e.altKey){this.alt=true;this.refresh();}if(e.key==='Escape')this.hide();},true);
-    document.addEventListener('keyup',e=>{if(e.key==='Alt'||!e.altKey){this.alt=false;this.hide();}},true);
-    document.addEventListener('pointerdown',()=>this.hide(),true);
-    document.documentElement.addEventListener('pointerleave',()=>{this.graphTarget=null;this.point=null;this.hide();});
+    const updatePointer=e=>{
+      this.point={x:e.clientX,y:e.clientY};
+      this.buttons=e.buttons||0;
+      this.alt=!!e.altKey;
+      if(!e.target.closest?.('#cy'))this.graphTarget=null;
+      this.refresh();
+    };
+    document.addEventListener('pointermove',updatePointer,true);
+    document.addEventListener('pointerdown',e=>{this.buttons=e.buttons||1;this.hide();},true);
+    document.addEventListener('pointerup',updatePointer,true);
+    document.addEventListener('pointercancel',()=>{this.buttons=0;this.graphTarget=null;this.hide();},true);
+    document.addEventListener('keydown',e=>{
+      if(e.key==='Alt'){e.preventDefault();this.alt=true;this.refresh();}
+      else if(e.altKey){this.alt=true;this.refresh();}
+      else if(e.key==='Escape')this.hide();
+    },true);
+    document.addEventListener('keyup',e=>{
+      if(e.key==='Alt')e.preventDefault();
+      this.alt=!!e.altKey&&e.key!=='Alt';
+      this.refresh();
+    },true);
+    document.documentElement.addEventListener('pointerleave',()=>{this.graphTarget=null;this.point=null;this.buttons=0;this.hide();});
     document.addEventListener('fullscreenchange',()=>{(document.fullscreenElement||document.body).appendChild(this.tip);this.hide();});
     document.addEventListener('scroll',()=>this.hide(),true);
-    window.addEventListener('blur',()=>{this.alt=false;this.graphTarget=null;this.point=null;this.hide();});
+    window.addEventListener('blur',()=>{this.alt=false;this.buttons=0;this.graphTarget=null;this.point=null;this.hide();});
     window.addEventListener('resize',()=>this.hide());
   },
   graphHover(kind,id,event){
     this.graphTarget={kind,id};
     if(Number.isFinite(event?.clientX)&&Number.isFinite(event?.clientY))this.point={x:event.clientX,y:event.clientY};
-    if(this.alt&&!event?.buttons)this.refresh();
+    if(typeof event?.altKey==='boolean')this.alt=event.altKey;
+    if(typeof event?.buttons==='number')this.buttons=event.buttons;
+    this.refresh();
   },
   graphLeave(){this.graphTarget=null;this.hide();},
   hide(){if(this.tip)this.tip.hidden=true;},
   refresh(){
-    if(!this.tip||!this.alt||!this.point||Graph.draggingNode){this.hide();return;}
+    if(!this.tip||!this.alt||!this.point||this.buttons){this.hide();return;}
     const {x,y}=this.point;const el=document.elementFromPoint(x,y);let entry=null;
     if(el?.closest('#cy')&&this.graphTarget){const t=this.graphTarget;entry=t.kind==='node'?this.forNode(D.node(t.id)):this.forEdge(D.s.edges.find(e=>e.id===t.id));}
     else entry=this.resolve(el);
+    if(!entry&&el?.closest('#panel .panel-heading')) entry=this.get('Разделы LGR','props');
     if(!entry){this.hide();return;}
     this.tip.replaceChildren();const strong=document.createElement('strong');strong.textContent=entry.title;const body=document.createElement('div');body.textContent=entry.body;this.tip.append(strong,body);
     this.tip.hidden=false;const w=this.tip.offsetWidth,h=this.tip.offsetHeight;
