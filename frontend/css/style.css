@@ -303,3 +303,25 @@ svg text{font-family:var(--font)}
 .help-article-body h4 { font-size:13px; margin:14px 0 4px; }
 .help-article-body p { margin:0 0 8px; }
 .help-example { border-left:3px solid var(--accent); background:var(--surface2); padding:10px 12px; border-radius:4px; overflow-wrap:anywhere; }
+
+/* Независимый граф справки. Не использует область и состояние рабочего графа. */
+#modal:has(.help-graph-dialog) { padding-top:3vh; }
+#modal .help-graph-dialog { width:min(1400px,96vw); max-width:96vw; height:94vh; max-height:94vh; display:flex; flex-direction:column; gap:9px; overflow:hidden; }
+.hg-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.hg-head h3 { margin:0; flex:1; }
+.hg-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:7px; }
+.hg-toolbar input { flex:1 1 200px; min-width:0; }
+.hg-content { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); gap:12px; }
+.hg-map { display:flex; flex-direction:column; min-height:0; min-width:0; border:1px solid var(--border); border-radius:10px; overflow:hidden; background:var(--surface2); }
+#helpGraphCanvas { flex:1; min-width:0; min-height:0; position:relative; }
+.hg-footer { flex:none; display:flex; justify-content:center; align-items:center; gap:12px; padding:7px; background:var(--surface); border-top:1px solid var(--border); }
+.hg-info { min-height:0; min-width:0; overflow:auto; padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:var(--surface); }
+.hg-info h3 { margin:5px 0 8px; }
+.hg-info .help-article>summary { display:none; }
+.hg-info .help-article { padding:0; border:none; margin:0; }
+.hg-info .help-article-body { padding:0; }
+.hg-info .help-entry { padding:0; }
+.hg-info .help-entry>b { display:none; }
+.hg-item { display:flex; flex-direction:column; gap:3px; width:100%; text-align:left; color:var(--text); background:var(--surface2); border:1px solid var(--border); border-radius:7px; padding:7px 10px; margin:5px 0; cursor:pointer; font:inherit; }
+.hg-item:hover,.hg-item:focus-visible { border-color:var(--accent); }
+@media(max-width:760px){.hg-content{grid-template-columns:1fr;grid-template-rows:minmax(180px,1fr) minmax(150px,1fr)} #modal .help-graph-dialog{padding:10px;gap:6px}.hg-head h3{flex-basis:100%}}

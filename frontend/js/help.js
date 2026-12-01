@@ -53,7 +53,7 @@ const Help = {
     if(d.q){const f=this.field(d.q);if(f)return f;}
     if(d.ch){const f=this.field(d.ch)||this.action(d.ch);if(f)return f;}
     if(d.act){const f=this.action(d.act);if(f)return f;}
-    const ids={cTitle:'title',cOk:'new',lOk:'addLink',lW:'eweight',nlW:'eweight',discSave:'discoveryEdit',discDelete:'discoveryDelete',semanticSave:'semanticChange',journalNodeSave:'journalNodes',dayPlanSave:'planDay',rvOk:'review',discoveryText:'discoveries',journalBox:'journalEntry',cYes:'confirm',cNo:'close',wqYes:'webConfirm',wqNo:'close'};
+    const ids={hgSearch:'helpGraphSearch',hgHome:'helpGraphHome',hgBack:'helpGraphBack',hgFit:'helpGraphFit',hgPrev:'helpGraphPage',hgNext:'helpGraphPage',cTitle:'title',cOk:'new',lOk:'addLink',lW:'eweight',nlW:'eweight',discSave:'discoveryEdit',discDelete:'discoveryDelete',semanticSave:'semanticChange',journalNodeSave:'journalNodes',dayPlanSave:'planDay',rvOk:'review',discoveryText:'discoveries',journalBox:'journalEntry',cYes:'confirm',cNo:'close',wqYes:'webConfirm',wqNo:'close'};
     if(t.id){const f=this.field(t.id)||this.entry(ids[t.id]||t.id);if(f)return f;}
     if(t.hasAttribute?.('data-close'))return this.entry('close');
     const text=norm((t.textContent||'').trim()).slice(0,200);
@@ -106,7 +106,8 @@ const Help = {
   refresh(){
     if(!this.tip||!this.alt||!this.point||this.buttons){this.hide();return;}
     const {x,y}=this.point;const el=document.elementFromPoint(x,y);let entry=null;
-    if(el?.closest('#cy')&&this.graphTarget){const t=this.graphTarget;entry=t.kind==='node'?this.forNode(D.node(t.id)):this.forEdge(D.s.edges.find(e=>e.id===t.id));}
+    if(el?.closest('#helpGraphCanvas')&&typeof HelpGraph!=='undefined'&&HelpGraph.hover){entry=HelpGraph.hover;}
+    else if(el?.closest('#cy')&&this.graphTarget){const t=this.graphTarget;entry=t.kind==='node'?this.forNode(D.node(t.id)):this.forEdge(D.s.edges.find(e=>e.id===t.id));}
     else entry=this.resolve(el);
     if(!entry&&el?.closest('#panel .panel-heading')) entry=this.get('Разделы LGR','props');
     if(!entry){this.hide();return;}
@@ -126,7 +127,7 @@ const Help = {
   },
   open(){
     this.hide();
-    UI.open('<h3>Справка LifeGraph</h3><div class="muted small" style="margin-bottom:10px">Наведите курсор на элемент интерфейса, удерживая Alt, чтобы получить краткое объяснение. Справка работает без ИИ.</div><input class="inp" id="helpSearch" placeholder="Поиск: критерий, вес, открытие, прогноз…" autofocus><div id="helpResults" class="help-results"></div><div class="actions"><button class="btn" data-close>Закрыть</button></div>');
+    UI.open('<div class="row" style="justify-content:space-between;margin-bottom:8px"><h3 style="margin:0">Справка LifeGraph</h3><button class="btn sm" data-act="helpGraph">Граф справки</button></div><div class="muted small" style="margin-bottom:10px">Наведите курсор на элемент интерфейса, удерживая Alt, чтобы получить краткое объяснение. Справка работает без ИИ.</div><input class="inp" id="helpSearch" placeholder="Поиск: критерий, вес, открытие, прогноз…" autofocus><div id="helpResults" class="help-results"></div><div class="actions"><button class="btn" data-close>Закрыть</button></div>');
     const input=$('#helpSearch'),results=$('#helpResults');
     const render=()=>{const q=norm(input.value);let count=0;results.innerHTML=Object.entries(this.groups).map(([group,entries])=>{const rows=Object.values(entries).filter(e=>!q||q.split(' ').every(w=>norm(e.title+' '+e.body+' '+group+' '+(this.article(e)||[]).join(' ')).includes(w)));count+=rows.length;return rows.length?'<details '+(q?'open':'')+'><summary>'+esc(group)+' <span class="faint small">· '+rows.length+'</span></summary>'+rows.map(e=>this.articleHtml(e,!!q&&norm(e.title)===q)).join('')+'</details>':'';}).join('')||'<div class="empty">Ничего не найдено</div>';};
     input.addEventListener('input',render);render();
@@ -147,4 +148,14 @@ Object.assign(Help.groups['Действия'], Object.fromEntries([
   ['discoveryDelete','Удалить открытие','Удаляет выбранное открытие; операцию можно отменить через Ctrl+Z.'],
   ['confirm','Подтвердить','Применяет действие, о котором говорится в текущем диалоге.'],
   ['webConfirm','Разрешить поиск','Отправляет показанный запрос внешнему поисковому сервису.']
+].map(([key,title,body])=>[key,{title,body,group:'Действия'}])));
+
+/* Справка для инструментов самой карты справки. */
+Object.assign(Help.groups['Действия'], Object.fromEntries([
+  ['helpGraph','Граф справки','Открывает независимую карту понятий, параметров и возможностей LGR. Выберите узел для чтения статьи.'],
+  ['helpGraphSearch','Поиск по графу справки','Ищет по всему каталогу, включая полные тексты статей.'],
+  ['helpGraphHome','Все разделы справки','Возвращает к обзорной карте разделов.'],
+  ['helpGraphBack','Назад по справке','Возвращает к предыдущей области просмотра карты справки.'],
+  ['helpGraphFit','Вписать граф справки','Подбирает масштаб для всех показанных понятий.'],
+  ['helpGraphPage','Страница графа справки','Показывает следующую или предыдущую группу понятий без изменения пользовательских данных.']
 ].map(([key,title,body])=>[key,{title,body,group:'Действия'}])));

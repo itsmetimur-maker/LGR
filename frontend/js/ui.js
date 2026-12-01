@@ -323,8 +323,8 @@ const UI = {
         <label class="btn" style="justify-content:flex-start;padding:10px 14px;white-space:normal;text-align:left"><b>Импорт JSON</b>&nbsp;<span class="muted">— перенести данные из прототипа</span><input type="file" accept=".json,application/json" data-ch="importJson" hidden></label>
       </div>`);
   },
-  open(html){ const m = $('#modal'); m.innerHTML = `<div class="dlg">${html}</div>`; m.classList.add('open'); setTimeout(() => { const f = $('.dlg [autofocus]'); f && f.focus(); }, 20); },
-  close(){ $('#modal').classList.remove('open'); $('#modal').innerHTML = ''; },
+  open(html){ if(typeof HelpGraph!=='undefined') HelpGraph.destroy(); const m = $('#modal'); m.innerHTML = `<div class="dlg">${html}</div>`; m.classList.add('open'); setTimeout(() => { const f = $('.dlg [autofocus]'); f && f.focus(); }, 20); },
+  close(){ if(typeof HelpGraph!=='undefined') HelpGraph.destroy(); $('#modal').classList.remove('open'); $('#modal').innerHTML = ''; },
   confirm(text, okLabel='Да'){ return new Promise(res => { this.open(`<h3>${esc(text)}</h3><div class="actions"><button class="btn" id="cNo">Отмена</button><button class="btn primary" id="cYes" autofocus>${okLabel}</button></div>`); $('#cNo').onclick = () => { this.close(); res(false); }; $('#cYes').onclick = () => { this.close(); res(true); }; }); },
 
   createDialog({type='goal', pos=null, parent=null, title='', due=null}={}){
@@ -463,6 +463,7 @@ const IO = {
 let stressBackup = null;
 const Act = {
   help: () => Help.open(),
+  helpGraph: () => HelpGraph.open(),
   view: d => App.setView(d.v), sel: d => App.select(d.id), selEdge: d => App.selectEdge(d.id), ptab: d => { App.panelTab = d.v; App.renderPanel(); },
   new: d => UI.createDialog({type: d.type || 'goal', parent: App.sel?.kind === 'node' && ['goal','sphere'].includes(D.node(App.sel.id)?.type) && d.type !== 'sphere' && d.type !== 'metric' ? App.sel.id : null, due: d.due}),
   addChild: d => UI.createDialog({type: D.node(d.id).type === 'sphere' ? 'goal' : 'action', parent: d.id}),
@@ -662,7 +663,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (e.key === 'Escape') { if ($('#modal').classList.contains('open')) return UI.close(); if (Graph.linkFrom) return Graph.endLink(); if (Graph.highlighted || Graph.focusId) { Graph.highlighted = null; Graph.focusId = null; Graph.applyView(); if (App.view === 'graph') App.renderView(); return; } if (typing) return document.activeElement.blur(); return App.select(null); }
-  if (typing) return;
+  if (typing || (typeof HelpGraph!=='undefined' && HelpGraph.cy)) return;
   if (App.view === 'graph' && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const selected = App.sel?.kind === 'node' ? D.node(App.sel.id) : null;
     if (e.key === 'Insert') {
