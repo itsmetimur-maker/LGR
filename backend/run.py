@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import ipaddress
 import logging
 import os
 import socket
+import sqlite3
 import sys
 import threading
 import time
@@ -54,6 +56,7 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--data", help="папка данных (по умолчанию data/ в проекте)")
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--cloud-sync", action="store_true", help="обмен базой до запуска и после штатной остановки")
     args = ap.parse_args()
     if not is_loopback_host(args.host):
         ap.error("удалённый запуск запрещён: API пока не защищён аутентификацией; используйте 127.0.0.1 или localhost")
@@ -86,15 +89,40 @@ def main() -> None:
     print(f"Адрес:    {url}")
     print("Остановить сервер: Ctrl+C или закрыть это окно.\n")
 
-    from lifegraph.cloud_sync import local_lock, SyncError
+    from lifegraph import cloud_sync
 
     try:
-        with local_lock(cfg):
+        with cloud_sync.local_lock(cfg):
+            # One password per session; it is not saved or passed as an argument.
+            exchange = None
+            if args.cloud_sync:
+                settings = cloud_sync.read_json(cloud_sync.folder_config(cfg))
+                if not settings.get("folder"):
+                    raise cloud_sync.SyncError("Сначала настройте синхронизацию: sync.bat setup.")
+                folder = Path(settings["folder"])
+                if not cloud_sync.baseline_path(cfg).is_file():
+                    raise cloud_sync.SyncError("Сначала подключите этот ПК к общей истории через sync.bat.")
+                print("Убедитесь, что облачный клиент завершил загрузку общей папки.")
+                password = getpass.getpass("Пароль общей истории: ")
+                def exchange():
+                    return cloud_sync.synchronize(cfg, folder, password, socket.gethostname())
+                print("Перед запуском:", exchange())
             if not args.no_browser:
                 threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
             uvicorn.run(create_app(cfg), host=args.host, port=args.port, log_level="warning")
-    except SyncError as e:
-        print(e, file=sys.stderr)
+            if exchange is not None:
+                try:
+                    print("После завершения:", exchange())
+                    print("Дождитесь окончания передачи файлов облачным клиентом, прежде чем работать на другом ПК.")
+                except (cloud_sync.SyncError, OSError, ValueError, sqlite3.Error) as e:
+                    print("Обмен после завершения не выполнен:", e, file=sys.stderr)
+                    print("Локальная база сохранена. Не заменяйте её; проверьте общую историю через sync.bat.", file=sys.stderr)
+                    sys.exit(1)
+    except (cloud_sync.SyncError, OSError, ValueError, sqlite3.Error) as e:
+        print("Запуск/синхронизация остановлены:", e, file=sys.stderr)
+        sys.exit(1)
+    except (KeyboardInterrupt, EOFError):
+        print("\nСеанс прерван. При необходимости выполните sync.bat после остановки сервера.", file=sys.stderr)
         sys.exit(1)
 
 

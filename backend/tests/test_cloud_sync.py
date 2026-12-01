@@ -150,3 +150,100 @@ def test_no_sync_inside_database_directory(pair):
     a, _, _ = pair
     with pytest.raises(sync.SyncError, match="отдельную"):
         sync.configure(a, a.data_dir)
+
+def test_restore_failure_rolls_back_previous_database(pair, monkeypatch):
+    a, b, folder = pair
+    put(a, "base")
+    exchange(a, folder, initialize=True)
+    exchange(b, folder)
+    before = sync.fingerprint(b.db_path)[0]
+    put(a, "next")
+    exchange(a, folder)
+    real_snapshot = sync.snapshot
+
+    def fail_after_copy(source, dest):
+        real_snapshot(source, dest)
+        if source.name == "incoming.db" and dest == b.db_path:
+            raise OSError("simulated failure after copy")
+
+    monkeypatch.setattr(sync, "snapshot", fail_after_copy)
+    with pytest.raises(sync.SyncError, match="прежняя база восстановлена"):
+        exchange(b, folder)
+    assert sync.fingerprint(b.db_path)[0] == before
+    assert get(b)[0] == "base"
+    assert list((b.data_dir / "sync-recovery").glob("*.db"))
+
+
+def test_recover_after_publish_before_baseline_update(pair, monkeypatch):
+    a, b, folder = pair
+    put(a, "base")
+    exchange(a, folder, initialize=True)
+    exchange(b, folder)
+    put(a, "next")
+    real_mark = sync.mark
+
+    def fail_mark(*args, **kwargs):
+        raise OSError("simulated interrupted baseline update")
+
+    monkeypatch.setattr(sync, "mark", fail_mark)
+    with pytest.raises(OSError):
+        exchange(a, folder)
+    monkeypatch.setattr(sync, "mark", real_mark)
+    exchange(a, folder)
+    assert len(list(folder.glob("*.lgrsync"))) == 2
+    exchange(b, folder)
+    assert get(b)[0] == "next"
+
+def test_session_exchange_before_and_after_server(pair, monkeypatch):
+    import importlib.util
+    import uvicorn
+    a, b, folder = pair
+    put(a, "home first")
+    exchange(a, folder, initialize=True)
+    exchange(b, folder)
+    put(a, "home latest")
+    exchange(a, folder)
+    path = Path(__file__).resolve().parents[1] / "run.py"
+    spec = importlib.util.spec_from_file_location("lifegraph_run_test", path)
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    monkeypatch.setattr(sys, "argv", ["run.py", "--cloud-sync", "--data", str(b.data_dir), "--no-browser"])
+    monkeypatch.setenv("LIFEGRAPH_DATA", str(b.data_dir))
+    monkeypatch.setattr(runner, "port_busy", lambda *_: False)
+    prompts = []
+    def password(prompt):
+        prompts.append(prompt)
+        return PASSWORD
+    monkeypatch.setattr(runner.getpass, "getpass", password)
+
+    def serve(*args, **kwargs):
+        assert get(b)[0] == "home latest"
+        with pytest.raises(sync.SyncError, match="База используется"):
+            with sync.local_lock(b):
+                pass
+        put(b, "work next")
+
+    monkeypatch.setattr(uvicorn, "run", serve)
+    runner.main()
+    assert len(prompts) == 1
+    exchange(a, folder)
+    assert get(a)[0] == "work next"
+
+
+def test_session_refuses_unconnected_pc(pair, monkeypatch):
+    import importlib.util
+    import uvicorn
+    _, b, _ = pair
+    path = Path(__file__).resolve().parents[1] / "run.py"
+    spec = importlib.util.spec_from_file_location("lifegraph_run_test", path)
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    monkeypatch.setattr(sys, "argv", ["run.py", "--cloud-sync", "--data", str(b.data_dir), "--no-browser"])
+    monkeypatch.setenv("LIFEGRAPH_DATA", str(b.data_dir))
+    monkeypatch.setattr(runner, "port_busy", lambda *_: False)
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: pytest.fail("Must not start"))
+    monkeypatch.setattr(runner.getpass, "getpass", lambda *_: pytest.fail("Must not request password"))
+    with pytest.raises(SystemExit) as exc:
+        runner.main()
+    assert exc.value.code == 1
+    assert not b.db_path.exists()

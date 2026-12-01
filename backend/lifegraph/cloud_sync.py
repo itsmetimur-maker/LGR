@@ -314,9 +314,20 @@ def synchronize(cfg: Config, folder: Path, password: str, device: str, *, initia
                 raise SyncError("Облачная база старее по схеме. Автоматическое понижение версии запрещено.")
             backup = recover(cfg, local) if exists else None
             # SQLite backup copies into the destination transactionally, including all tables.
-            snapshot(incoming, cfg.db_path)
-            if fingerprint(cfg.db_path)[0] != m["hash"]:
-                raise SyncError("Проверка восстановленной базы не пройдена. Исходная копия сохранена в sync-recovery.")
+            try:
+                snapshot(incoming, cfg.db_path)
+                if fingerprint(cfg.db_path)[0] != m["hash"]:
+                    raise SyncError("Проверка восстановленной базы не пройдена.")
+            except (SyncError, OSError, sqlite3.Error) as exc:
+                if backup is not None:
+                    try:
+                        snapshot(backup, cfg.db_path)
+                        if fingerprint(cfg.db_path)[0] != logical:
+                            raise SyncError("Проверка возврата прежней базы не пройдена.")
+                    except (SyncError, OSError, sqlite3.Error) as rollback_exc:
+                        raise SyncError(f"Ошибка восстановления. Прежняя база сохранена: {backup}") from rollback_exc
+                    raise SyncError(f"Обмен отменён, прежняя база восстановлена. Копия: {backup}") from exc
+                raise SyncError("Не удалось принять снимок. Облачная версия сохранена, требуется проверка локальной базы.") from exc
             mark(cfg, m)
             return "Облачная версия получена." + (f" Прежняя база сохранена: {backup.name}" if backup else "")
         if baseline:
