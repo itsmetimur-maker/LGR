@@ -247,3 +247,38 @@ def test_session_refuses_unconnected_pc(pair, monkeypatch):
         runner.main()
     assert exc.value.code == 1
     assert not b.db_path.exists()
+
+
+def test_local_status_reports_exchange_but_not_remote_delivery(pair):
+    a, _, folder = pair
+    put(a, "base")
+    exchange(a, folder, initialize=True)
+    state = sync.status(a)
+    assert state["configured"] and state["linked"] and state["folderAvailable"]
+    assert state["version"] and state["last"]["outcome"] == "ok"
+    assert state["deliveryConfirmed"] is False
+    with pytest.raises(sync.SyncError, match="Неверный пароль"):
+        sync.synchronize(a, folder, "different-password", "home")
+    assert sync.status(a)["last"]["outcome"] == "error"
+    assert sync.status(a)["version"] == state["version"]
+    assert "different-password" not in sync.status_path(a).read_text(encoding="utf-8")
+
+
+def test_cloud_settings_api_only_configures_folder(tmp_path):
+    from starlette.testclient import TestClient
+    from lifegraph.app import create_app
+    cfg = Config(tmp_path / "data")
+    folder = tmp_path / "cloud"
+    folder.mkdir()
+    app = create_app(cfg, static_dir=tmp_path / "no-frontend")
+    with TestClient(app) as c:
+        assert c.get("/api/cloud-sync").json()["configured"] is False
+        assert c.post("/api/cloud-sync/configure", json={"folder": "relative"}).status_code == 400
+        assert c.post("/api/cloud-sync/configure", json={"folder": str(cfg.data_dir)}).status_code == 400
+        r = c.post("/api/cloud-sync/configure", json={"folder": str(folder)})
+        assert r.status_code == 200 and r.json()["configured"]
+        assert not r.json()["linked"] and not r.json()["deliveryConfirmed"]
+        assert not list(folder.iterdir())
+        app.state.cloud_sync_session = True
+        assert c.get("/api/cloud-sync").json()["sessionEnabled"]
+        assert c.post("/api/cloud-sync/configure", json={"folder": str(folder)}).status_code == 409

@@ -19,7 +19,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import VERSION, db, device, repo
+from . import VERSION, cloud_sync, db, device, repo
 from .ai import kb, memory
 from .ai.assistant import AIUnavailable, Assistant
 from .ai.ollama import OllamaError
@@ -51,6 +51,7 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         if b:
             log.info("Резервная копия: %s", b.name)
         yield
+        app.state.graceful_shutdown = True
 
     # ------------------------------------------------------------ помощники
     async def body(request: Request):
@@ -80,6 +81,30 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         size = cfg.db_path.stat().st_size if cfg.db_path.exists() else 0
         return ok({"version": VERSION, "schema": ver, "dataDir": str(cfg.data_dir), "dbPath": str(cfg.db_path),
                    "dbSize": size, "counts": c, "backups": db.list_backups(cfg)[:5]})
+
+    async def cloud_status(request):
+        try:
+            result = cloud_sync.status(cfg)
+        except (cloud_sync.SyncError, OSError, ValueError, TypeError):
+            raise HTTPException(400, "Не удалось прочитать локальные настройки синхронизации.") from None
+        result["sessionEnabled"] = bool(getattr(request.app.state, "cloud_sync_session", False))
+        return ok(result)
+
+    async def cloud_configure(request):
+        if getattr(request.app.state, "cloud_sync_session", False):
+            raise HTTPException(409, "Изменение папки во время сеанса синхронизации запрещено.")
+        data = await body(request)
+        folder = data.get("folder") if isinstance(data, dict) else None
+        if not isinstance(folder, str) or not folder.strip() or len(folder) > 4096:
+            raise HTTPException(400, "Укажите полный путь к облачной папке.")
+        try:
+            path = Path(folder.strip()).expanduser()
+            if not path.is_absolute():
+                raise cloud_sync.SyncError("Укажите полный абсолютный путь к облачной папке.")
+            cloud_sync.configure(cfg, path)
+        except (cloud_sync.SyncError, OSError, ValueError, RuntimeError) as e:
+            raise HTTPException(400, str(e)) from None
+        return await cloud_status(request)
 
     async def make_backup(request):
         p = db.backup(cfg, reason="manual")
@@ -354,6 +379,7 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
 
     routes = [
         Route("/api/health", health), Route("/api/info", info), Route("/api/backup", make_backup, methods=["POST"]),
+        Route("/api/cloud-sync", cloud_status), Route("/api/cloud-sync/configure", cloud_configure, methods=["POST"]),
         Route("/api/state", state), Route("/api/sync", sync, methods=["POST"]),
         Route("/api/export", export), Route("/api/import", import_state, methods=["POST"]),
         Route("/api/graph", graph),

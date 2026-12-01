@@ -69,6 +69,9 @@ def main() -> None:
         try:
             with urllib.request.urlopen(url + "api/health", timeout=2) as r:
                 if b"LifeGraph" in r.read():
+                    if args.cloud_sync:
+                        print("Сначала остановите уже запущенный сервер LGR. Новый обмен не выполнен.", file=sys.stderr)
+                        sys.exit(1)
                     print(f"LifeGraph уже запущен: {url}")
                     if not args.no_browser:
                         webbrowser.open(url)
@@ -109,7 +112,15 @@ def main() -> None:
                 print("Перед запуском:", exchange())
             if not args.no_browser:
                 threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
-            uvicorn.run(create_app(cfg), host=args.host, port=args.port, log_level="warning")
+            app = create_app(cfg)
+            app.state.cloud_sync_session = exchange is not None
+            try:
+                uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+            except KeyboardInterrupt:
+                # Newer Uvicorn may re-raise SIGINT after graceful lifespan shutdown.
+                # Only exchange if shutdown really completed.
+                if not getattr(app.state, "graceful_shutdown", False):
+                    raise
             if exchange is not None:
                 try:
                     print("После завершения:", exchange())

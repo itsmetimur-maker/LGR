@@ -47,3 +47,5 @@ cloud-sync-state.json
 sync-recovery/
 lgr-sync-*/
 .cloud-sync*.tmp
+
+cloud-sync-status.json

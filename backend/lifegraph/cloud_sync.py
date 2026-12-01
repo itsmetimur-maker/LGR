@@ -257,7 +257,7 @@ def recover(cfg: Config, local: Path) -> Path:
     return dest
 
 
-def synchronize(cfg: Config, folder: Path, password: str, device: str, *, initialize=False, adopt=False) -> str:
+def _exchange(cfg: Config, folder: Path, password: str, device: str, *, initialize=False, adopt=False) -> str:
     """One safe handoff. Caller holds local_lock; no last-writer-wins."""
     if len(password) < 12:
         raise SyncError("Пароль должен содержать не менее 12 символов.")
@@ -335,3 +335,41 @@ def synchronize(cfg: Config, folder: Path, password: str, device: str, *, initia
             publish(folder, local, logical, schema, baseline["id"], cipher, salt, device)
             raise SyncError("Оба компьютера изменили данные. Локальная база и обе зашифрованные ветви сохранены; требуется ручное согласование.")
         raise SyncError("На этом ПК уже есть самостоятельная база. Сначала сравните данные; для осознанной замены используйте «Принять облачную базу» (с резервной копией).")
+
+
+def status_path(cfg: Config) -> Path:
+    return cfg.data_dir / "cloud-sync-status.json"
+
+
+def record_status(cfg: Config, outcome: str, message: str):
+    """Last local operation only; does not certify remote delivery."""
+    try:
+        atomic_json(status_path(cfg), {"outcome": outcome, "message": message,
+                    "time": dt.datetime.now(dt.timezone.utc).isoformat()})
+    except OSError:
+        # Receipt failure must not turn a successfully committed exchange into a failed one.
+        pass
+
+
+def status(cfg: Config) -> dict:
+    settings = read_json(folder_config(cfg))
+    baseline = read_json(baseline_path(cfg))
+    receipt = read_json(status_path(cfg))
+    folder = settings.get("folder")
+    return {"configured": bool(folder), "folder": folder or "",
+            "linked": bool(baseline.get("id")), "version": baseline.get("id", ""),
+            "folderAvailable": bool(folder and Path(folder).is_dir()),
+            "last": receipt, "deliveryConfirmed": False}
+
+
+def synchronize(cfg: Config, folder: Path, password: str, device: str, *, initialize=False, adopt=False) -> str:
+    """Exchange and persist a local receipt. Caller must hold the local lock."""
+    try:
+        result = _exchange(cfg, folder, password, device, initialize=initialize, adopt=adopt)
+    except (SyncError, OSError, ValueError, sqlite3.Error) as exc:
+        # Do not log password, key or payload. Only domain errors have safe public messages.
+        message = str(exc) if isinstance(exc, SyncError) else "Ошибка чтения, записи или проверки базы. Подробности в консоли."
+        record_status(cfg, "error", message)
+        raise
+    record_status(cfg, "ok", result)
+    return result

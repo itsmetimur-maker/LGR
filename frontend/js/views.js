@@ -398,6 +398,7 @@ const Views = {
           <div class="row wrap"><button class="btn" data-act="stress" data-n="500">500 узлов</button><button class="btn" data-act="stress" data-n="2000">2000 узлов</button>${Store.memoryOnly ? '<button class="btn primary" data-act="stressEnd">Вернуть мои данные</button>' : ''}</div>
         </div>
         ${Store.server ? `<div class="card"><h3>Сервер и база данных</h3><div id="srvInfo" class="small muted">Загрузка…</div></div>
+        <div class="card"><h3>Синхронизация между компьютерами <button class="btn sm" style="margin-left:auto" data-act="cloudRefresh">Проверить</button></h3><div id="cloudSyncInfo" class="small muted">Загрузка…</div></div>
         <div class="card"><h3>ИИ на этом компьютере <button class="btn sm" style="margin-left:auto" data-act="aiRefresh">Проверить</button></h3><div id="aiInfo" class="small muted">Загрузка…</div></div>
         <div class="card"><h3>Внешние источники</h3>
           <div class="small muted" style="margin-bottom:8px">Книги, статьи и материалы, которые ИИ учитывает как внешние сведения, отдельно от ваших личных записей и мыслей.</div>
@@ -418,18 +419,36 @@ const Views = {
       </div>`;
     },
     async after(){
-      this.aiCard(); this.kbCard();
+      this.aiCard(); this.kbCard(); this.cloudCard();
       const el = $('#srvInfo'); if (!el) return;
       try {
         const i = await Server.info(); const c = i.counts; const kb = v => (v / 1024).toFixed(0) + ' КБ';
         el.classList.remove('muted');
         el.innerHTML = `<dl class="kv"><dt>Версия</dt><dd>${esc(i.version)} · схема базы ${i.schema}</dd><dt>Папка данных</dt><dd style="word-break:break-all">${esc(i.dataDir)}</dd>
           <dt>Файл базы</dt><dd>lifegraph.db · ${kb(i.dbSize)}</dd><dt>В базе</dt><dd>${c.nodes} узлов (+${c.archived} в архиве), ${c.edges} связей, ${c.checks} отметок, ${c.metricValues} значений метрик, ${c.journal} записей</dd>
-          <dt>Синхронизация</dt><dd>${Server.lastSync ? 'последняя ' + fmtTime(Server.lastSync) : 'изменений в этом сеансе не было'}</dd></dl>
+          <dt>Сохранение на локальный сервер</dt><dd>${Server.lastSync ? 'последняя ' + fmtTime(Server.lastSync) : 'изменений в этом сеансе не было'}</dd></dl>
           <div class="section-title">Резервные копии <span class="faint" style="text-transform:none">(ежедневно, хранятся последние 14)</span></div>
           ${i.backups.map(b => `<div class="log-item"><time>${esc(b.time.replace('T', ' ').slice(5, 16))}</time><span>${esc(b.name)} · ${kb(b.size)}</span></div>`).join('') || '<div class="muted">Пока нет</div>'}
           <div class="row wrap" style="margin-top:10px"><button class="btn sm" data-act="srvBackup">Сделать копию сейчас</button><a class="btn sm" href="api/export" download>Скачать экспорт с сервера</a></div>`;
       } catch(e) { el.textContent = 'Сервер недоступен: ' + e.message; }
+    },
+    async cloudCard(){
+      const el = $('#cloudSyncInfo'); if (!el) return;
+      try {
+        const c = await Server.cloudStatus();
+        if (!el.isConnected) return;
+        const last = c.last || {};
+        const state = !c.configured ? 'Не настроена' : !c.folderAvailable ? 'Папка недоступна' : !c.linked ? 'Не подключена к общей истории' : c.sessionEnabled ? 'Обмен при запуске и завершении' : 'Локальный сеанс';
+        const time = last.time ? new Date(last.time).toLocaleString('ru-RU') : 'Обмен ещё не выполнялся';
+        el.classList.remove('muted');
+        el.innerHTML = `<dl class="kv"><dt>Режим</dt><dd>${esc(state)}</dd><dt>Папка</dt><dd style="overflow-wrap:anywhere">${esc(c.folder || 'Не выбрана')}</dd>
+          <dt>Последний обмен</dt><dd>${esc(time)}</dd>${c.version ? '<dt>Общая версия на этом ПК</dt><dd>'+esc(c.version.slice(0,8))+'</dd>' : ''}</dl>
+          ${last.message ? '<div class="explain" '+(last.outcome==='error'?'role="alert"':'')+'><b>'+ (last.outcome==='error'?'Обмен остановлен: ':'Последний локальный результат: ')+'</b>'+esc(last.message)+'</div>' : ''}
+          <div class="small muted" style="margin:8px 0">Состояние относится только к этому ПК и последней операции. Доставка файлов облачным сервисом и наличие новых версий на другом ПК не проверены.</div>
+          <div class="row wrap">${!c.sessionEnabled && !c.linked ? '<button class="btn sm" data-act="cloudConfigure">Указать папку</button>' : ''}<button class="btn sm" data-act="cloudInstructions">Как синхронизировать</button></div>
+          ${c.linked && !c.sessionEnabled ? '<div class="small muted" style="margin-top:8px">Для автоматического обмена остановите LGR и запустите start-sync.bat.</div>' : ''}
+          ${c.sessionEnabled ? '<div class="small muted" style="margin-top:8px">Перед Ctrl+C дождитесь сохранения данных, затем закройте вкладки LGR. Перед переходом на другой ПК дождитесь завершения передачи файлов облачным клиентом.</div>' : ''}`;
+      } catch(e) { if(el.isConnected) el.textContent = 'Состояние обмена недоступно: '+e.message; }
     },
     async kbCard(){
       const el = $('#kbInfo'); if (!el) return;

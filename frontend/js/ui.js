@@ -559,6 +559,19 @@ const Act = {
   exportJson: () => IO.json(), exportCsv: () => IO.csvMetrics(), exportJournal: () => IO.csvJournal(), exportGraphml: () => IO.graphml(),
   welcomeDemo: () => { UI.close(); Store.replace(makeDemo(), 'Загружены демо-данные'); Graph.needsLayout = true; Graph.sync(); },
   welcomeBlank: () => { UI.close(); Act.blank(true); },
+  cloudRefresh: () => Views.settings.cloudCard(),
+  cloudConfigure: async () => {
+    try {
+      const c=await Server.cloudStatus();
+      if(c.sessionEnabled||c.linked) return toast('Папка уже связана с общей историей. Изменение запрещено.', 'bad');
+      UI.open(`<h3>Облачная папка LifeGraph</h3><p class="small muted">Создайте отдельную папку в Яндекс Диске, Google Диске или Dropbox. Она должна быть доступна на обоих ПК и храниться локально. Укажите полный путь на этом компьютере.</p><label class="fld"><span>Путь к папке</span><input class="inp" id="cloudFolder" data-help="cloudFolder" value="${esc(c.folder)}" placeholder="Например, D:\\YandexDisk\\LifeGraph-Sync" autofocus></label><div class="small muted">Сохраняется только локальная настройка. База не передаётся, пароль здесь не требуется.</div><div id="cloudConfigError" role="alert" class="small" style="color:var(--bad);margin-top:8px"></div><div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="cloudConfigSave" data-help="cloudConfigure">Сохранить</button></div>`);
+      const save=$('#cloudConfigSave'),input=$('#cloudFolder'),error=$('#cloudConfigError');
+      save.onclick=async()=>{save.disabled=true;error.textContent='';try{await Server.cloudConfigure(input.value);if(!save.isConnected)return;UI.close();toast('Облачная папка настроена');Views.settings.cloudCard();}catch(e){if(error.isConnected)error.textContent=e.message;}finally{save.disabled=false;}};
+    }catch(e){toast(e.message,'bad');}
+  },
+  cloudInstructions: () => {
+    UI.open('<h3>Синхронизация между компьютерами</h3><div class="small" style="line-height:1.6"><p><b>Первое подключение.</b> Закройте LGR после сохранения. На обоих ПК настройте одну общую папку. На ПК с основной базой выполните <code>.\\sync.bat init</code>, на другом — <code>.\\sync.bat</code>. Используйте один пароль. Если базы различаются, автоматической замены не будет; сравните их и сохраните резервные копии.</p><p><b>Обычная работа.</b> Дождитесь загрузки файлов облачным клиентом, запустите <code>.\\start-sync.bat --port 8801</code>. Перед остановкой проверьте статус сохранения, закройте вкладки, нажмите Ctrl+C в консоли. Дождитесь завершения обмена и доставки файлов перед работой на другом ПК.</p><p><b>При конфликте.</b> Не удаляйте снимки и не заменяйте базу вручную. Все ветви сохраняются. Обычный start.bat позволяет работать локально без обмена. Автоматическое объединение пока не реализовано.</p><p>Полная инструкция: docs/cloud-sync.md. Облачный статус не подтверждает доставку на другой ПК.</p></div><div class="actions"><button class="btn" data-close>Закрыть</button></div>');
+  },
   srvBackup: async () => { try { const r = await Server.backup(); toast('Резервная копия создана: ' + r.file); App.renderView(); } catch(e) { toast('Не удалось: ' + e.message, 'bad'); } },
   demo: async () => { if (await UI.confirm('Заменить текущие данные демо-данными? Можно отменить через Ctrl+Z.', 'Загрузить')) { Store.replace(makeDemo(), 'Загружены демо-данные'); Graph.sync({layout:true}); } },
   blank: async (skip) => { if (skip !== true && !await UI.confirm('Начать с чистого листа? Будут созданы только 4 сферы жизни и базовые метрики. Можно отменить через Ctrl+Z.', 'Начать')) return;
