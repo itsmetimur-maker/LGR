@@ -359,3 +359,90 @@ def test_wizard_cancelled_before_password_or_transfer(pair, monkeypatch):
             runner.prepare_cloud_session(a, interactive_setup=True)
     assert not list(folder.iterdir())
     assert get(a)[0] == "local"
+
+
+def test_remembered_password_skips_future_prompt(pair, monkeypatch):
+    from lifegraph import cloud_secret
+    a, _, folder = pair
+    put(a, "initial")
+    exchange(a, folder, initialize=True)
+    runner = _wizard_runner()
+    stored = {}
+    monkeypatch.setattr(cloud_secret, "supported", lambda: True)
+    monkeypatch.setattr(cloud_secret, "load", lambda cfg: stored.get(cfg.data_dir))
+    monkeypatch.setattr(cloud_secret, "save", lambda cfg, p: stored.__setitem__(cfg.data_dir, p))
+    monkeypatch.setattr(runner.getpass, "getpass", lambda *_: PASSWORD)
+    monkeypatch.setattr("builtins.input", lambda *_: "ДА")
+    with sync.local_lock(a):
+        runner.prepare_cloud_session(a, interactive_setup=True, remember_password=True)
+    assert stored[a.data_dir] == PASSWORD
+    monkeypatch.setattr(runner.getpass, "getpass", lambda *_: pytest.fail("No repeated password"))
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("No repeated setup"))
+    with sync.local_lock(a):
+        runner.prepare_cloud_session(a, interactive_setup=True, remember_password=True)
+
+
+def test_password_not_remembered_without_consent(pair, monkeypatch):
+    from lifegraph import cloud_secret
+    a, _, folder = pair
+    put(a, "initial")
+    exchange(a, folder, initialize=True)
+    runner = _wizard_runner()
+    monkeypatch.setattr(cloud_secret, "supported", lambda: True)
+    monkeypatch.setattr(cloud_secret, "load", lambda *_: None)
+    monkeypatch.setattr(cloud_secret, "save", lambda *_: pytest.fail("No consent"))
+    monkeypatch.setattr(runner.getpass, "getpass", lambda *_: PASSWORD)
+    monkeypatch.setattr("builtins.input", lambda *_: "нет")
+    with sync.local_lock(a):
+        runner.prepare_cloud_session(a, interactive_setup=True, remember_password=True)
+
+
+def test_dpapi_roundtrip_and_forget(tmp_path):
+    from lifegraph import cloud_secret
+    if not cloud_secret.supported():
+        pytest.skip("DPAPI is Windows-only")
+    cfg = Config(tmp_path / "local")
+    password = "уникальная тестовая фраза 123!"
+    cloud_secret.save(cfg, password)
+    encrypted = cloud_secret.path(cfg).read_bytes()
+    assert password.encode("utf-8") not in encrypted
+    assert cloud_secret.load(cfg) == password
+    cloud_secret.forget(cfg)
+    assert cloud_secret.load(cfg) is None
+
+
+def test_publish_only_never_replaces_running_database(pair):
+    a, b, folder = pair
+    put(a, "base")
+    exchange(a, folder, initialize=True)
+    exchange(b, folder)
+    put(a, "new from home")
+    exchange(a, folder, publish_only=True)
+    before = sync.fingerprint(b.db_path)[0]
+    with pytest.raises(sync.SyncError, match="Локальная база не заменена"):
+        exchange(b, folder, publish_only=True)
+    assert sync.fingerprint(b.db_path)[0] == before
+    assert get(b)[0] == "base"
+    exchange(b, folder)
+    assert get(b)[0] == "new from home"
+
+
+def test_live_publish_api_requires_session_and_preserves_local_state(pair):
+    from starlette.testclient import TestClient
+    from lifegraph.app import create_app
+    a, b, folder = pair
+    put(a, "base")
+    exchange(a, folder, initialize=True)
+    exchange(b, folder)
+    app = create_app(a, static_dir=a.data_dir / "no-frontend")
+    with TestClient(app) as c:
+        assert c.post("/api/cloud-sync/publish").status_code == 409
+        app.state.cloud_sync_session = True
+        app.state.cloud_publish = lambda: sync.synchronize(a, folder, PASSWORD, "home", publish_only=True)
+        assert c.get("/api/cloud-sync").json()["canPublish"]
+        put(a, "live change")
+        result = c.post("/api/cloud-sync/publish")
+        assert result.status_code == 200 and result.json()["ok"]
+        assert get(a)[0] == "live change"
+    exchange(b, folder)
+    assert get(b)[0] == "live change"

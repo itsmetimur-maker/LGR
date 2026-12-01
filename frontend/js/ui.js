@@ -560,6 +560,15 @@ const Act = {
   welcomeDemo: () => { UI.close(); Store.replace(makeDemo(), 'Загружены демо-данные'); Graph.needsLayout = true; Graph.sync(); },
   welcomeBlank: () => { UI.close(); Act.blank(true); },
   cloudRefresh: () => Views.settings.cloudCard(),
+  cloudPublish: async () => {
+    if(Server.cloudPublishing) return;
+    Server.cloudPublishing=true;
+    const btn=$('[data-act="cloudPublish"]');
+    if(btn) btn.disabled=true;
+    try{const r=await Server.cloudPublish();toast(r.message);}
+    catch(e){toast(e.message,'bad');}
+    finally{Server.cloudPublishing=false;Views.settings.cloudCard();}
+  },
   cloudConfigure: async () => {
     try {
       const c=await Server.cloudStatus();

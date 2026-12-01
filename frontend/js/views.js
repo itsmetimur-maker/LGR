@@ -442,10 +442,10 @@ const Views = {
         const time = last.time ? new Date(last.time).toLocaleString('ru-RU') : 'Обмен ещё не выполнялся';
         el.classList.remove('muted');
         el.innerHTML = `<dl class="kv"><dt>Режим</dt><dd>${esc(state)}</dd><dt>Папка</dt><dd style="overflow-wrap:anywhere">${esc(c.folder || 'Не выбрана')}</dd>
-          <dt>Последний обмен</dt><dd>${esc(time)}</dd>${c.version ? '<dt>Общая версия на этом ПК</dt><dd>'+esc(c.version.slice(0,8))+'</dd>' : ''}</dl>
+          <dt>Пароль</dt><dd>${c.passwordRemembered?'Запомнен в Windows':'Не запомнен'}</dd><dt>Последний обмен</dt><dd>${esc(time)}</dd>${c.version ? '<dt>Общая версия на этом ПК</dt><dd>'+esc(c.version.slice(0,8))+'</dd>' : ''}</dl>
           ${last.message ? '<div class="explain" '+(last.outcome==='error'?'role="alert"':'')+'><b>'+ (last.outcome==='error'?'Обмен остановлен: ':'Последний локальный результат: ')+'</b>'+esc(last.message)+'</div>' : ''}
           <div class="small muted" style="margin:8px 0">Состояние относится только к этому ПК и последней операции. Доставка файлов облачным сервисом и наличие новых версий на другом ПК не проверены.</div>
-          <div class="row wrap">${!c.sessionEnabled && !c.linked ? '<button class="btn sm" data-act="cloudConfigure">Указать папку</button>' : ''}<button class="btn sm" data-act="cloudInstructions">Как синхронизировать</button></div>
+          <div class="row wrap">${c.canPublish && !Store.memoryOnly ? '<button class="btn sm primary" data-act="cloudPublish">Сохранить в облако</button>' : ''}${!c.sessionEnabled && !c.linked ? '<button class="btn sm" data-act="cloudConfigure">Указать папку</button>' : ''}<button class="btn sm" data-act="cloudInstructions">Как синхронизировать</button></div>
           ${c.linked && !c.sessionEnabled ? '<div class="small muted" style="margin-top:8px">Для автоматического обмена остановите LGR и запустите start-sync.bat.</div>' : ''}
           ${c.sessionEnabled ? '<div class="small muted" style="margin-top:8px">Перед Ctrl+C дождитесь сохранения данных, затем закройте вкладки LGR. Перед переходом на другой ПК дождитесь завершения передачи файлов облачным клиентом.</div>' : ''}`;
       } catch(e) { if(el.isConnected) el.textContent = 'Состояние обмена недоступно: '+e.message; }

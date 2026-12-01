@@ -88,6 +88,14 @@ const Server = {
   setStatus(st, err=''){ this.status = st; this.error = err; if (typeof App !== 'undefined' && App.renderFoot) App.renderFoot(); },
   async info(){ const r = await fetch('api/info', {cache:'no-store'}); return r.json(); },
   async cloudStatus(){ const r=await fetch('api/cloud-sync',{cache:'no-store'}); const j=await r.json(); if(!r.ok) throw new Error(j.error || 'HTTP '+r.status); return j; },
+  async cloudPublish(){
+    if(!this.enabled || !this.last || Store.memoryOnly) throw new Error('Локальное сохранение недоступно.');
+    if(this.busy) throw new Error('Дождитесь сохранения изменений и повторите.');
+    await this.flush();
+    if(this.busy || this.status !== 'ok' || this.diff(this.last,this.index(Store.state),Store.state)) throw new Error('Сначала дождитесь сохранения изменений на локальном сервере.');
+    const r=await fetch('api/cloud-sync/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const j=await r.json(); if(!r.ok) throw new Error(j.error || 'HTTP '+r.status); return j;
+  },
   async cloudConfigure(folder){ const r=await fetch('api/cloud-sync/configure',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder})}); const j=await r.json(); if(!r.ok) throw new Error(j.error || 'HTTP '+r.status); return j; },
   async backup(){ const r = await fetch('api/backup', {method:'POST'}); return r.json(); },
 };

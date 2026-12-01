@@ -50,13 +50,13 @@ def open_when_ready(url: str) -> None:
             time.sleep(0.2)
 
 
-def prepare_cloud_session(cfg, *, interactive_setup: bool):
+def prepare_cloud_session(cfg, *, interactive_setup: bool, remember_password: bool = False):
     """Run first connection under the local lock; return a session exchange function.
 
     Never adopt an independent local database automatically. The ordinary launcher
     remains available if the user chooses to stop or a cloud exchange fails.
     """
-    from lifegraph import cloud_sync
+    from lifegraph import cloud_secret, cloud_sync
 
     settings = cloud_sync.read_json(cloud_sync.folder_config(cfg))
     linked = cloud_sync.baseline_path(cfg).is_file()
@@ -102,14 +102,25 @@ def prepare_cloud_session(cfg, *, interactive_setup: bool):
     if interactive_setup and not linked:
         if input("Облачная папка полностью загружена? (ДА): ").strip().casefold() != "да":
             raise cloud_sync.SyncError("Подключение отменено до завершения загрузки.")
-    password = getpass.getpass("Пароль общей истории: ")
+    saved = cloud_secret.load(cfg) if linked else None
+    password = saved if saved is not None else getpass.getpass("Пароль общей истории: ")
     if initialize and password != getpass.getpass("Повторите пароль: "):
         raise cloud_sync.SyncError("Пароли не совпадают.")
     device = socket.gethostname()
     print("Перед запуском:", cloud_sync.synchronize(cfg, folder, password, device, initialize=initialize))
+    if saved is None and remember_password and cloud_secret.supported():
+        if input("Запомнить пароль для текущего пользователя Windows? (ДА/нет): ").strip().casefold() == "да":
+            try:
+                cloud_secret.save(cfg, password)
+                print("Пароль защищён средствами Windows. Повторный ввод не потребуется.")
+            except (cloud_sync.SyncError, OSError):
+                print("Не удалось запомнить пароль; обмен выполнен. В следующий раз пароль будет запрошен.", file=sys.stderr)
 
-    def exchange():
-        return cloud_sync.synchronize(cfg, folder, password, device)
+    exchange_lock = threading.Lock()
+
+    def exchange(*, publish_only=False):
+        with exchange_lock:
+            return cloud_sync.synchronize(cfg, folder, password, device, publish_only=publish_only)
 
     return exchange
 
@@ -122,6 +133,7 @@ def main() -> None:
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--cloud-sync", action="store_true", help="обмен базой до запуска и после штатной остановки")
     ap.add_argument("--cloud-setup", action="store_true", help="интерактивное первичное подключение в режиме обмена")
+    ap.add_argument("--remember-cloud-password", action="store_true", help="предложить запомнить пароль в Windows")
     args = ap.parse_args()
     if args.cloud_setup and not args.cloud_sync:
         ap.error("--cloud-setup требует --cloud-sync")
@@ -166,11 +178,13 @@ def main() -> None:
             # One password per session; it is not saved or passed as an argument.
             exchange = None
             if args.cloud_sync:
-                exchange = prepare_cloud_session(cfg, interactive_setup=args.cloud_setup)
+                exchange = prepare_cloud_session(cfg, interactive_setup=args.cloud_setup, remember_password=args.remember_cloud_password)
             if not args.no_browser:
                 threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
             app = create_app(cfg)
             app.state.cloud_sync_session = exchange is not None
+            if exchange is not None:
+                app.state.cloud_publish = lambda: exchange(publish_only=True)
             try:
                 uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
             except KeyboardInterrupt:

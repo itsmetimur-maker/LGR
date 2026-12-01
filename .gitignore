@@ -49,3 +49,5 @@ lgr-sync-*/
 .cloud-sync*.tmp
 
 cloud-sync-status.json
+
+cloud-sync-secret.bin

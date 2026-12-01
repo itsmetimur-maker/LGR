@@ -257,7 +257,7 @@ def recover(cfg: Config, local: Path) -> Path:
     return dest
 
 
-def _exchange(cfg: Config, folder: Path, password: str, device: str, *, initialize=False, adopt=False) -> str:
+def _exchange(cfg: Config, folder: Path, password: str, device: str, *, initialize=False, adopt=False, publish_only=False) -> str:
     """One safe handoff. Caller holds local_lock; no last-writer-wins."""
     if len(password) < 12:
         raise SyncError("Пароль должен содержать не менее 12 символов.")
@@ -265,6 +265,8 @@ def _exchange(cfg: Config, folder: Path, password: str, device: str, *, initiali
     if len(heads) > 1:
         raise SyncError("Конфликт: несколько ветвей облачной истории. Все снимки сохранены. Автоматической замены нет.")
     baseline = read_json(baseline_path(cfg))
+    if publish_only and (initialize or adopt or not baseline or not cfg.db_path.is_file()):
+        raise SyncError("Отправка доступна только для подключённой локальной базы.")
     if initialize and (heads or baseline):
         raise SyncError("Общая история уже существует. Используйте обычную синхронизацию.")
     if adopt and baseline:
@@ -310,6 +312,8 @@ def _exchange(cfg: Config, folder: Path, password: str, device: str, *, initiali
         if not exists and baseline:
             raise SyncError("Локальная база исчезла. Сначала проверьте папку данных; автоматическое восстановление запрещено.")
         if not exists or clean or (adopt and not baseline):
+            if publish_only:
+                raise SyncError("В облаке более новая версия. Завершите работу и запустите LGR с синхронизацией для её получения. Локальная база не заменена.")
             if exists and schema > m["schema"]:
                 raise SyncError("Облачная база старее по схеме. Автоматическое понижение версии запрещено.")
             backup = recover(cfg, local) if exists else None
@@ -362,10 +366,10 @@ def status(cfg: Config) -> dict:
             "last": receipt, "deliveryConfirmed": False}
 
 
-def synchronize(cfg: Config, folder: Path, password: str, device: str, *, initialize=False, adopt=False) -> str:
+def synchronize(cfg: Config, folder: Path, password: str, device: str, *, initialize=False, adopt=False, publish_only=False) -> str:
     """Exchange and persist a local receipt. Caller must hold the local lock."""
     try:
-        result = _exchange(cfg, folder, password, device, initialize=initialize, adopt=adopt)
+        result = _exchange(cfg, folder, password, device, initialize=initialize, adopt=adopt, publish_only=publish_only)
     except (SyncError, OSError, ValueError, sqlite3.Error) as exc:
         # Do not log password, key or payload. Only domain errors have safe public messages.
         message = str(exc) if isinstance(exc, SyncError) else "Ошибка чтения, записи или проверки базы. Подробности в консоли."

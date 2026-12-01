@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,7 +20,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import VERSION, cloud_sync, db, device, repo
+from . import VERSION, cloud_secret, cloud_sync, db, device, repo
 from .ai import kb, memory
 from .ai.assistant import AIUnavailable, Assistant
 from .ai.ollama import OllamaError
@@ -88,7 +89,21 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         except (cloud_sync.SyncError, OSError, ValueError, TypeError):
             raise HTTPException(400, "Не удалось прочитать локальные настройки синхронизации.") from None
         result["sessionEnabled"] = bool(getattr(request.app.state, "cloud_sync_session", False))
+        result["canPublish"] = callable(getattr(request.app.state, "cloud_publish", None))
+        result["passwordRemembered"] = cloud_secret.supported() and cloud_secret.path(cfg).is_file()
         return ok(result)
+
+    async def cloud_publish(request):
+        publish = getattr(request.app.state, "cloud_publish", None)
+        if not callable(publish):
+            raise HTTPException(409, "Запустите LGR с помощью start-sync.bat.")
+        try:
+            message = await run_in_threadpool(publish)
+        except cloud_sync.SyncError as e:
+            raise HTTPException(409, str(e)) from None
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as e:
+            raise HTTPException(500, "Отправка не завершена. Локальная база сохранена; проверьте состояние обмена.") from None
+        return ok({"ok": True, "message": message})
 
     async def cloud_configure(request):
         if getattr(request.app.state, "cloud_sync_session", False):
@@ -380,6 +395,7 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
     routes = [
         Route("/api/health", health), Route("/api/info", info), Route("/api/backup", make_backup, methods=["POST"]),
         Route("/api/cloud-sync", cloud_status), Route("/api/cloud-sync/configure", cloud_configure, methods=["POST"]),
+        Route("/api/cloud-sync/publish", cloud_publish, methods=["POST"]),
         Route("/api/state", state), Route("/api/sync", sync, methods=["POST"]),
         Route("/api/export", export), Route("/api/import", import_state, methods=["POST"]),
         Route("/api/graph", graph),

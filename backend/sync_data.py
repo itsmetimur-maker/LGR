@@ -8,18 +8,22 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from lifegraph import cloud_sync as sync
+from lifegraph import cloud_secret, cloud_sync as sync
 from lifegraph.config import Config, default_data_dir
 
 
 def main():
     parser = argparse.ArgumentParser(description="Синхронизация базы LifeGraph")
-    parser.add_argument("command", nargs="?", choices=("setup", "init", "adopt", "sync"), default="sync")
+    parser.add_argument("command", nargs="?", choices=("setup", "init", "adopt", "sync", "forget"), default="sync")
     parser.add_argument("--data", type=Path, help="Та же папка данных, что при запуске LifeGraph")
     args = parser.parse_args()
     cfg = Config(args.data or default_data_dir())
     try:
         with sync.local_lock(cfg):
+            if args.command == "forget":
+                cloud_secret.forget(cfg)
+                print("Сохранённый пароль удалён. Общая история и база не изменены.")
+                return 0
             if args.command == "setup":
                 print("Укажите отдельную локальную папку облачного клиента (Яндекс Диск, Google Диск или Dropbox).")
                 folder = input("Путь к папке: ").strip().strip('"')
@@ -44,7 +48,8 @@ def main():
                 if input("Для подтверждения введите ДА: ").strip().casefold() != "да":
                     print("Отменено. Данные не изменены.")
                     return 0
-            password = getpass.getpass("Пароль общей истории (минимум 12 символов): ")
+            saved = cloud_secret.load(cfg) if args.command == "sync" else None
+            password = saved if saved is not None else getpass.getpass("Пароль общей истории (минимум 12 символов): ")
             if args.command == "init":
                 if password != getpass.getpass("Повторите пароль: "):
                     raise sync.SyncError("Пароли не совпадают.")
