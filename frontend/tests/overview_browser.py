@@ -117,6 +117,25 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#navItems [data-v="overview"]').click()
             page.set_viewport_size({"width":800,"height":900})
             assert page.locator(".ov-layout").evaluate("(el)=>el.scrollWidth <= el.clientWidth+2")
+            # The persistent button sends only after current local edits have been flushed.
+            page.set_viewport_size({"width":1440,"height":900})
+            expect(page.locator("#cloudQuick")).to_be_visible()
+            page.locator("#overviewInbox").fill("Запись перед обменом")
+            page.locator("#overviewInbox").press("Control+Enter")
+            published=[]
+            page.route("**/api/cloud-sync", lambda route: route.fulfill(json={"canPublish":True}))
+            def publish_check(route):
+                published.append(any(x["text"]=="Запись перед обменом" for x in api("state")["inbox"]))
+                route.fulfill(json={"ok":True,"message":"Тестовый снимок подготовлен"})
+            page.route("**/api/cloud-sync/publish", publish_check)
+            page.locator("#cloudQuick").click()
+            expect(page.locator("#toasts")).to_contain_text("Тестовый снимок подготовлен")
+            assert published==[True]
+            expect(page.locator("#cloudQuick")).to_be_enabled()
+            page.unroute("**/api/cloud-sync")
+            page.unroute("**/api/cloud-sync/publish")
+            page.locator("#cloudQuick").click()
+            expect(page.locator("#cloudSyncInfo")).to_be_visible()
             assert not errors, errors
             browser.close()
         print("Browser acceptance passed")

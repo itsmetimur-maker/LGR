@@ -95,6 +95,7 @@ const App = {
       : Store.server ? ({ok:'<i class="dot"></i><span>Сохранено на сервере</span>', pending:'<i class="dot"></i><span>Изменения…</span>', saving:'<i class="dot"></i><span>Сохраняю…</span>',
           offline:`<i class="dot warn"></i><span title="${esc(Server.error)}">Нет связи с сервером — повторю через 5 с</span>`})[Server.status]
       : Store.persistOk ? '<i class="dot"></i><span>Сохранено в браузере</span>' : '<i class="dot warn"></i><span>Только в памяти — сделайте экспорт</span>';
+    const cloud=$('#cloudQuick');if(cloud)cloud.disabled=!!(Store.memoryOnly||Server.cloudPublishing||!Store.server);
     $('#undoBtn').disabled = !Store.undoStack.length; $('#redoBtn').disabled = !Store.redoStack.length;
     $('#undoBtn').title = Store.undoStack.length ? 'Отменить: ' + Store.undoStack[Store.undoStack.length-1].label + ' (Ctrl+Z)' : 'Нечего отменять';
   },
@@ -587,11 +588,27 @@ const Act = {
   cloudPublish: async () => {
     if(Server.cloudPublishing) return;
     Server.cloudPublishing=true;
-    const btn=$('[data-act="cloudPublish"]');
-    if(btn) btn.disabled=true;
-    try{const r=await Server.cloudPublish();toast(r.message);}
-    catch(e){toast(e.message,'bad');}
-    finally{Server.cloudPublishing=false;Views.settings.cloudCard();}
+    const buttons=$('[data-act="cloudPublish"]');
+    buttons.forEach(b=>b.disabled=true);
+    const quick=$('#cloudQuick');if(quick)quick.textContent='↻ Синхронизация…';
+    try{
+      const c=await Server.cloudStatus();
+      if(!c.canPublish){
+        App.setView('settings');
+        toast('Для обмена запустите LGR через start-sync.bat после сохранения и остановки текущего сеанса.','bad');
+        return;
+      }
+      const r=await Server.cloudPublish();
+      toast(r.message);
+      if(quick)quick.title=r.message;
+    }
+    catch(e){toast(e.message,'bad');if(quick)quick.title=e.message;}
+    finally{
+      Server.cloudPublishing=false;
+      if(quick)quick.textContent='↻ Синхронизация';
+      $('[data-act="cloudPublish"]').forEach(b=>b.disabled=false);
+      App.renderFoot();Views.settings.cloudCard();
+    }
   },
   cloudConfigure: async () => {
     try {

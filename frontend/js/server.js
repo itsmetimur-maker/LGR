@@ -93,8 +93,13 @@ const Server = {
   async cloudStatus(){ const r=await fetch('api/cloud-sync',{cache:'no-store'}); const j=await r.json(); if(!r.ok) throw new Error(j.error || 'HTTP '+r.status); return j; },
   async cloudPublish(){
     if(!this.enabled || !this.last || Store.memoryOnly) throw new Error('Локальное сохранение недоступно.');
-    if(this.busy) throw new Error('Дождитесь сохранения изменений и повторите.');
+    // Give an already running save a chance to finish, rather than asking for a second click.
+    const original=Store.state, deadline=Date.now()+15000;
+    while(this.busy && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,100));
+    if(this.busy) throw new Error('Локальное сохранение ещё не завершено. Повторите после его окончания.');
+    if(Store.state!==original) throw new Error('Состояние данных изменилось во время сохранения. Проверьте записи перед отправкой.');
     await this.flush();
+    if(Store.state!==original) throw new Error('Состояние данных изменилось во время сохранения. Проверьте записи перед отправкой.');
     if(this.busy || this.status !== 'ok' || this.diff(this.last,this.index(Store.state),Store.state)) throw new Error('Сначала дождитесь сохранения изменений на локальном сервере.');
     const r=await fetch('api/cloud-sync/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     const j=await r.json(); if(!r.ok) throw new Error(j.error || 'HTTP '+r.status); return j;
