@@ -99,7 +99,7 @@ const App = {
     if(cloud){
       const disabled=Store.memoryOnly||!Store.server;
       const state=disabled?'idle':Server.cloudPublishing?'busy':Server.cloudIndicator;
-      const labels={idle:'↻ Синхронизация',dirty:'● Есть изменения',busy:'↻ Обмен…',ok:'✓ Снимок отправлен',error:'! Ошибка обмена'};
+      const labels={idle:'↻ Проверить обмен',dirty:'● Есть изменения',busy:'↻ Обмен…',ok:'✓ Снимок отправлен',error:'! Ошибка обмена'};
       cloud.dataset.syncState=state;
       cloud.textContent=labels[state]||labels.idle;
       cloud.title=disabled?'Синхронизация недоступна в этом режиме.':state==='busy'?'Сохранение и отправка снимка…':(Server.cloudMessage||'Отправить зашифрованный снимок в облачную папку.');
@@ -598,10 +598,9 @@ const Act = {
   cloudPublish: async () => {
     if(Server.cloudPublishing) return;
     Server.cloudPublishing=true;
-    const buttons=$('[data-act="cloudPublish"]');
-    buttons.forEach(b=>b.disabled=true);
-    App.renderFoot();
     try{
+      document.querySelectorAll('[data-act="cloudPublish"]').forEach(b=>b.disabled=true);
+      App.renderFoot();
       const c=await Server.cloudStatus();
       if(!c.canPublish){
         App.setView('settings');
@@ -618,7 +617,7 @@ const Act = {
     catch(e){Server.cloudIndicator='error';Server.cloudMessage=e.message;toast(e.message,'bad');}
     finally{
       Server.cloudPublishing=false;
-      $('[data-act="cloudPublish"]').forEach(b=>b.disabled=false);
+      document.querySelectorAll('[data-act="cloudPublish"]').forEach(b=>b.disabled=false);
       App.renderFoot();Views.settings.cloudCard();
     }
   },
