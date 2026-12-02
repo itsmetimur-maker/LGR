@@ -108,6 +108,29 @@ const Server = {
     return {...j, current:revision===this.cloudRevision && !this.busy && this.status==='ok' && !this.diff(this.last,this.index(Store.state),Store.state)};
   },
   async cloudConfigure(folder){ const r=await fetch('api/cloud-sync/configure',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder})}); const j=await r.json(); if(!r.ok) throw new Error(j.error || 'HTTP '+r.status); return j; },
+  async manualStatus(){const r=await fetch('api/manual-snapshot',{cache:'no-store'});if(!r.ok)throw new Error('Состояние ручного обмена недоступно');return r.json();},
+  async manualFlush(){
+    if(!this.enabled||!this.last||Store.memoryOnly)throw new Error('Локальное сохранение недоступно.');
+    const deadline=Date.now()+15000;
+    while(this.busy&&Date.now()<deadline)await new Promise(r=>setTimeout(r,100));
+    if(this.busy)throw new Error('Дождитесь завершения сохранения.');
+    await this.flush();
+    if(this.busy||this.status!=='ok'||this.diff(this.last,this.index(Store.state),Store.state))throw new Error('Не все изменения сохранены.');
+  },
+  async manualExport(password){
+    await this.manualFlush();
+    const r=await fetch('api/manual-snapshot/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});
+    if(!r.ok)throw new Error((await r.json()).error||'Ошибка выгрузки');
+    const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=url;a.download='lifegraph-'+todayISO()+'.lgrsync';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  },
+  async manualImport(file,password,detach){
+    await this.manualFlush();
+    const encoded=btoa(String.fromCharCode(...new TextEncoder().encode(password)));
+    const r=await fetch('api/manual-snapshot/import',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Snapshot-Password':encoded,'X-Snapshot-Detach':detach?'yes':'no'},body:file});
+    const j=await r.json();if(!r.ok)throw new Error(j.error||'Ошибка проверки снимка');return j.pending;
+  },
+  async manualCancel(){const r=await fetch('api/manual-snapshot/cancel',{method:'POST'});if(!r.ok)throw new Error('Не удалось отменить импорт');},
   async backup(){ const r = await fetch('api/backup', {method:'POST'}); return r.json(); },
 };
 window.addEventListener('pagehide', () => Server.flushOnExit());

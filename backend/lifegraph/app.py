@@ -20,7 +20,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import VERSION, cloud_secret, cloud_sync, db, device, repo
+from . import VERSION, cloud_secret, cloud_sync, db, device, repo, manual_snapshot
 from .ai import kb, memory
 from .ai.assistant import AIUnavailable, Assistant
 from .ai.ollama import OllamaError
@@ -120,6 +120,44 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         except (cloud_sync.SyncError, OSError, ValueError, RuntimeError) as e:
             raise HTTPException(400, str(e)) from None
         return await cloud_status(request)
+
+    async def manual_status(request):
+        return ok({"pending": manual_snapshot.status(cfg), "linked": cloud_sync.baseline_path(cfg).exists(),
+                   "sessionEnabled": bool(getattr(request.app.state, "cloud_sync_session", False))})
+
+    async def manual_export(request):
+        data = await body(request)
+        if not isinstance(data, dict):
+            raise HTTPException(400, "Неверный запрос.")
+        try:
+            payload = await run_in_threadpool(manual_snapshot.export_snapshot, cfg, data.get("password"))
+        except (cloud_sync.SyncError, OSError, sqlite3.Error, ValueError) as e:
+            raise HTTPException(400, str(e)) from None
+        return Response(payload, media_type="application/octet-stream",
+                        headers={"Content-Disposition": f'attachment; filename="lifegraph-{time.strftime("%Y-%m-%d-%H%M%S")}.lgrsync"', "Cache-Control":"no-store"})
+
+    async def manual_import(request):
+        if getattr(request.app.state, "cloud_sync_session", False):
+            raise HTTPException(409, "Закройте сеанс облачного обмена и запустите LGR через start.bat.")
+        # Read a bounded multipart body; no password is stored on disk or in a URL.
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > manual_snapshot.MAX_BYTES:
+                raise HTTPException(413, "Размер файла превышает 128 МиБ.")
+        # Password and explicit detach confirmation are sent in headers, never query parameters.
+        import base64
+        try:
+            password = base64.b64decode(request.headers.get("x-snapshot-password", ""), validate=True).decode("utf-8")
+            result = await run_in_threadpool(manual_snapshot.stage, cfg, bytes(raw), password,
+                                             request.headers.get("x-snapshot-detach") == "yes")
+        except (cloud_sync.SyncError, OSError, sqlite3.Error, ValueError) as e:
+            raise HTTPException(400, str(e)) from None
+        return ok({"ok": True, "pending": result})
+
+    async def manual_cancel(request):
+        await run_in_threadpool(manual_snapshot.cancel, cfg)
+        return ok()
 
     async def make_backup(request):
         p = db.backup(cfg, reason="manual")
@@ -396,6 +434,8 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         Route("/api/health", health), Route("/api/info", info), Route("/api/backup", make_backup, methods=["POST"]),
         Route("/api/cloud-sync", cloud_status), Route("/api/cloud-sync/configure", cloud_configure, methods=["POST"]),
         Route("/api/cloud-sync/publish", cloud_publish, methods=["POST"]),
+        Route("/api/manual-snapshot", manual_status), Route("/api/manual-snapshot/export", manual_export, methods=["POST"]),
+        Route("/api/manual-snapshot/import", manual_import, methods=["POST"]), Route("/api/manual-snapshot/cancel", manual_cancel, methods=["POST"]),
         Route("/api/state", state), Route("/api/sync", sync, methods=["POST"]),
         Route("/api/export", export), Route("/api/import", import_state, methods=["POST"]),
         Route("/api/graph", graph),

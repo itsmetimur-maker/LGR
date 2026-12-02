@@ -171,10 +171,20 @@ def main() -> None:
     print(f"Адрес:    {url}")
     print("Остановить сервер: Ctrl+C или закрыть это окно.\n")
 
-    from lifegraph import cloud_sync
+    from lifegraph import cloud_sync, manual_snapshot
 
     try:
         with cloud_sync.local_lock(cfg):
+            if manual_snapshot.pending(cfg).exists():
+                if args.cloud_sync:
+                    raise cloud_sync.SyncError("Подготовлен ручной импорт. Запустите start.bat для его применения.")
+                try:
+                    print(manual_snapshot.apply_pending(cfg))
+                except (cloud_sync.SyncError, OSError, sqlite3.Error, ValueError) as e:
+                    # Do not continue if a rollback itself could not be verified.
+                    if "Ошибка восстановления" in str(e):
+                        raise
+                    print("Ручной импорт не выполнен:", e, file=sys.stderr)
             # One password per session; it is not saved or passed as an argument.
             exchange = None
             if args.cloud_sync:

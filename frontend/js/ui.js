@@ -621,6 +621,21 @@ const Act = {
       App.renderFoot();Views.settings.cloudCard();
     }
   },
+  manualSnapshotExport: () => {
+    UI.open('<h3>Выгрузить снимок БД</h3><p class="small muted">Полная база будет зашифрована. Придумайте пароль не менее 12 символов и сохраните его для импорта.</p><label class="fld"><span>Пароль</span><input id="manualPassword" class="inp" type="password" maxlength="1024" autocomplete="new-password"></label><label class="fld"><span>Повторите пароль</span><input id="manualRepeat" class="inp" type="password" maxlength="1024" autocomplete="new-password"></label><div id="manualError" role="alert" class="small" style="color:var(--bad)"></div><div class="actions"><button class="btn" data-close>Отмена</button><button id="manualGo" class="btn primary">Выгрузить</button></div>');
+    const go=$('#manualGo'),err=$('#manualError');
+    go.onclick=async()=>{const p=$('#manualPassword').value;if(p.length<12||p!==$('#manualRepeat').value){err.textContent='Пароли должны совпадать и содержать не менее 12 символов.';return;}go.disabled=true;err.textContent='';try{await Server.manualExport(p);if(go.isConnected){UI.close();toast('Снимок подготовлен к скачиванию');}}catch(e){err.textContent=e.message;}finally{go.disabled=false;}};
+  },
+  manualSnapshotImport: async () => {
+    try{const s=await Server.manualStatus();
+      if(s.sessionEnabled)return toast('Закройте сеанс облачной синхронизации и запустите start.bat.','bad');
+      if(s.pending.created)return toast('Уже подготовлен импорт. Примените или отмените его.','bad');
+      UI.open(`<h3>Загрузить снимок БД</h3><p class="small">Импорт заменит всю локальную базу, а не объединит записи. Прежняя база будет сохранена отдельно. Выберите файл и введите пароль, которым он зашифрован.</p><label class="fld"><span>Файл .lgrsync</span><input id="manualFile" class="inp" type="file" accept=".lgrsync"></label><label class="fld"><span>Пароль снимка</span><input id="manualPassword" class="inp" type="password" maxlength="1024" autocomplete="off"></label>${s.linked?'<label class="chk"><input id="manualDetach" type="checkbox"> Отключить общую облачную историю на этом ПК (файлы истории останутся в облаке)</label>':''}<label class="chk"><input id="manualConfirm" type="checkbox"> Подтверждаю замену локальной базы при следующем обычном запуске</label><div id="manualError" class="small" role="alert" style="color:var(--bad)"></div><div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="manualGo">Проверить и подготовить</button></div>`);
+      const go=$('#manualGo'),err=$('#manualError');
+      go.onclick=async()=>{const file=$('#manualFile').files[0],p=$('#manualPassword').value,detach=!!$('#manualDetach')?.checked;if(!file||!file.name.toLowerCase().endsWith('.lgrsync')||p.length<12||!$('#manualConfirm').checked||(s.linked&&!detach)){err.textContent='Выберите снимок, введите пароль и подтвердите замену.';return;}go.disabled=true;err.textContent='';try{const m=await Server.manualImport(file,p,detach);if(go.isConnected){UI.open(`<h3>Снимок проверен</h3><p>Дата: ${esc(m.created)}. Узлов: ${esc(m.counts.nodes)}, связей: ${esc(m.counts.edges)}.</p><p>Закройте все вкладки LGR, остановите сервер и запустите start.bat. До перезапуска база не изменится.</p><div class="actions"><button class="btn" data-act="manualSnapshotCancel">Отменить импорт</button><button class="btn primary" data-close>Понятно</button></div>`);Views.settings.manualSnapshotCard();}}catch(e){err.textContent=e.message;}finally{go.disabled=false;}};
+    }catch(e){toast(e.message,'bad');}
+  },
+  manualSnapshotCancel: async () => {try{await Server.manualCancel();UI.close();Views.settings.manualSnapshotCard();toast('Импорт отменён. База не изменена.');}catch(e){toast(e.message,'bad');}},
   cloudConfigure: async () => {
     try {
       const c=await Server.cloudStatus();

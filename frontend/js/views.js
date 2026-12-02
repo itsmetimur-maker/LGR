@@ -399,7 +399,7 @@ const Views = {
           <div class="row wrap"><button class="btn" data-act="stress" data-n="500">500 узлов</button><button class="btn" data-act="stress" data-n="2000">2000 узлов</button>${Store.memoryOnly ? '<button class="btn primary" data-act="stressEnd">Вернуть мои данные</button>' : ''}</div>
         </div>
         ${Store.server ? `<div class="card"><h3>Сервер и база данных</h3><div id="srvInfo" class="small muted">Загрузка…</div></div>
-        <div class="card"><h3>Синхронизация между компьютерами <button class="btn sm" style="margin-left:auto" data-act="cloudRefresh">Проверить</button></h3><div id="cloudSyncInfo" class="small muted">Загрузка…</div></div>
+        <div class="card"><h3>Синхронизация между компьютерами <button class="btn sm" style="margin-left:auto" data-act="cloudRefresh">Проверить</button></h3><div id="cloudSyncInfo" class="small muted">Загрузка…</div><div class="section-title">Ручной обмен базой данных</div><div class="row wrap"><button class="btn sm" data-act="manualSnapshotExport">Выгрузить снимок БД</button><button class="btn sm" data-act="manualSnapshotImport">Загрузить снимок БД</button></div><div id="manualSnapshotInfo" class="small muted" style="margin-top:8px"></div></div>
         <div class="card"><h3>ИИ на этом компьютере <button class="btn sm" style="margin-left:auto" data-act="aiRefresh">Проверить</button></h3><div id="aiInfo" class="small muted">Загрузка…</div></div>
         <div class="card"><h3>Внешние источники</h3>
           <div class="small muted" style="margin-bottom:8px">Книги, статьи и материалы, которые ИИ учитывает как внешние сведения, отдельно от ваших личных записей и мыслей.</div>
@@ -420,7 +420,7 @@ const Views = {
       </div>`;
     },
     async after(){
-      this.aiCard(); this.kbCard(); this.cloudCard();
+      this.aiCard(); this.kbCard(); this.cloudCard(); this.manualSnapshotCard();
       const el = $('#srvInfo'); if (!el) return;
       try {
         const i = await Server.info(); const c = i.counts; const kb = v => (v / 1024).toFixed(0) + ' КБ';
@@ -432,6 +432,12 @@ const Views = {
           ${i.backups.map(b => `<div class="log-item"><time>${esc(b.time.replace('T', ' ').slice(5, 16))}</time><span>${esc(b.name)} · ${kb(b.size)}</span></div>`).join('') || '<div class="muted">Пока нет</div>'}
           <div class="row wrap" style="margin-top:10px"><button class="btn sm" data-act="srvBackup">Сделать копию сейчас</button><a class="btn sm" href="api/export" download>Скачать экспорт с сервера</a></div>`;
       } catch(e) { el.textContent = 'Сервер недоступен: ' + e.message; }
+    },
+    async manualSnapshotCard(){
+      const el=$('#manualSnapshotInfo');if(!el)return;
+      try{const s=await Server.manualStatus();if(!el.isConnected)return;
+        el.innerHTML=s.pending.created?`<div class="explain">Подготовлен импорт снимка от ${esc(s.pending.created)}. Закройте все вкладки LGR, остановите сервер и запустите start.bat. <button class="btn sm" data-act="manualSnapshotCancel">Отменить импорт</button></div>`:'Формат .lgrsync · полная зашифрованная база. Импорт применяется при следующем обычном запуске.';
+      }catch(e){if(el.isConnected)el.textContent=e.message;}
     },
     async cloudCard(){
       const el = $('#cloudSyncInfo'); if (!el) return;
