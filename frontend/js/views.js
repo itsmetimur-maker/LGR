@@ -54,20 +54,38 @@ const RecordComposer={
   bind(){const box=$('#journalBox'),sel=$('#recordType');if(!box||!sel)return;const date=box.closest('.record-composer')?.dataset.date;if(!date)return;const s=this.state(date);box.oninput=()=>{s.text=box.value;};sel.onchange=()=>{s.type=sel.value;};box.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();Act.recordAdd({d:date});}};},
   add(date){const box=$('#journalBox'),sel=$('#recordType');if(!box||!box.value.trim())return box?.focus();const old={text:box.value,type:sel.value};this.drafts.set(date,{text:'',type:'entry'});if(!Ops.saveInbox(old.text,null,{date,type:old.type})){this.drafts.set(date,old);toast('Не удалось сохранить запись','bad');return;}$('#journalBox')?.focus();toast('Запись добавлена',null,true);}
 };
+// Compact, single-line record rows. Full text and links remain accessible.
+const recordPreview=x=>String(x.text||'').replace(/\s+/g,' ').trim();
+const recordTime=x=>x.t?fmtTime(x.t):'—';
+function compactRecordLinks(x,editAct,attr,unlinkAct=''){
+  const nodes=(x.nodeIds||[]).map(id=>D.node(id)).filter(Boolean);
+  const title=nodes.length?nodes.map(n=>n.title).join('; '):'Связать с элементами';
+  return `<span class="record-links"><button type="button" class="btn sm ghost record-link-button" data-act="${editAct}" ${attr} title="${esc(title)}" aria-label="Связанные элементы: ${nodes.length}">${LGRIcons.glyph('link','lg-glyph lg-glyph-small')}<span class="record-link-label">${nodes.length===1?esc(nodes[0].title):nodes.length||''}</span></button>${unlinkAct&&nodes.length===1?`<button type="button" class="btn sm ghost record-unlink" data-act="${unlinkAct}" ${attr} data-n="${esc(nodes[0].id)}" title="Снять привязку" aria-label="Снять привязку: ${esc(nodes[0].title)}">×</button>`:''}</span>`;
+}
+function compactEditButton(act,attr){
+  return `<button type="button" class="btn sm ghost record-edit" data-act="${act}" ${attr} title="Изменить / связать" aria-label="Изменить / связать">${LGRIcons.glyph('edit','lg-glyph lg-glyph-small')}</button>`;
+}
 function recordRow(x){
-  const type=recordType(x.type);
-  return `<article class="entry personal-record" data-record-id="${esc(x.id)}"><div class="record-head">${recordGlyph(type)}<select class="inp sm record-category" data-ch="recordCategory" data-id="${esc(x.id)}" aria-label="Категория записи">${recordOptions(type)}</select><time class="small muted">${esc(fmtTime(x.t))}</time></div><div class="record-text">${esc(x.text)}</div><div class="row wrap record-links">${(x.nodeIds||[]).map(id=>D.node(id)).filter(Boolean).map(n=>`<span class="journal-node-chip"><button class="btn sm" data-act="sel" data-id="${esc(n.id)}">${esc(n.title)}</button><button class="btn sm ghost journal-node-unlink" data-act="recordUnlink" data-id="${esc(x.id)}" data-n="${esc(n.id)}" aria-label="Снять привязку: ${esc(n.title)}">×</button></span>`).join('')}<button class="btn sm ghost" data-act="inboxEdit" data-id="${esc(x.id)}">Изменить / связать</button></div></article>`;
+  const type=recordType(x.type), attr=`data-id="${esc(x.id)}"`;
+  return `<article class="entry personal-record compact-record" data-record-id="${esc(x.id)}">${recordGlyph(type)}<select class="inp sm record-category" data-ch="recordCategory" ${attr} aria-label="Категория записи" title="${esc(JOURNAL_TYPES[type])}">${recordOptions(type)}</select><button type="button" class="record-text" data-act="inboxEdit" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</button><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'inboxEdit',attr,'recordUnlink')}${compactEditButton('inboxEdit',attr)}</article>`;
 }
 const recordsForDay=date=>(D.s.inbox||[]).filter(x=>recordDate(x)===date).sort((a,b)=>b.t-a.t||b.id.localeCompare(a.id));
 const recordDayList=date=>unifiedJournalFeed('', '', date, false);
-function legacyJournalRow(date,x){return `<article class="entry"><div class="row">${recordGlyph(x.type)}<span class="small muted">${esc(JOURNAL_TYPES[recordType(x.type)])} · прежняя запись дня</span><button class="btn sm ghost" data-act="journalOpen" data-d="${esc(date)}">Открыть день</button></div><div class="record-text">${renderMentions(x.text)}</div><div class="row wrap">${journalNodeChips(x,date)}</div></article>`;}
+function legacyJournalRow(date,x){
+  const attr=`data-d="${esc(date)}"`, type=recordType(x.type);
+  return `<article class="entry compact-record legacy-record">${recordGlyph(type)}<span class="record-category record-static-category" title="Прежняя запись дня · ${esc(JOURNAL_TYPES[type])}">${esc(JOURNAL_TYPES[type])}</span><button type="button" class="record-text" data-act="journalOpen" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</button><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'journalNodes',attr)}${compactEditButton('journalOpen',attr)}</article>`;
+}
+function compactDiscoveryRow(x){
+  const attr=`data-id="${esc(x.id)}"`;
+  return `<article class="entry compact-record discovery-record">${recordGlyph('discovery')}<span class="record-category record-static-category" title="Что сегодня узнал нового">Открытие</span><button type="button" class="record-text" data-act="discoveryEdit" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</button><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'discoveryEdit',attr)}${compactEditButton('discoveryEdit',attr)}</article>`;
+}
 function unifiedJournalFeed(q,filter,day=null,group=true){
   const list=[
     ...(D.s.inbox||[]).map(x=>({date:recordDate(x),t:x.t,type:recordType(x.type),x,kind:'record'})),
     ...Object.entries(D.s.journal||{}).map(([date,x])=>({date,t:x.t||0,type:recordType(x.type),x,kind:'legacy'})),
     ...(D.s.discoveries||[]).map(x=>({date:x.date,t:x.t,type:'discovery',x,kind:'discovery'}))
   ].filter(r=>(!day||r.date===day)&&(!filter||r.type===filter)&&(!q||norm([JOURNAL_TYPES[r.type],r.x.text,r.x.source,r.x.application,...(r.x.tags||[]),...(r.x.nodeIds||[]).map(id=>D.node(id)?.title||'')].join(' ')).includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t);
-  let prev='';return list.map(r=>{const head=!group||prev===r.date?'':`<div class="section-title" data-lg-icon="journal">${esc(fmtDateY(r.date))}</div>`;prev=r.date;return head+(r.kind==='record'?recordRow(r.x):r.kind==='legacy'?legacyJournalRow(r.date,r.x):discoveryEntry(r.x,false));}).join('')||'<div class="empty">Записей нет</div>';
+  let prev='';return list.map(r=>{const head=!group||prev===r.date?'':`<div class="section-title" data-lg-icon="journal">${esc(fmtDateY(r.date))}</div>`;prev=r.date;return head+(r.kind==='record'?recordRow(r.x):r.kind==='legacy'?legacyJournalRow(r.date,r.x):compactDiscoveryRow(r.x));}).join('')||'<div class="empty">Записей нет</div>';
 }
 
 // Shared current-day detail: one implementation for the journal and dashboard.
