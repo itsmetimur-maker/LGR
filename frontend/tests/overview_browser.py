@@ -74,6 +74,10 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".ov-hero h2")).not_to_contain_text("Моя жизнь")
             expect(page.locator(".ov-hero h2")).to_contain_text(str(datetime.date.today().year))
             expect(page.locator(".ov-left .ov-opening + .ov-inbox")).to_be_visible()
+            page.locator('.ov-opening [data-act="recordNewDiscovery"]').click()
+            expect(page.locator("#recordType")).to_have_value("discovery")
+            page.locator("#recordType").select_option("entry")
+            page.locator('#navItems [data-v="overview"]').click()
             for width,height in [(1440,900),(1366,768),(1600,790)]:
                 page.set_viewport_size({"width":width,"height":height})
                 assert page.locator("#view").evaluate("(el)=>el.scrollHeight <= el.clientHeight+2"), (width,height)

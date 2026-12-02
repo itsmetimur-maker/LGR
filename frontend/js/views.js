@@ -28,7 +28,7 @@ function journalNodeControls(date){
 }
 
 function discoveryEntry(item, showDate=false){
-  return `<div class="entry" style="overflow-wrap:anywhere">
+  return `<div class="entry" style="overflow-wrap:anywhere"><div class="row small muted">${recordGlyph('discovery')}<span>Что сегодня узнал нового</span></div>
     ${showDate ? `<button class="btn sm" data-act="journalOpen" data-d="${esc(item.date)}">${fmtDateY(item.date)} →</button>` : ''}
     <div style="white-space:pre-wrap;margin:5px 0">${esc(item.text)}</div>
     ${item.source ? `<div class="muted small">Источник: ${esc(item.source)}</div>` : ''}
@@ -59,15 +59,15 @@ function recordRow(x){
   return `<article class="entry personal-record" data-record-id="${esc(x.id)}"><div class="record-head">${recordGlyph(type)}<select class="inp sm record-category" data-ch="recordCategory" data-id="${esc(x.id)}" aria-label="Категория записи">${recordOptions(type)}</select><time class="small muted">${esc(fmtTime(x.t))}</time></div><div class="record-text">${esc(x.text)}</div><div class="row wrap record-links">${(x.nodeIds||[]).map(id=>D.node(id)).filter(Boolean).map(n=>`<span class="journal-node-chip"><button class="btn sm" data-act="sel" data-id="${esc(n.id)}">${esc(n.title)}</button><button class="btn sm ghost journal-node-unlink" data-act="recordUnlink" data-id="${esc(x.id)}" data-n="${esc(n.id)}" aria-label="Снять привязку: ${esc(n.title)}">×</button></span>`).join('')}<button class="btn sm ghost" data-act="inboxEdit" data-id="${esc(x.id)}">Изменить / связать</button></div></article>`;
 }
 const recordsForDay=date=>(D.s.inbox||[]).filter(x=>recordDate(x)===date).sort((a,b)=>b.t-a.t||b.id.localeCompare(a.id));
-const recordDayList=date=>recordsForDay(date).map(recordRow).join('')||'<div class="muted small">Пока нет записей за этот день.</div>';
-function legacyJournalRow(date,x){return `<article class="entry"><div class="row">${recordGlyph(x.type)}<span class="small muted">${esc(JOURNAL_TYPES[recordType(x.type)])} · прежняя запись дня</span><button class="btn sm ghost" data-act="jDay" data-d="${esc(date)}">Открыть день</button></div><div class="record-text">${renderMentions(x.text)}</div><div class="row wrap">${journalNodeChips(x,date)}</div></article>`;}
-function unifiedJournalFeed(q,filter){
+const recordDayList=date=>unifiedJournalFeed('', '', date, false);
+function legacyJournalRow(date,x){return `<article class="entry"><div class="row">${recordGlyph(x.type)}<span class="small muted">${esc(JOURNAL_TYPES[recordType(x.type)])} · прежняя запись дня</span><button class="btn sm ghost" data-act="journalOpen" data-d="${esc(date)}">Открыть день</button></div><div class="record-text">${renderMentions(x.text)}</div><div class="row wrap">${journalNodeChips(x,date)}</div></article>`;}
+function unifiedJournalFeed(q,filter,day=null,group=true){
   const list=[
     ...(D.s.inbox||[]).map(x=>({date:recordDate(x),t:x.t,type:recordType(x.type),x,kind:'record'})),
     ...Object.entries(D.s.journal||{}).map(([date,x])=>({date,t:x.t||0,type:recordType(x.type),x,kind:'legacy'})),
     ...(D.s.discoveries||[]).map(x=>({date:x.date,t:x.t,type:'discovery',x,kind:'discovery'}))
-  ].filter(r=>(!filter||r.type===filter)&&(!q||norm([r.x.text,r.x.source,r.x.application,...(r.x.tags||[]),...(r.x.nodeIds||[]).map(id=>D.node(id)?.title||'')].join(' ')).includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t);
-  let prev='';return list.map(r=>{const head=prev===r.date?'':`<div class="section-title" data-lg-icon="journal">${esc(fmtDateY(r.date))}</div>`;prev=r.date;return head+(r.kind==='record'?recordRow(r.x):r.kind==='legacy'?legacyJournalRow(r.date,r.x):discoveryEntry(r.x,false));}).join('')||'<div class="empty">Записей нет</div>';
+  ].filter(r=>(!day||r.date===day)&&(!filter||r.type===filter)&&(!q||norm([JOURNAL_TYPES[r.type],r.x.text,r.x.source,r.x.application,...(r.x.tags||[]),...(r.x.nodeIds||[]).map(id=>D.node(id)?.title||'')].join(' ')).includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t);
+  let prev='';return list.map(r=>{const head=!group||prev===r.date?'':`<div class="section-title" data-lg-icon="journal">${esc(fmtDateY(r.date))}</div>`;prev=r.date;return head+(r.kind==='record'?recordRow(r.x):r.kind==='legacy'?legacyJournalRow(r.date,r.x):discoveryEntry(r.x,false));}).join('')||'<div class="empty">Записей нет</div>';
 }
 
 const Views = {
@@ -125,9 +125,7 @@ const Views = {
         <div class="card"><h3 data-lg-icon="journal">Записи дня <span class="sub">${recordsForDay(day).length}</span></h3>
           ${RecordComposer.html(day)}
           <div class="record-day-list">${recordDayList(day)}</div>
-          ${j?legacyJournalRow(day,D.s.journal[day]):''}
         </div>
-        <div class="card"><h3 data-lg-icon="discovery">Открытия дня</h3>${recordsForDay(day).filter(x=>x.type==='discovery').map(recordRow).join('')}${(D.s.discoveries||[]).filter(x=>x.date===day).map(x=>discoveryEntry(x)).join('')||''}</div>
         <div class="card"><h3 data-lg-icon="barrier">Требует внимания <button class="btn sm" style="margin-left:auto" data-act="review">Обзор недели</button></h3>
           ${risky.map(x => `<div class="task"><div class="t" data-act="sel" data-id="${x.g.id}"><b>${esc(x.g.title)}</b><div class="small muted">${esc(x.f.text)}</div></div>${fcPill(x.f)}</div>`).join('')}
           ${diags.map(d => `<div class="task"><span class="sw" style="background:var(--${d.sev==='bad'?'bad':d.sev==='warn'?'warn':'accent'})"></span><div class="t" data-act="diagShow" data-ids="${d.ids.join(',')}"><b>${esc(d.title)}</b></div></div>`).join('')}
@@ -260,7 +258,6 @@ const Views = {
           <div class="jmeta"><select class="inp sm" data-ch="jType" data-d="${d}" title="Тип записи">${Object.entries(JOURNAL_TYPES).map(([k, v]) => `<option value="${k}" ${(e?.type || Views.today.pending[d]?.type || 'entry') === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
             <input class="inp sm" style="flex:1;min-width:140px" data-ch="jTags" data-d="${d}" value="${esc((e?.tags || Views.today.pending[d]?.tags || []).join(', '))}" placeholder="теги через запятую: работа, стресс"></div>
           ${journalNodeControls(d)}</details>`:''}
-          <div class="section-title" data-lg-icon="discovery">Сохранённые открытия</div>${(D.s.discoveries||[]).filter(x=>x.date===d).map(x=>discoveryEntry(x)).join('')||'<div class="muted small">Нет отдельных открытий.</div>'}
           <div class="section-title" data-lg-icon="action">Отметки</div>
           ${checks.length ? checks.map(x => `<div class="lnk"><span class="nm" data-act="sel" data-id="${x.n.id}">${TYPES[x.n.type].icon} ${esc(x.n.title)}</span><span class="pill ${x.c.result==='done'?'good':x.c.result==='partial'?'warn':'bad'}">${({done:'сделано',partial:'частично',skip:'пропущено'})[x.c.result]}</span></div>`).join('') : '<div class="muted small">Нет отметок</div>'}
           <div class="section-title" data-lg-icon="metrics">Метрики</div>

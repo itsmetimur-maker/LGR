@@ -145,7 +145,7 @@
           </div></div>
           ${dailyIndicatorHtml(day)}
           <div class="ov-footer ov-plan-actions"><div class="row day-plan-actions">${dayCreateButton(day)}<button class="btn sm" data-act="overviewPlan">+ План дня</button></div>${link('metrics','Отметить метрики')}</div></section>
-        <section class="ov-card ov-opening"><div class="ov-head"><h3 data-lg-icon="discovery">Открытие дня</h3>${opening?`<button class="ov-link" data-act="${opening.kind==='record'?'inboxEdit':'discoveryEdit'}" data-id="${esc(opening.id)}">Открыть →</button>`:`<button class="ov-link" data-act="openDay" data-d="${esc(day)}">Записать →</button>`}</div>
+        <section class="ov-card ov-opening"><div class="ov-head"><h3 data-lg-icon="discovery">Открытие дня</h3>${opening?`<button class="ov-link" data-act="${opening.kind==='record'?'inboxEdit':'discoveryEdit'}" data-id="${esc(opening.id)}">Открыть →</button>`:`<button class="ov-link" data-act="recordNewDiscovery" data-d="${esc(day)}">Записать →</button>`}</div>
           ${opening?`<button class="ov-text ov-opening-text" data-act="${opening.kind==='record'?'inboxEdit':'discoveryEdit'}" data-id="${esc(opening.id)}" title="${esc(opening.text)}">${esc(short(opening.text,220))}</button>`:empty('Сегодня ещё нет записанных открытий.')}</section>
         <section class="ov-card ov-inbox"><div class="ov-head"><h3 data-lg-icon="inbox">Быстрая запись</h3><button class="ov-link" data-act="inboxAll">Все записи · ${inbox.length} →</button></div>
           <textarea class="inp ov-input" id="overviewInbox" maxlength="20000" rows="3" placeholder="Что пришло в голову?" aria-label="Новая входящая запись">${esc(this.draft)}</textarea>

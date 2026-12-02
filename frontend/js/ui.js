@@ -479,7 +479,7 @@ const IO = {
     const rows = [['дата', ...ms.map(m => `${m.title} (${m.unit})`)]]; [...dates].sort().forEach(d => rows.push([d, ...ms.map(m => D.metricVal(m.id, d) ?? '')]));
     download('﻿' + rows.map(r => r.map(c => /[;"\n]/.test(String(c)) ? `"${String(c).replace(/"/g,'""')}"` : c).join(';')).join('\n'), `lifegraph-metrics-${todayISO()}.csv`, 'text/csv'); },
   csvJournal(){ const rows = [['дата','запись','отметки','категория']]; const dates = new Set([...Object.keys(D.s.journal), ...Object.keys(D.s.checks).map(k => k.split('|')[0])]);
-    [...dates].sort().forEach(d => rows.push([d, D.s.journal[d]?.text || '', Object.entries(D.s.checks).filter(([k]) => k.startsWith(d+'|')).map(([k,c]) => `${D.node(k.split('|')[1])?.title}: ${c.result}`).join(', ')]));
+    [...dates].sort().forEach(d => rows.push([d, D.s.journal[d]?.text || '', Object.entries(D.s.checks).filter(([k]) => k.startsWith(d+'|')).map(([k,c]) => `${D.node(k.split('|')[1])?.title}: ${c.result}`).join(', '),D.s.journal[d]?JOURNAL_TYPES[recordType(D.s.journal[d].type)]:'']));
     for(const x of D.s.inbox||[])rows.push([recordDate(x),x.text,'',JOURNAL_TYPES[recordType(x.type)]]);
     for(const x of D.s.discoveries||[])rows.push([x.date,x.text,'',JOURNAL_TYPES.discovery]);
     download('﻿' + rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(';')).join('\n'), `lifegraph-journal-${todayISO()}.csv`, 'text/csv'); },
@@ -510,6 +510,7 @@ const Act = {
   inboxAdd: () => {const input=$('#overviewInbox');if(!input)return;const value=input.value;if(!value.trim()){input.focus();return;}Views.overview.draft='';if(!Ops.saveInbox(value)){Views.overview.draft=value;toast('Введите непустую запись до 20000 символов','bad');return;}$('#overviewInbox')?.focus();toast('Запись добавлена',null,true);},
   inboxEdit: d=>UI.inboxEdit(d.id),
   recordAdd: d=>RecordComposer.add(d.d),
+  recordNewDiscovery: d=>{const date=d.d||todayISO();RecordComposer.state(date).type='discovery';App.setView('today');App.day=date;App.renderView();$('#journalBox')?.focus();},
   recordUnlink: d=>{const x=D.s.inbox.find(x=>x.id===d.id);if(x)Ops.saveInbox(x.text,x.id,{nodeIds:(x.nodeIds||[]).filter(id=>id!==d.n)});},
   reflectNote: d=>{Views.reflection.selected=d.id;App.setView('reflection');},
   developSkill: d=>{Views.development.selected=d.id;App.setView('development');},
