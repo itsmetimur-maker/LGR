@@ -5,7 +5,7 @@
   --font: system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
 }
 html[data-theme=dark]{
-  --bg:#141416; --surface:#1d1d20; --surface2:#26262a; --text:#bfc1c7; --muted:#9da0a8; --faint:#858890;
+  --bg:#141416; --surface:#1d1d20; --surface2:#26262a; --text:#a3a6ae; --muted:#8d919a; --faint:#7c8089;
   --border:#313136; --accent:#6b93ff; --accent-weak:rgba(107,147,255,.16); --good:#4cc38a; --warn:#f0ad3c; --bad:#f06a80;
   --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 16px rgba(0,0,0,.35);
 }
@@ -449,6 +449,6 @@ html[data-theme=dark] .scale button.on,
 html[data-theme=dark] .msg.me .bub,
 html[data-theme=dark] .tick.done,
 html[data-theme=dark] .tick.partial{color:#18202c}
-html[data-theme=dark] .toast{color:#c6c8ce}
+html[data-theme=dark] .toast{color:#a3a6ae}
 html[data-theme=dark] input::placeholder,
 html[data-theme=dark] textarea::placeholder{color:var(--faint);opacity:1}
