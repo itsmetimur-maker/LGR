@@ -469,3 +469,21 @@ html[data-theme=dark] textarea::placeholder{color:var(--faint);opacity:1}
 #cloudQuick[data-sync-state=busy]{color:#fff;background:#3e679d;border-color:#3e679d;opacity:1;cursor:progress}
 html[data-theme=dark] #cloudQuick{color:#d5d9de}
 #cloudQuick:not(:disabled):hover{filter:brightness(1.12)}
+
+/* Shared monochrome section pictograms, independent of graph/status colours. */
+.lg-glyph{display:inline-block;width:20px;height:20px;vertical-align:middle;flex:none;color:var(--muted)}
+.lg-glyph-small{width:16px;height:16px}
+[data-lg-icon]::before{content:"";display:inline-block;width:var(--lg-icon-size,20px);height:var(--lg-icon-size,20px);flex:none;vertical-align:middle;background-color:var(--muted);mask:var(--lg-icon-mask) center/contain no-repeat;-webkit-mask:var(--lg-icon-mask) center/contain no-repeat}
+h3[data-lg-icon],h4[data-lg-icon],.section-title[data-lg-icon],.chat-heading b[data-lg-icon]{display:flex;align-items:center;gap:8px;min-width:0}
+.section-title[data-lg-icon],h4[data-lg-icon]{--lg-icon-size:16px}
+#viewTitle{display:flex;align-items:center;gap:8px;min-width:0}
+#viewTitle .lg-glyph{width:24px;height:24px}
+.nav-item .ic{width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;flex:none;--lg-icon-size:20px}
+.nav-item .lg-glyph,.nav-item .ic::before{color:inherit}
+.nav-item.active .lg-glyph{color:var(--muted)}
+.ov-head h3[data-lg-icon]{gap:7px}
+.ov-head h3[data-lg-icon]::before{--lg-icon-size:20px}
+.ov-toolbar a[data-lg-icon],.ov-head a[data-lg-icon],.ov-footer a[data-lg-icon]{display:inline-flex;align-items:center;gap:4px;--lg-icon-size:14px}
+.btn[data-lg-icon]{--lg-icon-size:16px}
+#cloudQuick[data-lg-icon]::before{background-color:currentColor}
+@media(max-height:850px){.ov-head h3[data-lg-icon]::before{--lg-icon-size:18px}}

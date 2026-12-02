@@ -14,14 +14,14 @@
     <div id="navItems"></div>
     <div class="nav-spacer"></div>
     <div class="nav-foot">
-      <button class="nav-item nav-secondary" data-act="view" data-v="settings" title="Настройки и данные"><span class="ic">⚙</span><span class="lbl">Настройки</span></button>
-      <button class="nav-item" data-act="quick"><span class="ic">⌘</span><span class="lbl">Быстрый ввод</span><span class="kbd">Ctrl+B (И)</span></button>
+      <button class="nav-item nav-secondary" data-act="view" data-v="settings" title="Настройки и данные"><span class="ic" data-lg-icon="settings" aria-hidden="true"></span><span class="lbl">Настройки</span></button>
+      <button class="nav-item" data-act="quick"><span class="ic" data-lg-icon="quick" aria-hidden="true"></span><span class="lbl">Быстрый ввод</span><span class="kbd">Ctrl+B (И)</span></button>
       <div class="row" style="padding:0 6px"><button class="btn sm" id="undoBtn" data-act="undo">↶ Отменить</button><button class="btn sm" id="redoBtn" data-act="redo">↷</button></div>
       <div class="save-state" id="saveState"></div>
     </div>
   </nav>
   <main id="main">
-    <header id="topbar"><h1 id="viewTitle"></h1><div id="toolbar"></div><button class="btn sm" id="cloudQuick" data-act="cloudPublish" title="Сохранить текущие записи и отправить зашифрованный снимок в облачную папку">↻ Синхронизация</button><button class="btn sm help-button" data-act="help" title="Справка · Alt + наведение" aria-label="Справка LifeGraph">? Справка</button><button class="btn sm help-button" data-act="helpGraph" title="Граф справки">Граф справки</button></header>
+    <header id="topbar"><h1 id="viewTitle"></h1><div id="toolbar"></div><button class="btn sm" id="cloudQuick" data-lg-icon="sync" data-act="cloudPublish" title="Сохранить текущие записи и отправить зашифрованный снимок в облачную папку">Синхронизация</button><button class="btn sm help-button" data-act="help" data-lg-icon="help" title="Справка · Alt + наведение" aria-label="Справка LifeGraph">Справка</button><button class="btn sm help-button" data-act="helpGraph" data-lg-icon="graph" title="Граф справки">Граф справки</button></header>
     <section id="view"></section>
     <div id="graphWrap">
       <div id="cy"></div>
@@ -45,7 +45,7 @@
   <aside id="panel"></aside>
   <aside id="chat" aria-label="ИИ-ассистент">
     <div class="chat-head">
-      <div class="chat-heading"><b>ИИ-ассистент</b><span id="chatContext" class="chat-context">Сегодня</span></div>
+      <div class="chat-heading"><b data-lg-icon="ai">ИИ-ассистент</b><span id="chatContext" class="chat-context">Сегодня</span></div>
       <div class="chat-controls">
         <button class="btn sm ghost chat-expand" data-act="chatExpand" title="Изменить ширину панели" aria-label="Изменить ширину панели">↔</button>
         <button class="btn sm ghost chat-collapse" data-act="chatTog" title="Свернуть панель" aria-label="Свернуть панель">‹</button>
@@ -63,6 +63,7 @@
 <script src="vendor/cose-base.js"></script>
 <script src="vendor/cytoscape-fcose.js"></script>
 <script src="vendor/cytoscape.min.js"></script>
+<script src="js/icons.js"></script>
 <script src="js/data.js"></script>
 <script src="js/server.js"></script>
 <script src="js/analytics.js"></script>

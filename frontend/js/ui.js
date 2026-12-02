@@ -22,7 +22,7 @@ const App = {
     try { await Store.load(); }
     catch(e){ document.body.innerHTML = `<div class="empty" style="padding:60px">Не удалось загрузить данные с сервера: ${esc(e.message)}.<br>Проверьте, что окно сервера LifeGraph открыто, и обновите страницу (F5).</div>`; return; }
     this.applyTheme();
-    $('#navItems').innerHTML = PRIMARY_VIEWS.map((v, i) => `<button class="nav-item" data-act="view" data-v="${v}" title="${NAV[v][1]}"><span class="ic">${NAV[v][0]}</span><span class="lbl">${NAV[v][1]}</span><span class="kbd">${i+1}</span></button>`).join('');
+    $('#navItems').innerHTML = PRIMARY_VIEWS.map((v, i) => `<button class="nav-item" data-act="view" data-v="${v}" title="${NAV[v][1]}"><span class="ic" aria-hidden="true">${LGRIcons.glyph(v)}</span><span class="lbl">${NAV[v][1]}</span><span class="kbd">${i+1}</span></button>`).join('');
     Graph.init();
     Store.on(kind => this.onChange(kind));
     Graph.needsLayout = true; Graph.sync();
@@ -51,7 +51,7 @@ const App = {
   },
   renderView(){
     const V = Views[this.view];
-    $('#viewTitle').textContent = V.title; $('#toolbar').innerHTML = V.toolbar ? V.toolbar() : '';
+    $('#viewTitle').innerHTML = LGRIcons.glyph(this.view)+'<span>'+esc(V.title)+'</span>'; $('#toolbar').innerHTML = V.toolbar ? V.toolbar() : '';
     if (this.view === 'graph') { Views.graph.after?.(); this.bindGraphSearch(); return; }
     const sc = $('#view').scrollTop;
     const active=document.activeElement, restoreInbox=this.view==='overview'&&active?.id==='overviewInbox';
@@ -99,9 +99,10 @@ const App = {
     if(cloud){
       const disabled=Store.memoryOnly||!Store.server;
       const state=disabled?'idle':Server.cloudPublishing?'busy':Server.cloudIndicator;
-      const labels={idle:'↻ Проверить обмен',dirty:'● Есть изменения',busy:'↻ Обмен…',ok:'✓ Снимок отправлен',error:'! Ошибка обмена'};
+      const labels={idle:'Проверить обмен',dirty:'Есть изменения',busy:'Обмен…',ok:'Снимок отправлен',error:'Ошибка обмена'};
       cloud.dataset.syncState=state;
       cloud.textContent=labels[state]||labels.idle;
+      cloud.dataset.lgIcon=({idle:'sync',dirty:'history',busy:'sync',ok:'action',error:'barrier'})[state]||'sync';
       cloud.title=disabled?'Синхронизация недоступна в этом режиме.':state==='busy'?'Сохранение и отправка снимка…':(Server.cloudMessage||'Отправить зашифрованный снимок в облачную папку.');
       cloud.setAttribute('aria-label',cloud.textContent+'. '+cloud.title);
       cloud.disabled=!!(disabled||Server.cloudPublishing);
@@ -124,10 +125,10 @@ const Panel = {
     const diags = Analytics.diagnostics();
     return `<h2>LifeGraph</h2><div class="muted small" style="margin-bottom:12px">Выберите узел на графе или в списке, чтобы увидеть и изменить его свойства.</div>
       <div class="card" style="padding:10px 12px"><dl class="kv">${counts.map(([t, c]) => `<dt>${TYPES[t].icon} ${TYPES[t].label}</dt><dd>${c}</dd>`).join('')}<dt>Связей</dt><dd>${D.edges().length}</dd></dl></div>
-      <div class="section-title">Слабые места</div>
+      <div class="section-title" data-lg-icon="barrier">Слабые места</div>
       ${diags.slice(0, 6).map(d => `<div class="lnk"><span class="sw" style="background:var(--${d.sev==='bad'?'bad':d.sev==='warn'?'warn':'accent'})"></span><span class="nm" data-act="diagShow" data-ids="${d.ids.join(',')}" title="${esc(d.text)}">${esc(d.title)}</span></div>`).join('') || '<div class="muted small">Не найдено</div>'}
       ${diags.length > 6 ? `<a href="#" data-act="view" data-v="analytics" class="small">Все ${diags.length} →</a>` : ''}
-      <div class="section-title">Быстрые действия</div>
+      <div class="section-title" data-lg-icon="quick">Быстрые действия</div>
       <div class="row wrap"><button class="btn sm" data-act="quick">Быстрый ввод · Ctrl+B (И)</button><button class="btn sm" data-act="new" data-type="goal">+ Цель</button><button class="btn sm" data-act="chatFocus">Спросить ИИ · /</button></div>
       <div class="explain" style="margin-top:14px">Легенда графа: форма — тип узла, цвет — сфера, размер — влияние, заливка — прогресс. Сплошная стрелка — «влияет +», красный пунктир — «ослабляет», точки — «требует», синий пунктир — «измеряет».</div>`;
   },
@@ -234,11 +235,11 @@ const Panel = {
   hist(n){
     const items = D.s.log.filter(l => (l.ids || []).includes(n.id));
     const observations = Object.entries(D.s.journal).filter(([, e]) => (e.nodeIds || []).includes(n.id)).sort((a,b) => b[0].localeCompare(a[0]));
-    const linked = `<div class="section-title">Связанные записи журнала ${observations.length ? '· ' + observations.length : ''}</div>` +
+    const linked = `<div class="section-title" data-lg-icon="journal">Связанные записи журнала ${observations.length ? '· ' + observations.length : ''}</div>` +
       (observations.slice(0, 20).map(([date, e]) => `<div class="entry"><button class="btn sm" data-act="journalOpen" data-d="${esc(date)}">${fmtDateY(date)} →</button><div style="white-space:pre-wrap;margin-top:5px">${esc(e.text.length > 240 ? e.text.slice(0,240) + '…' : e.text)}</div></div>`).join('') || '<div class="muted small">Нет связанных записей. Привязка необязательна.</div>') +
       (observations.length > 20 ? '<div class="muted small">Показаны 20 последних записей. Остальные доступны в журнале по названию элемента.</div>' : '');
     const revisions = [...(n.semanticHistory || [])].sort((a,b) => b.date.localeCompare(a.date) || b.t-a.t);
-    const evolution = `<div class="section-title">Смысловые изменения ${revisions.length ? '· '+revisions.length : ''}</div>
+    const evolution = `<div class="section-title" data-lg-icon="history">Смысловые изменения ${revisions.length ? '· '+revisions.length : ''}</div>
       ${n.archived ? '' : `<button class="btn sm" data-act="semanticChange" data-id="${esc(n.id)}">+ Зафиксировать изменение</button>`}
       <div class="muted small" style="margin:6px 0">Изменения, которые вы сами отметили как значимые. Обычная правка текста не создаёт такую запись.</div>` +
       (revisions.map(r => `<div class="entry"><b>${fmtDateY(r.date)}</b>
@@ -248,8 +249,8 @@ const Panel = {
         ${r.source ? `<details style="margin-top:8px"><summary class="small">Основание · ${fmtDateY(r.source.date)}</summary><div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(r.source.text)}</div>${D.s.journal[r.source.date]?.text === r.source.text ? `<button class="btn sm" data-act="journalOpen" data-d="${esc(r.source.date)}">Открыть запись →</button>` : '<div class="faint small">Сохранённый текст на момент фиксации; исходная запись изменена или удалена.</div>'}</details>` : ''}
         <div class="faint small" style="margin-top:5px">Зафиксировано ${fmtTime(r.t)}</div></div>`).join('') || '<div class="muted small">Пока нет смысловых изменений.</div>');
     const discoveries = (D.s.discoveries || []).filter(x=>(x.nodeIds || []).includes(n.id)).sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t);
-    const learned = '<div class="section-title">Связанные открытия</div>' + (discoveries.slice(0,20).map(x=>discoveryEntry(x,true)).join('') || '<div class="muted small">Нет связанных открытий.</div>') + (discoveries.length>20 ? '<div class="faint small">Показаны 20 последних. Остальные доступны в журнале по названию элемента.</div>' : '');
-    return evolution + linked + learned + '<div class="section-title">Техническая история узла</div>' + (items.map(l => `<div class="log-item"><time>${fmtTime(l.t)}</time><span>${l.origin==='ai'?'<span class="pill acc">ИИ</span> ':''}${esc(l.label)}</span></div>`).join('') || '<div class="muted small">Изменений пока нет. Здесь появляется каждое действие с этим узлом — включая изменения, сделанные через ИИ-чат.</div>');
+    const learned = '<div class="section-title" data-lg-icon="discovery">Связанные открытия</div>' + (discoveries.slice(0,20).map(x=>discoveryEntry(x,true)).join('') || '<div class="muted small">Нет связанных открытий.</div>') + (discoveries.length>20 ? '<div class="faint small">Показаны 20 последних. Остальные доступны в журнале по названию элемента.</div>' : '');
+    return evolution + linked + learned + '<div class="section-title" data-lg-icon="history">Техническая история узла</div>' + (items.map(l => `<div class="log-item"><time>${fmtTime(l.t)}</time><span>${l.origin==='ai'?'<span class="pill acc">ИИ</span> ':''}${esc(l.label)}</span></div>`).join('') || '<div class="muted small">Изменений пока нет. Здесь появляется каждое действие с этим узлом — включая изменения, сделанные через ИИ-чат.</div>');
   },
   edge(e){
     if (!e) return this.overview(); const a = D.node(e.source), b = D.node(e.target);
@@ -282,7 +283,7 @@ const UI = {
       <label class="fld"><span>Что узнал нового?</span><textarea class="inp" id="discEditText" rows="4" maxlength="20000" autofocus>${esc(item.text)}</textarea></label>
       <label class="fld"><span>Источник (необязательно)</span><input class="inp" id="discSource" maxlength="2000" value="${esc(item.source || '')}" placeholder="Книга, автор, разговор, собственное наблюдение"></label>
       <label class="fld"><span>Применение / результат (необязательно)</span><textarea class="inp" id="discApplication" rows="3" maxlength="4000" placeholder="Как можно использовать? Что уже попробовал, что получилось?">${esc(item.application || '')}</textarea></label>
-      <div class="section-title">Связанные элементы (необязательно)</div>
+      <div class="section-title" data-lg-icon="graph">Связанные элементы (необязательно)</div>
       <input class="inp" id="discSearch" placeholder="Найти элемент…">
       <div id="discOptions" style="max-height:150px;overflow:auto;margin-top:8px"></div>
       <div id="discError" class="small" style="color:var(--bad)"></div>
@@ -425,7 +426,7 @@ const UI = {
       const v = inp.value; const p = parse(v); items = [];
       if (p && p.title) items.push({kind:'create', p, label: `Создать: ${TYPES[p.type].icon} <b>${esc(p.title)}</b> <span class="faint">${TYPES[p.type].short}${p.parent ? ' → ' + esc(p.parent.title) : ''}${p.tags.length ? ' · #' + p.tags.map(esc).join(' #') : ''}${p.imp ? ' · важность ' + p.imp : ''}${p.due ? ' · до ' + fmtDate(p.due) : ''}</span>`});
       else if (v.trim()) { D.findByTitle(v).slice(0, 8).forEach(x => items.push({kind:'go', id: x.n.id, label: `${icon(x.n)} ${esc(x.n.title)} <span class="faint small">${TYPES[x.n.type].short}</span>`})); items.push({kind:'chat', label: `Спросить ИИ-чат: «${esc(v)}»`}); }
-      else VIEW_ORDER.forEach((vv, i) => items.push({kind:'view', v: vv, label: `${NAV[vv][0]} Перейти: ${NAV[vv][1]} <span class="faint small">${i<PRIMARY_VIEWS.length?i+1:''}</span>`}));
+      else VIEW_ORDER.forEach((vv, i) => items.push({kind:'view', v: vv, label: `${LGRIcons.glyph(vv,'lg-glyph lg-glyph-small')} Перейти: ${NAV[vv][1]} <span class="faint small">${i<PRIMARY_VIEWS.length?i+1:''}</span>`}));
       idx = Math.min(idx, items.length - 1); if (idx < 0) idx = 0;
       $('#qkList').innerHTML = items.map((it, i) => `<div class="qk-item ${i===idx?'on':''}" data-qi="${i}">${it.label}</div>`).join('');
       $$('[data-qi]').forEach(el => el.onclick = () => { idx = +el.dataset.qi; run(); });
@@ -622,7 +623,7 @@ const Act = {
     }
   },
   manualSnapshotExport: () => {
-    UI.open('<h3>Выгрузить снимок БД</h3><p class="small muted">Полная база будет зашифрована. Придумайте пароль не менее 12 символов и сохраните его для импорта.</p><label class="fld"><span>Пароль</span><input id="manualPassword" class="inp" type="password" maxlength="1024" autocomplete="new-password"></label><label class="fld"><span>Повторите пароль</span><input id="manualRepeat" class="inp" type="password" maxlength="1024" autocomplete="new-password"></label><div id="manualError" role="alert" class="small" style="color:var(--bad)"></div><div class="actions"><button class="btn" data-close>Отмена</button><button id="manualGo" class="btn primary">Выгрузить</button></div>');
+    UI.open('<h3 data-lg-icon="backup">Выгрузить снимок БД</h3><p class="small muted">Полная база будет зашифрована. Придумайте пароль не менее 12 символов и сохраните его для импорта.</p><label class="fld"><span>Пароль</span><input id="manualPassword" class="inp" type="password" maxlength="1024" autocomplete="new-password"></label><label class="fld"><span>Повторите пароль</span><input id="manualRepeat" class="inp" type="password" maxlength="1024" autocomplete="new-password"></label><div id="manualError" role="alert" class="small" style="color:var(--bad)"></div><div class="actions"><button class="btn" data-close>Отмена</button><button id="manualGo" class="btn primary">Выгрузить</button></div>');
     const go=$('#manualGo'),err=$('#manualError');
     go.onclick=async()=>{const p=$('#manualPassword').value;if(p.length<12||p!==$('#manualRepeat').value){err.textContent='Пароли должны совпадать и содержать не менее 12 символов.';return;}go.disabled=true;err.textContent='';try{await Server.manualExport(p);if(go.isConnected){UI.close();toast('Снимок подготовлен к скачиванию');}}catch(e){err.textContent=e.message;}finally{go.disabled=false;}};
   },
@@ -630,9 +631,9 @@ const Act = {
     try{const s=await Server.manualStatus();
       if(s.sessionEnabled)return toast('Закройте сеанс облачной синхронизации и запустите start.bat.','bad');
       if(s.pending.created)return toast('Уже подготовлен импорт. Примените или отмените его.','bad');
-      UI.open(`<h3>Загрузить снимок БД</h3><p class="small">Импорт заменит всю локальную базу, а не объединит записи. Прежняя база будет сохранена отдельно. Выберите файл и введите пароль, которым он зашифрован.</p><label class="fld"><span>Файл .lgrsync</span><input id="manualFile" class="inp" type="file" accept=".lgrsync"></label><label class="fld"><span>Пароль снимка</span><input id="manualPassword" class="inp" type="password" maxlength="1024" autocomplete="off"></label>${s.linked?'<label class="chk"><input id="manualDetach" type="checkbox"> Отключить общую облачную историю на этом ПК (файлы истории останутся в облаке)</label>':''}<label class="chk"><input id="manualConfirm" type="checkbox"> Подтверждаю замену локальной базы при следующем обычном запуске</label><div id="manualError" class="small" role="alert" style="color:var(--bad)"></div><div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="manualGo">Проверить и подготовить</button></div>`);
+      UI.open(`<h3 data-lg-icon="upload">Загрузить снимок БД</h3><p class="small">Импорт заменит всю локальную базу, а не объединит записи. Прежняя база будет сохранена отдельно. Выберите файл и введите пароль, которым он зашифрован.</p><label class="fld"><span>Файл .lgrsync</span><input id="manualFile" class="inp" type="file" accept=".lgrsync"></label><label class="fld"><span>Пароль снимка</span><input id="manualPassword" class="inp" type="password" maxlength="1024" autocomplete="off"></label>${s.linked?'<label class="chk"><input id="manualDetach" type="checkbox"> Отключить общую облачную историю на этом ПК (файлы истории останутся в облаке)</label>':''}<label class="chk"><input id="manualConfirm" type="checkbox"> Подтверждаю замену локальной базы при следующем обычном запуске</label><div id="manualError" class="small" role="alert" style="color:var(--bad)"></div><div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="manualGo">Проверить и подготовить</button></div>`);
       const go=$('#manualGo'),err=$('#manualError');
-      go.onclick=async()=>{const file=$('#manualFile').files[0],p=$('#manualPassword').value,detach=!!$('#manualDetach')?.checked;if(!file||!file.name.toLowerCase().endsWith('.lgrsync')||p.length<12||!$('#manualConfirm').checked||(s.linked&&!detach)){err.textContent='Выберите снимок, введите пароль и подтвердите замену.';return;}go.disabled=true;err.textContent='';try{const m=await Server.manualImport(file,p,detach);if(go.isConnected){UI.open(`<h3>Снимок проверен</h3><p>Дата: ${esc(m.created)}. Узлов: ${esc(m.counts.nodes)}, связей: ${esc(m.counts.edges)}.</p><p>Закройте все вкладки LGR, остановите сервер и запустите start.bat. До перезапуска база не изменится.</p><div class="actions"><button class="btn" data-act="manualSnapshotCancel">Отменить импорт</button><button class="btn primary" data-close>Понятно</button></div>`);Views.settings.manualSnapshotCard();}}catch(e){err.textContent=e.message;}finally{go.disabled=false;}};
+      go.onclick=async()=>{const file=$('#manualFile').files[0],p=$('#manualPassword').value,detach=!!$('#manualDetach')?.checked;if(!file||!file.name.toLowerCase().endsWith('.lgrsync')||p.length<12||!$('#manualConfirm').checked||(s.linked&&!detach)){err.textContent='Выберите снимок, введите пароль и подтвердите замену.';return;}go.disabled=true;err.textContent='';try{const m=await Server.manualImport(file,p,detach);if(go.isConnected){UI.open(`<h3 data-lg-icon="action">Снимок проверен</h3><p>Дата: ${esc(m.created)}. Узлов: ${esc(m.counts.nodes)}, связей: ${esc(m.counts.edges)}.</p><p>Закройте все вкладки LGR, остановите сервер и запустите start.bat. До перезапуска база не изменится.</p><div class="actions"><button class="btn" data-act="manualSnapshotCancel">Отменить импорт</button><button class="btn primary" data-close>Понятно</button></div>`);Views.settings.manualSnapshotCard();}}catch(e){err.textContent=e.message;}finally{go.disabled=false;}};
     }catch(e){toast(e.message,'bad');}
   },
   manualSnapshotCancel: async () => {try{await Server.manualCancel();UI.close();Views.settings.manualSnapshotCard();toast('Импорт отменён. База не изменена.');}catch(e){toast(e.message,'bad');}},
@@ -640,13 +641,13 @@ const Act = {
     try {
       const c=await Server.cloudStatus();
       if(c.sessionEnabled||c.linked) return toast('Папка уже связана с общей историей. Изменение запрещено.', 'bad');
-      UI.open(`<h3>Облачная папка LifeGraph</h3><p class="small muted">Создайте отдельную папку в Яндекс Диске, Google Диске или Dropbox. Она должна быть доступна на обоих ПК и храниться локально. Укажите полный путь на этом компьютере.</p><label class="fld"><span>Путь к папке</span><input class="inp" id="cloudFolder" data-help="cloudFolder" value="${esc(c.folder)}" placeholder="Например, D:\\YandexDisk\\LifeGraph-Sync" autofocus></label><div class="small muted">Сохраняется только локальная настройка. База не передаётся, пароль здесь не требуется.</div><div id="cloudConfigError" role="alert" class="small" style="color:var(--bad);margin-top:8px"></div><div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="cloudConfigSave" data-help="cloudConfigure">Сохранить</button></div>`);
+      UI.open(`<h3 data-lg-icon="sync">Облачная папка LifeGraph</h3><p class="small muted">Создайте отдельную папку в Яндекс Диске, Google Диске или Dropbox. Она должна быть доступна на обоих ПК и храниться локально. Укажите полный путь на этом компьютере.</p><label class="fld"><span>Путь к папке</span><input class="inp" id="cloudFolder" data-help="cloudFolder" value="${esc(c.folder)}" placeholder="Например, D:\\YandexDisk\\LifeGraph-Sync" autofocus></label><div class="small muted">Сохраняется только локальная настройка. База не передаётся, пароль здесь не требуется.</div><div id="cloudConfigError" role="alert" class="small" style="color:var(--bad);margin-top:8px"></div><div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="cloudConfigSave" data-help="cloudConfigure">Сохранить</button></div>`);
       const save=$('#cloudConfigSave'),input=$('#cloudFolder'),error=$('#cloudConfigError');
       save.onclick=async()=>{save.disabled=true;error.textContent='';try{await Server.cloudConfigure(input.value);if(!save.isConnected)return;UI.close();toast('Облачная папка настроена');Views.settings.cloudCard();}catch(e){if(error.isConnected)error.textContent=e.message;}finally{save.disabled=false;}};
     }catch(e){toast(e.message,'bad');}
   },
   cloudInstructions: () => {
-    UI.open('<h3>Синхронизация между компьютерами</h3><div class="small" style="line-height:1.6"><p><b>Первое подключение.</b> Закройте LGR после сохранения. На обоих ПК откройте <code>start-sync.bat</code>. На ПК с основной базой выберите создание общей истории, на другом — подключение к существующей. Укажите одну общую папку и используйте один пароль. Если базы различаются, автоматической замены не будет; сравните их и сохраните резервные копии.</p><p><b>Обычная работа.</b> Дождитесь загрузки файлов облачным клиентом, запустите <code>.\\start-sync.bat --port 8801</code>. Перед остановкой проверьте статус сохранения, закройте вкладки, нажмите Ctrl+C в консоли. Дождитесь завершения обмена и доставки файлов перед работой на другом ПК.</p><p><b>При конфликте.</b> Не удаляйте снимки и не заменяйте базу вручную. Все ветви сохраняются. Обычный start.bat позволяет работать локально без обмена. Автоматическое объединение пока не реализовано.</p><p>Полная инструкция: docs/cloud-sync.md. Облачный статус не подтверждает доставку на другой ПК.</p></div><div class="actions"><button class="btn" data-close>Закрыть</button></div>');
+    UI.open('<h3 data-lg-icon="sync">Синхронизация между компьютерами</h3><div class="small" style="line-height:1.6"><p><b>Первое подключение.</b> Закройте LGR после сохранения. На обоих ПК откройте <code>start-sync.bat</code>. На ПК с основной базой выберите создание общей истории, на другом — подключение к существующей. Укажите одну общую папку и используйте один пароль. Если базы различаются, автоматической замены не будет; сравните их и сохраните резервные копии.</p><p><b>Обычная работа.</b> Дождитесь загрузки файлов облачным клиентом, запустите <code>.\\start-sync.bat --port 8801</code>. Перед остановкой проверьте статус сохранения, закройте вкладки, нажмите Ctrl+C в консоли. Дождитесь завершения обмена и доставки файлов перед работой на другом ПК.</p><p><b>При конфликте.</b> Не удаляйте снимки и не заменяйте базу вручную. Все ветви сохраняются. Обычный start.bat позволяет работать локально без обмена. Автоматическое объединение пока не реализовано.</p><p>Полная инструкция: docs/cloud-sync.md. Облачный статус не подтверждает доставку на другой ПК.</p></div><div class="actions"><button class="btn" data-close>Закрыть</button></div>');
   },
   srvBackup: async () => { try { const r = await Server.backup(); toast('Резервная копия создана: ' + r.file); App.renderView(); } catch(e) { toast('Не удалось: ' + e.message, 'bad'); } },
   demo: async () => { if (await UI.confirm('Заменить текущие данные демо-данными? Можно отменить через Ctrl+Z.', 'Загрузить')) { Store.replace(makeDemo(), 'Загружены демо-данные'); Graph.sync({layout:true}); } },

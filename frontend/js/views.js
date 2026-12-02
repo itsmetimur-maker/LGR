@@ -88,23 +88,23 @@ const Views = {
         <div style="text-align:right"><div class="progress-ring">${doneCnt}<span class="muted" style="font-size:16px"> / ${items.length}</span></div><div class="muted small">выполнено</div></div>
       </div>
       <div class="grid2">
-        <div class="card"><h3>План дня <span class="sub">${habits.length} привыч. · ${actions.length} действ.</span></h3>
+        <div class="card"><h3 data-lg-icon="action">План дня <span class="sub">${habits.length} привыч. · ${actions.length} действ.</span></h3>
           ${items.length ? items.map(row).join('') : '<div class="empty">На этот день ничего не запланировано</div>'}
           <div class="row wrap" style="margin-top:10px"><button class="btn sm primary" data-act="planDay">+ Составить план списком</button><button class="btn sm" data-act="new" data-type="action" data-due="${day}">+ Действие</button><button class="btn sm" data-act="new" data-type="habit">+ Привычка</button></div>
         </div>
-        <div class="card day-metrics"><h3>Метрики дня <span class="sub">вводятся за ${fmtDate(day)}</span></h3>
+        <div class="card day-metrics"><h3 data-lg-icon="metrics">Метрики дня <span class="sub">вводятся за ${fmtDate(day)}</span></h3>
           ${metrics.filter(m => m.daily !== false).map(mrow).join('')}
           <details style="margin-top:8px"><summary class="muted small" style="cursor:pointer">Нерегулярные метрики (${metrics.filter(m => m.daily === false).length})</summary>${metrics.filter(m => m.daily === false).map(mrow).join('')}</details>
         </div>
-        <div class="card"><h3>Запись дня <span class="sub">@ — упомянуть узел</span></h3>
+        <div class="card"><h3 data-lg-icon="journal">Запись дня <span class="sub">@ — упомянуть узел</span></h3>
           <div style="position:relative"><textarea class="inp" id="journalBox" rows="6" placeholder="Что получилось, что помешало, что заметил…">${esc(j)}</textarea><div id="mentionBox" class="qk-list" style="position:absolute;z-index:5;background:var(--surface);border:1px solid var(--border);border-radius:8px;display:none;box-shadow:var(--shadow);min-width:240px"></div></div>
           <div class="jmeta"><select class="inp sm" data-ch="jType" data-d="${day}" title="Тип записи">${Object.entries(JOURNAL_TYPES).map(([k, v]) => `<option value="${k}" ${(D.s.journal[day]?.type || Views.today.pending[day]?.type || 'entry') === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
             <input class="inp sm" style="flex:1;min-width:140px" data-ch="jTags" data-d="${day}" value="${esc((D.s.journal[day]?.tags || Views.today.pending[day]?.tags || []).join(', '))}" placeholder="теги через запятую: работа, стресс"></div>
           ${journalNodeControls(day)}
           <div class="muted small" id="journalState" style="margin-top:4px">${j ? 'Сохранено' : 'Сохраняется автоматически'}</div>
         </div>
-        <div class="card"><h3>Открытия дня</h3>${discoveriesForDay(day)}</div>
-        <div class="card"><h3>Требует внимания <button class="btn sm" style="margin-left:auto" data-act="review">Обзор недели</button></h3>
+        <div class="card"><h3 data-lg-icon="discovery">Открытия дня</h3>${discoveriesForDay(day)}</div>
+        <div class="card"><h3 data-lg-icon="barrier">Требует внимания <button class="btn sm" style="margin-left:auto" data-act="review">Обзор недели</button></h3>
           ${risky.map(x => `<div class="task"><div class="t" data-act="sel" data-id="${x.g.id}"><b>${esc(x.g.title)}</b><div class="small muted">${esc(x.f.text)}</div></div>${fcPill(x.f)}</div>`).join('')}
           ${diags.map(d => `<div class="task"><span class="sw" style="background:var(--${d.sev==='bad'?'bad':d.sev==='warn'?'warn':'accent'})"></span><div class="t" data-act="diagShow" data-ids="${d.ids.join(',')}"><b>${esc(d.title)}</b></div></div>`).join('')}
           ${!risky.length && !diags.length ? '<div class="empty">Всё в порядке</div>' : ''}
@@ -197,11 +197,11 @@ const Views = {
           ${orphans.length ? `<div class="tnode" style="margin-top:6px"><span class="tg"></span><span class="tt muted">Самостоятельные элементы</span></div><div class="tchildren">${orphans.map(o => node(o, 1)).join('')}</div>` : ''}</div>
           <div class="faint small" style="margin-top:6px">Перетаскивание строки на цель или сферу меняет родителя (связь «часть»). Двойной клик по названию в панели справа — переименование.</div></div>
         <div style="display:flex;flex-direction:column;gap:14px">
-          <div class="card"><h3>✦ Навыки и качества <button class="btn sm ghost" style="margin-left:auto" data-act="new" data-type="skill">+</button></h3>
+          <div class="card"><h3 data-lg-icon="skill">Навыки и качества <button class="btn sm ghost" style="margin-left:auto" data-act="new" data-type="skill">+</button></h3>
             ${skills.map(s => `<div class="lnk"><span class="nm" data-act="sel" data-id="${s.id}">${esc(s.title)} ${s.subtype?`<span class="faint small">${esc(s.subtype)}</span>`:''}</span><span class="small muted">${s.level} → ${s.targetLevel}</span><div style="width:70px">${progBar((s.level-1)/4, D.color(s.id))}</div></div>`).join('') || '<div class="muted small">Пока нет</div>'}</div>
-          <div class="card"><h3>▲ Барьеры <button class="btn sm ghost" style="margin-left:auto" data-act="new" data-type="barrier">+</button></h3>
+          <div class="card"><h3 data-lg-icon="barrier">Барьеры <button class="btn sm ghost" style="margin-left:auto" data-act="new" data-type="barrier">+</button></h3>
             ${barriers.map(b => `<div class="lnk" style="align-items:flex-start"><span class="nm" data-act="sel" data-id="${b.id}" style="white-space:normal">${esc(b.title)}<br><span class="small ${b.countermeasure?'muted':'' }" style="${b.countermeasure?'':'color:var(--bad)'}">${b.countermeasure ? 'Контрмера: ' + esc(b.countermeasure) : 'Нет контрмеры'}</span></span><span class="pill">${Math.round((b.probability??0.5)*100)}%</span></div>`).join('') || '<div class="muted small">Пока нет</div>'}</div>
-          <div class="card"><h3>⬟ Ресурсы <button class="btn sm ghost" style="margin-left:auto" data-act="new" data-type="resource">+</button></h3>
+          <div class="card"><h3 data-lg-icon="resource">Ресурсы <button class="btn sm ghost" style="margin-left:auto" data-act="new" data-type="resource">+</button></h3>
             ${res.map(r => { const used = D.inc(r.id,'uses').filter(e => !['done','dropped','paused'].includes(D.node(e.source).status)).reduce((a,e)=>a+(e.weight||0),0); const k = r.capacity ? used / r.capacity : 0;
               return `<div class="lnk"><span class="nm" data-act="sel" data-id="${r.id}">${esc(r.title)}</span><span class="small ${k>1?'':'muted'}" style="${k>1?'color:var(--bad)':''}">${fmtNum(used)} / ${fmtNum(r.capacity)} ${esc(r.unit||'')}</span><div style="width:60px">${progBar(Math.min(1,k), k>1?'var(--bad)':k>0.85?'var(--warn)':'var(--good)')}</div></div>`; }).join('') || '<div class="muted small">Пока нет</div>'}</div>
         </div></div>`;
@@ -241,22 +241,22 @@ const Views = {
       const discoveryFeed = (D.s.discoveries || []).filter(x=>!q || norm([x.text,x.source,x.application,...(x.nodeIds || []).map(id=>D.node(id)?.title || '')].join(' ')).includes(q)).sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t).slice(0,40);
       const feed = Object.entries(D.s.journal).filter(([dd, x]) => (!q || norm(x.text + ' ' + (x.tags || []).join(' ') + ' ' + (x.nodeIds || []).map(id => D.node(id)?.title || '').join(' ')).includes(q)) && (!this.ftype || (x.type || 'entry') === this.ftype)).sort((a,b) => a[0] < b[0] ? 1 : -1).slice(0, 40);
       return `<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start">
-        <div class="card"><h3>Последние ${weeks} недель <span class="sub">полоска снизу — есть запись</span></h3>
+        <div class="card"><h3 data-lg-icon="journal">Последние ${weeks} недель <span class="sub">полоска снизу — есть запись</span></h3>
           <div style="display:flex;gap:8px"><div class="heat" style="grid-template-rows:repeat(7,14px)">${WD.map(w=>`<span class="faint" style="font-size:9px;line-height:14px">${w}</span>`).join('')}</div><div class="heat">${cells}</div></div>
-          <div class="section-title">Записи ${q ? '· найдено ' + feed.length : ''}</div>
+          <div class="section-title" data-lg-icon="journal">Записи ${q ? '· найдено ' + feed.length : ''}</div>
           ${feed.map(([dd, x]) => `<div class="entry"><div class="row"><a href="#" data-act="jDay" data-d="${dd}"><b>${fmtDateY(dd)}</b></a><span class="faint small">${WD[weekday(dd)-1]}</span>${x.type ? `<span class="pill acc">${JOURNAL_TYPES[x.type]}</span>` : ''}${(x.tags || []).map(t => `<span class="tag">#${esc(t)}</span>`).join('')}</div><div style="margin-top:4px;white-space:pre-wrap">${renderMentions(x.text)}</div>${x.nodeIds?.length ? '<div class="row wrap" style="margin-top:6px">' + journalNodeChips(x, dd) + '</div>' : ''}</div>`).join('') || '<div class="empty">Записей нет</div>'}
-          <div class="section-title">Открытия · ${q ? "результаты поиска" : "последние записи"}</div>
+          <div class="section-title" data-lg-icon="discovery">Открытия · ${q ? "результаты поиска" : "последние записи"}</div>
           ${discoveryFeed.map(x=>discoveryEntry(x,true)).join('') || '<div class="muted small">Открытий нет</div>'}
         </div>
-        <div class="card" style="position:sticky;top:0"><h3>${fmtDateY(d)} <span class="sub">${['','пн','вт','ср','чт','пт','сб','вс'][weekday(d)]}</span></h3>
+        <div class="card" style="position:sticky;top:0"><h3 data-lg-icon="journal">${fmtDateY(d)} <span class="sub">${['','пн','вт','ср','чт','пт','сб','вс'][weekday(d)]}</span></h3>
           <label class="fld"><span>Запись</span><textarea class="inp" rows="6" data-ch="jText" data-d="${d}" placeholder="Нет записи за этот день">${esc(e?.text || '')}</textarea></label>
           <div class="jmeta"><select class="inp sm" data-ch="jType" data-d="${d}" title="Тип записи">${Object.entries(JOURNAL_TYPES).map(([k, v]) => `<option value="${k}" ${(e?.type || Views.today.pending[d]?.type || 'entry') === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
             <input class="inp sm" style="flex:1;min-width:140px" data-ch="jTags" data-d="${d}" value="${esc((e?.tags || Views.today.pending[d]?.tags || []).join(', '))}" placeholder="теги через запятую: работа, стресс"></div>
           ${journalNodeControls(d)}
-          <div class="section-title">Открытия дня</div>${discoveriesForDay(d)}
-          <div class="section-title">Отметки</div>
+          <div class="section-title" data-lg-icon="discovery">Открытия дня</div>${discoveriesForDay(d)}
+          <div class="section-title" data-lg-icon="action">Отметки</div>
           ${checks.length ? checks.map(x => `<div class="lnk"><span class="nm" data-act="sel" data-id="${x.n.id}">${TYPES[x.n.type].icon} ${esc(x.n.title)}</span><span class="pill ${x.c.result==='done'?'good':x.c.result==='partial'?'warn':'bad'}">${({done:'сделано',partial:'частично',skip:'пропущено'})[x.c.result]}</span></div>`).join('') : '<div class="muted small">Нет отметок</div>'}
-          <div class="section-title">Метрики</div>
+          <div class="section-title" data-lg-icon="metrics">Метрики</div>
           ${mvals.length ? `<dl class="kv">${mvals.map(x => `<dt>${esc(x.m.title)}</dt><dd>${fmtNum(x.v)} ${esc(x.m.unit)}</dd>`).join('')}</dl>` : '<div class="muted small">Нет значений</div>'}
           <div style="margin-top:12px"><button class="btn sm" data-act="openDay" data-d="${d}">Заполнить этот день на экране «Сегодня»</button></div>
         </div></div>`;
@@ -287,7 +287,7 @@ const Views = {
       const linked = D.out(m.id).map(e => `${EDGE_TYPES[e.type].label} → ${nodeLink(e.target)}`).join(', ');
       const corr = cm ? [0,1,2].map(l => Analytics.rho(m.id, cm.id, l)).filter(Boolean) : [];
       return `<div class="grid3">${cards}</div>
-        <div class="card" style="margin-top:16px"><h3>${esc(m.title)} <span class="faint small">${esc(m.unit)}</span>
+        <div class="card" style="margin-top:16px"><h3 data-lg-icon="metrics">${esc(m.title)} <span class="faint small">${esc(m.unit)}</span>
           <span class="sub row">Сравнить с: <select class="inp sm" data-ch="mCmp"><option value="">—</option>${D.nodes('metric').filter(x => x.id !== m.id).map(x => `<option value="${x.id}" ${this.cmp===x.id?'selected':''}>${esc(x.title)}</option>`).join('')}</select>
           <button class="btn sm" data-act="sel" data-id="${m.id}">Свойства</button></span></h3>
           ${Charts.line({series: ser, color: D.color(m.id) === '#8a8a90' ? 'var(--accent)' : D.color(m.id), target: m.agg === 'sum' ? null : m.target, second: ser2, unit: m.unit, avg: m.agg !== 'sum' && m.agg !== 'last', from: from ? addDays(from, 1) : null, to: T})}
@@ -310,34 +310,34 @@ const Views = {
       const habits = D.nodes('habit').map(h => ({h, a: Analytics.adherence(h.id)})).filter(x => x.a).sort((a,b) => a.a.rate - b.a.rate);
       const bestCorr = C.pairs.filter(p => Math.abs(p.rho) >= 0.3 && p.a.id < p.b.id || (Math.abs(p.rho) >= 0.3 && p.lag > 0)).sort((a,b) => Math.abs(b.rho) - Math.abs(a.rho)).filter((p, i, arr) => arr.findIndex(q => (q.a.id===p.a.id && q.b.id===p.b.id) || (q.a.id===p.b.id && q.b.id===p.a.id && q.lag===0 && p.lag===0)) === i).slice(0, 5);
       const cc = r => `background:${r > 0 ? `color-mix(in srgb, var(--good) ${Math.round(Math.abs(r)*90)}%, transparent)` : `color-mix(in srgb, var(--bad) ${Math.round(Math.abs(r)*90)}%, transparent)`}`;
-      return `<div class="card"><h3>Цели: прогресс и прогноз <span class="sub">прогноз — по темпу за 6 недель (регрессия Тейла–Сена)</span></h3>
+      return `<div class="card"><h3 data-lg-icon="goal">Цели: прогресс и прогноз <span class="sub">прогноз — по темпу за 6 недель (регрессия Тейла–Сена)</span></h3>
         <table class="tbl"><tr><th>Цель</th><th>Сфера</th><th style="width:150px">Прогресс</th><th>Прогноз</th><th>Ожидаемо</th><th>Срок</th><th class="num" title="Сумма |вес| × вероятность барьеров">Давление барьеров</th><th class="num">Влияние</th></tr>
         ${goals.sort((a,b) => (b.importance||0)-(a.importance||0)).map(g => { const p = Analytics.progress(g.id); const f = Analytics.forecast(g.id); const bp = Analytics.barrierPressure(g.id);
           return `<tr class="click" data-act="sel" data-id="${g.id}"><td>${'★'.repeat(g.importance||0)}<span class="faint">${'★'.repeat(5-(g.importance||0))}</span> ${esc(g.title)} ${g.status!=='active'?statusPill(g.status):''}</td><td>${sphereChip(g.id)}</td>
             <td data-help="progress"><div class="row">${progBar(p?.value, D.color(g.id))}<span class="small">${pct(p?.value)}</span></div></td><td data-help="forecast">${fcPill(f)}</td><td class="small" data-help="eta">${f?.eta ? fmtDateY(f.eta) : '—'}</td><td class="small" data-help="deadline">${fmtDateY(g.deadline)}</td>
             <td class="num" data-help="pressure">${bp.value ? `<span style="color:var(--bad)">${fmtNum(bp.value)}</span>` : '—'}</td><td class="num" data-help="influence">${Math.round(Analytics.inf(g.id))}</td></tr>`; }).join('')}</table></div>
       <div class="grid2" style="margin-top:16px">
-        <div class="card"><h3>Слабые места <span class="sub">${diags.length} находок · пороги — в настройках</span></h3>
+        <div class="card"><h3 data-lg-icon="barrier">Слабые места <span class="sub">${diags.length} находок · пороги — в настройках</span></h3>
           ${diags.map(d => `<div class="diag"><span class="sev" style="background:var(--${d.sev==='bad'?'bad':d.sev==='warn'?'warn':'accent'})"></span><div class="body"><b>${esc(d.title)}</b><span class="small muted">${esc(d.text)}</span>
             <div class="row" style="margin-top:6px"><button class="btn sm" data-act="diagShow" data-ids="${d.ids.join(',')}">Показать на графе</button>${d.fix ? `<button class="btn sm" data-act="fix" data-fix="${d.fix.act}" data-id="${d.fix.id}">${esc(d.fix.label)}</button>` : ''}</div></div></div>`).join('') || '<div class="empty">Слабых мест не найдено</div>'}</div>
         <div style="display:flex;flex-direction:column;gap:16px">
-          <div class="card"><h3>Что сильнее всего двигает цели <span class="sub">влияние, 0–100</span></h3>
+          <div class="card"><h3 data-lg-icon="development">Что сильнее всего двигает цели <span class="sub">влияние, 0–100</span></h3>
             ${top.map(x => `<div class="hbar" data-act="sel" data-id="${x.n.id}"><span class="lbl">${TYPES[x.n.type].icon} ${esc(x.n.title)}</span><span class="b"><i style="width:${x.s}%;background:${D.color(x.n.id)}"></i></span><span class="num small">${Math.round(x.s)}</span></div>`).join('')}
             <div class="explain">Personalized PageRank: значимость стартует в активных целях (пропорционально важности) и перетекает по связям к действиям, привычкам и навыкам, которые на эти цели работают. Барьеры (вес −) в расчёт не входят и учитываются отдельно как «давление».</div></div>
-          <div class="card"><h3>Баланс сфер <span class="sub">отметки за 28 дней</span></h3>
+          <div class="card"><h3 data-lg-icon="balance">Баланс сфер <span class="sub">отметки за 28 дней</span></h3>
             ${bal.map(b => `<div style="margin:6px 0" data-act="sel" data-id="${b.sphere.id}"><div class="row small"><i class="sw" style="background:${b.sphere.color}"></i><b>${esc(b.sphere.title)}</b><span class="muted" style="margin-left:auto">факт ${pct(b.actual)} · желаемо ${pct(b.desired)}</span></div>
               <div style="position:relative;height:12px;background:var(--surface2);border-radius:3px;margin-top:3px"><i style="position:absolute;left:0;top:0;bottom:0;width:${b.actual*100}%;background:${b.sphere.color};border-radius:3px;opacity:.8"></i><i style="position:absolute;top:-3px;bottom:-3px;left:${b.desired*100}%;width:2px;background:var(--text)"></i></div></div>`).join('')}
             <div class="small faint">Чёрная засечка — желаемая доля внимания (задаётся в свойствах сферы).</div></div>
         </div>
       </div>
       <div class="grid2" style="margin-top:16px">
-        <div class="card"><h3>Связи между метриками <span class="sub">Спирмен, без сдвига; ≥30 пар значений</span></h3>
+        <div class="card"><h3 data-lg-icon="graph">Связи между метриками <span class="sub">Спирмен, без сдвига; ≥30 пар значений</span></h3>
           ${C.metrics.length < 2 ? '<div class="empty">Нужно хотя бы две ежедневные метрики с 30+ значениями</div>' : `<table class="tbl corr"><tr><th></th>${C.metrics.map(m => `<th style="text-align:center">${esc(m.title).slice(0,8)}</th>`).join('')}</tr>
             ${C.metrics.map(a => `<tr><th>${esc(a.title)}</th>${C.metrics.map(b => { if (a.id === b.id) return '<td class="c faint">—</td>'; const r = Analytics.rho(a.id, b.id, 0)?.rho ?? 0; return `<td class="c" data-help="corr" style="${cc(r)}">${fmtNum(r)}</td>`; }).join('')}</tr>`).join('')}</table>
-            <div class="section-title">Самые заметные связи (с учётом сдвига)</div>
+            <div class="section-title" data-lg-icon="graph">Самые заметные связи (с учётом сдвига)</div>
             ${bestCorr.map(p => `<div class="small" style="margin:4px 0">«${esc(p.a.title)}» → «${esc(p.b.title)}»${p.lag ? ` через ${p.lag} дн.` : ' в тот же день'}: <b>${fmtNum(p.rho)}</b> <span class="faint">(n=${p.n})</span></div>`).join('') || '<div class="muted small">Связей сильнее |0,3| нет</div>'}
             <div class="explain">Корреляция ≠ причина. Это подсказка, какую гипотезу проверить на себе (например, «больше сна → выше продуктивность на следующий день»).</div>`}</div>
-        <div class="card"><h3>Регулярность привычек <span class="sub">28 дней</span></h3>
+        <div class="card"><h3 data-lg-icon="habit">Регулярность привычек <span class="sub">28 дней</span></h3>
           <table class="tbl"><tr><th>Привычка</th><th>Расписание</th><th style="width:130px">Выполнено</th><th class="num">Серия</th></tr>
           ${habits.map(x => `<tr class="click" data-act="sel" data-id="${x.h.id}"><td>${esc(x.h.title)}</td><td class="small muted">${x.h.schedule?.mode==='perWeek' ? x.h.schedule.n + ' раз в нед.' : x.h.schedule.days.length === 7 ? 'ежедневно' : x.h.schedule.days.map(d => WD[d-1]).join(', ')}</td>
             <td><div class="row">${progBar(x.a.rate, x.a.rate < 0.4 ? 'var(--bad)' : x.a.rate < 0.7 ? 'var(--warn)' : 'var(--good)')}<span class="small">${pct(x.a.rate)}</span></div></td><td class="num" data-help="streak">${x.a.streak}</td></tr>`).join('')}</table></div>
@@ -354,14 +354,14 @@ const Views = {
       const kb = JSON.stringify(D.s).length / 1024;
       const prompts = s.assistantPrompts || [];
       return `<div class="grid2">
-        <div class="card"><h3>Внешний вид</h3>
+        <div class="card"><h3 data-lg-icon="appearance">Внешний вид</h3>
           <div class="row"><span>Тема</span><div class="seg" style="margin-left:auto"><button class="${s.theme==='light'?'on':''}" data-act="theme" data-v="light">Светлая</button><button class="${s.theme==='dark'?'on':''}" data-act="theme" data-v="dark">Тёмная</button></div></div>
-          <div class="section-title">Пороги диагностики</div>
+          <div class="section-title" data-lg-icon="settings">Пороги диагностики</div>
           ${[['wipLimit','Лимит активных целей',1,30],['abandonDays','«Сфера заброшена» через, дней',3,90],['imbalancePp','Дисбаланс сфер, п.п.',5,50],['bottleneckShare','Узкое место: доля влияния, %',10,90]].map(([k,l,a,b]) => `<label class="fld row"><span style="flex:1;margin:0">${l}</span><input class="inp sm" type="number" min="${a}" max="${b}" value="${s[k]}" data-ch="setting" data-k="${k}" style="width:80px"></label>`).join('')}
         </div>
         ${Views.lifeMapSettings?Views.lifeMapSettings():''}
         <div class="card assistant-prompts-card">
-          <h3>Заготовки запросов помощника <span class="sub">${prompts.length} из 20</span></h3>
+          <h3 data-lg-icon="ai">Заготовки запросов помощника <span class="sub">${prompts.length} из 20</span></h3>
           <div class="small muted" style="margin-bottom:10px">Эти кнопки отображаются в чате помощника. Изменение текста сохраняется автоматически.</div>
           ${prompts.length ? prompts.map((p, i) => `<div class="assistant-prompt-row">
             <div class="assistant-prompt-editor"><span class="small faint">${i + 1}.</span><textarea class="inp" rows="2" maxlength="500" aria-label="Текст заготовки ${i + 1}" data-ch="assistantPromptText" data-id="${esc(p.id)}">${esc(p.text)}</textarea></div>
@@ -380,7 +380,7 @@ const Views = {
             <button class="btn sm" data-act="assistantPromptDefaults">Вернуть стандартные</button>
           </div>
         </div>
-        <div class="card"><h3>Данные <span class="sub">${D.s.nodes.length} узлов · ${D.s.edges.length} связей · ${Math.round(kb)} КБ</span></h3>
+        <div class="card"><h3 data-lg-icon="database">Данные <span class="sub">${D.s.nodes.length} узлов · ${D.s.edges.length} связей · ${Math.round(kb)} КБ</span></h3>
           <div class="small muted" style="margin-bottom:10px">${Store.memoryOnly ? 'Режим теста: изменения не сохраняются.' : Store.server ? 'Данные хранятся в базе SQLite на этом компьютере и сохраняются автоматически после каждого изменения.' : Store.persistOk ? 'Данные сохраняются в хранилище этого браузера (localStorage) автоматически. Сделайте экспорт, чтобы перенести их.' : 'Браузер не даёт сохранять данные — работа только в памяти до закрытия вкладки. Используйте экспорт.'}</div>
           <div class="row wrap">
             <button class="btn" data-act="exportJson">Экспорт JSON</button>
@@ -394,25 +394,25 @@ const Views = {
             <button class="btn" data-act="demo">Загрузить демо-данные</button>
             <button class="btn danger" data-act="blank">Начать с чистого листа</button>
           </div>
-          <div class="section-title">Проверка производительности</div>
+          <div class="section-title" data-lg-icon="analytics">Проверка производительности</div>
           <div class="small muted" style="margin-bottom:8px">Требование ТЗ — граф до 2000 узлов без критических торможений. Тест подменяет данные синтетическим графом (ваши данные сохраняются и вернутся по кнопке).</div>
           <div class="row wrap"><button class="btn" data-act="stress" data-n="500">500 узлов</button><button class="btn" data-act="stress" data-n="2000">2000 узлов</button>${Store.memoryOnly ? '<button class="btn primary" data-act="stressEnd">Вернуть мои данные</button>' : ''}</div>
         </div>
-        ${Store.server ? `<div class="card"><h3>Сервер и база данных</h3><div id="srvInfo" class="small muted">Загрузка…</div></div>
-        <div class="card"><h3>Синхронизация между компьютерами <button class="btn sm" style="margin-left:auto" data-act="cloudRefresh">Проверить</button></h3><div id="cloudSyncInfo" class="small muted">Загрузка…</div><div class="section-title">Ручной обмен базой данных</div><div class="row wrap"><button class="btn sm" data-act="manualSnapshotExport">Выгрузить снимок БД</button><button class="btn sm" data-act="manualSnapshotImport">Загрузить снимок БД</button></div><div id="manualSnapshotInfo" class="small muted" style="margin-top:8px"></div></div>
-        <div class="card"><h3>ИИ на этом компьютере <button class="btn sm" style="margin-left:auto" data-act="aiRefresh">Проверить</button></h3><div id="aiInfo" class="small muted">Загрузка…</div></div>
-        <div class="card"><h3>Внешние источники</h3>
+        ${Store.server ? `<div class="card"><h3 data-lg-icon="server">Сервер и база данных</h3><div id="srvInfo" class="small muted">Загрузка…</div></div>
+        <div class="card"><h3 data-lg-icon="sync">Синхронизация между компьютерами <button class="btn sm" style="margin-left:auto" data-act="cloudRefresh">Проверить</button></h3><div id="cloudSyncInfo" class="small muted">Загрузка…</div><div class="section-title" data-lg-icon="sync">Ручной обмен базой данных</div><div class="row wrap"><button class="btn sm" data-act="manualSnapshotExport">Выгрузить снимок БД</button><button class="btn sm" data-act="manualSnapshotImport">Загрузить снимок БД</button></div><div id="manualSnapshotInfo" class="small muted" style="margin-top:8px"></div></div>
+        <div class="card"><h3 data-lg-icon="ai">ИИ на этом компьютере <button class="btn sm" style="margin-left:auto" data-act="aiRefresh">Проверить</button></h3><div id="aiInfo" class="small muted">Загрузка…</div></div>
+        <div class="card"><h3 data-lg-icon="library">Внешние источники</h3>
           <div class="small muted" style="margin-bottom:8px">Книги, статьи и материалы, которые ИИ учитывает как внешние сведения, отдельно от ваших личных записей и мыслей.</div>
           <div class="row wrap" style="margin-bottom:6px"><select class="inp sm" id="kbSourceType" style="min-width:130px"><option value="book">Книга</option><option value="article">Статья</option><option value="website">Сайт</option><option value="document">Документ</option></select><input class="inp sm" id="kbAuthor" placeholder="Автор / организация" style="flex:1;min-width:150px"><input class="inp sm" id="kbYear" placeholder="Год" style="width:80px"></div>
           <div class="row wrap" style="margin-bottom:8px"><input class="inp sm" id="kbUrl" placeholder="Ссылка на источник (необязательно)" style="flex:1;min-width:180px"><input class="inp sm" id="kbNotes" placeholder="Комментарий к источнику (необязательно)" style="flex:1;min-width:180px"></div>
           <label class="btn sm">+ Добавить файл<input type="file" accept=".txt,.md,.docx,.pdf" data-ch="kbUpload" hidden multiple></label><div id="kbInfo" class="small muted" style="margin-top:8px">Загрузка…</div></div>` : ''}
-        <div class="card"><h3>Архив <span class="sub">${arch.length}</span></h3>
+        <div class="card"><h3 data-lg-icon="archive">Архив <span class="sub">${arch.length}</span></h3>
           ${arch.map(n => `<div class="lnk"><span class="nm">${TYPES[n.type].icon} ${esc(n.title)}</span><button class="btn sm" data-act="restore" data-id="${n.id}">Восстановить</button><button class="btn sm danger" data-act="purge" data-id="${n.id}">Удалить</button></div>`).join('') || '<div class="muted small">Архив пуст. Узлы удаляются мягко — сначала в архив.</div>'}
         </div>
-        <div class="card"><h3>Журнал изменений <span class="sub">последние 60 · Ctrl+Z — отмена</span></h3>
+        <div class="card"><h3 data-lg-icon="history">Журнал изменений <span class="sub">последние 60 · Ctrl+Z — отмена</span></h3>
           ${D.s.log.slice(0, 60).map(l => `<div class="log-item"><time>${fmtTime(l.t)}</time><span>${l.origin==='ai'?'<span class="pill acc">ИИ</span> ':''}${esc(l.label)}</span></div>`).join('')}
         </div>
-        <div class="card"><h3>О программе</h3><div class="small" style="line-height:1.6">
+        <div class="card"><h3 data-lg-icon="info">О программе</h3><div class="small" style="line-height:1.6">
           ${Store.server ? 'LifeGraph, этап 0: локальный сервер + база SQLite. Сервер доступен только с этого компьютера.' : 'Автономный режим: файл открыт без сервера, данные хранятся в браузере.'}<br>
           <b>ИИ-чат имитируется правилами</b> — разбор фраз по шаблонам с тем же форматом JSON-команд и карточкой подтверждения, что и в будущей версии с локальной LLM.<br>
           Граф — Cytoscape.js + раскладка fCoSE (MIT). Аналитика — personalized PageRank, регрессия Тейла–Сена, корреляция Спирмена, правила диагностики.<br>
@@ -428,7 +428,7 @@ const Views = {
         el.innerHTML = `<dl class="kv"><dt>Версия</dt><dd>${esc(i.version)} · схема базы ${i.schema}</dd><dt>Папка данных</dt><dd style="word-break:break-all">${esc(i.dataDir)}</dd>
           <dt>Файл базы</dt><dd>lifegraph.db · ${kb(i.dbSize)}</dd><dt>В базе</dt><dd>${c.nodes} узлов (+${c.archived} в архиве), ${c.edges} связей, ${c.checks} отметок, ${c.metricValues} значений метрик, ${c.journal} записей</dd>
           <dt>Сохранение на локальный сервер</dt><dd>${Server.lastSync ? 'последняя ' + fmtTime(Server.lastSync) : 'изменений в этом сеансе не было'}</dd></dl>
-          <div class="section-title">Резервные копии <span class="faint" style="text-transform:none">(ежедневно, хранятся последние 14)</span></div>
+          <div class="section-title" data-lg-icon="backup">Резервные копии <span class="faint" style="text-transform:none">(ежедневно, хранятся последние 14)</span></div>
           ${i.backups.map(b => `<div class="log-item"><time>${esc(b.time.replace('T', ' ').slice(5, 16))}</time><span>${esc(b.name)} · ${kb(b.size)}</span></div>`).join('') || '<div class="muted">Пока нет</div>'}
           <div class="row wrap" style="margin-top:10px"><button class="btn sm" data-act="srvBackup">Сделать копию сейчас</button><a class="btn sm" href="api/export" download>Скачать экспорт с сервера</a></div>`;
       } catch(e) { el.textContent = 'Сервер недоступен: ' + e.message; }
@@ -481,10 +481,10 @@ const Views = {
           <label class="fld"><span>Модель поиска по смыслу</span><select class="inp" data-ch="aiModel" data-k="embedModel">${opt(emb, cfg.ai.embedModel)}</select></label>
           <div class="muted" style="margin-bottom:8px">Индекс поиска: ${s.index.journal || 0} записей дневника, ${s.index.node || 0} узлов. Новые записи добавляются в индекс автоматически при обращении к ИИ.</div>
           <div class="row wrap"><button class="btn sm" data-act="aiReindex">Обновить индекс полностью</button><button class="btn sm" data-act="aiClearHist">Очистить историю разговоров</button></div>
-          <div class="section-title">Фоновая работа ИИ</div>
+          <div class="section-title" data-lg-icon="ai">Фоновая работа ИИ</div>
           <label class="chk" style="display:flex;margin-bottom:6px"><input type="checkbox" data-ch="aiSrc" data-k="autoDaily" ${cfg.ai.autoDaily !== false ? 'checked' : ''}> Ежедневно анализировать новые записи в фоне</label>
           <div class="muted small" style="margin-bottom:8px">После добавления дневниковой записи, отметки привычки или значения метрики ИИ коротко обновляет накопленную картину и при необходимости предлагает следующий шаг. Данные не меняются автоматически.</div>
-          <div class="section-title">Структурные подсказки</div>
+          <div class="section-title" data-lg-icon="graph">Структурные подсказки</div>
           <label class="chk" style="display:flex;margin-bottom:6px"><input type="checkbox" data-ch="aiSrc" data-k="autoSuggest" ${cfg.ai.autoSuggest ? 'checked' : ''}> Автоматически предлагать улучшения модели при запуске (без интернета)</label>
           <label class="fld"><span>Периодичность структурных подсказок</span><select class="inp" data-ch="aiModel" data-k="autoSuggestIntervalDays">
             ${[[1,'Каждый день'],[3,'Раз в 3 дня'],[7,'Раз в неделю'],[14,'Раз в 2 недели'],[30,'Раз в месяц']].map(([v,l]) => `<option value="${v}" ${Number(cfg.ai.autoSuggestIntervalDays || 1) === v ? 'selected' : ''}>${l}</option>`).join('')}
@@ -496,7 +496,7 @@ const Views = {
           <div class="muted">В интернет уходит только текст поискового запроса; вы видите и можете исправить его перед отправкой.</div>` : ''}`
         : cfg.ai.mode === 'off' ? '<div class="muted">На этом компьютере чат работает по шаблонам. Анализ дневника и обзоры можно ставить в очередь — они выполнятся на компьютере с ИИ.</div>'
         : '<div class="muted">Чтобы включить ИИ: установите Ollama (ollama.com/download), затем в PowerShell: <code>ollama pull qwen3:8b</code> и <code>ollama pull bge-m3</code>, и нажмите «Проверить».</div>'}
-        ${queue.length ? `<div class="section-title">Очередь «сделать дома»</div>${queue.map(q => `<div class="lnk"><span class="nm" title="${esc(q.result)}">${esc(q.mode === 'assistant' ? q.text : (q.mode === 'journal' ? 'Анализ дневника' : 'Обзор периода') + (q.text ? ': ' + q.text : ''))}</span><span class="pill ${q.status === 'done' ? 'good' : q.status === 'error' ? 'bad' : 'warn'}">${({pending: 'ждёт', done: 'выполнено', error: 'ошибка'})[q.status]}</span><button class="btn sm ghost danger" data-act="aiQueueDel" data-id="${q.id}">×</button></div>`).join('')}` : ''}`;
+        ${queue.length ? `<div class="section-title" data-lg-icon="queue">Очередь «сделать дома»</div>${queue.map(q => `<div class="lnk"><span class="nm" title="${esc(q.result)}">${esc(q.mode === 'assistant' ? q.text : (q.mode === 'journal' ? 'Анализ дневника' : 'Обзор периода') + (q.text ? ': ' + q.text : ''))}</span><span class="pill ${q.status === 'done' ? 'good' : q.status === 'error' ? 'bad' : 'warn'}">${({pending: 'ждёт', done: 'выполнено', error: 'ошибка'})[q.status]}</span><button class="btn sm ghost danger" data-act="aiQueueDel" data-id="${q.id}">×</button></div>`).join('')}` : ''}`;
     }
   },
 };
