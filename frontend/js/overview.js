@@ -103,7 +103,6 @@
       const day=todayISO(), ts=tasks(day), done=ts.filter(x=>x.done).length;
       const overdue=ts.filter(x=>!x.done&&x.n.type==='action'&&x.n.due&&x.n.due<day);
       const goals=D.nodes('goal').filter(n=>n.status==='active');
-      const orientations=[...goals,...D.nodes('action').filter(n=>n.status==='active'&&n.due>day)].sort(priority);
       const recent=events(day), inbox=sortedInbox(), metrics=metricSignals(day);
       const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(parseISO(day));
       const opening=(D.s.discoveries||[]).filter(x=>x.date===day&&x.text).sort((a,b)=>(b.t||0)-(a.t||0))[0];
@@ -130,8 +129,6 @@
           <div class="ov-caption">Последние записи и зафиксированные изменения · 30 дней</div>
           <div class="ov-timeline">${recent.slice(0,4).map(x=>`<div class="ov-event"><time>${esc(dateLabel(x.date))}</time><i></i><div><span class="ov-eyebrow">${({journal:'Журнал',discovery:'Открытие',change:'Изменение',done:'Выполнено'})[x.kind]}</span><button class="ov-text" data-act="${x.kind==='journal'?'journalOpen':x.kind==='discovery'?'discoveryEdit':x.kind==='change'?'overviewHistory':'sel'}" ${x.kind==='journal'?`data-d="${esc(x.id)}"`:`data-id="${esc(x.id)}"`} title="${esc(x.title)}">${esc(short(x.title,110))}</button></div></div>`).join('')||empty('Пока нет записей за этот период.')}</div></section>
         <section class="ov-card ov-map-card"><div class="ov-head"><h3 data-lg-icon="map">Карта жизни</h3><span class="ov-life-links">${link('settings','Настроить')}${link('graph','Открыть граф')}</span></div>${mapHtml(day)}</section>
-        <section class="ov-card ov-orient"><div class="ov-head"><h3 data-lg-icon="orient">Ближайшие ориентиры</h3>${link('tree','Все цели')}</div>
-          ${orientations.slice(0,4).map(n=>`<div class="ov-orient-row"><span class="ov-mark">${n.type==='goal'?'◇':'○'}</span>${itemLink(n)}<time class="${actionDue(n)&&actionDue(n)<day?'ov-due':''}">${actionDue(n)?esc(fmtDate(actionDue(n))):'без срока'}</time></div>`).join('')||empty('Активные цели и будущие действия появятся здесь.')}</section>
         </div></div></div>`;
     },
     after(){
