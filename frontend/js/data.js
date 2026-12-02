@@ -21,7 +21,12 @@ const EDGE_TYPES = {
   uses:       {label:'использует', hint:'узел → ресурс, вес = расход (ч/нед и т.п.)'},
 };
 const STATUSES = {idea:'Идея', active:'Активно', paused:'На паузе', done:'Достигнуто', dropped:'Отказался'};
-const JOURNAL_TYPES = {entry:'запись', thought:'мысль', reflection:'рефлексия', goal:'цель', idea:'идея', error:'ошибка', insight:'инсайт', plan:'план', eval:'оценка'};
+const JOURNAL_TYPES = {entry:'запись', thought:'мысль', reflection:'рефлексия', goal:'цель', idea:'идея', error:'ошибка', insight:'инсайт', plan:'план', eval:'оценка', discovery:'что сегодня узнал нового', event:'событие', question:'вопрос'};
+const RECORD_ICONS={entry:'journal',thought:'reflection',reflection:'reflection',goal:'goal',idea:'discovery',error:'barrier',insight:'quick',plan:'today',eval:'analytics',discovery:'growth',event:'events',question:'help'};
+const recordType=t=>Object.hasOwn(JOURNAL_TYPES,t)?t:'entry';
+const recordDate=x=>x.date||iso(new Date(x.t));
+const recordOptions=(type='entry')=>Object.entries(JOURNAL_TYPES).map(([k,v])=>`<option value="${k}" ${recordType(type)===k?'selected':''}>${esc(v)}</option>`).join('');
+const recordGlyph=(type,cls='lg-glyph')=>LGRIcons.glyph(RECORD_ICONS[recordType(type)],cls);
 const SPHERE_COLORS = ['#2f9e6b','#3b6ef5','#e8823a','#8b5cf6','#d6455d','#0ea5a4','#b7791f','#64748b'];
 const WD = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 const MONTHS = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
@@ -146,6 +151,7 @@ function migrate(s){
   }
   s.discoveries = Array.isArray(s.discoveries) ? s.discoveries : [];
   s.inbox = Array.isArray(s.inbox) ? s.inbox : [];
+  for(const item of s.inbox){if(Array.isArray(item.nodeIds))item.nodeIds=[...new Set(item.nodeIds.filter(id=>nodeIds.has(id)))].sort();}
   for (const item of s.discoveries) item.nodeIds = [...new Set((item.nodeIds || []).filter(id => nodeIds.has(id)))].sort();
   s.views = s.views || [];
   return s;
@@ -279,7 +285,7 @@ const Ops = {
   },
   archive(id){ const n = D.node(id); if (!n) return; Store.change(`В архив: «${n.title}»`, s => { s.nodes.find(q => q.id===id).archived = true; }, {ids:[id]}); },
   restore(id){ const n = D.node(id); Store.change(`Восстановлен «${n.title}»`, s => { s.nodes.find(q => q.id===id).archived = false; }, {ids:[id]}); },
-  purge(id){ const n = D.node(id); Store.change(`Удалён навсегда «${n.title}»`, s => { s.nodes = s.nodes.filter(q => q.id !== id); s.edges = s.edges.filter(e => e.source !== id && e.target !== id); for (const entry of Object.values(s.journal)) if (entry.nodeIds) entry.nodeIds = entry.nodeIds.filter(x => x !== id); for (const item of s.discoveries || []) item.nodeIds = (item.nodeIds || []).filter(x => x !== id); }, {ids:[id]}); },
+  purge(id){ const n = D.node(id); Store.change(`Удалён навсегда «${n.title}»`, s => { s.nodes = s.nodes.filter(q => q.id !== id); s.edges = s.edges.filter(e => e.source !== id && e.target !== id); for (const entry of Object.values(s.journal)) if (entry.nodeIds) entry.nodeIds = entry.nodeIds.filter(x => x !== id); for (const item of [...(s.discoveries || []),...(s.inbox||[])]) if(item.nodeIds) item.nodeIds = item.nodeIds.filter(x => x !== id); }, {ids:[id]}); },
   addEdge(source, target, type, weight, origin='user'){
     const err = validateEdge(source, target, type); if (err) { toast(err, 'bad'); return null; }
     let edge;
@@ -307,20 +313,24 @@ const Ops = {
       const e = {...(s.journal[date] || {}), text, t: Date.now(), ...extra};
       if (!e.type || e.type === 'entry') delete e.type; if (!e.tags || !e.tags.length) delete e.tags;
       s.journal[date] = e; }, {kind:'journal'}); },
-  saveInbox(text, id=null){
+  saveInbox(text, id=null, extra={}){
     if (typeof text !== 'string' || !text.trim() || text.length > 20000) return false;
     const old = id ? D.s.inbox.find(x=>x.id===id) : null;
     if(id && !old) return false;
     const t = old?.t || Date.now();
-    const item = {id:id || uid('inbox'), text:text.trim(), t, updated:Math.max(t, Date.now())};
+    const date=old?recordDate(old):(extra.date||todayISO());
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||iso(parseISO(date))!==date||date>todayISO())return false;
+    const type=recordType(extra.type??old?.type);
+    const ids=[...new Set((extra.nodeIds??old?.nodeIds??[]).filter(nid=>D.node(nid)))].sort();
+    const item = {id:id || uid('inbox'), text:text.trim(), t, updated:Math.max(t, Date.now()),date,type,nodeIds:ids};
     Store.change(old?'Уточнена входящая запись':'Добавлена входящая запись', s=>{
       if(old) s.inbox = s.inbox.map(x=>x.id===id?item:x); else s.inbox.push(item);
-    }, {kind:'inbox'});
+    }, {kind:'inbox',ids:[...new Set([...(old?.nodeIds||[]),...ids])]});
     return item;
   },
   removeInbox(id){
     if(!D.s.inbox.some(x=>x.id===id)) return;
-    Store.change('Удалена входящая запись', s=>{s.inbox=s.inbox.filter(x=>x.id!==id);}, {kind:'inbox'});
+    Store.change('Удалена запись', s=>{s.inbox=s.inbox.filter(x=>x.id!==id);}, {kind:'inbox',ids:D.s.inbox.find(x=>x.id===id)?.nodeIds||[]});
   },
   saveDiscovery({id=null, date, text, source='', application='', nodeIds=[]}){
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || iso(parseISO(date)) !== date || date > todayISO()) return false;

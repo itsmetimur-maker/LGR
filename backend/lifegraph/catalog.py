@@ -31,6 +31,7 @@ EDGE_TYPES = {
 JOURNAL_TYPES = {
     "entry": "запись", "thought": "мысль", "reflection": "рефлексия", "goal": "цель", "idea": "идея",
     "error": "ошибка", "insight": "инсайт", "plan": "план", "eval": "оценка",
+    "discovery": "что сегодня узнал нового", "event": "событие", "question": "вопрос",
 }
 
 STATUSES = {"idea", "active", "paused", "done", "dropped"}

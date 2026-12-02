@@ -8,7 +8,7 @@
   const actionDue=n=>n.type==='goal'?n.deadline:n.due;
   const priority=(a,b)=>(actionDue(a)||'9999-12-31').localeCompare(actionDue(b)||'9999-12-31')||(b.importance||0)-(a.importance||0)||a.title.localeCompare(b.title,'ru');
   const itemLink=(n,text=n.title)=>`<button class="ov-text" data-act="sel" data-id="${esc(n.id)}" title="${esc(n.title)}">${esc(text)}</button>`;
-  const noteRow=item=>`<div class="ov-note"><button class="ov-text" data-act="inboxEdit" data-id="${esc(item.id)}" title="Открыть входящую запись">${esc(short(item.text,125))}</button><time>${esc(fmtTime(item.t))}</time></div>`;
+  const noteRow=item=>`<div class="ov-note">${recordGlyph(item.type,'lg-glyph lg-glyph-small')}<button class="ov-text" data-act="inboxEdit" data-id="${esc(item.id)}" title="Открыть входящую запись">${esc(short(item.text,125))}</button><time>${esc(fmtTime(item.t))}</time></div>`;
   const dateLabel=date=>date===todayISO()?'Сегодня':fmtDate(date);
   function tasks(day){
     return [...D.nodes('action').filter(n=>n.doneDate===day||(n.status==='active'&&(!n.due||n.due<=day))),
@@ -22,6 +22,7 @@
     const add=(date,title,kind,id,t=0)=>{if(date>=cutoff&&date<=day&&title)out.push({date,title,kind,id,t});};
     for(const [date,j] of Object.entries(D.s.journal||{}))add(date,j.text,'journal',date,j.t);
     for(const x of D.s.discoveries||[])add(x.date,x.text,'discovery',x.id,x.t);
+    for(const x of D.s.inbox||[])add(recordDate(x),x.text,'record',x.id,x.t);
     for(const n of D.nodes()){
       for(const h of n.semanticHistory||[]) add(h.date,`${n.title}: ${h.after}`,'change',n.id,h.t);
       if(n.type==='action'&&n.doneDate)add(n.doneDate,n.title,'done',n.id,D.check(n.doneDate,n.id)?.t||0);
@@ -70,11 +71,11 @@
     const goals=nodes.filter(x=>x.type==='goal'&&x.status==='active');
     const skills=nodes.filter(x=>x.type==='skill'&&x.status==='active');
     const metrics=mapMetrics(ids,day);
-    const notes=[...Object.entries(D.s.journal||{}).map(([date,x])=>({...x,date,kind:'journal'})),...(D.s.discoveries||[]).map(x=>({...x,kind:'discovery'}))].filter(x=>x.date<=day&&x.text&&(x.nodeIds||[]).some(id=>ids.has(id))).sort((a,b)=>b.date.localeCompare(a.date)||(b.t||0)-(a.t||0));
+    const notes=[...Object.entries(D.s.journal||{}).map(([date,x])=>({...x,date,kind:'journal'})),...(D.s.discoveries||[]).map(x=>({...x,kind:'discovery'})),...(D.s.inbox||[]).map(x=>({...x,date:recordDate(x),kind:'record'}))].filter(x=>x.date<=day&&x.text&&(x.nodeIds||[]).some(id=>ids.has(id))).sort((a,b)=>b.date.localeCompare(a.date)||(b.t||0)-(a.t||0));
     const note=notes[0], next=late[0]||today[0]||actions[0];
     const label=late.length?`<span class="ov-due">${late.length} просрочено</span>`:'';
     const progress=completed.length+today.filter(x=>!completed.some(c=>c.id===x.id)).length;
-    const signal=note?`<button class="ov-text ov-life-note" data-act="${note.kind==='journal'?'journalOpen':'discoveryEdit'}" ${note.kind==='journal'?`data-d="${esc(note.date)}"`:`data-id="${esc(note.id)}"`} title="${esc(note.text)}">${esc(short(note.text,wide?110:55))}</button><small>${note.kind==='journal'?'Заметка':'Открытие'} · ${esc(dateLabel(note.date))}</small>`:'';
+    const signal=note?`<button class="ov-text ov-life-note" data-act="${note.kind==='journal'?'journalOpen':note.kind==='record'?'inboxEdit':'discoveryEdit'}" ${note.kind==='journal'?`data-d="${esc(note.date)}"`:`data-id="${esc(note.id)}"`} title="${esc(note.text)}">${esc(short(note.text,wide?110:55))}</button><small>${note.kind==='discovery'?'Открытие':'Запись'} · ${esc(dateLabel(note.date))}</small>`:'';
     return `<article class="ov-life-card${wide?' ov-life-priority':''}"><div class="ov-life-head"><span class="ov-life-icon" aria-hidden="true">${lifeNodeIcon(n)}</span>${itemLink(n)}${wide?'<span class="ov-life-pin" title="Текущий приоритет">◆</span>':''}${label}</div>
       ${metrics.length?`<div class="ov-life-metrics">${metrics.slice(0,wide?3:1).map(x=>metricTile(x,day,wide)).join('')}</div>`:''}
       ${next?`<div class="ov-life-next">${itemLink(next)}<small>${next.due?esc(dateLabel(next.due)):'Без срока'}</small></div>`:''}
@@ -130,7 +131,7 @@
       const goals=D.nodes('goal').filter(n=>n.status==='active');
       const recent=events(day), inbox=sortedInbox();
       const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(parseISO(day));
-      const opening=(D.s.discoveries||[]).filter(x=>x.date===day&&x.text).sort((a,b)=>(b.t||0)-(a.t||0))[0];
+      const opening=[...(D.s.discoveries||[]).map(x=>({...x,kind:'discovery'})),...(D.s.inbox||[]).filter(x=>x.type==='discovery').map(x=>({...x,date:recordDate(x),kind:'record'}))].filter(x=>x.date===day&&x.text).sort((a,b)=>(b.t||0)-(a.t||0))[0];
       const summary=overdue.length?`Есть просроченные действия: ${overdue.length}.`:
         ts.length?`Выполнено ${done} из ${ts.length} запланированных отметок и действий.`:
         'На сегодня нет запланированных действий и привычек.';
@@ -144,16 +145,16 @@
           </div></div>
           ${dailyIndicatorHtml(day)}
           <div class="ov-footer ov-plan-actions"><div class="row day-plan-actions">${dayCreateButton(day)}<button class="btn sm" data-act="overviewPlan">+ План дня</button></div>${link('metrics','Отметить метрики')}</div></section>
-        <section class="ov-card ov-opening"><div class="ov-head"><h3 data-lg-icon="discovery">Открытие дня</h3>${opening?`<button class="ov-link" data-act="discoveryEdit" data-id="${esc(opening.id)}">Открыть →</button>`:`<button class="ov-link" data-act="openDay" data-d="${esc(day)}">Записать →</button>`}</div>
-          ${opening?`<button class="ov-text ov-opening-text" data-act="discoveryEdit" data-id="${esc(opening.id)}" title="${esc(opening.text)}">${esc(short(opening.text,220))}</button>`:empty('Сегодня ещё нет записанных открытий.')}</section>
-        <section class="ov-card ov-inbox"><div class="ov-head"><h3 data-lg-icon="inbox">Inbox <span>Без категорий</span></h3><button class="ov-link" data-act="inboxAll">Все записи · ${inbox.length} →</button></div>
+        <section class="ov-card ov-opening"><div class="ov-head"><h3 data-lg-icon="discovery">Открытие дня</h3>${opening?`<button class="ov-link" data-act="${opening.kind==='record'?'inboxEdit':'discoveryEdit'}" data-id="${esc(opening.id)}">Открыть →</button>`:`<button class="ov-link" data-act="openDay" data-d="${esc(day)}">Записать →</button>`}</div>
+          ${opening?`<button class="ov-text ov-opening-text" data-act="${opening.kind==='record'?'inboxEdit':'discoveryEdit'}" data-id="${esc(opening.id)}" title="${esc(opening.text)}">${esc(short(opening.text,220))}</button>`:empty('Сегодня ещё нет записанных открытий.')}</section>
+        <section class="ov-card ov-inbox"><div class="ov-head"><h3 data-lg-icon="inbox">Быстрая запись</h3><button class="ov-link" data-act="inboxAll">Все записи · ${inbox.length} →</button></div>
           <textarea class="inp ov-input" id="overviewInbox" maxlength="20000" rows="3" placeholder="Что пришло в голову?" aria-label="Новая входящая запись">${esc(this.draft)}</textarea>
           <div class="ov-footer">${link('reflection','К рефлексии')}<button class="btn primary" data-act="inboxAdd">Добавить <small>Ctrl+Enter</small></button></div>
           ${inbox.length?`<div class="ov-last-label">Последняя запись</div>${noteRow(inbox[0])}`:''}</section>
         </div><div class="ov-col ov-right">
         <section class="ov-card ov-events"><div class="ov-head"><h3 data-lg-icon="events">Ключевые события</h3>${link('journal','Журнал')}</div>
           <div class="ov-caption">Последние записи и зафиксированные изменения · 30 дней</div>
-          <div class="ov-timeline">${recent.slice(0,4).map(x=>`<div class="ov-event"><time>${esc(dateLabel(x.date))}</time><i></i><div><span class="ov-eyebrow">${({journal:'Журнал',discovery:'Открытие',change:'Изменение',done:'Выполнено'})[x.kind]}</span><button class="ov-text" data-act="${x.kind==='journal'?'journalOpen':x.kind==='discovery'?'discoveryEdit':x.kind==='change'?'overviewHistory':'sel'}" ${x.kind==='journal'?`data-d="${esc(x.id)}"`:`data-id="${esc(x.id)}"`} title="${esc(x.title)}">${esc(short(x.title,110))}</button></div></div>`).join('')||empty('Пока нет записей за этот период.')}</div></section>
+          <div class="ov-timeline">${recent.slice(0,4).map(x=>`<div class="ov-event"><time>${esc(dateLabel(x.date))}</time><i></i><div><span class="ov-eyebrow">${({journal:'Журнал',discovery:'Открытие',record:'Запись',change:'Изменение',done:'Выполнено'})[x.kind]}</span><button class="ov-text" data-act="${x.kind==='journal'?'journalOpen':x.kind==='discovery'?'discoveryEdit':x.kind==='record'?'inboxEdit':x.kind==='change'?'overviewHistory':'sel'}" ${x.kind==='journal'?`data-d="${esc(x.id)}"`:`data-id="${esc(x.id)}"`} title="${esc(x.title)}">${esc(short(x.title,110))}</button></div></div>`).join('')||empty('Пока нет записей за этот период.')}</div></section>
         <section class="ov-card ov-map-card"><div class="ov-head"><h3 data-lg-icon="map">Карта жизни</h3><span class="ov-life-links">${link('settings','Настроить')}${link('graph','Открыть граф')}</span></div>${mapHtml(day)}</section>
         </div></div></div>`;
     },
@@ -166,16 +167,16 @@
   };
   Views.knowledge={
     title:'Знания',mode:'discoveries',q:'',
-    toolbar(){return `<div class="ov-toolbar"><button class="btn sm ${this.mode==='discoveries'?'on':''}" data-act="knowledgeMode" data-v="discoveries">Открытия</button><button class="btn sm ${this.mode==='inbox'?'on':''}" data-act="knowledgeMode" data-v="inbox">Inbox · ${(D.s.inbox||[]).length}</button>${link('settings','Внешние источники')}</div>`;},
-    render(){return `<div class="card knowledge-card"><h3 data-lg-icon="${this.mode==='inbox'?'inbox':'discovery'}">${this.mode==='inbox'?'Входящие записи':'Все открытия'}</h3><div class="muted small">${this.mode==='inbox'?'Свободные мысли, сохранённые без классификации.':'Накопленные открытия за всё время.'}</div><input class="inp" id="knowledgeSearch" placeholder="Поиск по тексту…" value="${esc(this.q)}"><div id="knowledgeItems">${this.items()}</div></div>`;},
+    toolbar(){return `<div class="ov-toolbar"><button class="btn sm ${this.mode==='discoveries'?'on':''}" data-act="knowledgeMode" data-v="discoveries">Открытия</button><button class="btn sm ${this.mode==='inbox'?'on':''}" data-act="knowledgeMode" data-v="inbox" >Записи · ${(D.s.inbox||[]).length}</button>${link('settings','Внешние источники')}</div>`;},
+    render(){return `<div class="card knowledge-card"><h3 data-lg-icon="${this.mode==='inbox'?'inbox':'discovery'}">${this.mode==='inbox'?'Все записи':'Все открытия'}</h3><div class="muted small">${this.mode==='inbox'?'Личные записи с необязательной категорией и связями.':'Накопленные открытия за всё время.'}</div><input class="inp" id="knowledgeSearch" placeholder="Поиск по тексту…" value="${esc(this.q)}"><div id="knowledgeItems">${this.items()}</div></div>`;},
     items(){
       const q=norm(this.q);
       if(this.mode==='inbox'){
         const items=sortedInbox().filter(x=>!q||norm(x.text).includes(q));
-        return items.map(x=>`<div class="entry knowledge-note"><div class="small muted">${esc(fmtTime(x.t))}</div><div>${esc(x.text)}</div><button class="btn sm ghost" data-act="inboxEdit" data-id="${esc(x.id)}">Открыть / изменить</button></div>`).join('')||empty('Записи не найдены.');
+        return items.map(recordRow).join('')||empty('Записи не найдены.');
       }
       const items=[...(D.s.discoveries||[])].filter(x=>!q||norm([x.text,x.source,x.application,...(x.nodeIds||[]).map(id=>D.node(id)?.title||'')].join(' ')).includes(q)).sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t);
-      return items.map(x=>discoveryEntry(x,true)).join('')||empty('Открытия не найдены.');
+      return [...items.map(x=>({date:x.date,t:x.t,html:discoveryEntry(x,true)})),...sortedInbox().filter(x=>x.type==='discovery'&&(!q||norm(x.text).includes(q))).map(x=>({date:recordDate(x),t:x.t,html:recordRow(x)}))].sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t).map(x=>x.html).join('')||empty('Открытия не найдены.');
     },
     after(){const el=$('#knowledgeSearch');if(el)el.addEventListener('input',()=>{this.q=el.value;$('#knowledgeItems').innerHTML=this.items();});}
   };

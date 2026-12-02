@@ -359,8 +359,20 @@ def upsert_discovery(conn: sqlite3.Connection, item: dict) -> None:
 
 # ---------------------------------------------------------------- свободные входящие записи
 def list_inbox(conn: sqlite3.Connection) -> list[dict]:
-    return [dict(row) for row in conn.execute(
-        "SELECT id, text, t, updated FROM inbox ORDER BY t DESC, id")]
+    links: dict[str, list[str]] = {}
+    for row in conn.execute("SELECT inbox_id,node_id FROM inbox_nodes ORDER BY node_id"):
+        links.setdefault(row["inbox_id"], []).append(row["node_id"])
+    out = []
+    for row in conn.execute("SELECT id,text,t,updated,date,type FROM inbox ORDER BY t DESC,id"):
+        item = {k: row[k] for k in ("id","text","t","updated")}
+        if row["date"] is not None:
+            item["date"] = row["date"]
+        if row["type"] is not None:
+            item["type"] = row["type"]
+        if row["id"] in links:
+            item["nodeIds"] = links[row["id"]]
+        out.append(item)
+    return out
 
 
 def apply_inbox(conn: sqlite3.Connection, changes: dict) -> int:
@@ -384,13 +396,33 @@ def apply_inbox(conn: sqlite3.Connection, changes: dict) -> int:
         t, updated = item.get("t"), item.get("updated")
         if type(t) is not int or type(updated) is not int or not 0 < t <= updated <= 9223372036854775807:
             raise ValidationError("Некорректное время входящей записи")
-        previous = conn.execute("SELECT t FROM inbox WHERE id = ?", (item["id"],)).fetchone()
+        previous = conn.execute("SELECT t,date,type FROM inbox WHERE id = ?", (item["id"],)).fetchone()
         if previous is not None and (previous["t"] != t):
             raise ValidationError("Время создания входящей записи нельзя изменить")
+        date = item.get("date", previous["date"] if previous else None)
+        if date is not None:
+            try:
+                if not isinstance(date, str) or dt.date.fromisoformat(date).isoformat() != date:
+                    raise ValueError()
+            except ValueError:
+                raise ValidationError("Некорректная дата записи") from None
+        kind = item.get("type", previous["type"] if previous else None)
+        if kind is not None and (not isinstance(kind, str) or kind not in JOURNAL_TYPES):
+            raise ValidationError("Неизвестная категория записи")
+        ids = item.get("nodeIds")
+        if "nodeIds" in item:
+            if not isinstance(ids, list) or not all(isinstance(n,str) and n for n in ids):
+                raise ValidationError("Связанные элементы должны быть списком идентификаторов")
+            for nid in set(ids):
+                _require_node(conn,nid,"записи")
         conn.execute(
-            "INSERT INTO inbox (id, text, t, updated) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET text=excluded.text, updated=excluded.updated",
-            (item["id"], text.strip(), t, updated))
+            "INSERT INTO inbox (id,text,t,updated,date,type) VALUES (?,?,?,?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET text=excluded.text,updated=excluded.updated,date=excluded.date,type=excluded.type",
+            (item["id"],text.strip(),t,updated,date,kind))
+        if "nodeIds" in item:
+            conn.execute("DELETE FROM inbox_nodes WHERE inbox_id=?",(item["id"],))
+            conn.executemany("INSERT INTO inbox_nodes (inbox_id,node_id) VALUES (?,?)",
+                             [(item["id"],nid) for nid in sorted(set(ids))])
     return len(up) + len(delete)
 
 

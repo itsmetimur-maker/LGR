@@ -544,3 +544,6 @@ html[data-ui-font-size="17"] #nav,html[data-ui-font-size="18"] #nav{overflow-y:a
   .ov-today{min-height:340px}
   .ov-inbox .ov-input{min-height:56px!important;max-height:80px}
 }
+
+/* Independent dated personal records. */
+.record-composer{display:flex;flex-direction:column;gap:7px;margin-bottom:12px}.record-composer select{flex:1;min-width:0}.record-composer textarea{resize:vertical;min-height:54px}.record-day-list{display:flex;flex-direction:column;gap:6px}.record-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.record-head time{margin-left:auto}.record-category{max-width:100%;min-width:0}.record-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0}.record-links{gap:5px}.ov-note>.lg-glyph{flex:none}.personal-record{min-width:0}.personal-record .record-links .btn{white-space:normal;overflow-wrap:anywhere}

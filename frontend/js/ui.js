@@ -243,6 +243,8 @@ const Panel = {
   hist(n){
     const items = D.s.log.filter(l => (l.ids || []).includes(n.id));
     const observations = Object.entries(D.s.journal).filter(([, e]) => (e.nodeIds || []).includes(n.id)).sort((a,b) => b[0].localeCompare(a[0]));
+    const personal=(D.s.inbox||[]).filter(x=>(x.nodeIds||[]).includes(n.id)).sort((a,b)=>b.t-a.t);
+    const newLinked='<div class="section-title" data-lg-icon="journal">Связанные записи</div>'+(personal.slice(0,20).map(recordRow).join('')||'<div class="muted small">Нет связанных записей.</div>');
     const linked = `<div class="section-title" data-lg-icon="journal">Связанные записи журнала ${observations.length ? '· ' + observations.length : ''}</div>` +
       (observations.slice(0, 20).map(([date, e]) => `<div class="entry"><button class="btn sm" data-act="journalOpen" data-d="${esc(date)}">${fmtDateY(date)} →</button><div style="white-space:pre-wrap;margin-top:5px">${esc(e.text.length > 240 ? e.text.slice(0,240) + '…' : e.text)}</div></div>`).join('') || '<div class="muted small">Нет связанных записей. Привязка необязательна.</div>') +
       (observations.length > 20 ? '<div class="muted small">Показаны 20 последних записей. Остальные доступны в журнале по названию элемента.</div>' : '');
@@ -258,7 +260,7 @@ const Panel = {
         <div class="faint small" style="margin-top:5px">Зафиксировано ${fmtTime(r.t)}</div></div>`).join('') || '<div class="muted small">Пока нет смысловых изменений.</div>');
     const discoveries = (D.s.discoveries || []).filter(x=>(x.nodeIds || []).includes(n.id)).sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t);
     const learned = '<div class="section-title" data-lg-icon="discovery">Связанные открытия</div>' + (discoveries.slice(0,20).map(x=>discoveryEntry(x,true)).join('') || '<div class="muted small">Нет связанных открытий.</div>') + (discoveries.length>20 ? '<div class="faint small">Показаны 20 последних. Остальные доступны в журнале по названию элемента.</div>' : '');
-    return evolution + linked + learned + '<div class="section-title" data-lg-icon="history">Техническая история узла</div>' + (items.map(l => `<div class="log-item"><time>${fmtTime(l.t)}</time><span>${l.origin==='ai'?'<span class="pill acc">ИИ</span> ':''}${esc(l.label)}</span></div>`).join('') || '<div class="muted small">Изменений пока нет. Здесь появляется каждое действие с этим узлом — включая изменения, сделанные через ИИ-чат.</div>');
+    return evolution + newLinked + linked + learned + '<div class="section-title" data-lg-icon="history">Техническая история узла</div>' + (items.map(l => `<div class="log-item"><time>${fmtTime(l.t)}</time><span>${l.origin==='ai'?'<span class="pill acc">ИИ</span> ':''}${esc(l.label)}</span></div>`).join('') || '<div class="muted small">Изменений пока нет. Здесь появляется каждое действие с этим узлом — включая изменения, сделанные через ИИ-чат.</div>');
   },
   edge(e){
     if (!e) return this.overview(); const a = D.node(e.source), b = D.node(e.target);
@@ -279,8 +281,13 @@ const Panel = {
 const UI = {
   inboxEdit(id){
     const item=(D.s.inbox||[]).find(x=>x.id===id);if(!item)return;
-    this.open(`<h3>Входящая запись · ${esc(fmtTime(item.t))}</h3><textarea class="inp" id="inboxEditText" rows="7" maxlength="20000" autofocus>${esc(item.text)}</textarea><div id="inboxEditError" class="small" role="alert"></div><div class="actions"><button class="btn danger" id="inboxDelete">Удалить</button><span style="flex:1"></span><button class="btn" data-close>Отмена</button><button class="btn primary" id="inboxEditSave">Сохранить</button></div>`);
-    $('#inboxEditSave').onclick=()=>{if(!Ops.saveInbox($('#inboxEditText').value,id)){ $('#inboxEditError').textContent='Введите текст записи.';return;}this.close();toast('Запись сохранена',null,true);};
+    const chosen=new Set(item.nodeIds||[]);
+    const candidates=D.nodes(undefined,true).sort((a,b)=>a.title.localeCompare(b.title,'ru'));
+    this.open(`<h3 data-lg-icon="journal">Запись · ${esc(fmtDateY(recordDate(item)))} · ${esc(fmtTime(item.t))}</h3><textarea class="inp" id="inboxEditText" rows="5" maxlength="20000" autofocus>${esc(item.text)}</textarea><label class="fld"><span>Категория</span><select class="inp" id="inboxEditType">${recordOptions(item.type)}</select></label><div class="section-title" data-lg-icon="graph">Связать с элементами</div><input class="inp" id="recordNodeSearch" placeholder="Найти любой элемент…"><div id="recordNodeOptions" style="max-height:210px;overflow:auto;margin-top:8px"></div><div id="inboxEditError" class="small" role="alert"></div><div class="actions"><button class="btn danger" id="inboxDelete">Удалить</button><span style="flex:1"></span><button class="btn" data-close>Отмена</button><button class="btn primary" id="inboxEditSave">Сохранить</button></div>`);
+    const search=$('#recordNodeSearch'),list=$('#recordNodeOptions');
+    const render=()=>{const q=norm(search.value);list.innerHTML=candidates.filter(n=>!q||norm(n.title+' '+TYPES[n.type].label).includes(q)).map(n=>`<label class="row" style="padding:5px 0"><input type="checkbox" value="${esc(n.id)}" ${chosen.has(n.id)?'checked':''}>${LGRIcons.node(n,'lg-glyph lg-glyph-small')} ${esc(n.title)} <span class="faint small">${esc(TYPES[n.type].short)}${n.archived?' · архив':''}</span></label>`).join('')||'<div class="muted small">Нет подходящих элементов</div>';};
+    search.oninput=render;list.onchange=e=>{const t=e.target;if(t.type==='checkbox'){if(t.checked)chosen.add(t.value);else chosen.delete(t.value);}};render();
+    $('#inboxEditSave').onclick=()=>{if(!Ops.saveInbox($('#inboxEditText').value,id,{type:$('#inboxEditType').value,nodeIds:[...chosen]})){ $('#inboxEditError').textContent='Введите текст записи.';return;}this.close();toast('Запись сохранена',null,true);};
     $('#inboxDelete').onclick=()=>{this.close();Ops.removeInbox(id);toast('Запись удалена. Можно отменить',null,true);};
   },
   discoveryEdit(id){
@@ -471,8 +478,10 @@ const IO = {
   csvMetrics(){ const ms = D.nodes('metric'); const dates = new Set(); ms.forEach(m => Object.keys(D.s.metricValues[m.id]||{}).forEach(d => dates.add(d)));
     const rows = [['дата', ...ms.map(m => `${m.title} (${m.unit})`)]]; [...dates].sort().forEach(d => rows.push([d, ...ms.map(m => D.metricVal(m.id, d) ?? '')]));
     download('﻿' + rows.map(r => r.map(c => /[;"\n]/.test(String(c)) ? `"${String(c).replace(/"/g,'""')}"` : c).join(';')).join('\n'), `lifegraph-metrics-${todayISO()}.csv`, 'text/csv'); },
-  csvJournal(){ const rows = [['дата','запись','отметки']]; const dates = new Set([...Object.keys(D.s.journal), ...Object.keys(D.s.checks).map(k => k.split('|')[0])]);
+  csvJournal(){ const rows = [['дата','запись','отметки','категория']]; const dates = new Set([...Object.keys(D.s.journal), ...Object.keys(D.s.checks).map(k => k.split('|')[0])]);
     [...dates].sort().forEach(d => rows.push([d, D.s.journal[d]?.text || '', Object.entries(D.s.checks).filter(([k]) => k.startsWith(d+'|')).map(([k,c]) => `${D.node(k.split('|')[1])?.title}: ${c.result}`).join(', ')]));
+    for(const x of D.s.inbox||[])rows.push([recordDate(x),x.text,'',JOURNAL_TYPES[recordType(x.type)]]);
+    for(const x of D.s.discoveries||[])rows.push([x.date,x.text,'',JOURNAL_TYPES.discovery]);
     download('﻿' + rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(';')).join('\n'), `lifegraph-journal-${todayISO()}.csv`, 'text/csv'); },
   graphml(){ const x = s => esc(s); let g = `<?xml version="1.0" encoding="UTF-8"?>\n<graphml xmlns="http://graphml.graphdrawing.org/xmlns">\n<key id="label" for="node" attr.name="label" attr.type="string"/><key id="type" for="node" attr.name="type" attr.type="string"/><key id="etype" for="edge" attr.name="type" attr.type="string"/><key id="w" for="edge" attr.name="weight" attr.type="double"/>\n<graph edgedefault="directed">\n`;
     D.nodes().forEach(n => g += `<node id="${n.id}"><data key="label">${x(n.title)}</data><data key="type">${n.type}</data></node>\n`);
@@ -498,12 +507,14 @@ let stressBackup = null;
 const Act = {
   help: () => Help.open(),
   helpGraph: () => HelpGraph.open(),
-  inboxAdd: () => {const input=$('#overviewInbox');if(!input)return;const value=input.value;if(!value.trim()){input.focus();return;}Views.overview.draft='';if(!Ops.saveInbox(value)){Views.overview.draft=value;toast('Введите непустую запись до 20000 символов','bad');return;}$('#overviewInbox')?.focus();toast('Добавлено в Inbox',null,true);},
+  inboxAdd: () => {const input=$('#overviewInbox');if(!input)return;const value=input.value;if(!value.trim()){input.focus();return;}Views.overview.draft='';if(!Ops.saveInbox(value)){Views.overview.draft=value;toast('Введите непустую запись до 20000 символов','bad');return;}$('#overviewInbox')?.focus();toast('Запись добавлена',null,true);},
   inboxEdit: d=>UI.inboxEdit(d.id),
+  recordAdd: d=>RecordComposer.add(d.d),
+  recordUnlink: d=>{const x=D.s.inbox.find(x=>x.id===d.id);if(x)Ops.saveInbox(x.text,x.id,{nodeIds:(x.nodeIds||[]).filter(id=>id!==d.n)});},
   reflectNote: d=>{Views.reflection.selected=d.id;App.setView('reflection');},
   developSkill: d=>{Views.development.selected=d.id;App.setView('development');},
   newSkill: ()=>UI.createDialog({type:'skill'}),
-  inboxAll: ()=>{Views.knowledge.mode='inbox';Views.knowledge.q='';App.setView('knowledge');},
+  inboxAll: ()=>{Views.journal.q='';Views.journal.ftype='';App.day=todayISO();App.setView('journal');},
   knowledgeMode: d=>{if(!['inbox','discoveries'].includes(d.v))return;Views.knowledge.mode=d.v;Views.knowledge.q='';App.renderView();},
   overviewCheck: d=>Ops.setCheck(todayISO(),d.id,d.r||null),
   overviewPlan: ()=>{App.day=todayISO();UI.planDay();},
@@ -745,6 +756,7 @@ const Ch = {
     if(!n||n.archived||!['sphere','skill','goal','element'].includes(n.type)||!['hidden','compact','priority'].includes(mode))return;
     Store.change('Настроена карта жизни',s=>{s.settings.lifeMapModes={...(s.settings.lifeMapModes||{}),[n.id]:mode};});
   },
+  recordCategory: t=>{const x=D.s.inbox.find(x=>x.id===t.dataset.id);if(x&&recordType(x.type)!==t.value)Ops.saveInbox(x.text,x.id,{type:t.value});},
   uiFont: t=>{
     const key=uiFontKey(t.value);
     if(key!==D.s.settings.uiFont)Store.change('Шрифт интерфейса',s=>{s.settings.uiFont=key;},{kind:'reset'});

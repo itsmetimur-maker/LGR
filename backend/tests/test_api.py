@@ -497,7 +497,7 @@ def test_inbox_migration_preserves_existing_model(tmp_path, monkeypatch):
     with db.reader(cfg) as conn:
         assert conn.execute("SELECT text FROM journal").fetchone()[0]=="Старая запись"
         assert conn.execute("SELECT COUNT(*) FROM inbox").fetchone()[0]==0
-        assert db.schema_version(conn)==7
+        assert db.schema_version(conn)==8
 
 
 def test_inbox_available_to_assistant_as_unclassified_notes(client,cfg):
@@ -507,3 +507,17 @@ def test_inbox_available_to_assistant_as_unclassified_notes(client,cfg):
     with db.reader(cfg) as conn:
         lines=Assistant._inbox_lines(conn,"проект")
     assert len(lines)==1 and "Наблюдение о проекте" in lines[0]
+
+
+def test_categorized_records_with_node_links(client):
+    node={"id":"rec-node","type":"sphere","title":"Работа"}
+    a={"id":"r1","text":"Идея","date":"2026-11-09","type":"idea","t":1000,"updated":1000,"nodeIds":["rec-node"]}
+    b={"id":"r2","text":"Мысль","date":"2026-11-09","type":"thought","t":2000,"updated":2000}
+    assert client.post("/api/sync",json={"nodes":{"upsert":[node]},"inbox":{"upsert":[a,b]}}).status_code==200
+    assert client.get("/api/state").json()["inbox"]==[b,a]
+    c={**a,"type":"discovery","updated":3000,"nodeIds":[]}
+    assert client.post("/api/sync",json={"inbox":{"upsert":[c]}}).status_code==200
+    c.pop("nodeIds")
+    assert client.get("/api/export").json()["inbox"]==[b,c]
+    for invalid in ({**b,"type":"wrong"},{**b,"date":"2026-02-31"},{**b,"nodeIds":["missing"]}):
+        assert client.post("/api/sync",json={"inbox":{"upsert":[invalid]}}).status_code==400
