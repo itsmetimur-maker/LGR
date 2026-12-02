@@ -683,6 +683,11 @@ const Ch = {
     });
     Chat.renderPrompts();
   },
+  lifeMapMode: t => {
+    const n=D.node(t.dataset.id), mode=t.value;
+    if(!n||n.archived||!['sphere','skill','goal','element'].includes(n.type)||!['hidden','compact','priority'].includes(mode))return;
+    Store.change('Настроена карта жизни',s=>{s.settings.lifeMapModes={...(s.settings.lifeMapModes||{}),[n.id]:mode};});
+  },
   setting: t => Store.change('Настройки диагностики', s => { s.settings[t.dataset.k] = Number(t.value); }),
   importJson: t => { t.files[0] && IO.importJson(t.files[0]); t.value = ''; },
   importMd: t => { t.files[0] && IO.importMd(t.files[0]); t.value = ''; },

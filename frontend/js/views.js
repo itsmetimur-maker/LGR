@@ -359,6 +359,7 @@ const Views = {
           <div class="section-title">Пороги диагностики</div>
           ${[['wipLimit','Лимит активных целей',1,30],['abandonDays','«Сфера заброшена» через, дней',3,90],['imbalancePp','Дисбаланс сфер, п.п.',5,50],['bottleneckShare','Узкое место: доля влияния, %',10,90]].map(([k,l,a,b]) => `<label class="fld row"><span style="flex:1;margin:0">${l}</span><input class="inp sm" type="number" min="${a}" max="${b}" value="${s[k]}" data-ch="setting" data-k="${k}" style="width:80px"></label>`).join('')}
         </div>
+        ${Views.lifeMapSettings?Views.lifeMapSettings():''}
         <div class="card assistant-prompts-card">
           <h3>Заготовки запросов помощника <span class="sub">${prompts.length} из 20</span></h3>
           <div class="small muted" style="margin-bottom:10px">Эти кнопки отображаются в чате помощника. Изменение текста сохраняется автоматически.</div>
