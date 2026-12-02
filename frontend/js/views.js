@@ -70,6 +70,26 @@ function unifiedJournalFeed(q,filter,day=null,group=true){
   let prev='';return list.map(r=>{const head=!group||prev===r.date?'':`<div class="section-title" data-lg-icon="journal">${esc(fmtDateY(r.date))}</div>`;prev=r.date;return head+(r.kind==='record'?recordRow(r.x):r.kind==='legacy'?legacyJournalRow(r.date,r.x):discoveryEntry(r.x,false));}).join('')||'<div class="empty">Записей нет</div>';
 }
 
+// Shared current-day detail: one implementation for the journal and dashboard.
+function journalDayCard(d,cls='card'){
+  const e=D.s.journal[d];
+  const checks=Object.entries(D.s.checks).filter(([k])=>k.startsWith(d+'|')).map(([k,c])=>({n:D.node(k.split('|')[1]),c})).filter(x=>x.n);
+  const mvals=D.nodes('metric').map(m=>({m,v:D.metricVal(m.id,d)})).filter(x=>x.v!=null);
+  return `<section class="${cls} day-detail-card"><h3 data-lg-icon="journal">${fmtDateY(d)} <span class="sub">${['','пн','вт','ср','чт','пт','сб','вс'][weekday(d)]}</span></h3>
+          ${RecordComposer.html(d)}
+          <div class="record-day-list">${recordDayList(d)}</div>
+          ${e?`<details><summary class="small muted">Прежняя запись дня</summary><label class="fld"><span>Текст</span><textarea class="inp" rows="4" data-ch="jText" data-d="${d}">${esc(e.text)}</textarea></label>
+          <div class="jmeta"><select class="inp sm" data-ch="jType" data-d="${d}" title="Тип записи">${Object.entries(JOURNAL_TYPES).map(([k, v]) => `<option value="${k}" ${(e?.type || Views.today.pending[d]?.type || 'entry') === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+            <input class="inp sm" style="flex:1;min-width:140px" data-ch="jTags" data-d="${d}" value="${esc((e?.tags || Views.today.pending[d]?.tags || []).join(', '))}" placeholder="теги через запятую: работа, стресс"></div>
+          ${journalNodeControls(d)}</details>`:''}
+          <div class="section-title" data-lg-icon="action">Отметки</div>
+          ${checks.length ? checks.map(x => `<div class="lnk"><span class="nm" data-act="sel" data-id="${x.n.id}">${TYPES[x.n.type].icon} ${esc(x.n.title)}</span><span class="pill ${x.c.result==='done'?'good':x.c.result==='partial'?'warn':'bad'}">${({done:'сделано',partial:'частично',skip:'пропущено'})[x.c.result]}</span></div>`).join('') : '<div class="muted small">Нет отметок</div>'}
+          <div class="section-title" data-lg-icon="metrics">Метрики</div>
+          ${mvals.length ? `<dl class="kv">${mvals.map(x => `<dt>${esc(x.m.title)}</dt><dd>${fmtNum(x.v)} ${esc(x.m.unit)}</dd>`).join('')}</dl>` : '<div class="muted small">Нет значений</div>'}
+          <div style="margin-top:12px"><button class="btn sm" data-act="openDay" data-d="${d}">Заполнить этот день на экране «Сегодня»</button></div>
+  </section>`;
+}
+
 const Views = {
   /* ---------------- Сегодня ---------------- */
   today: {
@@ -240,9 +260,7 @@ const Views = {
       for (let i = 0; i < weeks * 7; i++) { const d = addDays(s0, i); if (d > T) { cells += '<i style="visibility:hidden"></i>'; continue; } const sc = this.dayScore(d); const hasJ = !!D.s.journal[d] || (D.s.discoveries || []).some(x=>x.date===d) || recordsForDay(d).length>0;
         const bg = sc == null ? 'var(--surface2)' : `color-mix(in srgb, var(--good) ${Math.round(15 + sc * 85)}%, var(--surface2))`;
         cells += `<i class="${d===App.day?'sel':''}" style="background:${bg};${hasJ?'box-shadow:inset 0 -3px 0 var(--accent)':''}" title="${fmtDate(d)}${sc!=null?': '+pct(sc):''}${hasJ?' · есть запись':''}" data-act="jDay" data-d="${d}"></i>`; }
-      const d = App.day; const e = D.s.journal[d];
-      const checks = Object.entries(D.s.checks).filter(([k]) => k.startsWith(d + '|')).map(([k, c]) => ({n: D.node(k.split('|')[1]), c})).filter(x => x.n);
-      const mvals = D.nodes('metric').map(m => ({m, v: D.metricVal(m.id, d)})).filter(x => x.v != null);
+      const d = App.day;
       const q = norm(this.q);
       const feedHtml=unifiedJournalFeed(q,this.ftype);
       return `<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start">
@@ -251,19 +269,7 @@ const Views = {
           <div class="section-title" data-lg-icon="journal">Все записи</div>
           ${feedHtml}
         </div>
-        <div class="card"><h3 data-lg-icon="journal">${fmtDateY(d)} <span class="sub">${['','пн','вт','ср','чт','пт','сб','вс'][weekday(d)]}</span></h3>
-          ${RecordComposer.html(d)}
-          <div class="record-day-list">${recordDayList(d)}</div>
-          ${e?`<details><summary class="small muted">Прежняя запись дня</summary><label class="fld"><span>Текст</span><textarea class="inp" rows="4" data-ch="jText" data-d="${d}">${esc(e.text)}</textarea></label>
-          <div class="jmeta"><select class="inp sm" data-ch="jType" data-d="${d}" title="Тип записи">${Object.entries(JOURNAL_TYPES).map(([k, v]) => `<option value="${k}" ${(e?.type || Views.today.pending[d]?.type || 'entry') === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
-            <input class="inp sm" style="flex:1;min-width:140px" data-ch="jTags" data-d="${d}" value="${esc((e?.tags || Views.today.pending[d]?.tags || []).join(', '))}" placeholder="теги через запятую: работа, стресс"></div>
-          ${journalNodeControls(d)}</details>`:''}
-          <div class="section-title" data-lg-icon="action">Отметки</div>
-          ${checks.length ? checks.map(x => `<div class="lnk"><span class="nm" data-act="sel" data-id="${x.n.id}">${TYPES[x.n.type].icon} ${esc(x.n.title)}</span><span class="pill ${x.c.result==='done'?'good':x.c.result==='partial'?'warn':'bad'}">${({done:'сделано',partial:'частично',skip:'пропущено'})[x.c.result]}</span></div>`).join('') : '<div class="muted small">Нет отметок</div>'}
-          <div class="section-title" data-lg-icon="metrics">Метрики</div>
-          ${mvals.length ? `<dl class="kv">${mvals.map(x => `<dt>${esc(x.m.title)}</dt><dd>${fmtNum(x.v)} ${esc(x.m.unit)}</dd>`).join('')}</dl>` : '<div class="muted small">Нет значений</div>'}
-          <div style="margin-top:12px"><button class="btn sm" data-act="openDay" data-d="${d}">Заполнить этот день на экране «Сегодня»</button></div>
-        </div></div>`;
+        ${journalDayCard(d)}</div>`;
     },
     after(){ RecordComposer.bind(); const s = $('#jSearch'); if (s) s.addEventListener('input', () => { this.q = s.value; const pos = s.selectionStart; App.renderView(); const s2 = $('#jSearch'); s2.focus(); s2.setSelectionRange(pos, pos); }); }
   },

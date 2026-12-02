@@ -62,10 +62,12 @@ const App = {
     $('#viewTitle').innerHTML = LGRIcons.glyph(this.view)+'<span>'+esc(V.title)+'</span>'; $('#toolbar').innerHTML = V.toolbar ? V.toolbar() : '';
     if (this.view === 'graph') { Views.graph.after?.(); this.bindGraphSearch(); return; }
     const sc = $('#view').scrollTop;
-    const active=document.activeElement, restoreInbox=this.view==='overview'&&active?.id==='overviewInbox';
-    const selection=restoreInbox?[active.selectionStart,active.selectionEnd]:null;
+    const active=document.activeElement, restoreId=this.view==='overview'&&['overviewInbox','journalBox'].includes(active?.id)?active.id:null;
+    const selection=restoreId?[active.selectionStart,active.selectionEnd]:null;
+    const detailScroll=this.view==='overview'?$('#view .ov-day-detail')?.scrollTop:0;
     $('#view').innerHTML = V.render(); $('#view').scrollTop = sc; V.after?.();
-    if(restoreInbox){const input=$('#overviewInbox');input?.focus({preventScroll:true});if(input&&selection) input.setSelectionRange(...selection);}
+    if(detailScroll&&this.view==='overview'&&$('#view .ov-day-detail'))$('#view .ov-day-detail').scrollTop=detailScroll;
+    if(restoreId){const input=$('#'+restoreId);input?.focus({preventScroll:true});if(input&&selection) input.setSelectionRange(...selection);}
   },
   bindGraphSearch(){
     const s = $('#graphSearch'); if (!s) return; let list = [];

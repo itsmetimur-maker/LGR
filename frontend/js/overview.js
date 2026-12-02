@@ -131,7 +131,6 @@
       const goals=D.nodes('goal').filter(n=>n.status==='active');
       const recent=events(day), inbox=sortedInbox();
       const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(parseISO(day));
-      const opening=[...(D.s.discoveries||[]).map(x=>({...x,kind:'discovery'})),...(D.s.inbox||[]).filter(x=>x.type==='discovery').map(x=>({...x,date:recordDate(x),kind:'record'}))].filter(x=>x.date===day&&x.text).sort((a,b)=>(b.t||0)-(a.t||0))[0];
       const summary=overdue.length?`Есть просроченные действия: ${overdue.length}.`:
         ts.length?`Выполнено ${done} из ${ts.length} запланированных отметок и действий.`:
         'На сегодня нет запланированных действий и привычек.';
@@ -139,14 +138,7 @@
       return `<div class="ov-dashboard">
         <header class="ov-hero"><div><h2 class="ov-date">${esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\s*г\.?$/,''))}</h2><p>Общая картина · главное сейчас. ${esc(summary)}${goalLate.length?` Срок прошёл у ${goalLate.length} активных целей.`:''}</p></div><div class="ov-hero-side"><button class="btn sm" id="overviewQuick">Быстрая запись</button><br>${Store.memoryOnly?'Тестовый режим':Store.server?'Локальная база':'Хранилище браузера'}<br>${link('analytics','Анализ периода')}</div></header>
         <div class="ov-layout"><div class="ov-col ov-left">
-        <section class="ov-card ov-today"><div class="ov-head"><h3 data-lg-icon="today">Сегодня</h3>${link('today','Весь день')}</div>
-          <div class="ov-today-body"><div class="ov-tasks">${ts.slice(0,5).map(({n,done,check})=>`<div class="ov-task${done?' completed':''}"><button class="ov-check${done?' checked':''}" data-act="overviewCheck" data-id="${esc(n.id)}" data-r="${done?'':'done'}" aria-label="${done?'Снять отметку':'Отметить выполненным'}" aria-pressed="${done}">${done?'✓':check==='partial'?'½':check==='skip'?'×':''}</button>${itemLink(n)}${!done&&n.due&&n.due<day?'<span class="ov-due">срок прошёл</span>':''}</div>`).join('')||empty('План пока пуст.')}<div class="ov-caption">${ts.length>5?`Показано 5 из ${ts.length} · `:''}${done} выполнено</div></div>
-          <div class="ov-focus"><span class="ov-eyebrow">Внимание сейчас</span>${overdue.length?`<div class="ov-focus-title">${itemLink(overdue[0].n)}</div><div class="ov-caption">Просрочено с ${esc(fmtDate(overdue[0].n.due))}</div>`:goalLate.length?`<div class="ov-focus-title">${itemLink([...goalLate].sort(priority)[0])}</div><div class="ov-caption">Срок цели прошёл</div>`:ts.some(x=>!x.done)?`<div class="ov-focus-title">${itemLink(ts.find(x=>!x.done).n)}</div><div class="ov-caption">Первое незавершённое дело по сроку и важности</div>`:empty('Нет выбранного приоритета.')}
-          </div></div>
-          ${dailyIndicatorHtml(day)}
-          <div class="ov-footer ov-plan-actions"><div class="row day-plan-actions">${dayCreateButton(day)}<button class="btn sm" data-act="overviewPlan">+ План дня</button></div>${link('metrics','Отметить метрики')}</div></section>
-        <section class="ov-card ov-opening"><div class="ov-head"><h3 data-lg-icon="discovery">Открытие дня</h3>${opening?`<button class="ov-link" data-act="${opening.kind==='record'?'inboxEdit':'discoveryEdit'}" data-id="${esc(opening.id)}">Открыть →</button>`:`<button class="ov-link" data-act="recordNewDiscovery" data-d="${esc(day)}">Записать →</button>`}</div>
-          ${opening?`<button class="ov-text ov-opening-text" data-act="${opening.kind==='record'?'inboxEdit':'discoveryEdit'}" data-id="${esc(opening.id)}" title="${esc(opening.text)}">${esc(short(opening.text,220))}</button>`:empty('Сегодня ещё нет записанных открытий.')}</section>
+        ${journalDayCard(day,'ov-card ov-day-detail')}
         <section class="ov-card ov-inbox"><div class="ov-head"><h3 data-lg-icon="inbox">Быстрая запись</h3><button class="ov-link" data-act="inboxAll">Все записи · ${inbox.length} →</button></div>
           <textarea class="inp ov-input" id="overviewInbox" maxlength="20000" rows="3" placeholder="Что пришло в голову?" aria-label="Новая входящая запись">${esc(this.draft)}</textarea>
           <div class="ov-footer">${link('reflection','К рефлексии')}<button class="btn primary" data-act="inboxAdd">Добавить <small>Ctrl+Enter</small></button></div>
@@ -159,6 +151,7 @@
         </div></div></div>`;
     },
     after(){
+      RecordComposer.bind();
       const input=$('#overviewInbox');if(!input)return;
       const quick=$('#overviewQuick');if(quick)quick.onclick=()=>input.focus();
       input.addEventListener('input',()=>{this.draft=input.value;});
