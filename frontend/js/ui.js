@@ -356,7 +356,7 @@ const UI = {
   createDialog({type='goal', pos=null, parent=null, title='', due=null}={}){
     const parents = D.nodes().filter(n => ['goal','sphere'].includes(n.type));
     this.open(`<h3>Новый узел</h3>
-      <div class="seg" style="margin-bottom:12px;flex-wrap:wrap">${Object.entries(TYPES).map(([k,t]) => `<button class="${k===type?'on':''}" data-t="${k}">${t.icon} ${t.short}</button>`).join('')}</div>
+      <div class="seg node-create-types" style="margin-bottom:12px;flex-wrap:wrap">${Object.entries(TYPES).map(([k,t]) => `<button class="${k===type?'on':''}" data-t="${k}">${LGRIcons.glyph(k,'lg-glyph lg-glyph-small')} ${esc(t.short)}</button>`).join('')}</div>
       <label class="fld"><span>Название</span><input class="inp" id="cTitle" value="${esc(title)}" autofocus placeholder="Например: Пробежать 10 км"></label>
       <label class="fld" id="cParentWrap"><span>Входит в (связь «часть»)</span><select class="inp" id="cParent"><option value="">— без родителя —</option>${parents.map(p => `<option value="${p.id}" ${parent===p.id?'selected':''}>${TYPES[p.type].icon} ${esc(p.title)}</option>`).join('')}</select></label>
       <div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="cOk">Создать</button></div>`);
@@ -499,6 +499,7 @@ const Act = {
   knowledgeMode: d=>{if(!['inbox','discoveries'].includes(d.v))return;Views.knowledge.mode=d.v;Views.knowledge.q='';App.renderView();},
   overviewCheck: d=>Ops.setCheck(todayISO(),d.id,d.r||null),
   overviewPlan: ()=>{App.day=todayISO();UI.planDay();},
+  dayCreateNode: d=>UI.createDialog({type:'action',due:d.due||App.day}),
   overviewHistory: d=>{App.select(d.id);App.panelTab='hist';App.renderPanel();},
   view: d => App.setView(d.v), sel: d => App.select(d.id), selEdge: d => App.selectEdge(d.id), ptab: d => { App.panelTab = d.v; App.renderPanel(); },
   new: d => UI.createDialog({type: d.type || 'goal', parent: App.sel?.kind === 'node' && ['goal','sphere'].includes(D.node(App.sel.id)?.type) && d.type !== 'sphere' && d.type !== 'metric' ? App.sel.id : null, due: d.due}),

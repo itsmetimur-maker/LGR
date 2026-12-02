@@ -46,6 +46,7 @@ const LGRIcons = (()=>{
     upload:'<path d="M12 16V5m-4 4 4-4 4 4M4 15v5h16v-5"/>',
     search:'<circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/>',
     history:'<path d="M3 12a9 9 0 1 1 2 6M3 5v7h7M12 7v5l4 2"/>',
+    rocket:'<path d="M12 16l-4-4c2-5 7-9 13-9 0 6-4 11-9 13ZM8 12H4l-2 5 7-1m3 0 1 7 5-2v-7M6 18l-3 3m5-2-2 2"/><circle cx="16" cy="8" r="2"/>',
     quick:'<path d="M12 3 4 13h7l-1 8 10-12h-8l1-6Z"/>',
     balance:'<path d="M12 3v18M6 21h12M3 7h18M6 7l-4 8h8L6 7Zm12 0-4 8h8l-4-8Z"/>',
     queue:'<path d="M4 6h16M4 12h16M4 18h16M4 6h.01"/>'

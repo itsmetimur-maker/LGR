@@ -1,5 +1,7 @@
 'use strict';
 /* ================= Экраны ================= */
+// The same entry point is used in the full day plan and the overview.
+const dayCreateButton=day=>`<button type="button" class="day-create-rocket" data-act="dayCreateNode" data-due="${esc(day)}" title="Создать элемент: цель, действие, сфера и другие" aria-label="Создать элемент">${LGRIcons.glyph('rocket','day-rocket-glyph')}</button>`;
 const icon = (n, color) => `<span class="ti" style="color:${color || D.color(n.id)}">${TYPES[n.type].icon}</span>`;
 const sphereChip = id => { const s = D.sphereOf(id); return s ? `<span class="pill"><i class="sw" style="background:${s.color}"></i>${esc(s.title)}</span>` : ''; };
 const statusPill = st => st ? `<span class="pill ${st==='done'?'good':st==='active'?'acc':st==='dropped'?'bad':''}">${STATUSES[st]}</span>` : '';
@@ -90,7 +92,7 @@ const Views = {
       <div class="grid2">
         <div class="card"><h3 data-lg-icon="action">План дня <span class="sub">${habits.length} привыч. · ${actions.length} действ.</span></h3>
           ${items.length ? items.map(row).join('') : '<div class="empty">На этот день ничего не запланировано</div>'}
-          <div class="row wrap" style="margin-top:10px"><button class="btn sm primary" data-act="planDay">+ Составить план списком</button><button class="btn sm" data-act="new" data-type="action" data-due="${day}">+ Действие</button><button class="btn sm" data-act="new" data-type="habit">+ Привычка</button></div>
+          <div class="row wrap day-plan-actions" style="margin-top:10px">${dayCreateButton(day)}<button class="btn sm primary" data-act="planDay">+ Составить план списком</button><button class="btn sm" data-act="new" data-type="action" data-due="${day}">+ Действие</button><button class="btn sm" data-act="new" data-type="habit">+ Привычка</button></div>
         </div>
         <div class="card day-metrics"><h3 data-lg-icon="metrics">Метрики дня <span class="sub">вводятся за ${fmtDate(day)}</span></h3>
           ${metrics.filter(m => m.daily !== false).map(mrow).join('')}
