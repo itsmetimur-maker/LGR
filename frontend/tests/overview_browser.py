@@ -68,8 +68,14 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".ov-inbox")).to_have_count(1)
             expect(page.locator(".ov-life-card")).to_have_count(1)
             expect(page.locator(".ov-life-card")).to_contain_text("Работа")
+            glyph=page.locator('.ov-life-card svg[data-icon="work"]')
+            expect(glyph).to_be_visible()
+            expect(glyph).to_have_attribute("fill","none")
+            expect(glyph).to_have_attribute("stroke","currentColor")
+            assert glyph.evaluate("(el)=>el.getBoundingClientRect().width")==24
             expect(page.locator(".ov-life-card")).to_contain_text("1 активных целей")
             page.locator('.ov-map-card a[data-v="settings"]').click()
+            expect(page.locator('.ov-life-setting-name svg[data-icon="work"]')).to_be_visible()
             page.locator('[data-ch="lifeMapMode"][data-id="sphere"]').select_option("priority")
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
             assert api("state")["settings"]["lifeMapModes"]["sphere"]=="priority"
