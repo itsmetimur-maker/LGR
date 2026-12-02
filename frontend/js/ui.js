@@ -95,7 +95,17 @@ const App = {
       : Store.server ? ({ok:'<i class="dot"></i><span>Сохранено на сервере</span>', pending:'<i class="dot"></i><span>Изменения…</span>', saving:'<i class="dot"></i><span>Сохраняю…</span>',
           offline:`<i class="dot warn"></i><span title="${esc(Server.error)}">Нет связи с сервером — повторю через 5 с</span>`})[Server.status]
       : Store.persistOk ? '<i class="dot"></i><span>Сохранено в браузере</span>' : '<i class="dot warn"></i><span>Только в памяти — сделайте экспорт</span>';
-    const cloud=$('#cloudQuick');if(cloud)cloud.disabled=!!(Store.memoryOnly||Server.cloudPublishing||!Store.server);
+    const cloud=$('#cloudQuick');
+    if(cloud){
+      const disabled=Store.memoryOnly||!Store.server;
+      const state=disabled?'idle':Server.cloudPublishing?'busy':Server.cloudIndicator;
+      const labels={idle:'↻ Синхронизация',dirty:'● Есть изменения',busy:'↻ Обмен…',ok:'✓ Снимок отправлен',error:'! Ошибка обмена'};
+      cloud.dataset.syncState=state;
+      cloud.textContent=labels[state]||labels.idle;
+      cloud.title=disabled?'Синхронизация недоступна в этом режиме.':state==='busy'?'Сохранение и отправка снимка…':(Server.cloudMessage||'Отправить зашифрованный снимок в облачную папку.');
+      cloud.setAttribute('aria-label',cloud.textContent+'. '+cloud.title);
+      cloud.disabled=!!(disabled||Server.cloudPublishing);
+    }
     $('#undoBtn').disabled = !Store.undoStack.length; $('#redoBtn').disabled = !Store.redoStack.length;
     $('#undoBtn').title = Store.undoStack.length ? 'Отменить: ' + Store.undoStack[Store.undoStack.length-1].label + ' (Ctrl+Z)' : 'Нечего отменять';
   },
@@ -590,22 +600,24 @@ const Act = {
     Server.cloudPublishing=true;
     const buttons=$('[data-act="cloudPublish"]');
     buttons.forEach(b=>b.disabled=true);
-    const quick=$('#cloudQuick');if(quick)quick.textContent='↻ Синхронизация…';
+    App.renderFoot();
     try{
       const c=await Server.cloudStatus();
       if(!c.canPublish){
         App.setView('settings');
-        toast('Для обмена запустите LGR через start-sync.bat после сохранения и остановки текущего сеанса.','bad');
+        Server.cloudIndicator='error';
+        Server.cloudMessage='Для обмена запустите LGR через start-sync.bat после сохранения и остановки текущего сеанса.';
+        toast(Server.cloudMessage,'bad');
         return;
       }
       const r=await Server.cloudPublish();
-      toast(r.message);
-      if(quick)quick.title=r.message;
+      Server.cloudIndicator=r.current?'ok':'dirty';
+      Server.cloudMessage=r.current?r.message+' Доставка на другой ПК облачным клиентом не подтверждена.':'Снимок подготовлен, но появились новые изменения. Нажмите кнопку ещё раз после сохранения.';
+      toast(Server.cloudMessage);
     }
-    catch(e){toast(e.message,'bad');if(quick)quick.title=e.message;}
+    catch(e){Server.cloudIndicator='error';Server.cloudMessage=e.message;toast(e.message,'bad');}
     finally{
       Server.cloudPublishing=false;
-      if(quick)quick.textContent='↻ Синхронизация';
       $('[data-act="cloudPublish"]').forEach(b=>b.disabled=false);
       App.renderFoot();Views.settings.cloudCard();
     }

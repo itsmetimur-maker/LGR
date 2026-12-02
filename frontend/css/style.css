@@ -452,3 +452,9 @@ html[data-theme=dark] .tick.partial{color:#18202c}
 html[data-theme=dark] .toast{color:#a3a6ae}
 html[data-theme=dark] input::placeholder,
 html[data-theme=dark] textarea::placeholder{color:var(--faint);opacity:1}
+
+/* Cloud handoff status: distinguish local publication from remote delivery. */
+#cloudQuick[data-sync-state=ok]{color:var(--good);border-color:var(--good);background:var(--surface2)}
+#cloudQuick[data-sync-state=dirty]{color:var(--warn);border-color:var(--warn);background:var(--surface2)}
+#cloudQuick[data-sync-state=error]{color:var(--bad);border-color:var(--bad)}
+#cloudQuick[data-sync-state=busy]{color:var(--accent);border-color:var(--accent);opacity:.85;cursor:progress}

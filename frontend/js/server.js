@@ -6,6 +6,7 @@
    сервер не используется и данные хранятся в браузере. */
 const Server = {
   enabled: false, last: null, timer: null, busy: false, again: false, status: 'ok', error: '', lastSync: null, retryTimer: null,
+  cloudPublishing:false, cloudIndicator:'idle', cloudMessage:'', cloudRevision:0,
 
   async detect(){
     if (location.protocol === 'file:') return false;
@@ -57,7 +58,7 @@ const Server = {
     return n ? ops : null;
   },
 
-  schedule(){ clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 350); this.setStatus('pending'); },
+  schedule(){ this.cloudRevision++; this.cloudIndicator='dirty'; this.cloudMessage='Есть изменения после последней проверки обмена.'; clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 350); this.setStatus('pending'); },
   async flush(){
     if (!this.enabled || !this.last || Store.memoryOnly) return;
     if (this.busy) { this.again = true; return; }
@@ -101,8 +102,10 @@ const Server = {
     await this.flush();
     if(Store.state!==original) throw new Error('Состояние данных изменилось во время сохранения. Проверьте записи перед отправкой.');
     if(this.busy || this.status !== 'ok' || this.diff(this.last,this.index(Store.state),Store.state)) throw new Error('Сначала дождитесь сохранения изменений на локальном сервере.');
+    const revision=this.cloudRevision;
     const r=await fetch('api/cloud-sync/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-    const j=await r.json(); if(!r.ok) throw new Error(j.error || 'HTTP '+r.status); return j;
+    const j=await r.json(); if(!r.ok || j.ok!==true) throw new Error(j.error || 'Отправка не подтверждена.');
+    return {...j, current:revision===this.cloudRevision && !this.busy && this.status==='ok' && !this.diff(this.last,this.index(Store.state),Store.state)};
   },
   async cloudConfigure(folder){ const r=await fetch('api/cloud-sync/configure',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder})}); const j=await r.json(); if(!r.ok) throw new Error(j.error || 'HTTP '+r.status); return j; },
   async backup(){ const r = await fetch('api/backup', {method:'POST'}); return r.json(); },
