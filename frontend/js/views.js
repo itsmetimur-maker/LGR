@@ -87,7 +87,7 @@ const Views = {
         <button class="btn" data-act="day" data-d="1" ${day>=T?'disabled':''}>›</button>
         ${day!==T?'<button class="btn sm" data-act="day" data-d="0">К сегодняшнему дню</button>':''}
         <span style="flex:1"></span>
-        <div style="text-align:right"><div class="progress-ring">${doneCnt}<span class="muted" style="font-size:16px"> / ${items.length}</span></div><div class="muted small">выполнено</div></div>
+        <div style="text-align:right"><div class="progress-ring">${doneCnt}<span class="muted" style="font-size:1.142857rem"> / ${items.length}</span></div><div class="muted small">выполнено</div></div>
       </div>
       <div class="grid2">
         <div class="card"><h3 data-lg-icon="action">План дня <span class="sub">${habits.length} привыч. · ${actions.length} действ.</span></h3>
@@ -244,7 +244,7 @@ const Views = {
       const feed = Object.entries(D.s.journal).filter(([dd, x]) => (!q || norm(x.text + ' ' + (x.tags || []).join(' ') + ' ' + (x.nodeIds || []).map(id => D.node(id)?.title || '').join(' ')).includes(q)) && (!this.ftype || (x.type || 'entry') === this.ftype)).sort((a,b) => a[0] < b[0] ? 1 : -1).slice(0, 40);
       return `<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start">
         <div class="card"><h3 data-lg-icon="journal">Последние ${weeks} недель <span class="sub">полоска снизу — есть запись</span></h3>
-          <div style="display:flex;gap:8px"><div class="heat" style="grid-template-rows:repeat(7,14px)">${WD.map(w=>`<span class="faint" style="font-size:9px;line-height:14px">${w}</span>`).join('')}</div><div class="heat">${cells}</div></div>
+          <div style="display:flex;gap:8px"><div class="heat" style="grid-template-rows:repeat(7,14px)">${WD.map(w=>`<span class="faint" style="font-size:0.642857rem;line-height:14px">${w}</span>`).join('')}</div><div class="heat">${cells}</div></div>
           <div class="section-title" data-lg-icon="journal">Записи ${q ? '· найдено ' + feed.length : ''}</div>
           ${feed.map(([dd, x]) => `<div class="entry"><div class="row"><a href="#" data-act="jDay" data-d="${dd}"><b>${fmtDateY(dd)}</b></a><span class="faint small">${WD[weekday(dd)-1]}</span>${x.type ? `<span class="pill acc">${JOURNAL_TYPES[x.type]}</span>` : ''}${(x.tags || []).map(t => `<span class="tag">#${esc(t)}</span>`).join('')}</div><div style="margin-top:4px;white-space:pre-wrap">${renderMentions(x.text)}</div>${x.nodeIds?.length ? '<div class="row wrap" style="margin-top:6px">' + journalNodeChips(x, dd) + '</div>' : ''}</div>`).join('') || '<div class="empty">Записей нет</div>'}
           <div class="section-title" data-lg-icon="discovery">Открытия · ${q ? "результаты поиска" : "последние записи"}</div>
@@ -358,6 +358,13 @@ const Views = {
       return `<div class="grid2">
         <div class="card"><h3 data-lg-icon="appearance">Внешний вид</h3>
           <div class="row"><span>Тема</span><div class="seg" style="margin-left:auto"><button class="${s.theme==='light'?'on':''}" data-act="theme" data-v="light">Светлая</button><button class="${s.theme==='dark'?'on':''}" data-act="theme" data-v="dark">Тёмная</button></div></div>
+          <div class="ui-font-settings">
+            <label class="fld"><span>Шрифт интерфейса</span><select class="inp" id="uiFontSelect" data-ch="uiFont">${Object.entries(UI_FONTS).map(([k,f])=>`<option value="${k}" ${uiFontKey(s.uiFont)===k?'selected':''}>${esc(f.label)}</option>`).join('')}</select></label>
+            <label class="fld"><span>Базовый размер текста</span><select class="inp" id="uiFontSizeSelect" data-ch="uiFontSize">${[12,13,14,15,16,17,18].map(v=>`<option value="${v}" ${uiFontSize(s.uiFontSize)===v?'selected':''}>${v} px${v===14?' (по умолчанию)':''}</option>`).join('')}</select></label>
+            <div class="ui-font-preview"><b>Пример заголовка</b><div>Основной текст интерфейса — LifeGraph, 123.</div><small>Второстепенная подпись</small></div>
+            <div class="small muted">Применяется сразу ко всему интерфейсу. Если выбранного шрифта нет на компьютере, используется запасная гарнитура.</div>
+            <button class="btn sm" data-act="fontReset">Вернуть стандартный шрифт</button>
+          </div>
           <div class="section-title" data-lg-icon="settings">Пороги диагностики</div>
           ${[['wipLimit','Лимит активных целей',1,30],['abandonDays','«Сфера заброшена» через, дней',3,90],['imbalancePp','Дисбаланс сфер, п.п.',5,50],['bottleneckShare','Узкое место: доля влияния, %',10,90]].map(([k,l,a,b]) => `<label class="fld row"><span style="flex:1;margin:0">${l}</span><input class="inp sm" type="number" min="${a}" max="${b}" value="${s[k]}" data-ch="setting" data-k="${k}" style="width:80px"></label>`).join('')}
         </div>

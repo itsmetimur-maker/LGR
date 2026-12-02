@@ -88,14 +88,15 @@ const HelpGraph = {
     const modal=$('#modal .dlg');modal.classList.add('help-graph-dialog');
     this.model=this.buildModel();this.history=[];this.page=0;this.scope={kind:'root',id:'root'};this.selected='root';
     const color=k=>cssVar(k);
+    const font=uiFontFamily(D.s.settings),scale=uiFontSize(D.s.settings.uiFontSize)/14;
     this.cy=cytoscape({container:$('#helpGraphCanvas'),elements:[],layout:{name:'preset'},minZoom:.15,maxZoom:3,boxSelectionEnabled:false,autoungrabify:true,
       style:[
-        {selector:'node',style:{shape:'round-rectangle',width:155,height:58,'background-color':color('--surface'),'border-color':color('--border'),'border-width':1.5,label:'data(title)','font-size':12,color:color('--text'),'text-valign':'center','text-halign':'center','text-wrap':'wrap','text-max-width':139,'padding':4}},
+        {selector:'node',style:{shape:'round-rectangle',width:155*scale,height:58*scale,'background-color':color('--surface'),'border-color':color('--border'),'border-width':1.5,label:'data(title)','font-family':font,'font-size':12*scale,color:color('--text'),'text-valign':'center','text-halign':'center','text-wrap':'wrap','text-max-width':139*scale,'padding':4}},
         {selector:'node[kind = "group"]',style:{'background-color':color('--surface2'),'border-color':color('--accent'),'border-width':1.6,'font-weight':600}},
         {selector:'node[kind = "root"], node.center',style:{'background-color':color('--accent'),'border-color':color('--accent'),color:'#ffffff','font-weight':600,width:174,height:68}},
         {selector:'node.selected',style:{'border-width':4,'border-color':color('--accent'),'overlay-opacity':0}},
         {selector:'edge',style:{width:1.2,'curve-style':'bezier','line-color':color('--muted'),'target-arrow-shape':'triangle','target-arrow-color':color('--muted'),'arrow-scale':.75,opacity:.65}},
-        {selector:'edge[kind = "related"]',style:{'line-style':'dashed',width:1.5,opacity:.9,label:'data(label)','font-size':10,color:color('--text'),'text-background-color':color('--surface'),'text-background-opacity':.95,'text-background-padding':2}},
+        {selector:'edge[kind = "related"]',style:{'line-style':'dashed',width:1.5,opacity:.9,label:'data(label)','font-family':font,'font-size':10*scale,color:color('--text'),'text-background-color':color('--surface'),'text-background-opacity':.95,'text-background-padding':2}},
         {selector:'edge:active, node:active',style:{'overlay-opacity':0}}
       ]});
     this.cy.on('tap','node',ev=>this.choose(ev.target.id()));

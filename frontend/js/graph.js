@@ -73,25 +73,26 @@ const Graph = {
 
   style(){
     const text = cssVar('--text'), muted = cssVar('--muted'), border = cssVar('--border'), bg = cssVar('--bg'), acc = cssVar('--accent'), bad = cssVar('--bad'), surf = cssVar('--surface');
+    const font=uiFontFamily(D.s.settings),scale=uiFontSize(D.s.settings.uiFontSize)/14;
     this.bg = bg.startsWith('#') ? bg : '#f6f6f3';
     return [
       {selector:'node', style:{'shape':'data(shape)','width':'data(size)','height':'data(size)','background-color':'data(tint)','border-width':2,'border-color':'data(color)',
-        'label':'data(label)','font-size':12,'color':text,'text-valign':'bottom','text-halign':'center','text-margin-y':4,'text-wrap':'wrap','text-max-width':130,
+        'label':'data(label)','font-family':font,'font-size':12*scale,'color':text,'text-valign':'bottom','text-halign':'center','text-margin-y':4,'text-wrap':'wrap','text-max-width':130*scale,
         'min-zoomed-font-size':4,'text-background-color':bg,'text-background-opacity':0.75,'text-background-padding':1,'text-background-shape':'roundrectangle',
         'transition-property':'opacity, border-width','transition-duration':'150ms'}},
       {selector:'node[hasProg = 1]', style:{'pie-size':'86%','pie-1-background-color':'data(color)','pie-1-background-size':'data(prog)','pie-1-background-opacity':0.55}},
       {selector:'node[type = "goal"]', style:{'font-weight':600,'border-width':2.5}},
-      {selector:'node[type = "sphere"]', style:{'font-size':14,'font-weight':700,'background-opacity':0.9,'border-width':3}},
+      {selector:'node[type = "sphere"]', style:{'font-size':14*scale,'font-weight':700,'background-opacity':0.9,'border-width':3}},
       {selector:'node[type = "barrier"]', style:{'border-color':bad}},
       {selector:'$node > node', style:{}},
       {selector:'node:parent', style:{'shape':'round-rectangle','background-color':'data(tint)','background-opacity':0.35,'border-width':1.5,'border-style':'solid','border-color':'data(color)','border-opacity':0.6,
-        'text-valign':'top','text-halign':'center','text-margin-y':-6,'font-size':15,'font-weight':700,'color':'data(color)','padding':28,'text-background-opacity':0}},
+        'text-valign':'top','text-halign':'center','text-margin-y':-6,'font-size':15*scale,'font-weight':700,'color':'data(color)','padding':28,'text-background-opacity':0}},
       {selector:'node[status = "done"]', style:{'opacity':0.6}},
       {selector:'node[status = "idea"], node[status = "paused"]', style:{'border-style':'dashed'}},
       {selector:'node.archived', style:{'opacity':0.35,'border-style':'dotted'}},
       {selector:'node.external', style:{'border-style':'dashed','border-width':2,'opacity':0.82}},
       {selector:'edge', style:{'width':1.2,'curve-style':'unbundled-bezier','control-point-distances':34,'control-point-weights':0.5,'line-style':'dashed','line-color':muted,'line-opacity':0.32,'target-arrow-color':mix(muted,text,0.28),'target-arrow-opacity':0.82,'target-arrow-shape':'triangle','arrow-scale':0.9,
-        'label':'','font-size':10,'color':muted,'text-background-color':surf,'text-background-opacity':1,'text-background-padding':2}},
+        'label':'','font-family':font,'font-size':10*scale,'color':muted,'text-background-color':surf,'text-background-opacity':1,'text-background-padding':2}},
       {selector:'edge.relates', style:{'line-style':'dotted','line-opacity':0.65,'target-arrow-shape':'vee','width':1.4}},
       {selector:'edge.part', style:{'curve-style':'round-taxi','taxi-direction':'auto','taxi-turn':'50%','taxi-radius':11,'line-style':'solid','line-color':border,'line-opacity':0.92,'target-arrow-color':mix(border,text,0.25),'target-arrow-opacity':0.95,'target-arrow-shape':'triangle-backcurve','arrow-scale':0.9,'width':2,'opacity':0.92}},
       {selector:'edge.neg', style:{'line-color':bad,'target-arrow-color':mix(bad,text,0.25),'target-arrow-opacity':0.82,'line-style':'dashed','target-arrow-shape':'tee','arrow-scale':0.9}},

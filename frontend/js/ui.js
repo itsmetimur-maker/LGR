@@ -32,7 +32,15 @@ const App = {
     this.renderPanel(); this.renderFoot();
     if (Store.server && !D.s.nodes.length && !(D.s.inbox||[]).length && !Object.keys(D.s.journal||{}).length && !(D.s.discoveries||[]).length) UI.welcome();
   },
-  applyTheme(){ document.documentElement.dataset.theme = D.s.settings.theme || 'light'; },
+  applyTheme(){
+    const root=document.documentElement,s=D.s.settings;
+    const size=uiFontSize(s.uiFontSize);
+    root.dataset.theme=s.theme||'light';
+    root.dataset.uiFontSize=String(size);
+    root.style.setProperty('--font',uiFontFamily(s));
+    root.style.setProperty('--ui-font-size',size+'px');
+    root.style.setProperty('--ui-font-scale',String(size/14));
+  },
   onChange(kind){
     if (kind === 'reset') { this.applyTheme(); Graph.restyle(); if (this.sel && !(this.sel.kind === 'node' ? D.node(this.sel.id) : D.s.edges.find(e => e.id === this.sel.id))) this.sel = null; if (typeof Chat !== 'undefined') Chat.renderPrompts(); }
     Graph.sync();
@@ -136,7 +144,7 @@ const Panel = {
     const t = App.panelTab; const out = D.out(n.id), inc = D.inc(n.id);
     const tabs = [['props','Свойства'],['links',`Связи ${out.length + inc.length}`],['calc','Расчёт'],['hist','История']];
     return `<div class="ptype">${icon(n)} ${TYPES[n.type].label} ${n.archived ? '<span class="pill bad">в архиве</span>' : ''} <span style="margin-left:auto">${n.type!=='sphere'?sphereChip(n.id):''}</span></div>
-      <input class="inp" style="font-size:16px;font-weight:650;border-color:transparent;padding:4px 6px;margin-left:-6px" value="${esc(n.title)}" data-ch="title" data-id="${n.id}">
+      <input class="inp" style="font-size:1.142857rem;font-weight:650;border-color:transparent;padding:4px 6px;margin-left:-6px" value="${esc(n.title)}" data-ch="title" data-id="${n.id}">
       <div class="ptabs">${tabs.map(([k,l]) => `<button class="${t===k?'on':''}" data-act="ptab" data-v="${k}">${l}</button>`).join('')}</div>
       ${t === 'links' ? this.links(n) : t === 'calc' ? this.calc(n) : t === 'hist' ? this.hist(n) : this.props(n)}`;
   },
@@ -408,7 +416,7 @@ const UI = {
   },
 
   quick(){
-    this.open(`<input class="inp" id="qk" autofocus placeholder="цель: Пробежать полумарафон #бег > Здоровье   — или найдите узел" style="font-size:15px;padding:9px 12px">
+    this.open(`<input class="inp" id="qk" autofocus placeholder="цель: Пробежать полумарафон #бег > Здоровье   — или найдите узел" style="font-size:1.071429rem;padding:9px 12px">
       <div class="qk-list" id="qkList"></div>
       <div class="qk-help">Создание: <code>тип: название</code>, теги <code>#тег</code>, родитель <code>&gt; название цели или сферы</code>, важность <code>!5</code>, срок <code>до 2027-03-01</code>.<br>
       Типы: цель, действие, привычка, навык, качество, метрика, барьер, ресурс, сфера. Без префикса — поиск по узлам. ↑↓ — выбор, Enter — выполнить.</div>`);
@@ -593,6 +601,7 @@ const Act = {
     Chat.renderPrompts();
   },
   theme: d => Store.change('Тема оформления', s => { s.settings.theme = d.v; }, {kind:'reset'}),
+  fontReset: ()=>Store.change('Восстановлен шрифт интерфейса',s=>{s.settings.uiFont='system';s.settings.uiFontSize=14;},{kind:'reset'}),
   exportJson: () => IO.json(), exportCsv: () => IO.csvMetrics(), exportJournal: () => IO.csvJournal(), exportGraphml: () => IO.graphml(),
   welcomeDemo: () => { UI.close(); Store.replace(makeDemo(), 'Загружены демо-данные'); Graph.needsLayout = true; Graph.sync(); },
   welcomeBlank: () => { UI.close(); Act.blank(true); },
@@ -735,6 +744,14 @@ const Ch = {
     const n=D.node(t.dataset.id), mode=t.value;
     if(!n||n.archived||!['sphere','skill','goal','element'].includes(n.type)||!['hidden','compact','priority'].includes(mode))return;
     Store.change('Настроена карта жизни',s=>{s.settings.lifeMapModes={...(s.settings.lifeMapModes||{}),[n.id]:mode};});
+  },
+  uiFont: t=>{
+    const key=uiFontKey(t.value);
+    if(key!==D.s.settings.uiFont)Store.change('Шрифт интерфейса',s=>{s.settings.uiFont=key;},{kind:'reset'});
+  },
+  uiFontSize: t=>{
+    const size=uiFontSize(Number(t.value));
+    if(size!==D.s.settings.uiFontSize)Store.change('Размер шрифта интерфейса',s=>{s.settings.uiFontSize=size;},{kind:'reset'});
   },
   setting: t => Store.change('Настройки диагностики', s => { s.settings[t.dataset.k] = Number(t.value); }),
   importJson: t => { t.files[0] && IO.importJson(t.files[0]); t.value = ''; },

@@ -106,12 +106,31 @@ const Store = {
   replace(state, label){ this.checkpoint(label); this.state = migrate(state); this.state.log.unshift({t:Date.now(), label, ids:[]}); this.commit('reset'); }
 };
 
+// Whitelisted local fonts: no external font downloads, no CSS from imported data.
+const UI_FONTS=Object.freeze({
+  system:{label:'Системный (по умолчанию)',family:'system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif'},
+  segoe:{label:'Segoe UI',family:'"Segoe UI",Arial,sans-serif'},
+  arial:{label:'Arial',family:'Arial,sans-serif'},
+  tahoma:{label:'Tahoma',family:'Tahoma,Arial,sans-serif'},
+  verdana:{label:'Verdana',family:'Verdana,Arial,sans-serif'},
+  calibri:{label:'Calibri',family:'Calibri,"Segoe UI",Arial,sans-serif'},
+  roboto:{label:'Roboto',family:'Roboto,"Segoe UI",Arial,sans-serif'},
+  inter:{label:'Inter',family:'Inter,"Segoe UI",Arial,sans-serif'},
+  georgia:{label:'Georgia',family:'Georgia,"Times New Roman",serif'},
+  times:{label:'Times New Roman',family:'"Times New Roman",Georgia,serif'}
+});
+const uiFontKey=v=>typeof v==='string'&&Object.hasOwn(UI_FONTS,v)?v:'system';
+const uiFontSize=v=>typeof v==='number'&&Number.isInteger(v)&&v>=12&&v<=18?v:14;
+const uiFontFamily=s=>UI_FONTS[uiFontKey(s?.uiFont)].family;
+
 function migrate(s){
   s.version = s.version || 1;
   s.nodes = s.nodes || []; s.edges = s.edges || [];
   s.checks = s.checks || {}; s.metricValues = s.metricValues || {}; s.journal = s.journal || {};
   s.log = s.log || []; s.reviews = s.reviews || {};
-  s.settings = Object.assign({theme:'light', wipLimit:7, abandonDays:14, imbalancePp:15, bottleneckShare:30, focusDepth:1}, s.settings || {});
+  s.settings = Object.assign({theme:'light', uiFont:'system', uiFontSize:14, wipLimit:7, abandonDays:14, imbalancePp:15, bottleneckShare:30, focusDepth:1}, s.settings || {});
+  s.settings.uiFont=uiFontKey(s.settings.uiFont);
+  s.settings.uiFontSize=uiFontSize(s.settings.uiFontSize);
   if (!Array.isArray(s.settings.assistantPrompts)) {
     s.settings.assistantPrompts = DEFAULT_ASSISTANT_PROMPTS.map((text, i) => ({id:'assistant-' + (i + 1), text}));
   } else {

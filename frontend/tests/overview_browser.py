@@ -96,6 +96,23 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".ov-life-card")).to_contain_text("1 активных целей")
             page.locator('.ov-map-card a[data-v="settings"]').click()
             expect(page.locator('.ov-life-setting-name svg[data-icon="work"]')).to_be_visible()
+            expect(page.locator('#uiFontSelect')).to_have_value('system')
+            expect(page.locator('#uiFontSizeSelect')).to_have_value('14')
+            page.locator('#uiFontSelect').select_option('arial')
+            page.locator('#uiFontSizeSelect').select_option('16')
+            expect(page.locator('body')).to_have_css('font-size','16px')
+            assert page.locator('body').evaluate("(el)=>getComputedStyle(el).fontFamily.toLowerCase().startsWith('arial')")
+            assert float(page.locator('#viewTitle').evaluate("(el)=>parseFloat(getComputedStyle(el).fontSize)")) > 19
+            expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
+            assert api("state")["settings"]["uiFont"]=="arial"
+            assert api("state")["settings"]["uiFontSize"]==16
+            page.reload()
+            expect(page.locator('#uiFontSelect')).to_have_value('arial')
+            expect(page.locator('#uiFontSizeSelect')).to_have_value('16')
+            expect(page.locator('body')).to_have_css('font-size','16px')
+            page.locator('[data-act="fontReset"]').click()
+            expect(page.locator('#uiFontSelect')).to_have_value('system')
+            expect(page.locator('body')).to_have_css('font-size','14px')
             expect(page.locator('h3[data-lg-icon="server"]')).to_be_visible()
             expect(page.locator('.section-title[data-lg-icon="sync"]')).to_be_visible()
             page.locator('[data-ch="lifeMapMode"][data-id="sphere"]').select_option("priority")
