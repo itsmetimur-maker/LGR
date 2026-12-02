@@ -426,3 +426,18 @@ html[data-theme=dark] #app.overview-active #main{background:#121920}
 .ov-life-progress>span{flex:1;height:4px;background:var(--ov-border);border-radius:3px;overflow:hidden}
 .ov-life-progress i{display:block;height:100%;background:var(--ov-accent)}
 @media(max-width:900px){.ov-right{grid-template-rows:auto}.ov-life-grid{overflow:visible}}
+
+/* Reflection and skill practice, using the existing theme. */
+.lg-workspace{display:grid;grid-template-columns:minmax(210px,1fr) minmax(0,2.1fr);gap:14px;max-width:1250px;margin:auto;align-items:start}
+.lg-library{display:flex;flex-direction:column;gap:9px;min-width:0}
+.lg-main{display:flex;flex-direction:column;gap:12px;min-width:0}
+.lg-main .card{min-width:0}
+.lg-main h3,.lg-library h3{margin-top:0}
+.lg-list-item{display:flex;flex-direction:column;gap:4px;text-align:left;width:100%;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);color:var(--text);cursor:pointer;margin:4px 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.lg-list-item.selected{border-color:var(--accent)}
+.lg-list-item small{color:var(--muted)}
+.lg-preserve,.lg-ai-reply{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
+.lg-thought{margin:12px 0}
+.lg-result{padding:10px 0;border-bottom:1px solid var(--border)}
+.lg-result:last-child{border:0}
+@media(max-width:850px){.lg-workspace{grid-template-columns:1fr}}

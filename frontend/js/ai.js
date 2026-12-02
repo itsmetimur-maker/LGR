@@ -71,9 +71,9 @@ const AI = {
     try { return await task(); }
     finally { this.llmBusy = false; this.renderBar(); release(); }
   },
-  ask(mode, text, webQueries){
+  ask(mode, text, webQueries, focus=App.sel?.kind === 'node' ? App.sel.id : null){
     const period = mode === 'assistant' ? 30 : this.days;
-    return this.withLLM(() => this.post('api/ai/chat', {mode, text, analytics: this.snapshot(period), focus: App.sel?.kind === 'node' ? App.sel.id : null,
+    return this.withLLM(() => this.post('api/ai/chat', {mode, text, analytics: this.snapshot(period), focus,
       days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null}));
   },
 

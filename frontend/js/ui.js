@@ -12,9 +12,9 @@ function download(data, name, type='application/octet-stream'){
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 
-const PRIMARY_VIEWS = ['overview','graph','journal','knowledge','analytics'];
-const VIEW_ORDER = [...PRIMARY_VIEWS,'today','tree','metrics','settings'];
-const NAV = {overview:['⌂','Обзор'],knowledge:['◇','Знания'],today:['☀','Сегодня'], graph:['⬡','Граф'], tree:['◆','Цели и навыки'], journal:['✎','Журнал'], metrics:['∿','Метрики'], analytics:['▦','Аналитика'], settings:['⚙','Настройки']};
+const PRIMARY_VIEWS = ['overview','reflection','development','knowledge','graph'];
+const VIEW_ORDER = [...PRIMARY_VIEWS,'today','tree','metrics','journal','analytics','settings'];
+const NAV = {reflection:['✎','Рефлексия'],development:['✦','Развитие'],overview:['⌂','Обзор'],knowledge:['◇','Знания'],today:['☀','Сегодня'], graph:['⬡','Граф'], tree:['◆','Цели и навыки'], journal:['✎','Журнал'], metrics:['∿','Метрики'], analytics:['▦','Аналитика'], settings:['⚙','Настройки']};
 
 const App = {
   view: 'overview', sel: null, day: todayISO(), panelTab: 'props',
@@ -480,6 +480,9 @@ const Act = {
   helpGraph: () => HelpGraph.open(),
   inboxAdd: () => {const input=$('#overviewInbox');if(!input)return;const value=input.value;if(!value.trim()){input.focus();return;}Views.overview.draft='';if(!Ops.saveInbox(value)){Views.overview.draft=value;toast('Введите непустую запись до 20000 символов','bad');return;}$('#overviewInbox')?.focus();toast('Добавлено в Inbox',null,true);},
   inboxEdit: d=>UI.inboxEdit(d.id),
+  reflectNote: d=>{Views.reflection.selected=d.id;App.setView('reflection');},
+  developSkill: d=>{Views.development.selected=d.id;App.setView('development');},
+  newSkill: ()=>UI.createDialog({type:'skill'}),
   inboxAll: ()=>{Views.knowledge.mode='inbox';Views.knowledge.q='';App.setView('knowledge');},
   knowledgeMode: d=>{if(!['inbox','discoveries'].includes(d.v))return;Views.knowledge.mode=d.v;Views.knowledge.q='';App.renderView();},
   overviewCheck: d=>Ops.setCheck(todayISO(),d.id,d.r||null),

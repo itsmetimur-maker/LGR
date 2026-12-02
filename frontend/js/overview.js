@@ -97,7 +97,7 @@
   }
   Views.overview={
     title:'Обзор',draft:'',
-    toolbar(){return `<div class="ov-toolbar">${link('today','День подробнее')}${link('tree','Цели и навыки')}${link('metrics','Метрики')}</div>`;},
+    toolbar(){return `<div class="ov-toolbar">${link('today','День подробнее')}${link('tree','Цели и навыки')}${link('metrics','Метрики')}${link('journal','Журнал')}</div>`;},
     render(){
       const day=todayISO(), ts=tasks(day), done=ts.filter(x=>x.done).length;
       const overdue=ts.filter(x=>!x.done&&x.n.type==='action'&&x.n.due&&x.n.due<day);
@@ -122,7 +122,7 @@
           ${opening?`<button class="ov-text ov-opening-text" data-act="discoveryEdit" data-id="${esc(opening.id)}" title="${esc(opening.text)}">${esc(short(opening.text,220))}</button>`:empty('Сегодня ещё нет записанных открытий.')}</section>
         <section class="ov-card ov-inbox"><div class="ov-head"><h3>Inbox <span>Без категорий</span></h3><button class="ov-link" data-act="inboxAll">Все записи · ${inbox.length} →</button></div>
           <textarea class="inp ov-input" id="overviewInbox" maxlength="20000" rows="3" placeholder="Что пришло в голову?" aria-label="Новая входящая запись">${esc(this.draft)}</textarea>
-          <div class="ov-footer"><span class="ov-caption">Без категорий и обязательных связей</span><button class="btn primary" data-act="inboxAdd">Добавить <small>Ctrl+Enter</small></button></div>
+          <div class="ov-footer">${link('reflection','К рефлексии')}<button class="btn primary" data-act="inboxAdd">Добавить <small>Ctrl+Enter</small></button></div>
           ${inbox.length?`<div class="ov-last-label">Последняя запись</div>${noteRow(inbox[0])}`:''}</section>
         </div><div class="ov-col ov-right">
         <section class="ov-card ov-events"><div class="ov-head"><h3>Ключевые события</h3>${link('journal','Журнал')}</div>
