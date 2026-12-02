@@ -13,6 +13,7 @@ from playwright.sync_api import sync_playwright, expect
 ROOT=Path(__file__).resolve().parents[2]
 URL="http://127.0.0.1:8899/"
 today=datetime.date.today().isoformat()
+yesterday=(datetime.date.today()-datetime.timedelta(days=1)).isoformat()
 def api(path, body=None):
     data=None if body is None else json.dumps(body).encode()
     req=urllib.request.Request(URL+"api/"+path,data=data,headers={"Content-Type":"application/json"})
@@ -35,9 +36,12 @@ with tempfile.TemporaryDirectory() as work:
         api("sync",{"nodes":{"upsert":[
             {"id":"sphere","type":"sphere","title":"Работа"},
             {"id":"task","type":"action","title":"Проверить проект","status":"active","due":today},
-            {"id":"goal","type":"goal","title":"Развитие проекта","status":"active","deadline":today}
+            {"id":"goal","type":"goal","title":"Развитие проекта","status":"active","deadline":today},
+            {"id":"prod","type":"metric","title":"Продуктивность","kind":"scale","unit":"балл"},
+            {"id":"health","type":"metric","title":"Самочувствие","kind":"scale","unit":"балл"}
         ]},"edges":{"upsert":[{"id":"e","source":"goal","target":"sphere","type":"part","weight":1}]},
         "journal":{"upsert":{today:{"text":"Запись для обзора"}}},
+        "metricValues":{"upsert":[["prod",yesterday,6],["prod",today,8],["health",yesterday,7]]},
         "settings":{"theme":"dark"}})
         with sync_playwright() as pw:
             browser=pw.chromium.launch(headless=True)
@@ -55,6 +59,15 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".ov-card .ov-head h3[data-lg-icon]")).to_have_count(5)
             assert page.locator(".ov-today h3").evaluate("(el)=>getComputedStyle(el,'::before').maskImage !== 'none'")
             expect(page.locator(".ov-card")).to_have_count(5)
+            prod=page.locator('[data-indicator="productivity"]')
+            health=page.locator('[data-indicator="health"]')
+            expect(prod.locator("strong")).to_have_text("8")
+            expect(prod.locator("svg.ov-indicator-plot circle")).to_have_count(2)
+            expect(prod.locator(".is-today")).to_have_count(1)
+            expect(health.locator("strong")).to_have_text("—")
+            expect(health).to_contain_text("Нет отметки сегодня")
+            expect(health.locator("svg.ov-indicator-plot circle")).to_have_count(1)
+            expect(health.locator(".is-today")).to_have_count(0)
             expect(page.locator(".ov-right > .ov-card")).to_have_count(2)
             expect(page.locator(".ov-orient")).to_have_count(0)
             assert page.locator(".ov-right").evaluate("""el=>{const map=el.querySelector(".ov-map-card").getBoundingClientRect();const events=el.querySelector(".ov-events").getBoundingClientRect();return map.height>events.height && Math.abs(map.bottom-el.getBoundingClientRect().bottom)<2}""")

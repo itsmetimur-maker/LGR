@@ -484,3 +484,21 @@ h3[data-lg-icon],h4[data-lg-icon],.section-title[data-lg-icon],.chat-heading b[d
 .btn[data-lg-icon]{--lg-icon-size:16px}
 #cloudQuick[data-lg-icon]::before{background-color:currentColor}
 @media(max-height:850px){.ov-head h3[data-lg-icon]::before{--lg-icon-size:18px}}
+
+/* Daily indicators: compact real-data sparklines, no synthetic scores. */
+.ov-today-body{flex:1;min-height:0}
+.ov-daily-indicators{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;flex:none;margin-top:8px}
+.ov-indicator{border:1px solid var(--ov-border);border-radius:8px;padding:6px 8px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto auto auto;gap:3px 6px;min-width:0;background:var(--surface2);align-items:center}
+.ov-indicator-head{grid-column:1/-1;display:flex;align-items:center;gap:5px;font-size:12px;line-height:1.2;min-width:0;font-weight:600}
+.ov-indicator-head .ov-text{font-size:12px;line-height:1.2}
+.ov-indicator-reading{display:flex;align-items:baseline;gap:4px;flex-wrap:wrap;min-width:0}
+.ov-indicator strong{font-size:23px;line-height:1.1;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;letter-spacing:-.03em}
+.ov-indicator small,.ov-indicator-no-plot{font-size:10px;color:var(--muted);line-height:1.2;overflow-wrap:anywhere}
+.ov-indicator-caption{grid-column:1/-1}
+.ov-indicator-plot{width:100%;height:34px;max-width:130px;overflow:visible;color:var(--text);justify-self:end}
+.ov-indicator-axis{stroke:var(--ov-border);stroke-width:1;fill:none;stroke-dasharray:2 3}
+.ov-indicator-line{stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.ov-indicator-plot circle{fill:currentColor;stroke:none}
+.ov-indicator-plot circle.is-today{stroke:var(--surface2);stroke-width:.7}
+@media(min-width:901px) and (max-height:850px){.ov-left{grid-template-rows:minmax(0,1.35fr) minmax(0,.52fr) minmax(0,1.13fr)}.ov-daily-indicators{margin-top:5px;gap:6px}.ov-indicator{padding:4px 6px}.ov-indicator strong{font-size:20px}.ov-indicator-plot{height:28px}}
+@media(max-width:900px){.ov-today-body{flex:none}.ov-daily-indicators{margin-top:10px}}

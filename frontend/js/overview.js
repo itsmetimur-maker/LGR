@@ -90,12 +90,37 @@
   }
   // Existing settings page hosts the composition controls; nothing is removed from the graph.
   Views.lifeMapSettings=()=>`<div class="card"><h3 data-lg-icon="map">Карта жизни</h3><div class="small muted" style="margin-bottom:10px">Выберите элементы главного экрана и текущие приоритеты. Приоритетные карточки шире и показывают больше информации. Скрытие не удаляет данные.</div>${mapCandidates().map(n=>`<label class="fld row ov-life-setting-row"><span class="ov-life-setting-name"><span class="ov-life-icon" aria-hidden="true">${lifeNodeIcon(n)}</span><span>${esc(n.title)} <small class="muted">· ${esc(TYPES[n.type].short)}</small></span></span><select class="inp sm" style="width:145px" data-ch="lifeMapMode" data-id="${esc(n.id)}">${[['hidden','Не показывать'],['compact','Компактно'],['priority','Приоритет']].map(([v,l])=>`<option value="${v}" ${mapMode(n)===v?'selected':''}>${l}</option>`).join('')}</select></label>`).join('')||'<div class="muted small">Создайте сферу, навык или цель на графе.</div>'}</div>`;
-  function metricSignals(day){
-    return D.nodes('metric').map(m=>{
-      const values=Object.entries(D.s.metricValues[m.id]||{}).filter(([date,v])=>date<=day&&date>=addDays(day,-13)&&Number.isFinite(v)).sort((a,b)=>b[0].localeCompare(a[0]));
-      return values.length?{m,latest:values[0],previous:values[1]}:null;
-    }).filter(Boolean).sort((a,b)=>b.latest[0].localeCompare(a.latest[0])||priority(a.m,b.m)).slice(0,2);
+  // Fixed daily indicators. Never infer health from a sphere, mood or other measurements.
+  const dailyIndicators=[
+    {key:'productivity',title:'Продуктивность',icon:'development',names:['продуктивность','уровень продуктивности','оценка продуктивности']},
+    {key:'health',title:'Здоровье',icon:'health',names:['здоровье','самочувствие','оценка здоровья','уровень здоровья','состояние здоровья','общее самочувствие']}
+  ];
+  function dailyIndicator(spec,day){
+    const candidates=D.nodes('metric');
+    let m=null,ambiguous=false;
+    for(const name of spec.names){
+      const matches=candidates.filter(n=>norm(n.title||'').trim()===name);
+      if(matches.length===1){m=matches[0];break;}
+      if(matches.length>1){ambiguous=true;break;}
+    }
+    const header=`<div class="ov-indicator-head">${LGRIcons.glyph(spec.icon,'lg-glyph lg-glyph-small')}${m?itemLink(m,spec.title):esc(spec.title)}</div>`;
+    if(!m)return `<div class="ov-indicator" data-indicator="${spec.key}">${header}<strong>—</strong><small>${ambiguous?'Несколько одноимённых метрик':'Метрика не создана'}</small></div>`;
+    const days=Array.from({length:7},(_,i)=>addDays(day,i-6));
+    const series=days.map(d=>[d,D.metricVal(m.id,d)]).filter(([,v])=>Number.isFinite(v));
+    const value=D.metricVal(m.id,day),hasToday=Number.isFinite(value);
+    const latest=Object.entries(D.s.metricValues[m.id]||{}).filter(([d,v])=>d<day&&Number.isFinite(v)).sort((a,b)=>b[0].localeCompare(a[0]))[0];
+    const scale=m.kind==='scale'&&series.every(([,v])=>v>=1&&v<=10), bool=m.kind==='bool'&&series.every(([,v])=>v===0||v===1);
+    const fixed=scale||bool, low=scale?1:0, high=scale?10:1;
+    const values=series.map(x=>x[1]), min=fixed?low:Math.min(...values),max=fixed?high:Math.max(...values);
+    const y=v=>max===min?17:29-(v-min)/(max-min)*25;
+    const points=series.map(([d,v])=>[6+days.indexOf(d)*14,y(v),d,v]);
+    const line=points.map((p,i)=>i&&days.indexOf(p[2])-days.indexOf(points[i-1][2])===1?'L'+p[0]+' '+p[1]:'M'+p[0]+' '+p[1]).join(' ');
+    const graph=series.length?`<svg class="ov-indicator-plot" viewBox="0 0 96 34" role="img" aria-label="${esc(spec.title+': '+series.map(([d,v])=>fmtDate(d)+' — '+v).join('; '))}"><path class="ov-indicator-axis" d="M6 4H90M6 29H90"/><path class="ov-indicator-line" d="${line}"/>${points.map(([x,yy,d,v])=>`<circle class="${d===day?'is-today':''}" cx="${x}" cy="${yy}" r="${d===day?2.8:1.9}"><title>${esc(fmtDate(d)+': '+v+(m.unit?' '+m.unit:''))}</title></circle>`).join('')}</svg>`:'';
+    const display=hasToday?String(value):'—';
+    const unit=hasToday?(scale?'/ 10':bool?'':m.unit||''):'';
+    return `<div class="ov-indicator" data-indicator="${spec.key}">${header}<div class="ov-indicator-reading"><strong>${esc(display)}</strong><small>${esc(unit)}</small></div>${graph||'<div class="ov-indicator-no-plot">Нет данных за 7 дней</div>'}<small class="ov-indicator-caption">${hasToday?'Сегодня':latest?'Нет отметки сегодня · '+esc(fmtDate(latest[0]))+': '+esc(latest[1]):'Нет отметки сегодня'}${m.title!==spec.title?' · '+esc(m.title):''}</small></div>`;
   }
+  const dailyIndicatorHtml=day=>`<div class="ov-daily-indicators" aria-label="Продуктивность и здоровье">${dailyIndicators.map(spec=>dailyIndicator(spec,day)).join('')}</div>`;
   Views.overview={
     title:'Обзор',draft:'',
     toolbar(){return `<div class="ov-toolbar">${link('today','День подробнее')}${link('tree','Цели и навыки')}${link('metrics','Метрики')}${link('journal','Журнал')}</div>`;},
@@ -103,7 +128,7 @@
       const day=todayISO(), ts=tasks(day), done=ts.filter(x=>x.done).length;
       const overdue=ts.filter(x=>!x.done&&x.n.type==='action'&&x.n.due&&x.n.due<day);
       const goals=D.nodes('goal').filter(n=>n.status==='active');
-      const recent=events(day), inbox=sortedInbox(), metrics=metricSignals(day);
+      const recent=events(day), inbox=sortedInbox();
       const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(parseISO(day));
       const opening=(D.s.discoveries||[]).filter(x=>x.date===day&&x.text).sort((a,b)=>(b.t||0)-(a.t||0))[0];
       const summary=overdue.length?`Есть просроченные действия: ${overdue.length}.`:
@@ -116,7 +141,8 @@
         <section class="ov-card ov-today"><div class="ov-head"><h3 data-lg-icon="today">Сегодня</h3>${link('today','Весь день')}</div>
           <div class="ov-today-body"><div class="ov-tasks">${ts.slice(0,5).map(({n,done,check})=>`<div class="ov-task${done?' completed':''}"><button class="ov-check${done?' checked':''}" data-act="overviewCheck" data-id="${esc(n.id)}" data-r="${done?'':'done'}" aria-label="${done?'Снять отметку':'Отметить выполненным'}" aria-pressed="${done}">${done?'✓':check==='partial'?'½':check==='skip'?'×':''}</button>${itemLink(n)}${!done&&n.due&&n.due<day?'<span class="ov-due">срок прошёл</span>':''}</div>`).join('')||empty('План пока пуст.')}<div class="ov-caption">${ts.length>5?`Показано 5 из ${ts.length} · `:''}${done} выполнено</div></div>
           <div class="ov-focus"><span class="ov-eyebrow">Внимание сейчас</span>${overdue.length?`<div class="ov-focus-title">${itemLink(overdue[0].n)}</div><div class="ov-caption">Просрочено с ${esc(fmtDate(overdue[0].n.due))}</div>`:goalLate.length?`<div class="ov-focus-title">${itemLink([...goalLate].sort(priority)[0])}</div><div class="ov-caption">Срок цели прошёл</div>`:ts.some(x=>!x.done)?`<div class="ov-focus-title">${itemLink(ts.find(x=>!x.done).n)}</div><div class="ov-caption">Первое незавершённое дело по сроку и важности</div>`:empty('Нет выбранного приоритета.')}
-          ${metrics.map(({m,latest,previous})=>`<div class="ov-metric"><span>${itemLink(m)} <small>${esc(dateLabel(latest[0]))}</small></span><b>${esc(latest[1])} ${esc(m.unit||'')}</b>${previous?`<small>пред. ${esc(previous[1])} · ${esc(fmtDate(previous[0]))}</small>`:''}</div>`).join('')}</div></div>
+          </div></div>
+          ${dailyIndicatorHtml(day)}
           <div class="ov-footer"><button class="btn sm" data-act="overviewPlan">+ План дня</button>${link('metrics','Отметить метрики')}</div></section>
         <section class="ov-card ov-opening"><div class="ov-head"><h3 data-lg-icon="discovery">Открытие дня</h3>${opening?`<button class="ov-link" data-act="discoveryEdit" data-id="${esc(opening.id)}">Открыть →</button>`:`<button class="ov-link" data-act="openDay" data-d="${esc(day)}">Записать →</button>`}</div>
           ${opening?`<button class="ov-text ov-opening-text" data-act="discoveryEdit" data-id="${esc(opening.id)}" title="${esc(opening.text)}">${esc(short(opening.text,220))}</button>`:empty('Сегодня ещё нет записанных открытий.')}</section>
