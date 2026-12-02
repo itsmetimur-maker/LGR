@@ -92,7 +92,6 @@ function unifiedJournalFeed(q,filter,day=null,group=true){
 function journalDayCard(d,cls='card'){
   const e=D.s.journal[d];
   const checks=Object.entries(D.s.checks).filter(([k])=>k.startsWith(d+'|')).map(([k,c])=>({n:D.node(k.split('|')[1]),c})).filter(x=>x.n);
-  const mvals=D.nodes('metric').map(m=>({m,v:D.metricVal(m.id,d)})).filter(x=>x.v!=null);
   return `<section class="${cls} day-detail-card"><h3 data-lg-icon="journal">${fmtDateY(d)} <span class="sub">${['','пн','вт','ср','чт','пт','сб','вс'][weekday(d)]}</span></h3>
           ${RecordComposer.html(d)}
           <div class="record-day-list">${recordDayList(d)}</div>
@@ -102,9 +101,7 @@ function journalDayCard(d,cls='card'){
           ${journalNodeControls(d)}</details>`:''}
           <div class="section-title" data-lg-icon="action">Отметки</div>
           ${checks.length ? checks.map(x => `<div class="lnk"><span class="nm" data-act="sel" data-id="${x.n.id}">${TYPES[x.n.type].icon} ${esc(x.n.title)}</span><span class="pill ${x.c.result==='done'?'good':x.c.result==='partial'?'warn':'bad'}">${({done:'сделано',partial:'частично',skip:'пропущено'})[x.c.result]}</span></div>`).join('') : '<div class="muted small">Нет отметок</div>'}
-          <div class="section-title" data-lg-icon="metrics">Метрики</div>
-          ${mvals.length ? `<dl class="kv">${mvals.map(x => `<dt>${esc(x.m.title)}</dt><dd>${fmtNum(x.v)} ${esc(x.m.unit)}</dd>`).join('')}</dl>` : '<div class="muted small">Нет значений</div>'}
-          <div style="margin-top:12px"><button class="btn sm" data-act="openDay" data-d="${d}">Заполнить этот день на экране «Сегодня»</button></div>
+          <div style="margin-top:12px"><button class="btn sm" data-act="openDay" data-d="${d}">К плану и метрикам дня</button></div>
   </section>`;
 }
 

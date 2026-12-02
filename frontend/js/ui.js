@@ -62,7 +62,7 @@ const App = {
     $('#viewTitle').innerHTML = LGRIcons.glyph(this.view)+'<span>'+esc(V.title)+'</span>'; $('#toolbar').innerHTML = V.toolbar ? V.toolbar() : '';
     if (this.view === 'graph') { Views.graph.after?.(); this.bindGraphSearch(); return; }
     const sc = $('#view').scrollTop;
-    const active=document.activeElement, restoreId=this.view==='overview'&&['overviewInbox','journalBox'].includes(active?.id)?active.id:null;
+    const active=document.activeElement, restoreId=this.view==='overview'&&active?.id==='journalBox'?active.id:null;
     const selection=restoreId?[active.selectionStart,active.selectionEnd]:null;
     const detailScroll=this.view==='overview'?$('#view .ov-day-detail')?.scrollTop:0;
     $('#view').innerHTML = V.render(); $('#view').scrollTop = sc; V.after?.();
@@ -509,7 +509,6 @@ let stressBackup = null;
 const Act = {
   help: () => Help.open(),
   helpGraph: () => HelpGraph.open(),
-  inboxAdd: () => {const input=$('#overviewInbox');if(!input)return;const value=input.value;if(!value.trim()){input.focus();return;}Views.overview.draft='';if(!Ops.saveInbox(value)){Views.overview.draft=value;toast('Введите непустую запись до 20000 символов','bad');return;}$('#overviewInbox')?.focus();toast('Запись добавлена',null,true);},
   inboxEdit: d=>UI.inboxEdit(d.id),
   recordAdd: d=>RecordComposer.add(d.d),
   recordNewDiscovery: d=>{const date=d.d||todayISO();RecordComposer.state(date).type='discovery';App.setView('today');App.day=date;App.renderView();$('#journalBox')?.focus();},

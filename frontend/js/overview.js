@@ -8,7 +8,6 @@
   const actionDue=n=>n.type==='goal'?n.deadline:n.due;
   const priority=(a,b)=>(actionDue(a)||'9999-12-31').localeCompare(actionDue(b)||'9999-12-31')||(b.importance||0)-(a.importance||0)||a.title.localeCompare(b.title,'ru');
   const itemLink=(n,text=n.title)=>`<button class="ov-text" data-act="sel" data-id="${esc(n.id)}" title="${esc(n.title)}">${esc(text)}</button>`;
-  const noteRow=item=>`<div class="ov-note">${recordGlyph(item.type,'lg-glyph lg-glyph-small')}<button class="ov-text" data-act="inboxEdit" data-id="${esc(item.id)}" title="Открыть входящую запись">${esc(short(item.text,125))}</button><time>${esc(fmtTime(item.t))}</time></div>`;
   const dateLabel=date=>date===todayISO()?'Сегодня':fmtDate(date);
   function tasks(day){
     return [...D.nodes('action').filter(n=>n.doneDate===day||(n.status==='active'&&(!n.due||n.due<=day))),
@@ -123,13 +122,13 @@
   }
   const dailyIndicatorHtml=day=>`<div class="ov-daily-indicators" aria-label="Продуктивность и здоровье">${dailyIndicators.map(spec=>dailyIndicator(spec,day)).join('')}</div>`;
   Views.overview={
-    title:'Обзор',draft:'',
+    title:'Обзор',
     toolbar(){return `<div class="ov-toolbar">${link('today','День подробнее')}${link('tree','Цели и навыки')}${link('metrics','Метрики')}${link('journal','Журнал')}</div>`;},
     render(){
       const day=todayISO(), ts=tasks(day), done=ts.filter(x=>x.done).length;
       const overdue=ts.filter(x=>!x.done&&x.n.type==='action'&&x.n.due&&x.n.due<day);
       const goals=D.nodes('goal').filter(n=>n.status==='active');
-      const recent=events(day), inbox=sortedInbox();
+      const recent=events(day);
       const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(parseISO(day));
       const summary=overdue.length?`Есть просроченные действия: ${overdue.length}.`:
         ts.length?`Выполнено ${done} из ${ts.length} запланированных отметок и действий.`:
@@ -139,10 +138,6 @@
         <header class="ov-hero"><div><h2 class="ov-date">${esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\s*г\.?$/,''))}</h2><p>Общая картина · главное сейчас. ${esc(summary)}${goalLate.length?` Срок прошёл у ${goalLate.length} активных целей.`:''}</p></div><div class="ov-hero-side"><button class="btn sm" id="overviewQuick">Быстрая запись</button><br>${Store.memoryOnly?'Тестовый режим':Store.server?'Локальная база':'Хранилище браузера'}<br>${link('analytics','Анализ периода')}</div></header>
         <div class="ov-layout"><div class="ov-col ov-left">
         ${journalDayCard(day,'ov-card ov-day-detail')}
-        <section class="ov-card ov-inbox"><div class="ov-head"><h3 data-lg-icon="inbox">Быстрая запись</h3><button class="ov-link" data-act="inboxAll">Все записи · ${inbox.length} →</button></div>
-          <textarea class="inp ov-input" id="overviewInbox" maxlength="20000" rows="3" placeholder="Что пришло в голову?" aria-label="Новая входящая запись">${esc(this.draft)}</textarea>
-          <div class="ov-footer">${link('reflection','К рефлексии')}<button class="btn primary" data-act="inboxAdd">Добавить <small>Ctrl+Enter</small></button></div>
-          ${inbox.length?`<div class="ov-last-label">Последняя запись</div>${noteRow(inbox[0])}`:''}</section>
         </div><div class="ov-col ov-right">
         <section class="ov-card ov-events"><div class="ov-head"><h3 data-lg-icon="events">Ключевые события</h3>${link('journal','Журнал')}</div>
           <div class="ov-caption">Последние записи и зафиксированные изменения · 30 дней</div>
@@ -152,10 +147,7 @@
     },
     after(){
       RecordComposer.bind();
-      const input=$('#overviewInbox');if(!input)return;
-      const quick=$('#overviewQuick');if(quick)quick.onclick=()=>input.focus();
-      input.addEventListener('input',()=>{this.draft=input.value;});
-      input.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();Act.inboxAdd();}});
+      const quick=$('#overviewQuick');if(quick)quick.onclick=()=>$('#journalBox')?.focus();
     }
   };
   Views.knowledge={
