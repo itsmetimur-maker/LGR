@@ -77,6 +77,12 @@ with tempfile.TemporaryDirectory() as work:
             for width,height in [(1440,900),(1366,768),(1600,790)]:
                 page.set_viewport_size({"width":width,"height":height})
                 assert page.locator("#view").evaluate("(el)=>el.scrollHeight <= el.clientHeight+2"), (width,height)
+                assert page.locator(".ov-left").evaluate("""el=>{
+                    const daily=el.querySelector('.ov-today').getBoundingClientRect();
+                    const inbox=el.querySelector('.ov-inbox').getBoundingClientRect();
+                    const opening=el.querySelector('.ov-opening').getBoundingClientRect();
+                    return inbox.height>0 && opening.height>0 && Math.abs(daily.height-3*inbox.height)<3;
+                }"""), (width,height)
                 assert page.locator(".ov-dashboard").evaluate("""el=>{
                     const bounds=document.querySelector('#view').getBoundingClientRect();
                     return [...el.querySelectorAll('.ov-card')].every(c=>{
