@@ -101,7 +101,7 @@ function journalDayCard(d,cls='card'){
           ${journalNodeControls(d)}</details>`:''}
           <div class="section-title" data-lg-icon="action">Отметки</div>
           ${checks.length ? checks.map(x => `<div class="lnk"><span class="nm" data-act="sel" data-id="${x.n.id}">${TYPES[x.n.type].icon} ${esc(x.n.title)}</span><span class="pill ${x.c.result==='done'?'good':x.c.result==='partial'?'warn':'bad'}">${({done:'сделано',partial:'частично',skip:'пропущено'})[x.c.result]}</span></div>`).join('') : '<div class="muted small">Нет отметок</div>'}
-          <div style="margin-top:12px"><button class="btn sm" data-act="openDay" data-d="${d}">К плану и метрикам дня</button></div>
+          <div class="row wrap ov-plan-actions" style="margin-top:12px">${dayCreateButton(d)}<button class="btn sm" data-act="openDay" data-d="${d}">К плану и метрикам дня</button></div>
   </section>`;
 }
 
