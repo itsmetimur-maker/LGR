@@ -610,3 +610,48 @@ def test_auto_worker_publishes_saved_records_and_retries(pair, monkeypatch):
     exchange(b,folder)
     with db.reader(b) as conn:
         assert [x["text"] for x in repo.list_inbox(conn)]==["Автоматически"]
+
+
+def test_first_connection_merges_independent_entries(pair):
+    from lifegraph import repo
+    a,b,folder=pair
+    db.migrate(b)
+    for cfg,ident,title in ((a,"home","Дом"),(b,"work","Работа")):
+        with db.session(cfg) as conn:
+            repo.apply_sync(conn,{"nodes":{"upsert":[{"id":ident,"type":"sphere","title":title}]},
+                "inbox":{"upsert":[{"id":"note-"+ident,"text":title,"t":1000,"updated":1000,
+                "date":"2026-12-03","type":"idea","nodeIds":[ident]}]}})
+    exchange(a,folder,initialize=True)
+    exchange(b,folder)
+    exchange(a,folder)
+    for cfg in (a,b):
+        assert sync.status(cfg)["linked"]
+        with db.reader(cfg) as conn:
+            assert {x["id"] for x in repo.list_nodes(conn)}=={"home","work"}
+            notes={x["id"]:x for x in repo.list_inbox(conn)}
+            assert set(notes)=={"note-home","note-work"}
+            assert notes["note-work"]["nodeIds"]==["work"]
+    assert len(list(folder.glob("*.lgrsync")))==1
+    assert len(list((b.data_dir/"sync-recovery").glob("*.db")))>=2
+
+
+def test_first_connection_uses_verified_backup_for_deletion(pair):
+    from lifegraph import repo
+    a,b,folder=pair
+    with db.session(a) as conn:
+        repo.apply_sync(conn,{"inbox":{"upsert":[{"id":"old","text":"old","t":1000,"updated":1000}]}})
+    exchange(a,folder,initialize=True)
+    # Simulate copied database without a cloud baseline, but with a verified old backup.
+    sync.snapshot(a.db_path,b.db_path)
+    b.backups_dir.mkdir(exist_ok=True)
+    sync.snapshot(b.db_path,b.backups_dir/"lifegraph_common.db")
+    with db.session(a) as conn:
+        repo.apply_sync(conn,{"inbox":{"delete":["old"]}})
+    exchange(a,folder)
+    with db.session(b) as conn:
+        repo.apply_sync(conn,{"inbox":{"upsert":[{"id":"new","text":"new","t":2000,"updated":2000}]}})
+    exchange(b,folder)
+    exchange(a,folder)
+    for cfg in (a,b):
+        with db.reader(cfg) as conn:
+            assert [x["id"] for x in repo.list_inbox(conn)]==["new"]

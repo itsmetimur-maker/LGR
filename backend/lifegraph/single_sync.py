@@ -187,6 +187,91 @@ def merge(base, local, incoming, output):
     return s.fingerprint(output)
 
 
+def find_initial_base(cfg, meta, legacy, cipher, dest, schema):
+    """Only trust a local backup whose fingerprint is authenticated by the cloud."""
+    hashes = {x[1] for x in meta.get("ancestors", [])}
+    hashes.update(v["meta"]["hash"] for v in legacy.values())
+    if not hashes:
+        return False
+    candidates = []
+    for folder in (cfg.backups_dir, cfg.data_dir/"sync-recovery", cfg.data_dir/"sync-base"):
+        if folder.is_dir():
+            candidates.extend(folder.glob("*.db"))
+    for path in sorted(candidates, key=lambda p:p.stat().st_mtime, reverse=True):
+        try:
+            fingerprint, ver = s.fingerprint(path)
+            if fingerprint in hashes and ver == schema:
+                s.snapshot(path,dest)
+                if s.fingerprint(dest) == (fingerprint,ver):
+                    return True
+                dest.unlink(missing_ok=True)
+        except (OSError, sqlite3.Error, s.SyncError):
+            continue
+    return False
+
+
+def initial_union(local,incoming,output):
+    """No known common base: additive join only. Never infer a deletion or
+    replace differing rows with the same identity. Preserve links and all tables.
+    """
+    labels={"nodes":"элементы графа","edges":"связи графа","checks":"отметки",
+            "metric_values":"метрики","journal":"прежние записи дня",
+            "inbox":"записи","discoveries":"открытия","settings":"настройки",
+            "reviews":"обзоры","ai_messages":"история ИИ","ai_queue":"очередь ИИ",
+            "kb_docs":"библиотека","kb_chunks":"фрагменты библиотеки"}
+    def conflict(table):
+        return s.SyncError("На этом ПК самостоятельная база: конфликт при первичном объединении ("+
+                           labels.get(table,table)+"). Обе базы сохранены.")
+    if s.fingerprint(local)[1]!=s.fingerprint(incoming)[1]:
+        raise s.SyncError("Разные версии схемы при первом подключении. Обновите оба компьютера.")
+    with contextlib.closing(sqlite3.connect(local)) as a, contextlib.closing(sqlite3.connect(incoming)) as b:
+        ta,tb=tables(a),tables(b)
+        if ta!=tb:
+            raise s.SyncError("На этом ПК самостоятельная база: различается структура таблиц. Обе базы сохранены.")
+        # Build a complete plan before changing even the temporary output.
+        additions={}
+        for table in sorted(ta):
+            if table=="change_log":
+                continue
+            info=list(a.execute("PRAGMA table_info("+quote(table)+")"))
+            pk=[i for _,i in sorted((col[5],i) for i,col in enumerate(info) if col[5])]
+            if not pk:
+                if set(a.execute("SELECT * FROM "+quote(table)))!=set(b.execute("SELECT * FROM "+quote(table))):
+                    raise conflict(table)
+                continue
+            key=lambda row:tuple(row[i] for i in pk)
+            remote={key(row):row for row in b.execute("SELECT * FROM "+quote(table))}
+            additions[table]=[]
+            for row in a.execute("SELECT * FROM "+quote(table)):
+                ident=key(row)
+                if ident not in remote:
+                    additions[table].append(row)
+                elif remote[ident]!=row:
+                    raise conflict(table)
+        # Keep audit events from both inputs, without relying on local integer IDs.
+        logs=set(a.execute("SELECT t,label,ids,origin FROM change_log"))
+        logs.update(b.execute("SELECT t,label,ids,origin FROM change_log"))
+    s.snapshot(incoming,output)
+    with contextlib.closing(sqlite3.connect(output)) as out:
+        out.row_factory=sqlite3.Row
+        out.execute("PRAGMA foreign_keys=ON")
+        try:
+            with out:
+                out.execute("BEGIN")
+                out.execute("PRAGMA defer_foreign_keys=ON")
+                for table,rows in additions.items():
+                    for row in rows:
+                        out.execute("INSERT INTO "+quote(table)+" VALUES ("+",".join("?" for _ in row)+")",row)
+                out.execute("DELETE FROM change_log")
+                out.executemany("INSERT INTO change_log(t,label,ids,origin) VALUES (?,?,?,?)",sorted(logs))
+                if out.execute("PRAGMA foreign_key_check").fetchone():
+                    raise s.SyncError("На этом ПК самостоятельная база: при объединении нарушаются привязки. Обе базы сохранены.")
+                repo.validate_graph(out)
+        except (sqlite3.IntegrityError,repo.ValidationError) as e:
+            raise s.SyncError("На этом ПК самостоятельная база: объединение нарушает целостность графа. Обе базы сохранены.") from e
+    return s.fingerprint(output)
+
+
 def receive(cfg, incoming, expected_hash, local, logical):
     backup = s.recover(cfg,local) if logical is not None else None
     try:
@@ -289,18 +374,22 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
             new=m if current else publish(folder,incoming,m["hash"],m["schema"],m,salt,cipher,device,stamp,legacy_head)
             remember(cfg,new,incoming)
             return "Облачная версия получена."
-        if not baseline:
-            raise s.SyncError("На этом ПК уже есть самостоятельная база. Сначала сравните данные; используйте осознанное подключение.")
         if publish_only:
             raise s.SyncError("Оба компьютера изменили данные. Завершите работу и запустите LGR с синхронизацией для объединения. Локальная база не заменена.")
-        bp=base_file(cfg,baseline["id"])
-        if bp.exists() and s.fingerprint(bp)[0]==baseline["hash"]:
-            s.snapshot(bp,base)
-        elif baseline["id"] in legacy:
-            s.load_payload(legacy[baseline["id"]],cipher,base)
+        if not baseline:
+            if find_initial_base(cfg,m,legacy,cipher,base,schema):
+                merged_hash,merged_schema=merge(base,local,incoming,output)
+            else:
+                merged_hash,merged_schema=initial_union(local,incoming,output)
         else:
-            raise s.SyncError("Не найдена проверенная исходная база для слияния. Обе версии сохранены.")
-        merged_hash,merged_schema=merge(base,local,incoming,output)
+            bp=base_file(cfg,baseline["id"])
+            if bp.exists() and s.fingerprint(bp)[0]==baseline["hash"]:
+                s.snapshot(bp,base)
+            elif baseline["id"] in legacy:
+                s.load_payload(legacy[baseline["id"]],cipher,base)
+            else:
+                raise s.SyncError("Не найдена проверенная исходная база для слияния. Обе версии сохранены.")
+            merged_hash,merged_schema=merge(base,local,incoming,output)
         # Keep both pre-merge inputs locally before replacing the shared file.
         s.recover(cfg,incoming)
         if s.fingerprint(cfg.db_path)[0]!=logical:

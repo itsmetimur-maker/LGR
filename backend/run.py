@@ -97,7 +97,7 @@ def prepare_cloud_session(cfg, *, interactive_setup: bool, remember_password: bo
             if input("Подтвердите создание общей истории (ДА): ").strip().casefold() != "да":
                 raise cloud_sync.SyncError("Создание общей истории отменено.")
         else:
-            print("При отличающейся локальной базе подключение будет остановлено без её замены.")
+            print("При отличающихся базах будет выполнено безопасное объединение. При конфликте обе базы сохранятся.")
     print("Убедитесь, что облачный клиент завершил загрузку общей папки.")
     if interactive_setup and not linked:
         if input("Облачная папка полностью загружена? (ДА): ").strip().casefold() != "да":
