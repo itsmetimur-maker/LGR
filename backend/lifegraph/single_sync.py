@@ -183,6 +183,8 @@ def same_payload(table, left, right, info):
     if table=="nodes":
         for key in ("created","updated"):
             a.pop(key,None); b.pop(key,None)
+    elif table=="edges":
+        a.pop("created",None); b.pop("created",None)
     elif table in ("inbox","discoveries"):
         a.pop("updated",None); b.pop("updated",None)
     json_fields={"nodes":("tags","props"),"settings":("value",),
@@ -267,10 +269,28 @@ def find_initial_base(cfg, meta, legacy, cipher, dest, schema):
     return False
 
 
-def initial_union(local,incoming,output):
-    """No known common base: additive join only. Never infer a deletion or
-    replace differing rows with the same identity. Preserve links and all tables.
+LOCAL_APPEARANCE={"theme","uiFont","uiFontSize"}
+
+
+def initial_settings(local, remote):
+    """Keep local appearance, preserve cloud shared preferences, add missing keys."""
+    a,b=json.loads(local[1]),json.loads(remote[1])
+    if not isinstance(a,dict) or not isinstance(b,dict):
+        raise ValueError("Invalid app settings")
+    result={**a,**b}
+    for key in LOCAL_APPEARANCE:
+        if key in a:
+            result[key]=a[key]
+    return (remote[0],json.dumps(result,ensure_ascii=False,sort_keys=True))
+
+
+def initial_union(local,incoming,output,decisions=None):
+    """No known common base: additive join, with explicit exceptions for
+    checks, presentation settings and same-ID edges. Never infer a deletion.
+    Conflicting edge variants are retained in recovery copies and diagnostics.
     """
+    if decisions is None:
+        decisions=[]
     labels={"nodes":"элементы графа","edges":"связи графа","checks":"отметки",
             "metric_values":"метрики","journal":"прежние записи дня",
             "inbox":"записи","discoveries":"открытия","settings":"настройки",
@@ -288,6 +308,7 @@ def initial_union(local,incoming,output):
         # Build a complete plan before changing even the temporary output.
         additions={}
         check_updates=[]
+        settings_updates=[]
         conflicts=set()
         for table in sorted(ta):
             if table=="change_log":
@@ -313,6 +334,20 @@ def initial_union(local,incoming,output):
                                 check_updates.append(selected)
                         except s.SyncError:
                             conflicts.add(table)
+                    elif table=="edges":
+                        if not same_payload(table,row,remote[ident],info):
+                            decisions.append({"table":"edges","id":row[0],
+                                              "policy":"cloud","local":list(row),"cloud":list(remote[ident])})
+                    elif table=="settings" and ident==("app",):
+                        try:
+                            selected=initial_settings(row,remote[ident])
+                            if not same_payload(table,row,remote[ident],info):
+                                decisions.append({"table":"settings","id":"app",
+                                                  "policy":"local appearance, cloud shared preferences"})
+                            if selected!=remote[ident]:
+                                settings_updates.append(selected)
+                        except (ValueError,TypeError):
+                            conflicts.add(table)
                     elif not same_payload(table,row,remote[ident],info):
                         conflicts.add(table)
         if conflicts:
@@ -335,6 +370,8 @@ def initial_union(local,incoming,output):
                         out.execute("INSERT INTO "+quote(table)+" VALUES ("+",".join("?" for _ in row)+")",row)
                 out.executemany("UPDATE checks SET result=?,t=? WHERE date=? AND node_id=?",
                                 [(r[2],r[3],r[0],r[1]) for r in check_updates])
+                out.executemany("UPDATE settings SET value=? WHERE key=?",
+                                [(r[1],r[0]) for r in settings_updates])
                 out.execute("DELETE FROM change_log")
                 out.executemany("INSERT INTO change_log(t,label,ids,origin) VALUES (?,?,?,?)",sorted(logs))
                 if out.execute("PRAGMA foreign_key_check").fetchone():
@@ -449,11 +486,12 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
             return "Облачная версия получена."
         if publish_only:
             raise s.SyncError("Оба компьютера изменили данные. Завершите работу и запустите LGR с синхронизацией для объединения. Локальная база не заменена.")
+        decisions=[]
         if not baseline:
             if find_initial_base(cfg,m,legacy,cipher,base,schema):
                 merged_hash,merged_schema=merge(base,local,incoming,output)
             else:
-                merged_hash,merged_schema=initial_union(local,incoming,output)
+                merged_hash,merged_schema=initial_union(local,incoming,output,decisions)
         else:
             bp=base_file(cfg,baseline["id"])
             if bp.exists() and s.fingerprint(bp)[0]==baseline["hash"]:
@@ -464,7 +502,12 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
                 raise s.SyncError("Не найдена проверенная исходная база для слияния. Обе версии сохранены.")
             merged_hash,merged_schema=merge(base,local,incoming,output)
         # Keep both pre-merge inputs locally before replacing the shared file.
-        s.recover(cfg,incoming)
+        remote_backup=s.recover(cfg,incoming)
+        if decisions:
+            local_backup=s.recover(cfg,local)
+            report=cfg.data_dir/"sync-recovery"/("initial-merge-"+uuid.uuid4().hex+".json")
+            s.atomic_json(report,{"localBackup":local_backup.name,"cloudBackup":remote_backup.name,
+                                  "decisions":decisions,"created":dt.datetime.now(dt.timezone.utc).isoformat()})
         if s.fingerprint(cfg.db_path)[0]!=logical:
             raise s.SyncError("Локальная база изменилась во время обмена. Повторите синхронизацию.")
         # Publish first. If reception fails, previous local baseline and both
@@ -472,4 +515,7 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         new=publish(folder,output,merged_hash,merged_schema,m,salt,cipher,device,stamp,legacy_head)
         receive(cfg,output,merged_hash,local,logical)
         remember(cfg,new,output)
-        return "Записи с обоих компьютеров объединены. Актуальный файл lifegraph.lgrsync обновлён."
+        result="Записи с обоих компьютеров объединены. Актуальный файл lifegraph.lgrsync обновлён."
+        if decisions:
+            result+=f" Разрешено расхождений связей и настроек: {len(decisions)}. Исходные варианты и отчёт сохранены в sync-recovery."
+        return result

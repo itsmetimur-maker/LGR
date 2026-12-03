@@ -712,6 +712,55 @@ def test_initial_ambiguous_checks_and_other_conflicts_reported(pair):
             "settings":{"theme":"dark"}})
     exchange(a,folder,initialize=True)
     before=sync.fingerprint(b.db_path)
-    with pytest.raises(sync.SyncError,match="отметки, настройки"):
+    with pytest.raises(sync.SyncError,match="отметки"):
         exchange(b,folder)
     assert sync.fingerprint(b.db_path)==before
+
+
+def test_initial_connection_reconciles_edge_and_settings(pair):
+    import json
+    from lifegraph import repo
+    a,b,folder=pair
+    nodes=[{"id":"g","type":"goal","title":"Цель"},
+           {"id":"h","type":"habit","title":"Привычка"}]
+    edge={"id":"e","source":"h","target":"g","type":"influences",
+          "weight":0.5,"created":1000}
+    with db.session(a) as conn:
+        repo.apply_sync(conn,{"nodes":{"upsert":nodes},"edges":{"upsert":[edge]},
+            "settings":{"theme":"light","uiFontSize":14,"wipLimit":7,"focusDepth":2}})
+    sync.snapshot(a.db_path,b.db_path)
+    with db.session(b) as conn:
+        repo.apply_sync(conn,{"edges":{"upsert":[{**edge,"weight":0.8}]},
+            "settings":{"theme":"dark","uiFontSize":16,"wipLimit":9,"abandonDays":21},
+            "inbox":{"upsert":[{"id":"work","text":"Рабочая запись","t":2000,"updated":2000}]}})
+    exchange(a,folder,initialize=True)
+    message=exchange(b,folder)
+    assert "Разрешено расхождений" in message
+    exchange(a,folder)
+    for cfg in (a,b):
+        with db.reader(cfg) as conn:
+            state=repo.load_state(conn)
+            assert state["edges"][0]["weight"]==0.5
+            assert state["settings"]=={"theme":"dark","uiFontSize":16,"wipLimit":7,"focusDepth":2,"abandonDays":21}
+            assert state["inbox"][0]["id"]=="work"
+    report=next((b.data_dir/"sync-recovery").glob("initial-merge-*.json"))
+    data=json.loads(report.read_text(encoding="utf-8"))
+    assert {x["table"] for x in data["decisions"]}=={"edges","settings"}
+    assert (report.parent/data["localBackup"]).exists()
+    assert (report.parent/data["cloudBackup"]).exists()
+
+
+def test_initial_connection_ignores_edge_created_only(pair):
+    from lifegraph import repo
+    a,b,folder=pair
+    with db.session(a) as conn:
+        repo.apply_sync(conn,{"nodes":{"upsert":[{"id":"g","type":"goal","title":"Цель"},
+            {"id":"h","type":"habit","title":"Привычка"}]},
+            "edges":{"upsert":[{"id":"e","source":"h","target":"g","type":"influences","weight":0.5,"created":1000}]}})
+    sync.snapshot(a.db_path,b.db_path)
+    with db.session(b) as conn:
+        conn.execute("UPDATE edges SET created=2000 WHERE id='e'")
+    exchange(a,folder,initialize=True)
+    exchange(b,folder)
+    assert sync.status(b)["linked"]
+    assert not list((b.data_dir/"sync-recovery").glob("initial-merge-*.json"))
