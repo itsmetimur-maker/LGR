@@ -3,8 +3,9 @@ const GlobalSearch = {
   seq:0,timer:null,results:[],active:0,
   local(query){
     const terms=norm(query).split(/\s+/).filter(Boolean),out=[];
+    if(!terms.length)return out;
     const add=(kind,title,detail,action,fields=[],icon='search')=>{
-      const text=norm([title,detail,...fields].join(' '));
+      const text=norm([kind,title,detail,...fields].join(' '));
       if(!terms.every(q=>text.includes(q)))return;
       out.push({kind,title,detail,action,icon,score:terms.every(q=>norm(title).includes(q))?2:1});
     };

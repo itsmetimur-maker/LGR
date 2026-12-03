@@ -71,6 +71,14 @@ with tempfile.TemporaryDirectory() as work:
             expect(detail.locator('.embedded-day-plan')).to_contain_text("План дня")
             expect(detail.locator('.embedded-day-plan .task')).to_contain_text("Проверить проект")
             expect(detail.locator('.day-create-rocket')).to_have_count(1)
+            page.evaluate("(date)=>App.day=date",yesterday)
+            detail.locator('[data-act="check"][data-id="task"][data-r="partial"]').click()
+            expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
+            assert api("state")["checks"][today+"|task"]["result"]=="partial"
+            assert yesterday+"|task" not in api("state")["checks"]
+            detail.locator('[data-act="check"][data-id="task"][title="Частично"]').click()
+            page.evaluate("(date)=>App.day=date",today)
+            expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
             overview_rocket=detail.locator('.day-create-rocket')
             expect(overview_rocket).to_be_visible()
             expect(overview_rocket).to_have_attribute("data-due",today)
@@ -208,13 +216,15 @@ with tempfile.TemporaryDirectory() as work:
             wand=thought.locator('[data-act="convertThought"]')
             expect(wand.locator('svg[data-icon="wand"]')).to_be_visible()
             rid=wand.get_attribute("data-id")
+            expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
             original=next(x for x in api("state")["inbox"] if x["id"]==rid)
+            assert original["text"]=="Уточнённая мысль", original
             wand.click()
             expect(wand).to_have_class(__import__('re').compile("converted"))
             expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
             st=api("state")
             converted=[n for n in st["nodes"] if n.get("sourceRecordId")==rid]
-            assert len(converted)==1 and converted[0]["type"]=="element" and converted[0]["desc"]==original["text"]
+            assert len(converted)==1 and converted[0]["type"]=="element" and converted[0]["desc"]==original["text"], (converted,original)
             nid=converted[0]["id"]
             stored=next(x for x in st["inbox"] if x["id"]==rid)
             assert stored["text"]==original["text"] and stored["date"]==original["date"] and set(stored["nodeIds"])==set(original.get("nodeIds",[]))|{nid}
