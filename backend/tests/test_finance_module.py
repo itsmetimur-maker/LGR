@@ -81,3 +81,24 @@ def test_finance_import_atomic_idempotent(tmp_path):
         assert c.post(url+"/resolve",json={"id":pending["id"],"operation":expense("unused",100)|{"date":raw["date"]}}).status_code==200
         assert len(c.get(url).json()["operations"])==2
         assert c.post(url+"/resolve",json={"id":pending["id"],"operation":expense("unused",100)|{"date":raw["date"]}}).status_code==400
+
+
+def test_balance_reconciliation_preserves_ledger(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as c:
+        url="/api/modules/finance"
+        assert c.post(url+"/accounts",json=account("a","Карта",0)|{"opening_verified":False}).status_code==200
+        assert c.post(url+"/operations",json=expense("old",100)).status_code==200
+        before=c.get(url).json()
+        payload={"id":"a","date":"2026-12-03","amount":123456}
+        response=c.post(url+"/reconcile",json=payload)
+        assert response.status_code==200,response.text
+        check=response.json()
+        assert check["amount"]==123456 and check["included_ids"]==["old"]
+        after=c.get(url).json()
+        assert after["operations"]==before["operations"]
+        assert after["accounts"]==before["accounts"]
+        assert c.post(url+"/operations",json=expense("new",200)).status_code==200
+        assert c.get(url).json()["reconciliations"][0]==check
+        assert c.post(url+"/reconcile",json=payload).status_code==400
+        assert c.post(url+"/reconcile",json={**payload,"revision":check["revision"],"amount":123256}).status_code==200

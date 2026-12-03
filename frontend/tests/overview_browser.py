@@ -75,13 +75,25 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#finOperations')).to_contain_text("Финансовая проверка")
             assert api("modules/finance")["operations"][0]["amount"]==2510
             assert api("modules/finance")["operations"][0]["node_id"]=="goal"
+            page.locator('[data-fin="reconcile"]').click()
+            page.locator('#finActualBalance').fill("12345,67")
+            page.locator('#finSave').click()
+            expect(page.locator('.fin-total')).to_contain_text("12\u00a0345,67", timeout=10000)
+            assert len(api("modules/finance")["operations"])==1
+            assert api("modules/finance")["reconciliations"][0]["amount"]==1234567
+            page.locator('[data-fin="new-op"][data-kind="expense"]').click()
+            page.locator('#finDate').fill(today)
+            page.locator('#finAmount').fill("10")
+            page.locator('#finCat').select_option("default_food")
+            page.locator('#finSave').click()
+            expect(page.locator('.fin-total')).to_contain_text("12\u00a0335,67",timeout=10000)
             page.locator('#globalSearch').fill("Финансовая проверка")
             expect(page.locator('#globalSearchResults .global-search-result').filter(has_text="Финансы")).to_be_visible()
             page.locator('#globalSearch').press("Escape")
             page.locator('[data-v="settings"].nav-item').click()
             page.locator('[data-module-toggle="finance"]').uncheck()
             expect(page.locator('#moduleItems [data-v="finance"]')).to_have_count(0)
-            assert len(api("modules/finance")["operations"])==1
+            assert len(api("modules/finance")["operations"])==2
             page.reload()
             expect(page.locator('[data-module-toggle="finance"]')).not_to_be_checked()
             page.locator('[data-module-toggle="finance"]').check()

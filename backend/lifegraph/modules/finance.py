@@ -12,7 +12,7 @@ from ..repo import ValidationError
 
 ID = "finance"
 MANIFEST = {"id": ID, "title": "Учёт финансов", "version": 1, "currency": "RUB"}
-TABLES = ("finance_accounts", "finance_categories", "finance_operations", "finance_import_rows")
+TABLES = ("finance_accounts", "finance_categories", "finance_operations", "finance_import_rows", "finance_reconciliations")
 KINDS = {"accounts": TABLES[0], "categories": TABLES[1], "operations": TABLES[2]}
 LIMIT = 10**12
 
@@ -48,6 +48,8 @@ def state(conn):
               for kind,table in KINDS.items()}
     result["imports"] = [{**dict(r), "raw":json.loads(r["raw"])}
                          for r in conn.execute("SELECT * FROM finance_import_rows ORDER BY source,row_number")]
+    result["reconciliations"] = [{**dict(r),"included_ids":json.loads(r["included_ids"])}
+                                 for r in conn.execute("SELECT * FROM finance_reconciliations ORDER BY id")]
     return result
 
 def reference(conn, table, value, old=None):
@@ -62,6 +64,8 @@ def validate(conn):
         error("Категория не соответствует виду финансовой операции")
 
 def mutate(conn, kind, payload):
+    if kind == "reconcile":
+        return reconcile(conn,payload)
     if kind == "import":
         return import_batch(conn, payload)
     if kind == "resolve":
@@ -280,3 +284,33 @@ def resolve_import(conn, payload):
     result=mutate(conn,"operations",{**op,"id":op_id})
     conn.execute("UPDATE finance_import_rows SET operation_id=?,reason='' WHERE id=?", (op_id,key))
     return result
+
+
+def reconcile(conn, payload):
+    """Record the actual balance now, not a financial operation.
+    Existing same-day entries are already reflected in that balance.
+    Earlier dated entries and historical import resolutions never change it.
+    """
+    if not isinstance(payload,dict):
+        error("Некорректная сверка")
+    key=ident(payload.get("id"))
+    reference(conn,TABLES[0],key)
+    date=payload.get("date")
+    try:
+        if not isinstance(date,str) or dt.date.fromisoformat(date).isoformat()!=date:
+            raise ValueError()
+    except ValueError:
+        error("Некорректная дата сверки")
+    value=amount(payload.get("amount"),True)
+    old=row(conn,TABLES[4],key)
+    if old and payload.get("revision")!=old["revision"] or not old and payload.get("revision"):
+        error("Остаток уже сверялся. Обновите список и повторите.")
+    # All already-recorded operations on this date are excluded from the new
+    # balance, even if they are subsequently reclassified to another account.
+    included=[r[0] for r in conn.execute("SELECT id FROM finance_operations WHERE date=? ORDER BY id",(date,))]
+    item={"id":key,"date":date,"amount":value,"included_ids":canonical(included),"revision":uuid.uuid4().hex}
+    conn.execute("""INSERT INTO finance_reconciliations(id,date,amount,included_ids,revision)
+        VALUES (:id,:date,:amount,:included_ids,:revision)
+        ON CONFLICT(id) DO UPDATE SET date=excluded.date,amount=excluded.amount,
+        included_ids=excluded.included_ids,revision=excluded.revision""",item)
+    return {**item,"included_ids":included}
