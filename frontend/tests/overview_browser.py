@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(detail.locator('.day-plan-actions [data-act="new"]')).to_have_count(0)
             expect(detail.locator('[data-act="openDay"]')).to_have_count(0)
             expect(detail.locator('.day-plan-actions [data-act="planDay"]')).to_be_visible()
-            assert page.evaluate("()=>{const r=document.documentElement;const old=r.dataset.theme;try{r.dataset.theme='dark';const dark=getComputedStyle(r).getPropertyValue('--accent').trim().toLowerCase();const btn=getComputedStyle(document.querySelector('#recordAdd')).backgroundColor;r.dataset.theme='light';const light=getComputedStyle(r).getPropertyValue('--accent').trim().toLowerCase();return dark==='#947642' && light==='#5899b8' && btn==='rgb(148, 118, 66)';}finally{r.dataset.theme=old;}}")
+            assert page.evaluate("()=>{const r=document.documentElement;const old=r.dataset.theme;const b=document.querySelector('#recordAdd');try{return ['dark','light'].every(theme=>{r.dataset.theme=theme;const c=getComputedStyle(b);return c.backgroundColor==='rgba(0, 0, 0, 0)' && c.borderTopWidth==='2px' && c.borderTopColor===(theme==='dark'?'rgb(148, 118, 66)':'rgb(88, 153, 184)');});}finally{r.dataset.theme=old;}}")
             page.evaluate("(date)=>App.day=date",yesterday)
             detail.locator('[data-act="check"][data-id="task"][data-r="partial"]').click()
             expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
