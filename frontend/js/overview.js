@@ -20,7 +20,7 @@
     const cutoff=addDays(day,-29);
     const add=(date,title,kind,id,t=0)=>{if(date>=cutoff&&date<=day&&title)out.push({date,title,kind,id,t});};
     for(const [date,j] of Object.entries(D.s.journal||{}))add(date,j.text,'journal',date,j.t);
-    for(const x of D.s.discoveries||[])add(x.date,x.text,'discovery',x.id,x.t);
+    for(const x of generalDiscoveries())add(x.date,x.text,'discovery',x.id,x.t);
     for(const x of D.s.inbox||[])add(recordDate(x),x.text,'record',x.id,x.t);
     for(const n of D.nodes()){
       for(const h of n.semanticHistory||[]) add(h.date,`${n.title}: ${h.after}`,'change',n.id,h.t);
@@ -70,7 +70,7 @@
     const goals=nodes.filter(x=>x.type==='goal'&&x.status==='active');
     const skills=nodes.filter(x=>x.type==='skill'&&x.status==='active');
     const metrics=mapMetrics(ids,day);
-    const notes=[...Object.entries(D.s.journal||{}).map(([date,x])=>({...x,date,kind:'journal'})),...(D.s.discoveries||[]).map(x=>({...x,kind:'discovery'})),...(D.s.inbox||[]).map(x=>({...x,date:recordDate(x),kind:'record'}))].filter(x=>x.date<=day&&x.text&&(x.nodeIds||[]).some(id=>ids.has(id))).sort((a,b)=>b.date.localeCompare(a.date)||(b.t||0)-(a.t||0));
+    const notes=[...Object.entries(D.s.journal||{}).map(([date,x])=>({...x,date,kind:'journal'})),...generalDiscoveries().map(x=>({...x,kind:'discovery'})),...(D.s.inbox||[]).map(x=>({...x,date:recordDate(x),kind:'record'}))].filter(x=>x.date<=day&&x.text&&(x.nodeIds||[]).some(id=>ids.has(id))).sort((a,b)=>b.date.localeCompare(a.date)||(b.t||0)-(a.t||0));
     const note=notes[0], next=late[0]||today[0]||actions[0];
     const label=late.length?`<span class="ov-due">${late.length} просрочено</span>`:'';
     const progress=completed.length+today.filter(x=>!completed.some(c=>c.id===x.id)).length;
@@ -160,7 +160,7 @@
         const items=sortedInbox().filter(x=>!q||norm(x.text).includes(q));
         return items.map(recordRow).join('')||empty('Записи не найдены.');
       }
-      const items=[...(D.s.discoveries||[])].filter(x=>!q||norm([x.text,x.source,x.application,...(x.nodeIds||[]).map(id=>D.node(id)?.title||'')].join(' ')).includes(q)).sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t);
+      const items=generalDiscoveries().filter(x=>!q||norm([x.text,x.source,x.application,...(x.nodeIds||[]).map(id=>D.node(id)?.title||'')].join(' ')).includes(q)).sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t);
       return [...items.map(x=>({date:x.date,t:x.t,html:discoveryEntry(x,true)})),...sortedInbox().filter(x=>x.type==='discovery'&&(!q||norm(x.text).includes(q))).map(x=>({date:recordDate(x),t:x.t,html:recordRow(x)}))].sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t).map(x=>x.html).join('')||empty('Открытия не найдены.');
     },
     after(){const el=$('#knowledgeSearch');if(el)el.addEventListener('input',()=>{this.q=el.value;$('#knowledgeItems').innerHTML=this.items();});}

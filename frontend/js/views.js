@@ -39,7 +39,7 @@ function discoveryEntry(item, showDate=false){
   </div>`;
 }
 function discoveriesForDay(date){
-  const items = (D.s.discoveries || []).filter(x=>x.date===date).sort((a,b)=>a.t-b.t);
+  const items = generalDiscoveries().filter(x=>x.date===date).sort((a,b)=>a.t-b.t);
   return `<div class="muted small" style="margin-bottom:8px">Новая мысль, фраза, знание или наблюдение. Можно сохранить без цели и привязки.</div>
     <textarea class="inp" id="discoveryText" rows="3" maxlength="20000" placeholder="Что сегодня узнал нового?"></textarea>
     <div class="row wrap" style="margin:6px 0"><button class="btn sm primary" data-act="discoveryAdd" data-d="${esc(date)}">+ Записать открытие</button></div>
@@ -83,7 +83,7 @@ function unifiedJournalFeed(q,filter,day=null,group=true){
   const list=[
     ...(D.s.inbox||[]).map(x=>({date:recordDate(x),t:x.t,type:recordType(x.type),x,kind:'record'})),
     ...Object.entries(D.s.journal||{}).map(([date,x])=>({date,t:x.t||0,type:recordType(x.type),x,kind:'legacy'})),
-    ...(D.s.discoveries||[]).map(x=>({date:x.date,t:x.t,type:'discovery',x,kind:'discovery'}))
+    ...generalDiscoveries().map(x=>({date:x.date,t:x.t,type:'discovery',x,kind:'discovery'}))
   ].filter(r=>(!day||r.date===day)&&(!filter||r.type===filter)&&(!q||norm([JOURNAL_TYPES[r.type],r.x.text,r.x.source,r.x.application,...(r.x.tags||[]),...(r.x.nodeIds||[]).map(id=>D.node(id)?.title||'')].join(' ')).includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t);
   let prev='';return list.map(r=>{const head=!group||prev===r.date?'':`<div class="section-title" data-lg-icon="journal">${esc(fmtDateY(r.date))}</div>`;prev=r.date;return head+(r.kind==='record'?recordRow(r.x):r.kind==='legacy'?legacyJournalRow(r.date,r.x):compactDiscoveryRow(r.x));}).join('')||'<div class="empty">Записей нет</div>';
 }
@@ -272,7 +272,7 @@ const Views = {
     render(){
       const T = todayISO(); const weeks = 18; const start = addDays(T, -(weeks * 7 - 1) - (weekday(T) - 1) + (7 - 7)); const s0 = addDays(addDays(T, -(weekday(T)-1)), -(weeks-1)*7);
       let cells = '';
-      for (let i = 0; i < weeks * 7; i++) { const d = addDays(s0, i); if (d > T) { cells += '<i style="visibility:hidden"></i>'; continue; } const sc = this.dayScore(d); const hasJ = !!D.s.journal[d] || (D.s.discoveries || []).some(x=>x.date===d) || recordsForDay(d).length>0;
+      for (let i = 0; i < weeks * 7; i++) { const d = addDays(s0, i); if (d > T) { cells += '<i style="visibility:hidden"></i>'; continue; } const sc = this.dayScore(d); const hasJ = !!D.s.journal[d] || generalDiscoveries().some(x=>x.date===d) || recordsForDay(d).length>0;
         const bg = sc == null ? 'var(--surface2)' : `color-mix(in srgb, var(--good) ${Math.round(15 + sc * 85)}%, var(--surface2))`;
         cells += `<i class="${d===App.day?'sel':''}" style="background:${bg};${hasJ?'box-shadow:inset 0 -3px 0 var(--accent)':''}" title="${fmtDate(d)}${sc!=null?': '+pct(sc):''}${hasJ?' · есть запись':''}" data-act="jDay" data-d="${d}"></i>`; }
       const d = App.day;

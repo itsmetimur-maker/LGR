@@ -250,7 +250,7 @@ const Panel = {
     const newLinked='<div class="section-title" data-lg-icon="journal">Связанные записи</div>'+(personal.slice(0,20).map(recordRow).join('')||'<div class="muted small">Нет связанных записей.</div>');
     const linked = `<div class="section-title" data-lg-icon="journal">Связанные записи журнала ${observations.length ? '· ' + observations.length : ''}</div>` +
       (observations.slice(0, 20).map(([date, e]) => `<div class="entry"><button class="btn sm" data-act="journalOpen" data-d="${esc(date)}">${fmtDateY(date)} →</button><div style="white-space:pre-wrap;margin-top:5px">${esc(e.text.length > 240 ? e.text.slice(0,240) + '…' : e.text)}</div></div>`).join('') || '<div class="muted small">Нет связанных записей. Привязка необязательна.</div>') +
-      (observations.length > 20 ? '<div class="muted small">Показаны 20 последних записей. Остальные доступны в журнале по названию элемента.</div>' : '');
+      (observations.length > 20 ? '<div class="muted small">Показаны 20 последних записей. Остальные доступны в журнале или в истории соответствующего навыка.</div>' : '');
     const revisions = [...(n.semanticHistory || [])].sort((a,b) => b.date.localeCompare(a.date) || b.t-a.t);
     const evolution = `<div class="section-title" data-lg-icon="history">Смысловые изменения ${revisions.length ? '· '+revisions.length : ''}</div>
       ${n.archived ? '' : `<button class="btn sm" data-act="semanticChange" data-id="${esc(n.id)}">+ Зафиксировать изменение</button>`}
@@ -297,9 +297,9 @@ const UI = {
     const item = (D.s.discoveries || []).find(x=>x.id===id); if (!item) return;
     const chosen = new Set(item.nodeIds || []);
     const candidates = D.nodes(undefined,true).filter(n=>!n.archived || chosen.has(n.id)).sort((a,b)=>a.title.localeCompare(b.title,'ru'));
-    this.open(`<h3>Открытие · ${fmtDateY(item.date)}</h3>
-      <label class="fld"><span>Что узнал нового?</span><textarea class="inp" id="discEditText" rows="4" maxlength="20000" autofocus>${esc(item.text)}</textarea></label>
-      <label class="fld"><span>Источник (необязательно)</span><input class="inp" id="discSource" maxlength="2000" value="${esc(item.source || '')}" placeholder="Книга, автор, разговор, собственное наблюдение"></label>
+    this.open(`<h3>${isSkillPractice(item)?'Материал практики':'Открытие'} · ${fmtDateY(item.date)}</h3>
+      <label class="fld"><span>${isSkillPractice(item)?'Материал / результат практики':'Что узнал нового?'}</span><textarea class="inp" id="discEditText" rows="4" maxlength="20000" autofocus>${esc(item.text)}</textarea></label>
+      <label class="fld"><span>Источник (необязательно)</span><input class="inp" id="discSource" maxlength="2000" value="${esc(item.source || '')}" ${isSkillPractice(item)?'readonly':''} placeholder="Книга, автор, разговор, собственное наблюдение"></label>
       <label class="fld"><span>Применение / результат (необязательно)</span><textarea class="inp" id="discApplication" rows="3" maxlength="4000" placeholder="Как можно использовать? Что уже попробовал, что получилось?">${esc(item.application || '')}</textarea></label>
       <div class="section-title" data-lg-icon="graph">Связанные элементы (необязательно)</div>
       <input class="inp" id="discSearch" placeholder="Найти элемент…">
@@ -311,7 +311,7 @@ const UI = {
     list.addEventListener('change',e=>{const t=e.target;if(t.type==='checkbox')t.checked?chosen.add(t.value):chosen.delete(t.value);});
     search.addEventListener('input',render);render();
     $('#discSave').onclick=()=>{
-      if(!Ops.saveDiscovery({id,date:item.date,text:$('#discEditText').value,source:$('#discSource').value,application:$('#discApplication').value,nodeIds:[...chosen]})){ $('#discError').textContent='Введите непустой текст открытия.';return; }
+      if(!Ops.saveDiscovery({id,date:item.date,text:$('#discEditText').value,source:isSkillPractice(item)?item.source:$('#discSource').value,application:$('#discApplication').value,nodeIds:[...chosen]})){ $('#discError').textContent='Введите непустой текст открытия.';return; }
       this.close();toast('Открытие сохранено',null,true);
     };
     $('#discDelete').onclick=()=>{this.close();Ops.removeDiscovery(id);toast('Открытие удалено. Можно отменить',null,true);};
@@ -484,7 +484,7 @@ const IO = {
   csvJournal(){ const rows = [['дата','запись','отметки','категория']]; const dates = new Set([...Object.keys(D.s.journal), ...Object.keys(D.s.checks).map(k => k.split('|')[0])]);
     [...dates].sort().forEach(d => rows.push([d, D.s.journal[d]?.text || '', Object.entries(D.s.checks).filter(([k]) => k.startsWith(d+'|')).map(([k,c]) => `${D.node(k.split('|')[1])?.title}: ${c.result}`).join(', '),D.s.journal[d]?JOURNAL_TYPES[recordType(D.s.journal[d].type)]:'']));
     for(const x of D.s.inbox||[])rows.push([recordDate(x),x.text,'',JOURNAL_TYPES[recordType(x.type)]]);
-    for(const x of D.s.discoveries||[])rows.push([x.date,x.text,'',JOURNAL_TYPES.discovery]);
+    for(const x of generalDiscoveries())rows.push([x.date,x.text,'',JOURNAL_TYPES.discovery]);
     download('﻿' + rows.map(r => r.map(c => `"${String(c).replace(/"/g,'""')}"`).join(';')).join('\n'), `lifegraph-journal-${todayISO()}.csv`, 'text/csv'); },
   graphml(){ const x = s => esc(s); let g = `<?xml version="1.0" encoding="UTF-8"?>\n<graphml xmlns="http://graphml.graphdrawing.org/xmlns">\n<key id="label" for="node" attr.name="label" attr.type="string"/><key id="type" for="node" attr.name="type" attr.type="string"/><key id="etype" for="edge" attr.name="type" attr.type="string"/><key id="w" for="edge" attr.name="weight" attr.type="double"/>\n<graph edgedefault="directed">\n`;
     D.nodes().forEach(n => g += `<node id="${n.id}"><data key="label">${x(n.title)}</data><data key="type">${n.type}</data></node>\n`);

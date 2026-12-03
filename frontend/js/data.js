@@ -25,6 +25,9 @@ const JOURNAL_TYPES = {entry:'запись', thought:'мысль', reflection:'�
 const RECORD_ICONS={entry:'journal',thought:'reflection',reflection:'reflection',goal:'goal',idea:'discovery',error:'barrier',insight:'quick',plan:'today',eval:'analytics',discovery:'growth',event:'events',question:'help'};
 const recordType=t=>Object.hasOwn(JOURNAL_TYPES,t)?t:'entry';
 const recordDate=x=>x.date||iso(new Date(x.t));
+// Origin, not node type: user-created journal records linked to skills stay visible.
+const isSkillPractice=x=>x?.source==='Практика навыка'||String(x?.source||'').startsWith('Ответ внешнего ИИ · Практика навыка · ');
+const generalDiscoveries=()=> (D.s.discoveries||[]).filter(x=>!isSkillPractice(x));
 const recordOptions=(type='entry')=>Object.entries(JOURNAL_TYPES).map(([k,v])=>`<option value="${k}" ${recordType(type)===k?'selected':''}>${esc(v)}</option>`).join('');
 const recordGlyph=(type,cls='lg-glyph')=>LGRIcons.glyph(RECORD_ICONS[recordType(type)],cls);
 const SPHERE_COLORS = ['#2f9e6b','#3b6ef5','#e8823a','#8b5cf6','#d6455d','#0ea5a4','#b7791f','#64748b'];
