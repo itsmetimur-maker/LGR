@@ -655,3 +655,63 @@ def test_first_connection_uses_verified_backup_for_deletion(pair):
     for cfg in (a,b):
         with db.reader(cfg) as conn:
             assert [x["id"] for x in repo.list_inbox(conn)]==["new"]
+
+
+def test_first_connection_resolves_check_timestamps(pair):
+    from lifegraph import repo
+    a,b,folder=pair
+    with db.session(a) as conn:
+        repo.apply_sync(conn,{"nodes":{"upsert":[{"id":"habit","type":"habit","title":"Привычка"}]},
+            "checks":{"upsert":{"2026-12-03|habit":{"result":"partial","t":1000},
+                                "2026-12-02|habit":{"result":"done","t":1000}}}})
+    sync.snapshot(a.db_path,b.db_path)
+    with db.session(b) as conn:
+        repo.apply_sync(conn,{"checks":{"upsert":{"2026-12-03|habit":{"result":"done","t":2000},
+                                "2026-12-02|habit":{"result":"done","t":3000}}}},
+            "inbox":{"upsert":[{"id":"work-note","text":"Рабочая запись","t":2000,"updated":2000}]}})
+    exchange(a,folder,initialize=True)
+    exchange(b,folder)
+    exchange(a,folder)
+    for cfg in (a,b):
+        with db.reader(cfg) as conn:
+            assert repo.load_state(conn)["checks"]=={
+                "2026-12-03|habit":{"result":"done","t":2000},
+                "2026-12-02|habit":{"result":"done","t":3000}}
+            assert repo.list_inbox(conn)[0]["id"]=="work-note"
+
+
+def test_parallel_checks_and_records_merge(pair):
+    from lifegraph import repo
+    a,b,folder=pair
+    with db.session(a) as conn:
+        repo.apply_sync(conn,{"nodes":{"upsert":[{"id":"habit","type":"habit","title":"Привычка"}]}})
+    exchange(a,folder,initialize=True)
+    exchange(b,folder)
+    for cfg,day in ((a,"2026-12-02"),(b,"2026-12-03")):
+        with db.session(cfg) as conn:
+            repo.apply_sync(conn,{"checks":{"upsert":{day+"|habit":{"result":"done","t":1000}}},
+                "inbox":{"upsert":[{"id":day,"text":day,"t":1000,"updated":1000}]}})
+    exchange(a,folder)
+    exchange(b,folder)
+    exchange(a,folder)
+    for cfg in (a,b):
+        with db.reader(cfg) as conn:
+            assert len(repo.load_state(conn)["checks"])==2
+            assert len(repo.list_inbox(conn))==2
+
+
+def test_initial_ambiguous_checks_and_other_conflicts_reported(pair):
+    from lifegraph import repo
+    a,b,folder=pair
+    with db.session(a) as conn:
+        repo.apply_sync(conn,{"nodes":{"upsert":[{"id":"habit","type":"habit","title":"Привычка"}]},
+            "checks":{"upsert":{"2026-12-03|habit":{"result":"done","t":1000}}},"settings":{"theme":"light"}})
+    sync.snapshot(a.db_path,b.db_path)
+    with db.session(b) as conn:
+        repo.apply_sync(conn,{"checks":{"upsert":{"2026-12-03|habit":{"result":"skip","t":1000}}},
+            "settings":{"theme":"dark"}})
+    exchange(a,folder,initialize=True)
+    before=sync.fingerprint(b.db_path)
+    with pytest.raises(sync.SyncError,match="отметки, настройки"):
+        exchange(b,folder)
+    assert sync.fingerprint(b.db_path)==before

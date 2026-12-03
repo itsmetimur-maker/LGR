@@ -23,7 +23,7 @@ MAX_ANCESTORS = 256
 RECORDS = {"inbox": ("id", "inbox_nodes", "inbox_id"),
            "discoveries": ("id", "discovery_nodes", "discovery_id"),
            "journal": ("date", "journal_nodes", "date")}
-SPECIAL = set(RECORDS) | {v[1] for v in RECORDS.values()} | {"change_log", "sqlite_sequence"}
+SPECIAL = set(RECORDS) | {v[1] for v in RECORDS.values()} | {"checks", "change_log", "sqlite_sequence"}
 MISSING = object()
 
 
@@ -141,6 +141,60 @@ def merged_records(base, local, remote, label):
     return result
 
 
+def resolve_check(local, remote):
+    """Same date/node: timestamps represent the user's most recent mark.
+    A timestamp-only difference is not a conflict. An ambiguous tie is.
+    """
+    if local[2] == remote[2]:
+        return max((local,remote), key=lambda row: (row[3] or 0, row[3] is not None))
+    lt,rt=local[3] or 0,remote[3] or 0
+    if lt != rt:
+        return local if lt>rt else remote
+    raise s.SyncError("Неоднозначные отметки: разные результаты с одинаковым временем. Обе базы сохранены.")
+
+
+def check_map(conn):
+    return {(r[0],r[1]):r for r in conn.execute("SELECT date,node_id,result,t FROM checks")}
+
+
+def merge_checks(base, local, remote):
+    result={}
+    for key in set(base)|set(local)|set(remote):
+        a,b,c=(x.get(key,MISSING) for x in (base,local,remote))
+        if b==c:
+            value=b
+        elif b==a:
+            value=c
+        elif c==a:
+            value=b
+        elif b is not MISSING and c is not MISSING:
+            value=resolve_check(b,c)
+        else:
+            raise s.SyncError("Конфликт снятия и изменения отметки. Обе базы сохранены.")
+        if value is not MISSING:
+            result[key]=value
+    return result
+
+
+def same_payload(table, left, right, info):
+    """Ignore non-semantic metadata differences when comparing independent copies."""
+    names=[col[1] for col in info]
+    a,b=dict(zip(names,left)),dict(zip(names,right))
+    if table=="nodes":
+        for key in ("created","updated"):
+            a.pop(key,None); b.pop(key,None)
+    elif table in ("inbox","discoveries"):
+        a.pop("updated",None); b.pop("updated",None)
+    json_fields={"nodes":("tags","props"),"settings":("value",),
+                 "journal":("tags",),"reviews":("data",)}
+    for key in json_fields.get(table,()):
+        try:
+            a[key]=json.loads(a[key]); b[key]=json.loads(b[key])
+        except (ValueError,TypeError,KeyError):
+            return False
+    return a==b
+
+
 def merge(base, local, incoming, output):
     # Records and their links merge as a unit. Other changes can be carried from
     # either computer if only one changed them (or both have identical changes).
@@ -161,6 +215,7 @@ def merge(base, local, incoming, output):
             raise s.SyncError("Оба компьютера изменили данные вне записей. Обе базы сохранены; требуется согласование.")
         records = {t:merged_records(*(record_map(x,t,spec) for x in conns),t)
                    for t,spec in RECORDS.items()}
+        checks=merge_checks(*(check_map(x) for x in conns))
         logs = set()
         for conn in conns:
             logs.update(conn.execute("SELECT t,label,ids,origin FROM change_log"))
@@ -177,6 +232,8 @@ def merge(base, local, incoming, output):
                         for ident,(row,ids) in sorted(records[table].items()):
                             out.execute("INSERT INTO "+quote(table)+" VALUES ("+",".join("?" for _ in row)+")",row)
                             out.executemany("INSERT INTO "+quote(links)+" VALUES (?,?)",[(ident,nid) for nid in sorted(ids)])
+                    out.execute("DELETE FROM checks")
+                    out.executemany("INSERT INTO checks(date,node_id,result,t) VALUES (?,?,?,?)",[checks[k] for k in sorted(checks)])
                     out.execute("DELETE FROM change_log")
                     out.executemany("INSERT INTO change_log(t,label,ids,origin) VALUES (?,?,?,?)",sorted(logs))
                     if out.execute("PRAGMA foreign_key_check").fetchone():
@@ -230,6 +287,8 @@ def initial_union(local,incoming,output):
             raise s.SyncError("На этом ПК самостоятельная база: различается структура таблиц. Обе базы сохранены.")
         # Build a complete plan before changing even the temporary output.
         additions={}
+        check_updates=[]
+        conflicts=set()
         for table in sorted(ta):
             if table=="change_log":
                 continue
@@ -237,7 +296,7 @@ def initial_union(local,incoming,output):
             pk=[i for _,i in sorted((col[5],i) for i,col in enumerate(info) if col[5])]
             if not pk:
                 if set(a.execute("SELECT * FROM "+quote(table)))!=set(b.execute("SELECT * FROM "+quote(table))):
-                    raise conflict(table)
+                    conflicts.add(table)
                 continue
             key=lambda row:tuple(row[i] for i in pk)
             remote={key(row):row for row in b.execute("SELECT * FROM "+quote(table))}
@@ -247,7 +306,19 @@ def initial_union(local,incoming,output):
                 if ident not in remote:
                     additions[table].append(row)
                 elif remote[ident]!=row:
-                    raise conflict(table)
+                    if table=="checks":
+                        try:
+                            selected=resolve_check(row,remote[ident])
+                            if selected!=remote[ident]:
+                                check_updates.append(selected)
+                        except s.SyncError:
+                            conflicts.add(table)
+                    elif not same_payload(table,row,remote[ident],info):
+                        conflicts.add(table)
+        if conflicts:
+            raise s.SyncError("На этом ПК самостоятельная база: конфликт при первичном объединении ("+
+                              ", ".join(labels.get(t,t) for t in sorted(conflicts))+
+                              "). Обе базы сохранены.")
         # Keep audit events from both inputs, without relying on local integer IDs.
         logs=set(a.execute("SELECT t,label,ids,origin FROM change_log"))
         logs.update(b.execute("SELECT t,label,ids,origin FROM change_log"))
@@ -262,6 +333,8 @@ def initial_union(local,incoming,output):
                 for table,rows in additions.items():
                     for row in rows:
                         out.execute("INSERT INTO "+quote(table)+" VALUES ("+",".join("?" for _ in row)+")",row)
+                out.executemany("UPDATE checks SET result=?,t=? WHERE date=? AND node_id=?",
+                                [(r[2],r[3],r[0],r[1]) for r in check_updates])
                 out.execute("DELETE FROM change_log")
                 out.executemany("INSERT INTO change_log(t,label,ids,origin) VALUES (?,?,?,?)",sorted(logs))
                 if out.execute("PRAGMA foreign_key_check").fetchone():
