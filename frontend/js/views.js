@@ -88,32 +88,10 @@ function unifiedJournalFeed(q,filter,day=null,group=true){
   let prev='';return list.map(r=>{const head=!group||prev===r.date?'':`<div class="section-title" data-lg-icon="journal">${esc(fmtDateY(r.date))}</div>`;prev=r.date;return head+(r.kind==='record'?recordRow(r.x):r.kind==='legacy'?legacyJournalRow(r.date,r.x):compactDiscoveryRow(r.x));}).join('')||'<div class="empty">Записей нет</div>';
 }
 
-// Shared current-day detail: one implementation for the journal and dashboard.
-function journalDayCard(d,cls='card'){
-  const e=D.s.journal[d];
-  const checks=Object.entries(D.s.checks).filter(([k])=>k.startsWith(d+'|')).map(([k,c])=>({n:D.node(k.split('|')[1]),c})).filter(x=>x.n);
-  return `<section class="${cls} day-detail-card"><h3 data-lg-icon="journal">${fmtDateY(d)} <span class="sub">${['','пн','вт','ср','чт','пт','сб','вс'][weekday(d)]}</span></h3>
-          ${RecordComposer.html(d)}
-          <div class="record-day-list">${recordDayList(d)}</div>
-          ${e?`<details><summary class="small muted">Прежняя запись дня</summary><label class="fld"><span>Текст</span><textarea class="inp" rows="4" data-ch="jText" data-d="${d}">${esc(e.text)}</textarea></label>
-          <div class="jmeta"><select class="inp sm" data-ch="jType" data-d="${d}" title="Тип записи">${Object.entries(JOURNAL_TYPES).map(([k, v]) => `<option value="${k}" ${(e?.type || Views.today.pending[d]?.type || 'entry') === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
-            <input class="inp sm" style="flex:1;min-width:140px" data-ch="jTags" data-d="${d}" value="${esc((e?.tags || Views.today.pending[d]?.tags || []).join(', '))}" placeholder="теги через запятую: работа, стресс"></div>
-          ${journalNodeControls(d)}</details>`:''}
-          <div class="section-title" data-lg-icon="action">Отметки</div>
-          ${checks.length ? checks.map(x => `<div class="lnk"><span class="nm" data-act="sel" data-id="${x.n.id}">${TYPES[x.n.type].icon} ${esc(x.n.title)}</span><span class="pill ${x.c.result==='done'?'good':x.c.result==='partial'?'warn':'bad'}">${({done:'сделано',partial:'частично',skip:'пропущено'})[x.c.result]}</span></div>`).join('') : '<div class="muted small">Нет отметок</div>'}
-          <div class="row wrap ov-plan-actions" style="margin-top:12px">${dayCreateButton(d)}<button class="btn sm" data-act="openDay" data-d="${d}">К плану и метрикам дня</button></div>
-  </section>`;
-}
-
-const Views = {
-  /* ---------------- Сегодня ---------------- */
-  today: {
-    title: 'Сегодня', pending: {},
-    toolbar(){ return `<span class="faint small">Ежедневная отметка — цель не больше 3 минут</span>`; },
-    render(){
-      const day = App.day; const T = todayISO();
+// Shared plan: identical controls and source data in every view.
+function dayPlanData(day){
       const habits = D.nodes('habit').filter(h => D.isScheduled(h, day));
-      const actions = D.nodes('action').filter(a => (a.status === 'active' && a.due && a.due <= day) || (a.status === 'active' && !a.due && day === T) || a.doneDate === day);
+      const actions = D.nodes('action').filter(a => (a.status === 'active' && a.due && a.due <= day) || (a.status === 'active' && !a.due && day === todayISO()) || a.doneDate === day);
       const items = [...habits, ...actions];
       const doneCnt = items.filter(n => D.check(day, n.id)?.result === 'done' || (n.type === 'action' && n.doneDate === day)).length;
       const row = n => {
@@ -124,11 +102,45 @@ const Views = {
         if (n.type === 'action' && n.due) meta += n.due < day && st !== 'done' ? ` <span class="pill bad">просрочено с ${fmtDate(n.due)}</span>` : ` <span class="pill">срок ${fmtDate(n.due)}</span>`;
         const p = D.parent(n.id); if (p && p.type === 'goal') meta += ` <span class="faint small">→ ${esc(p.title)}</span>`;
         return `<div class="task ${st==='done'?'done':''}">
-          <button class="tick ${st}" data-act="check" data-id="${n.id}" data-r="${st==='done'?'':'done'}" title="Сделано">${st==='done'?'✓':st==='partial'?'½':st==='skip'?'×':''}</button>
+          <button class="tick ${st}" data-act="check" data-d="${day}" data-id="${n.id}" data-r="${st==='done'?'':'done'}" title="Сделано">${st==='done'?'✓':st==='partial'?'½':st==='skip'?'×':''}</button>
           <div class="t" data-act="sel" data-id="${n.id}"><b>${TYPES[n.type].icon} ${esc(n.title)}</b><div class="row wrap" style="margin-top:2px">${meta}</div></div>
-          <button class="btn sm ghost" data-act="check" data-id="${n.id}" data-r="${st==='partial'?'':'partial'}" title="Частично">½</button>
-          <button class="btn sm ghost" data-act="check" data-id="${n.id}" data-r="${st==='skip'?'':'skip'}" title="Пропущено">–</button></div>`;
+          <button class="btn sm ghost" data-act="check" data-d="${day}" data-id="${n.id}" data-r="${st==='partial'?'':'partial'}" title="Частично">½</button>
+          <button class="btn sm ghost" data-act="check" data-d="${day}" data-id="${n.id}" data-r="${st==='skip'?'':'skip'}" title="Пропущено">–</button></div>`;
       };
+
+  return {habits,actions,items,doneCnt,row};
+}
+function dayPlanHtml(day,plan=dayPlanData(day),cls='card'){
+  const {habits,actions,items,row}=plan;
+  return `<section class="${cls} day-plan"><h3 data-lg-icon="action">План дня <span class="sub">${habits.length} привыч. · ${actions.length} действ.</span></h3>
+          ${items.length ? items.map(row).join('') : '<div class="empty">На этот день ничего не запланировано</div>'}
+          <div class="row wrap day-plan-actions" style="margin-top:10px">${dayCreateButton(day)}<button class="btn sm primary" data-act="planDay" data-d="${day}">+ Составить план списком</button><button class="btn sm" data-act="new" data-type="action" data-due="${day}">+ Действие</button><button class="btn sm" data-act="new" data-type="habit">+ Привычка</button></div>
+        </section>`;
+}
+
+// Shared current-day detail: one implementation for the journal and dashboard.
+function journalDayCard(d,cls='card'){
+  const e=D.s.journal[d];
+  return `<section class="${cls} day-detail-card"><h3 data-lg-icon="journal">${fmtDateY(d)} <span class="sub">${['','пн','вт','ср','чт','пт','сб','вс'][weekday(d)]}</span></h3>
+          ${RecordComposer.html(d)}
+          <div class="record-day-list">${recordDayList(d)}</div>
+          ${e?`<details><summary class="small muted">Прежняя запись дня</summary><label class="fld"><span>Текст</span><textarea class="inp" rows="4" data-ch="jText" data-d="${d}">${esc(e.text)}</textarea></label>
+          <div class="jmeta"><select class="inp sm" data-ch="jType" data-d="${d}" title="Тип записи">${Object.entries(JOURNAL_TYPES).map(([k, v]) => `<option value="${k}" ${(e?.type || Views.today.pending[d]?.type || 'entry') === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+            <input class="inp sm" style="flex:1;min-width:140px" data-ch="jTags" data-d="${d}" value="${esc((e?.tags || Views.today.pending[d]?.tags || []).join(', '))}" placeholder="теги через запятую: работа, стресс"></div>
+          ${journalNodeControls(d)}</details>`:''}
+          ${dayPlanHtml(d,dayPlanData(d),'embedded-day-plan')}
+          <div style="margin-top:12px"><button class="btn sm" data-act="openDay" data-d="${d}">К плану и метрикам дня</button></div>
+  </section>`;
+}
+
+const Views = {
+  /* ---------------- Сегодня ---------------- */
+  today: {
+    title: 'Сегодня', pending: {},
+    toolbar(){ return `<span class="faint small">Ежедневная отметка — цель не больше 3 минут</span>`; },
+    render(){
+      const day = App.day; const T = todayISO();
+      const plan=dayPlanData(day), {items,doneCnt}=plan;
       const metrics = D.nodes('metric');
       const mrow = m => {
         const v = D.metricVal(m.id, day);
@@ -149,10 +161,7 @@ const Views = {
         <div style="text-align:right"><div class="progress-ring">${doneCnt}<span class="muted" style="font-size:1.142857rem"> / ${items.length}</span></div><div class="muted small">выполнено</div></div>
       </div>
       <div class="grid2">
-        <div class="card"><h3 data-lg-icon="action">План дня <span class="sub">${habits.length} привыч. · ${actions.length} действ.</span></h3>
-          ${items.length ? items.map(row).join('') : '<div class="empty">На этот день ничего не запланировано</div>'}
-          <div class="row wrap day-plan-actions" style="margin-top:10px">${dayCreateButton(day)}<button class="btn sm primary" data-act="planDay">+ Составить план списком</button><button class="btn sm" data-act="new" data-type="action" data-due="${day}">+ Действие</button><button class="btn sm" data-act="new" data-type="habit">+ Привычка</button></div>
-        </div>
+        ${dayPlanHtml(day,plan)}
         <div class="card day-metrics"><h3 data-lg-icon="metrics">Метрики дня <span class="sub">вводятся за ${fmtDate(day)}</span></h3>
           ${metrics.filter(m => m.daily !== false).map(mrow).join('')}
           <details style="margin-top:8px"><summary class="muted small" style="cursor:pointer">Нерегулярные метрики (${metrics.filter(m => m.daily === false).length})</summary>${metrics.filter(m => m.daily === false).map(mrow).join('')}</details>

@@ -417,6 +417,27 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         with db.reader(cfg) as conn:
             return ok(kb.list_docs(conn))
 
+    async def kb_search(request):
+        query = request.query_params.get("q", "").strip()[:200]
+        terms = query.casefold().split()[:12]
+        if not terms:
+            return ok([])
+        def search_library():
+            with db.reader(cfg) as conn:
+                conn.create_function("fold", 1, lambda x: str(x or "").casefold())
+                fields = "fold(d.title || ' ' || c.text || ' ' || c.locator)"
+                sql = "SELECT c.id, d.title, c.locator, c.text FROM kb_chunks c JOIN kb_docs d ON d.id=c.doc_id WHERE " + " AND ".join("instr(" + fields + ", ?) > 0" for _ in terms) + " ORDER BY d.id DESC, c.idx LIMIT 15"
+                result = []
+                for row in conn.execute(sql, terms):
+                    text = row[3]
+                    folded = text.casefold()
+                    offset = next((folded.find(term) for term in terms if term in folded), 0)
+                    start = max(0, offset - 45)
+                    result.append({"id": row[0], "title": row[1], "locator": row[2],
+                                   "preview": ("…" if start else "") + text[start:start + 180]})
+                return result
+        return ok(await run_in_threadpool(search_library))
+
     async def kb_upload(request):
         name = request.query_params.get("name", "").strip()
         if not name:
@@ -508,7 +529,7 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         Route("/api/ai/suggestions", ai_suggestions), Route("/api/ai/suggest", ai_suggest, methods=["POST"]),
         Route("/api/ai/suggestions/{id:int}", ai_suggestion_decide, methods=["POST"]),
         Route("/api/ai/web/plan", ai_web_plan, methods=["POST"]),
-        Route("/api/kb", kb_list, methods=["GET"]), Route("/api/kb", kb_upload, methods=["POST"]),
+        Route("/api/kb", kb_list, methods=["GET"]), Route("/api/kb/search", kb_search), Route("/api/kb", kb_upload, methods=["POST"]),
         Route("/api/kb/{id:int}", kb_delete, methods=["DELETE"]), Route("/api/kb/chunk/{id:int}", kb_chunk),
         Route("/api/ai/queue", ai_queue_list, methods=["GET"]), Route("/api/ai/queue", ai_queue_add, methods=["POST"]),
         Route("/api/ai/queue/run", ai_queue_run, methods=["POST"]), Route("/api/ai/queue/{id:int}", ai_queue_delete, methods=["DELETE"]),

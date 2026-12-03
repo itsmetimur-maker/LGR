@@ -27,6 +27,7 @@ const App = {
     Store.on(kind => this.onChange(kind));
     Graph.needsLayout = true; Graph.sync();
     Chat.init();
+    GlobalSearch.init();
     const v = location.hash.slice(1); this.setView(VIEW_ORDER.includes(v) ? v : 'overview');
     if(this.view==='overview') Chat.setSize('collapsed');
     this.renderPanel(); this.renderFoot();
@@ -409,8 +410,7 @@ const UI = {
     setTimeout(() => document.addEventListener('click', () => m.remove(), {once: true}), 10);
   },
 
-  planDay(){
-    const day = App.day;
+  planDay(day=App.day){
     this.open(`<h3>План на ${fmtDate(day)}</h3>
       <div class="muted small" style="margin-bottom:8px">Введите дела по одному на строку. Каждая строка станет отдельным действием со сроком на выбранный день. Существующие привычки и задачи сохраняются.</div>
       <textarea class="inp" id="dayPlanText" rows="7" autofocus placeholder="Подготовить отчёт\nПозвонить поставщику\nПроверить документы"></textarea>
@@ -566,7 +566,7 @@ const Act = {
     UI.createDialog({type:n.type, parent:p.id});
   },
   addStep: d => UI.createDialog({type: 'action', parent: d.id}),
-  check: d => Ops.setCheck(App.day, d.id, d.r || null),
+  check: d => Ops.setCheck(d.d||App.day, d.id, d.r || null),
   metric: d => Ops.setMetric(d.id, App.day, d.v === '' ? '' : Number(d.v)),
   day: d => { App.day = d.d === '0' ? todayISO() : addDays(App.day, +d.d); if (App.day > todayISO()) App.day = todayISO(); App.renderView(); },
   openDay: d => { App.day = d.d; App.setView('today'); },
@@ -710,7 +710,7 @@ const Act = {
   stress: d => { if (!Store.memoryOnly) stressBackup = Store.state; const t0 = performance.now(); Store.memoryOnly = true; Graph.clusters = false; Store.state = makeStress(+d.n); Store.undoStack = []; Store.redoStack = []; const gen = Math.round(performance.now() - t0);
     Graph.cy.elements().remove(); App.setView('graph'); Store.commit('reset'); Graph.sync({layout: true}); toast(`Тестовый граф: ${D.s.nodes.length} узлов, ${D.s.edges.length} связей · генерация ${gen} мс`); },
   stressEnd: () => { Store.memoryOnly = false; Store.state = stressBackup; stressBackup = null; Store.undoStack = []; Graph.cy.elements().remove(); Store.commit('reset'); Graph.sync({layout: !D.nodes().every(n => n.pos)}); App.setView('settings'); toast('Ваши данные возвращены'); },
-  quick: () => UI.quick(), planDay: () => UI.planDay(), chatFocus: () => { Chat.open(true); },
+  quick: () => UI.quick(), planDay: d => UI.planDay(d.d||App.day), chatFocus: () => { Chat.open(true); },
   aiDecompose: d => { Chat.open(true); Chat.send(`разложи цель ${D.node(d.id).title}`); },
   panelClose: () => App.select(null),
   chatTog: () => Chat.toggleSize(),

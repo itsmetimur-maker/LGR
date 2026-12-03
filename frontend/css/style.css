@@ -591,3 +591,21 @@ html[data-ui-font-size="17"] #nav,html[data-ui-font-size="18"] #nav{overflow-y:a
 .external-ai-prompt{min-height:120px;resize:vertical}
 .external-ai-actions{margin-top:8px}
 #externalError{color:var(--bad);margin-top:6px}
+
+#globalSearchWrap{position:relative;display:flex;align-items:center;gap:6px;flex:0 1 200px;min-width:130px}
+#globalSearchWrap>span{--lg-icon-size:16px;flex:none}
+#globalSearch{width:100%;min-width:0}
+#globalSearchResults{position:absolute;z-index:45;right:0;top:calc(100% + 6px);width:min(440px,calc(100vw - 90px));max-height:min(65vh,480px);overflow:auto;box-shadow:var(--shadow);padding:7px}
+#globalSearchResults[hidden]{display:none}
+.global-search-caption{font-size:.8rem;color:var(--muted);padding:6px 8px}
+.global-search-result{display:flex;align-items:flex-start;text-align:left;gap:9px;width:100%;min-width:0;border:0;border-bottom:1px solid var(--border);background:transparent;color:var(--text);padding:8px;cursor:pointer}
+.global-search-result>span{display:flex;flex-direction:column;min-width:0;gap:3px;overflow-wrap:anywhere}
+.global-search-result small{color:var(--muted)}
+.global-search-result.selected,.global-search-result:hover{background:var(--surface2)}
+.global-search-result .lg-glyph{flex:none}
+.embedded-day-plan{margin-top:16px;padding-top:12px;border-top:1px solid var(--border);min-width:0}
+.embedded-day-plan h3{margin:0 0 6px}
+.embedded-day-plan .task .t{min-width:0;overflow-wrap:anywhere}
+.embedded-day-plan .day-create-rocket{width:44px;height:44px}
+.embedded-day-plan .day-rocket-glyph{width:24px;height:24px}
+@media(max-width:900px){#globalSearchWrap{flex:1 1 140px}#globalSearchResults{right:auto;left:0;max-width:calc(100vw - 110px)}}
