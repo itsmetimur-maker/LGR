@@ -66,10 +66,10 @@ const GlobalSearch = {
       try{
         const r=await fetch('api/kb/search?q='+encodeURIComponent(query.slice(0,200)),{cache:'no-store'});
         if(!r.ok)throw Error('HTTP '+r.status);
-        const rows=await r.json();if(seq!==this.seq)return;
+        const rows=await r.json();const modular=await Modules.search(query);if(seq!==this.seq)return;
         const library=rows.map(x=>({kind:'Библиотека',title:x.title,detail:x.locator+' · '+x.preview,icon:'resource',action:()=>Act.kbChunk({id:x.id})}));
-        this.render([...local.slice(0,library.length?45:60),...library],local.length>45&&library.length?'часть личных совпадений; уточните запрос':'');
-      }catch(e){if(seq===this.seq)this.render(local,'библиотека недоступна');}
+        const extras=[...modular,...library];this.render([...local.slice(0,extras.length?Math.max(30,60-extras.length):60),...extras],local.length+extras.length>60?'уточните запрос':'');
+      }catch(e){const modular=await Modules.search(query);if(seq===this.seq)this.render([...local.slice(0,60-modular.length),...modular],'библиотека недоступна');}
     },250);
   }
 };

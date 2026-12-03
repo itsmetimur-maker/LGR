@@ -399,6 +399,7 @@ const Views = {
           <div class="section-title" data-lg-icon="settings">Пороги диагностики</div>
           ${[['wipLimit','Лимит активных целей',1,30],['abandonDays','«Сфера заброшена» через, дней',3,90],['imbalancePp','Дисбаланс сфер, п.п.',5,50],['bottleneckShare','Узкое место: доля влияния, %',10,90]].map(([k,l,a,b]) => `<label class="fld row"><span style="flex:1;margin:0">${l}</span><input class="inp sm" type="number" min="${a}" max="${b}" value="${s[k]}" data-ch="setting" data-k="${k}" style="width:80px"></label>`).join('')}
         </div>
+        ${Modules.settingsHtml()}
         ${Views.lifeMapSettings?Views.lifeMapSettings():''}
         <div class="card assistant-prompts-card">
           <h3 data-lg-icon="ai">Заготовки запросов помощника <span class="sub">${prompts.length} из 20</span></h3>
@@ -423,7 +424,7 @@ const Views = {
         <div class="card"><h3 data-lg-icon="database">Данные <span class="sub">${D.s.nodes.length} узлов · ${D.s.edges.length} связей · ${Math.round(kb)} КБ</span></h3>
           <div class="small muted" style="margin-bottom:10px">${Store.memoryOnly ? 'Режим теста: изменения не сохраняются.' : Store.server ? 'Данные хранятся в базе SQLite на этом компьютере и сохраняются автоматически после каждого изменения.' : Store.persistOk ? 'Данные сохраняются в хранилище этого браузера (localStorage) автоматически. Сделайте экспорт, чтобы перенести их.' : 'Браузер не даёт сохранять данные — работа только в памяти до закрытия вкладки. Используйте экспорт.'}</div>
           <div class="row wrap">
-            <button class="btn" data-act="exportJson">Экспорт JSON</button>
+            <button class="btn" data-act="exportJson">Граф и журнал JSON</button>
             <label class="btn">Импорт JSON<input type="file" accept=".json,application/json" data-ch="importJson" hidden></label>
             <button class="btn" data-act="exportCsv">Метрики CSV</button>
             <button class="btn" data-act="exportJournal">Журнал CSV</button>

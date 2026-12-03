@@ -16,6 +16,8 @@ const PRIMARY_VIEWS = ['overview','reflection','development','knowledge','graph'
 const VIEW_ORDER = [...PRIMARY_VIEWS,'today','tree','metrics','journal','analytics','settings'];
 const NAV = {reflection:['✎','Рефлексия'],development:['✦','Развитие'],overview:['⌂','Обзор'],knowledge:['◇','Знания'],today:['☀','Сегодня'], graph:['⬡','Граф'], tree:['◆','Цели и навыки'], journal:['✎','Журнал'], metrics:['∿','Метрики'], analytics:['▦','Аналитика'], settings:['⚙','Настройки']};
 
+for(const m of Modules.list()){NAV[m.id]=['',m.label];VIEW_ORDER.push(m.id);}
+
 const App = {
   view: 'overview', sel: null, day: todayISO(), panelTab: 'props',
   async init(){
@@ -23,12 +25,13 @@ const App = {
     catch(e){ document.body.innerHTML = `<div class="empty" style="padding:60px">Не удалось загрузить данные с сервера: ${esc(e.message)}.<br>Проверьте, что окно сервера LifeGraph открыто, и обновите страницу (F5).</div>`; return; }
     this.applyTheme();
     $('#navItems').innerHTML = PRIMARY_VIEWS.map((v, i) => `<button class="nav-item" data-act="view" data-v="${v}" title="${NAV[v][1]}"><span class="ic" aria-hidden="true">${LGRIcons.glyph(v)}</span><span class="lbl">${NAV[v][1]}</span><span class="kbd">${i+1}</span></button>`).join('');
+    Modules.init();
     Graph.init();
     Store.on(kind => this.onChange(kind));
     Graph.needsLayout = true; Graph.sync();
     Chat.init();
     GlobalSearch.init();
-    const v = location.hash.slice(1); this.setView(VIEW_ORDER.includes(v) ? v : 'overview');
+    const v = location.hash.slice(1); this.setView(VIEW_ORDER.includes(v) && (!Modules.items.has(v)||Modules.enabled(v)) ? v : 'overview');
     if(this.view==='overview') Chat.setSize('collapsed');
     this.renderPanel(); this.renderFoot();
     if(Store.server)Server.startCloudIndicator();
@@ -45,19 +48,22 @@ const App = {
   },
   onChange(kind){
     if (kind === 'reset') { this.applyTheme(); Graph.restyle(); if (this.sel && !(this.sel.kind === 'node' ? D.node(this.sel.id) : D.s.edges.find(e => e.id === this.sel.id))) this.sel = null; if (typeof Chat !== 'undefined') Chat.renderPrompts(); }
+    Modules.renderNav();
+    if(Modules.items.has(this.view)&&!Modules.enabled(this.view))this.setView('overview');
     Graph.sync();
     if (this.view !== 'graph' && (kind !== 'journal' || this.view === 'overview')) this.renderView();
     if (this.view === 'graph') $('#toolbar').innerHTML = Views.graph.toolbar();
     this.renderPanel(); this.renderFoot();
   },
   setView(v){
-    if (!VIEW_ORDER.includes(v) || !Views[v]) return;
+    if (!VIEW_ORDER.includes(v) || !Views[v] || (Modules.items.has(v)&&!Modules.enabled(v))) return;
     if(v==='today' && this.view==='overview') this.day=todayISO();
     this.view = v; $('#app').classList.toggle('overview-active',v==='overview'); history.replaceState(null, '', '#' + v); this.renderChatContext();
     $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.v === v));
     const isG = v === 'graph'; $('#graphWrap').style.display = isG ? 'block' : 'none'; $('#view').style.display = isG ? 'none' : 'block';
     if (isG) { Graph.resize(); if (Graph.needsLayout) { Graph.needsLayout = false; this._fitted = true; setTimeout(() => Graph.layout({randomize: true}), 30); } else { this._fitted = true; setTimeout(() => Graph.fit(), 50); } Graph.selectNode(this.sel?.kind === 'node' ? this.sel.id : null); }
     this.renderView();
+    Modules.items.get(v)?.enter?.();
   },
   renderView(){
     const V = Views[this.view];
@@ -444,7 +450,7 @@ const UI = {
       const v = inp.value; const p = parse(v); items = [];
       if (p && p.title) items.push({kind:'create', p, label: `Создать: ${TYPES[p.type].icon} <b>${esc(p.title)}</b> <span class="faint">${TYPES[p.type].short}${p.parent ? ' → ' + esc(p.parent.title) : ''}${p.tags.length ? ' · #' + p.tags.map(esc).join(' #') : ''}${p.imp ? ' · важность ' + p.imp : ''}${p.due ? ' · до ' + fmtDate(p.due) : ''}</span>`});
       else if (v.trim()) { D.findByTitle(v).slice(0, 8).forEach(x => items.push({kind:'go', id: x.n.id, label: `${icon(x.n)} ${esc(x.n.title)} <span class="faint small">${TYPES[x.n.type].short}</span>`})); items.push({kind:'chat', label: `Спросить ИИ-чат: «${esc(v)}»`}); }
-      else VIEW_ORDER.forEach((vv, i) => items.push({kind:'view', v: vv, label: `${LGRIcons.glyph(vv,'lg-glyph lg-glyph-small')} Перейти: ${NAV[vv][1]} <span class="faint small">${i<PRIMARY_VIEWS.length?i+1:''}</span>`}));
+      else VIEW_ORDER.filter(v=>!Modules.items.has(v)||Modules.enabled(v)).forEach((vv, i) => items.push({kind:'view', v: vv, label: `${LGRIcons.glyph(vv,'lg-glyph lg-glyph-small')} Перейти: ${NAV[vv][1]} <span class="faint small">${i<PRIMARY_VIEWS.length?i+1:''}</span>`}));
       idx = Math.min(idx, items.length - 1); if (idx < 0) idx = 0;
       $('#qkList').innerHTML = items.map((it, i) => `<div class="qk-item ${i===idx?'on':''}" data-qi="${i}">${it.label}</div>`).join('');
       $$('[data-qi]').forEach(el => el.onclick = () => { idx = +el.dataset.qi; run(); });
