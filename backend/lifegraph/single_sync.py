@@ -16,7 +16,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from . import cloud_sync as s, db, repo
+from . import cloud_sync as s, db, repo, modules
 
 NAME = "lifegraph.lgrsync"
 MAX_ANCESTORS = 256
@@ -112,7 +112,7 @@ def quote(name):
 
 def other_data(conn):
     return {name: (sql, frozenset(conn.execute("SELECT * FROM "+quote(name))))
-            for name,sql in tables(conn).items() if name not in SPECIAL}
+            for name,sql in tables(conn).items() if name not in SPECIAL and name not in modules.MERGE_TABLES}
 
 
 def record_map(conn, table, spec):
@@ -198,6 +198,23 @@ def same_payload(table, left, right, info):
 
 
 def merge(base, local, incoming, output):
+    # Version 9 only adds independent finance tables. Upgrade verified temporary
+    # copies, never the originals used for fingerprint/recovery or live storage.
+    versions={s.fingerprint(p)[1] for p in (base,local,incoming)}
+    if versions == {8,9}:
+        migration=next(p for n,p in db.available_migrations() if n==9)
+        with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+            copies=[]
+            for i,path in enumerate((base,local,incoming)):
+                copy=Path(tmp)/f"{i}.db"
+                s.snapshot(path,copy)
+                with contextlib.closing(sqlite3.connect(copy)) as conn:
+                    if conn.execute("PRAGMA user_version").fetchone()[0]==8:
+                        conn.executescript("BEGIN;\n"+migration.read_text(encoding="utf-8")+"\nPRAGMA user_version=9;\nCOMMIT;")
+                copies.append(copy)
+            return merge(*copies,output)
+    # Merge each plugin record independently by ID.
+
     # Records and their links merge as a unit. Other changes can be carried from
     # either computer if only one changed them (or both have identical changes).
     with contextlib.ExitStack() as stack:
@@ -218,6 +235,12 @@ def merge(base, local, incoming, output):
         records = {t:merged_records(*(record_map(x,t,spec) for x in conns),t)
                    for t,spec in RECORDS.items()}
         checks=merge_checks(*(check_map(x) for x in conns))
+        module_rows={}
+        for table in modules.MERGE_TABLES:
+            if table in schemas[0]:
+                if any(table not in schema for schema in schemas):
+                    raise s.SyncError("Несовместимые таблицы модулей.")
+                module_rows[table]=merged_records(*({row[0]:row for row in conn.execute("SELECT * FROM "+quote(table))} for conn in conns), table)
         logs = set()
         for conn in conns:
             logs.update(conn.execute("SELECT t,label,ids,origin FROM change_log"))
@@ -234,6 +257,11 @@ def merge(base, local, incoming, output):
                         for ident,(row,ids) in sorted(records[table].items()):
                             out.execute("INSERT INTO "+quote(table)+" VALUES ("+",".join("?" for _ in row)+")",row)
                             out.executemany("INSERT INTO "+quote(links)+" VALUES (?,?)",[(ident,nid) for nid in sorted(ids)])
+                    for table in reversed(module_rows):
+                        out.execute("DELETE FROM "+quote(table))
+                    for table,rows in module_rows.items():
+                        for row in rows.values():
+                            out.execute("INSERT INTO "+quote(table)+" VALUES ("+",".join("?" for _ in row)+")",row)
                     out.execute("DELETE FROM checks")
                     out.executemany("INSERT INTO checks(date,node_id,result,t) VALUES (?,?,?,?)",[checks[k] for k in sorted(checks)])
                     out.execute("DELETE FROM change_log")
@@ -241,6 +269,7 @@ def merge(base, local, incoming, output):
                     if out.execute("PRAGMA foreign_key_check").fetchone():
                         raise s.SyncError("При объединении обнаружены отсутствующие связанные элементы.")
                     repo.validate_graph(out)
+                    modules.validate(out)
             except (sqlite3.IntegrityError, repo.ValidationError) as e:
                 raise s.SyncError("Слияние записей нарушает связи графа. Обе базы сохранены.") from e
     return s.fingerprint(output)
@@ -377,6 +406,7 @@ def initial_union(local,incoming,output,decisions=None):
                 if out.execute("PRAGMA foreign_key_check").fetchone():
                     raise s.SyncError("На этом ПК самостоятельная база: при объединении нарушаются привязки. Обе базы сохранены.")
                 repo.validate_graph(out)
+                modules.validate(out)
         except (sqlite3.IntegrityError,repo.ValidationError) as e:
             raise s.SyncError("На этом ПК самостоятельная база: объединение нарушает целостность графа. Обе базы сохранены.") from e
     return s.fingerprint(output)

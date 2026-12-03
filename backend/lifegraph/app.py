@@ -23,6 +23,7 @@ from starlette.staticfiles import StaticFiles
 
 from . import VERSION, cloud_secret, cloud_sync, db, device, repo, manual_snapshot
 from .ai import kb, memory
+from . import modules
 from .ai.assistant import AIUnavailable, Assistant
 from .ai.ollama import OllamaError
 from .catalog import EDGE_TYPES, NODE_TYPES
@@ -218,6 +219,24 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
     async def make_backup(request):
         p = db.backup(cfg, reason="manual")
         return ok({"ok": True, "file": p.name})
+
+    # Bundled modules: independent API, excluded from core/AI state.
+    async def modules_list(request):
+        return ok(modules.manifests())
+
+    async def module_state(request):
+        module = modules.MODULES.get(request.path_params["module"])
+        if module is None:
+            raise HTTPException(404, "Модуль не найден")
+        with db.reader(cfg) as conn:
+            return ok(module.state(conn))
+
+    async def module_write(request):
+        module = modules.MODULES.get(request.path_params["module"])
+        if module is None:
+            raise HTTPException(404, "Модуль не найден")
+        data = await body(request)
+        return ok(write(lambda conn: module.mutate(conn, request.path_params["kind"], data)))
 
     # ------------------------------------------------------------ состояние целиком
     async def state(request):
@@ -514,6 +533,8 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         Route("/api/manual-snapshot", manual_status), Route("/api/manual-snapshot/export", manual_export, methods=["POST"]),
         Route("/api/manual-snapshot/import", manual_import, methods=["POST"]), Route("/api/manual-snapshot/cancel", manual_cancel, methods=["POST"]),
         Route("/api/state", state), Route("/api/sync", sync, methods=["POST"]),
+        Route("/api/modules", modules_list), Route("/api/modules/{module}", module_state),
+        Route("/api/modules/{module}/{kind}", module_write, methods=["POST"]),
         Route("/api/export", export), Route("/api/import", import_state, methods=["POST"]),
         Route("/api/graph", graph),
         Route("/api/nodes", nodes_list, methods=["GET"]), Route("/api/nodes", node_create, methods=["POST"]),

@@ -497,7 +497,7 @@ def test_inbox_migration_preserves_existing_model(tmp_path, monkeypatch):
     with db.reader(cfg) as conn:
         assert conn.execute("SELECT text FROM journal").fetchone()[0]=="Старая запись"
         assert conn.execute("SELECT COUNT(*) FROM inbox").fetchone()[0]==0
-        assert db.schema_version(conn)==8
+        assert db.schema_version(conn)==max(n for n,_ in db.available_migrations())
 
 
 def test_inbox_available_to_assistant_as_unclassified_notes(client,cfg):
