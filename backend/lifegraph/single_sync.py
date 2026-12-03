@@ -166,6 +166,7 @@ def merge(base, local, incoming, output):
             logs.update(conn.execute("SELECT t,label,ids,origin FROM change_log"))
         s.snapshot(source,output)
         with contextlib.closing(sqlite3.connect(output)) as out:
+            out.row_factory = sqlite3.Row
             out.execute("PRAGMA foreign_keys=ON")
             try:
                 with out:

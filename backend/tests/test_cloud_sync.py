@@ -105,11 +105,13 @@ def test_concurrent_edits_preserve_branches(pair):
 def test_same_day_records_merge_both_directions(pair):
     from lifegraph import repo
     a,b,folder=pair
+    with db.session(a) as conn:
+        repo.apply_sync(conn,{"nodes":{"upsert":[{"id":"work","type":"sphere","title":"Работа"}]}})
     exchange(a,folder,initialize=True)
     exchange(b,folder)
     def note(cfg,ident,text):
         with db.session(cfg) as conn:
-            repo.apply_sync(conn,{"inbox":{"upsert":[{"id":ident,"text":text,"date":"2026-12-03","type":"thought","t":1700000000000,"updated":1700000000000}]}})
+            repo.apply_sync(conn,{"inbox":{"upsert":[{"id":ident,"text":text,"date":"2026-12-03","type":"thought","t":1700000000000,"updated":1700000000000,"nodeIds":["work"]}]}})
     note(a,"a","Дома")
     note(b,"b","На работе")
     exchange(a,folder)
@@ -126,6 +128,7 @@ def test_same_day_records_merge_both_directions(pair):
     for cfg in (a,b):
         with db.reader(cfg) as conn:
             assert {r["id"] for r in repo.list_inbox(conn)}=={"a","b","c","d"}
+            assert all(r["nodeIds"]==["work"] for r in repo.list_inbox(conn))
     assert [p.name for p in folder.glob("*.lgrsync")]==["lifegraph.lgrsync"]
 
 
@@ -524,3 +527,24 @@ def test_inbox_in_encrypted_cloud_snapshot(pair):
     exchange(a,folder)
     with db.reader(a) as conn:
         assert repo.list_inbox(conn)[0]["text"]=="Уточнение"
+
+
+def test_merge_keeps_deletion_and_independent_graph_change(pair):
+    from lifegraph import repo
+    a,b,folder=pair
+    item={"id":"old","text":"Удалить","t":1000,"updated":1000}
+    with db.session(a) as conn:
+        repo.apply_sync(conn,{"inbox":{"upsert":[item]}})
+    exchange(a,folder,initialize=True)
+    exchange(b,folder)
+    with db.session(a) as conn:
+        repo.apply_sync(conn,{"inbox":{"delete":["old"]},"nodes":{"upsert":[{"id":"new","type":"sphere","title":"Здоровье"}]}})
+    with db.session(b) as conn:
+        repo.apply_sync(conn,{"inbox":{"upsert":[{"id":"new-note","text":"Другая запись","t":2000,"updated":2000}]}})
+    exchange(a,folder)
+    exchange(b,folder)
+    exchange(a,folder)
+    for cfg in (a,b):
+        with db.reader(cfg) as conn:
+            assert [r["id"] for r in repo.list_inbox(conn)]==["new-note"]
+            assert [r["id"] for r in repo.list_nodes(conn)]==["new"]
