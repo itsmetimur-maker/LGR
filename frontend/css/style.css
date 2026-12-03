@@ -577,3 +577,9 @@ html[data-ui-font-size="17"] #nav,html[data-ui-font-size="18"] #nav{overflow-y:a
 .day-detail-card,.knowledge-card{container-type:inline-size}
 @container(max-width:440px){.compact-record{gap:4px}.compact-record>.record-category{flex-basis:76px;width:76px;max-width:76px}.compact-record>.record-links{max-width:54px}.compact-record .record-link-label{max-width:24px}.compact-record>.record-time{font-size:.714286rem}}
 @container(max-width:300px){.compact-record>.record-time{display:none}.compact-record>.record-category{flex-basis:66px;max-width:66px}.compact-record .record-link-label{max-width:12px}}
+
+/* External web-chat handoff: same visual language as the practice workspace. */
+.external-ai-mode{margin-top:8px;max-width:360px}
+.external-ai-prompt{min-height:120px;resize:vertical}
+.external-ai-actions{margin-top:8px}
+#externalError{color:var(--bad);margin-top:6px}
