@@ -331,6 +331,27 @@ const Ops = {
     }, {kind:'inbox',ids:[...new Set([...(old?.nodeIds||[]),...ids])]});
     return item;
   },
+  // A thought is still a dated record; its graph representation is an independent element.
+  thoughtElement(id){ return D.s.nodes.find(n=>n.sourceRecordId===id); },
+  convertThought(id){
+    const item=D.s.inbox.find(x=>x.id===id);
+    if(!item||!item.text.trim())return null;
+    const existing=this.thoughtElement(id);
+    if(existing)return {node:existing,created:false};
+    const normalized=item.text.trim().replace(/\s+/g,' ');
+    const chars=Array.from(normalized);
+    const title=chars.length>100?chars.slice(0,99).join('').trimEnd()+'…':normalized;
+    const candidate='thought_'+item.id;
+    const extra={desc:item.text,sourceRecordId:item.id};
+    if(candidate.length<=64&&!D.node(candidate))extra.id=candidate;
+    const node=makeNode('element',title,extra);
+    const ids=[...new Set([...(item.nodeIds||[]),node.id])].sort();
+    Store.change('Мысль преобразована в элемент «'+title+'»',s=>{
+      s.nodes.push(node);
+      s.inbox=s.inbox.map(x=>x.id===id?{...x,nodeIds:ids,updated:Math.max(x.updated||0,x.t||0,Date.now())}:x);
+    },{kind:'node',ids:[node.id,...(item.nodeIds||[])]});
+    return {node,created:true};
+  },
   removeInbox(id){
     if(!D.s.inbox.some(x=>x.id===id)) return;
     Store.change('Удалена запись', s=>{s.inbox=s.inbox.filter(x=>x.id!==id);}, {kind:'inbox',ids:D.s.inbox.find(x=>x.id===id)?.nodeIds||[]});

@@ -48,6 +48,7 @@ const LGRIcons = (()=>{
     history:'<path d="M3 12a9 9 0 1 1 2 6M3 5v7h7M12 7v5l4 2"/>',
     link:'<path d="M10 13a4 4 0 0 0 6 .5l4-4a4 4 0 0 0-5.7-5.7l-2 2M14 11a4 4 0 0 0-6-.5l-4 4a4 4 0 0 0 5.7 5.7l2-2"/>',
     edit:'<path d="m15 5 4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15l-1 5Z"/>',
+    wand:'<path d="m3 21 3-1 13-13a2.1 2.1 0 0 0-3-3L3 17l-1 3Z M13 7l4 4M5 3v6M2 6h6M20 14v6m-3-3h6M10 2v3m-1.5-1.5h3"/>',
     rocket:'<path d="M12 16l-4-4c2-5 7-9 13-9 0 6-4 11-9 13ZM8 12H4l-2 5 7-1m3 0 1 7 5-2v-7M6 18l-3 3m5-2-2 2"/><circle cx="16" cy="8" r="2"/>',
     quick:'<path d="M12 3 4 13h7l-1 8 10-12h-8l1-6Z"/>',
     balance:'<path d="M12 3v18M6 21h12M3 7h18M6 7l-4 8h8L6 7Zm12 0-4 8h8l-4-8Z"/>',

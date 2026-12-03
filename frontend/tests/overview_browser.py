@@ -194,6 +194,32 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#navItems [data-v="reflection"]').click()
             expect(page.locator(".lg-thought")).to_contain_text("Уточнённая мысль")
             expect(page.locator('.lg-library h3[data-lg-icon="reflection"]')).to_be_visible()
+            # Convert a thought once, preserving the original and its existing associations.
+            assert page.locator('.lg-reflection-workspace').evaluate("el=>{const a=el.children[0].getBoundingClientRect().width,b=el.children[1].getBoundingClientRect().width;return a/b>0.7}")
+            thought=page.locator('.lg-thought-row').filter(has_text="Уточнённая мысль")
+            wand=thought.locator('[data-act="convertThought"]')
+            expect(wand.locator('svg[data-icon="wand"]')).to_be_visible()
+            rid=wand.get_attribute("data-id")
+            original=next(x for x in api("state")["inbox"] if x["id"]==rid)
+            wand.click()
+            expect(wand).to_have_class(__import__('re').compile("converted"))
+            expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
+            st=api("state")
+            converted=[n for n in st["nodes"] if n.get("sourceRecordId")==rid]
+            assert len(converted)==1 and converted[0]["type"]=="element" and converted[0]["desc"]==original["text"]
+            nid=converted[0]["id"]
+            stored=next(x for x in st["inbox"] if x["id"]==rid)
+            assert stored["text"]==original["text"] and stored["date"]==original["date"] and set(stored["nodeIds"])==set(original.get("nodeIds",[]))|{nid}
+            page.locator('[data-act="panelClose"]').click()
+            page.reload()
+            expect(page.locator('.lg-thought-row').filter(has_text="Уточнённая мысль").locator('[data-act="convertThought"]')).to_have_class(__import__('re').compile("converted"))
+            page.locator('.lg-thought-row').filter(has_text="Уточнённая мысль").locator('[data-act="convertThought"]').click()
+            expect(page.locator('#cy')).to_be_visible()
+            assert page.evaluate("(id)=>Graph.cy.getElementById(id).selected() && !Graph.cy.getElementById(id).hasClass('filtered')",nid)
+            assert len([n for n in api("state")["nodes"] if n.get("sourceRecordId")==rid])==1
+            page.locator('[data-act="panelClose"]').click()
+            page.locator('#navItems [data-v="reflection"]').click()
+
             expect(page.locator('.lg-main h3[data-lg-icon="ai"]')).to_be_visible()
             page.locator("#reflectionConclusion").fill("Личный вывод без ИИ")
             page.locator("#reflectionSave").click()

@@ -515,6 +515,33 @@ const Act = {
   recordNewDiscovery: d=>{const date=d.d||todayISO();RecordComposer.state(date).type='discovery';App.setView('today');App.day=date;App.renderView();$('#journalBox')?.focus();},
   recordUnlink: d=>{const x=D.s.inbox.find(x=>x.id===d.id);if(x)Ops.saveInbox(x.text,x.id,{nodeIds:(x.nodeIds||[]).filter(id=>id!==d.n)});},
   reflectNote: d=>{Views.reflection.selected=d.id;App.setView('reflection');},
+  convertThought: d=>{
+    Views.reflection.selected=d.id;
+    const result=Ops.convertThought(d.id);
+    if(!result)return toast('Не удалось преобразовать мысль','bad');
+    const n=result.node;
+    if(result.created){
+      App.select(n.id);
+      toast('Создан элемент графа. Исходная запись сохранена.',null,true);
+      return;
+    }
+    if(n.archived){App.select(n.id);toast('Элемент находится в архиве. Его можно восстановить.');return;}
+    App.setView('graph');
+    Graph.setFocus(null);
+    const el=Graph.cy.getElementById(n.id);
+    if(el.empty()||el.hasClass('filtered')){
+      // Reveal the requested element without changing its semantic properties.
+      Graph.filters.types.add(n.type);Graph.filters.statuses.add(n.status||'');
+      Graph.filters.sphere='';Graph.filters.tag='';
+      let p=D.parent(n.id);
+      const seen=new Set();
+      while(p&&!seen.has(p.id)){seen.add(p.id);Graph.collapsed.delete(p.id);p=D.parent(p.id);}
+      if(Graph.scopeMode!=='all')Graph.setScope('all');
+      Graph.sync();
+    }
+    App.select(n.id);App.renderView();
+    setTimeout(()=>{if(App.view==='graph'&&App.sel?.id===n.id)Graph.center(n.id);},400);
+  },
   developSkill: d=>{Views.development.selected=d.id;App.setView('development');},
   newSkill: ()=>UI.createDialog({type:'skill'}),
   inboxAll: ()=>{Views.journal.q='';Views.journal.ftype='';App.day=todayISO();App.setView('journal');},
