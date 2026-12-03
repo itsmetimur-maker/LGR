@@ -637,3 +637,5 @@ html[data-theme=dark] .day-rocket-raster{filter:invert(.72)}
 @media(max-width:1100px){.module-nav-label{display:none}}
 @media(max-width:900px){.fin-columns{grid-template-columns:1fr}}
 @media(max-width:520px){.fin-stats{grid-template-columns:1fr}.fin-op{flex-wrap:wrap}.fin-op>strong{margin-left:auto}}
+
+.fin-import-review .row{justify-content:space-between}.fin-review-list{max-height:52vh;overflow:auto;margin-top:8px}.fin-review-list .fin-op{gap:10px}.fin-review-list .fin-op strong{white-space:nowrap;align-self:flex-start}.fin-import-review h3 .sub{font-weight:400}

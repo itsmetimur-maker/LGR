@@ -256,12 +256,18 @@ def import_batch(conn, payload):
     return {"added":added,"pending":pending,"skipped":skipped}
 
 def resolve_import(conn, payload):
-    if not isinstance(payload,dict) or not isinstance(payload.get("operation"),dict):
+    if not isinstance(payload,dict):
         error("Некорректное уточнение")
     key=ident(payload.get("id"))
     raw=row(conn,TABLES[3],key)
-    if not raw or raw["operation_id"] or not raw["reason"]:
+    if not raw or raw["operation_id"] or not raw["reason"] or raw["reason"].startswith("Исключено: "):
         error("Строка уже разобрана или не найдена")
+    if "exclude" in payload:
+        reason=text(payload["exclude"],400,True)
+        conn.execute("UPDATE finance_import_rows SET reason=? WHERE id=?", ("Исключено: "+reason,key))
+        return {"excluded":key}
+    if not isinstance(payload.get("operation"),dict):
+        error("Некорректное уточнение")
     original=json.loads(raw["raw"])
     op=payload["operation"]
     if original["amount"] is not None and op.get("amount")!=original["amount"]:

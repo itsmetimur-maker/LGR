@@ -63,11 +63,15 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#finSave').click()
             expect(page.locator('.fin-account')).to_contain_text("Тестовая карта")
             page.locator('[data-fin="new-op"][data-kind="expense"]').click()
+            page.locator('#finDate').fill(today)
+            page.locator('#finSource').select_option(api("modules/finance")["accounts"][0]["id"])
             page.locator('#finAmount').fill("25,10")
             page.locator('#finCat').select_option("default_food")
             page.locator('#finNote').fill("Финансовая проверка")
             page.locator('#finNode').select_option("goal")
-            page.locator('#finSave').click()
+            with page.expect_response(lambda r:r.url.endswith("/api/modules/finance/operations") and r.request.method=="POST") as saved:
+                page.locator('#finSave').click()
+            assert saved.value.status==200, saved.value.text()
             expect(page.locator('#finOperations')).to_contain_text("Финансовая проверка")
             assert api("modules/finance")["operations"][0]["amount"]==2510
             assert api("modules/finance")["operations"][0]["node_id"]=="goal"
