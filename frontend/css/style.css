@@ -515,12 +515,12 @@ h3[data-lg-icon],h4[data-lg-icon],.section-title[data-lg-icon],.chat-heading b[d
 .day-create-rocket{display:inline-flex;align-items:center;justify-content:center;flex:none;width:56px;height:56px;padding:0;border:2px solid var(--accent);border-radius:50%;background:transparent;color:var(--text);cursor:pointer;transition:filter .15s}
 .day-create-rocket:hover{background:transparent;filter:brightness(1.12)}
 .day-create-rocket:focus-visible{outline:2px solid var(--text);outline-offset:3px}
-.day-rocket-glyph{display:block;width:30px;height:30px;flex:none}
+.day-rocket-raster{display:block;width:30px;height:30px;flex:none}
 .ov-plan-actions{flex:none}
 .ov-plan-actions .day-create-rocket{width:48px;height:48px}
-.ov-plan-actions .day-rocket-glyph{width:26px;height:26px}
+.ov-plan-actions .day-rocket-raster{width:26px;height:26px}
 .node-create-types button{display:inline-flex;align-items:center;gap:5px}
-@media(min-width:901px) and (max-height:850px){.ov-plan-actions .day-create-rocket{width:44px;height:44px}.ov-plan-actions .day-rocket-glyph{width:24px;height:24px}}
+@media(min-width:901px) and (max-height:850px){.ov-plan-actions .day-create-rocket{width:44px;height:44px}.ov-plan-actions .day-rocket-raster{width:24px;height:24px}}
 
 /* Typography settings, with proportional sizes and responsive overflow at large text sizes. */
 .ui-font-settings{display:flex;flex-direction:column;gap:8px;margin-top:16px}
@@ -604,5 +604,10 @@ html[data-ui-font-size="17"] #nav,html[data-ui-font-size="18"] #nav{overflow-y:a
 .embedded-day-plan h3{margin:0 0 6px}
 .embedded-day-plan .task .t{min-width:0;overflow-wrap:anywhere}
 .embedded-day-plan .day-create-rocket{width:44px;height:44px}
-.embedded-day-plan .day-rocket-glyph{width:24px;height:24px}
+.embedded-day-plan .day-rocket-raster{width:24px;height:24px}
 @media(max-width:900px){#globalSearchWrap{flex:1 1 140px}#globalSearchResults{right:auto;left:0;max-width:calc(100vw - 110px)}}
+
+/* Raster extracted from the reference silhouette; transparent PNG, readable in both themes. */
+.day-create-rocket .day-rocket-raster{display:block;width:32px;height:32px;object-fit:contain;pointer-events:none;flex:none}
+.embedded-day-plan .day-create-rocket .day-rocket-raster{width:30px;height:30px}
+html[data-theme=dark] .day-rocket-raster{filter:invert(.72)}

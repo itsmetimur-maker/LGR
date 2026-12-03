@@ -1,7 +1,7 @@
 'use strict';
 /* ================= Экраны ================= */
 // The same entry point is used in the full day plan and the overview.
-const dayCreateButton=day=>`<button type="button" class="day-create-rocket" data-act="dayCreateNode" data-due="${esc(day)}" title="Создать элемент: цель, действие, сфера и другие" aria-label="Создать элемент">${LGRIcons.glyph('rocket','day-rocket-glyph')}</button>`;
+const dayCreateButton=day=>`<button type="button" class="day-create-rocket" data-act="dayCreateNode" data-due="${esc(day)}" title="Создать элемент: цель, действие, сфера и другие" aria-label="Создать элемент"><img class="day-rocket-raster" src="assets/rocket.png" alt="" aria-hidden="true" draggable="false"></button>`;
 const icon = (n, color) => `<span class="ti" style="color:${color || D.color(n.id)}">${TYPES[n.type].icon}</span>`;
 const sphereChip = id => { const s = D.sphereOf(id); return s ? `<span class="pill"><i class="sw" style="background:${s.color}"></i>${esc(s.title)}</span>` : ''; };
 const statusPill = st => st ? `<span class="pill ${st==='done'?'good':st==='active'?'acc':st==='dropped'?'bad':''}">${STATUSES[st]}</span>` : '';
