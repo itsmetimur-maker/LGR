@@ -667,7 +667,7 @@ def test_first_connection_resolves_check_timestamps(pair):
     sync.snapshot(a.db_path,b.db_path)
     with db.session(b) as conn:
         repo.apply_sync(conn,{"checks":{"upsert":{"2026-12-03|habit":{"result":"done","t":2000},
-                                "2026-12-02|habit":{"result":"done","t":3000}}}},
+                                "2026-12-02|habit":{"result":"done","t":3000}}},
             "inbox":{"upsert":[{"id":"work-note","text":"Рабочая запись","t":2000,"updated":2000}]}})
     exchange(a,folder,initialize=True)
     exchange(b,folder)
