@@ -1,6 +1,6 @@
 :root{
   --bg:#f6f6f3; --surface:#ffffff; --surface2:#f0f0ec; --text:#1d1d1f; --muted:#6c6c70; --faint:#9a9a9e;
-  --border:#e2e2dd; --accent:#3b6ef5; --accent-weak:rgba(59,110,245,.12); --good:#2f9e6b; --warn:#d48a12; --bad:#d6455d;
+  --border:#e2e2dd; --accent:#5899B8; --accent-weak:rgba(88,153,184,.12); --accent-ink:#111820; --good:#2f9e6b; --warn:#d48a12; --bad:#d6455d;
   --shadow:0 1px 2px rgba(0,0,0,.05),0 4px 16px rgba(0,0,0,.06); --radius:10px;
   --ui-font-size:1rem; --ui-font-scale:1;
   font-size:var(--ui-font-size);
@@ -8,12 +8,13 @@
 }
 html[data-theme=dark]{
   --bg:#141416; --surface:#1d1d20; --surface2:#26262a; --text:#a3a6ae; --muted:#8d919a; --faint:#7c8089;
-  --border:#313136; --accent:#6b93ff; --accent-weak:rgba(107,147,255,.16); --good:#4cc38a; --warn:#f0ad3c; --bad:#f06a80;
+  --border:#313136; --accent:#947642; --accent-weak:rgba(148,118,66,.16); --accent-ink:#0b0b0b; --good:#4cc38a; --warn:#f0ad3c; --bad:#f06a80;
   --shadow:0 1px 2px rgba(0,0,0,.3),0 4px 16px rgba(0,0,0,.35);
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:var(--font);line-height:1.45}
 button,input,select,textarea{font:inherit;color:inherit}
+input[type=checkbox],input[type=radio],input[type=range],progress{accent-color:var(--accent)}
 a{color:var(--accent)}
 #app{--assistant-width:360px;display:grid;grid-template-columns:212px minmax(0,1fr) var(--assistant-width);grid-template-rows:minmax(0,1fr);height:100vh;min-height:0}
 #app.assistant-collapsed{--assistant-width:48px}
@@ -49,12 +50,12 @@ a{color:var(--accent)}
 .graph-stats{position:absolute;right:12px;top:12px;font-size:0.857143rem;color:var(--muted);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:4px 8px}
 .legend{display:flex;flex-wrap:wrap;gap:4px 12px}
 .legend span{display:inline-flex;align-items:center;gap:4px}
-.link-hint{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:var(--accent);color:#fff;padding:6px 14px;border-radius:20px;font-size:0.928571rem;box-shadow:var(--shadow);display:none;z-index:5}
+.link-hint{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:var(--accent);color:var(--accent-ink);padding:6px 14px;border-radius:20px;font-size:0.928571rem;box-shadow:var(--shadow);display:none;z-index:5}
 
 /* ---------- controls ---------- */
 .btn{border:1px solid var(--border);background:var(--surface);padding:6px 11px;border-radius:8px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
 .btn:hover{background:var(--surface2)}
-.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .btn.primary:hover{filter:brightness(1.08)}
 .btn.ghost{border-color:transparent;background:none}
 .btn.ghost:hover{background:var(--surface2)}
@@ -112,7 +113,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:0.928571rem}
 .task .t b{font-weight:500}
 .task.done .t b{text-decoration:line-through;color:var(--muted)}
 .tick{width:22px;height:22px;border-radius:6px;border:1.5px solid var(--faint);background:none;cursor:pointer;display:grid;place-items:center;flex:none;font-size:0.928571rem;padding:0}
-.tick.done{background:var(--good);border-color:var(--good);color:#fff}
+.tick.done{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .tick.partial{background:var(--warn);border-color:var(--warn);color:#fff}
 .tick.skip{border-color:var(--bad);color:var(--bad)}
 .metric-inp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,120px);gap:8px;align-items:center;padding:5px 0;min-width:0}
@@ -124,7 +125,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:0.928571rem}
 .metric-inp-scale .scale{flex:0 1 238px;max-width:100%}
 .scale{display:flex;flex-wrap:wrap;gap:2px;min-width:0}
 .scale button{flex:0 0 22px;width:22px;height:24px;box-sizing:border-box;border:1px solid var(--border);background:var(--surface);border-radius:4px;cursor:pointer;font-size:0.785714rem;padding:0}
-.scale button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.scale button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .progress-ring{font-size:2rem;font-weight:700}
 
 /* ---------- tree ---------- */
@@ -219,7 +220,7 @@ svg text{font-family:var(--font)}
 .chat-copy svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round}
 .chat-copy.copied{color:var(--good);opacity:1}
 .msg.me{justify-content:flex-end}
-.msg.me .bub{background:var(--accent);color:#fff}
+.msg.me .bub{background:var(--accent);color:var(--accent-ink)}
 .cmdcard{border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-top:6px;background:var(--surface);white-space:normal}
 .cmdcard ul{margin:4px 0 8px;padding-left:18px}
 .cmdcard pre{font-size:0.785714rem;background:var(--surface2);padding:8px;border-radius:6px;overflow:auto;max-height:160px;margin:6px 0}
@@ -337,7 +338,7 @@ svg text{font-family:var(--font)}
 /* ---------- Лаконичный обзор жизни ---------- */
 #app.overview-active #view{padding:14px 20px 16px;min-height:0;overflow:hidden}
 .ov-dashboard{max-width:1500px;margin:0 auto;height:100%;min-height:0;display:flex;flex-direction:column;--ov-border:var(--border);--ov-card:var(--surface);--ov-accent:var(--accent)}
-html[data-theme=dark] .ov-dashboard{--ov-border:#303943;--ov-card:#1a222b;--ov-accent:#7cc4e7}
+html[data-theme=dark] .ov-dashboard{--ov-border:#303943;--ov-card:#1a222b;--ov-accent:var(--accent)}
 html[data-theme=dark] #app.overview-active #main{background:#121920}
 .ov-toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:0.857143rem}
 .ov-toolbar a,.ov-head a,.ov-link,.ov-footer a{color:var(--ov-accent,var(--accent));text-decoration:none;font-size:0.857143rem}
@@ -458,11 +459,6 @@ html[data-theme=dark] #app.overview-active #main{background:#121920}
 @media(max-width:850px){.lg-workspace{grid-template-columns:1fr}}
 
 /* Dark theme: subdued reading text, with readable ink on bright controls. */
-html[data-theme=dark] .btn.primary,
-html[data-theme=dark] .link-hint,
-html[data-theme=dark] .scale button.on,
-html[data-theme=dark] .msg.me .bub,
-html[data-theme=dark] .tick.done,
 html[data-theme=dark] .tick.partial{color:#18202c}
 html[data-theme=dark] .toast{color:#a3a6ae}
 html[data-theme=dark] input::placeholder,

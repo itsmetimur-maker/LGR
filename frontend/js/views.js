@@ -114,7 +114,7 @@ function dayPlanHtml(day,plan=dayPlanData(day),cls='card'){
   const {habits,actions,items,row}=plan;
   return `<section class="${cls} day-plan"><h3 data-lg-icon="action">План дня <span class="sub">${habits.length} привыч. · ${actions.length} действ.</span></h3>
           ${items.length ? items.map(row).join('') : '<div class="empty">На этот день ничего не запланировано</div>'}
-          <div class="row wrap day-plan-actions" style="margin-top:10px">${dayCreateButton(day)}<button class="btn sm primary" data-act="planDay" data-d="${day}">+ Составить план списком</button><button class="btn sm" data-act="new" data-type="action" data-due="${day}">+ Действие</button><button class="btn sm" data-act="new" data-type="habit">+ Привычка</button></div>
+          <div class="row wrap day-plan-actions" style="margin-top:10px">${dayCreateButton(day)}<button class="btn sm primary" data-act="planDay" data-d="${day}">+ Составить план списком</button></div>
         </section>`;
 }
 
@@ -129,7 +129,6 @@ function journalDayCard(d,cls='card'){
             <input class="inp sm" style="flex:1;min-width:140px" data-ch="jTags" data-d="${d}" value="${esc((e?.tags || Views.today.pending[d]?.tags || []).join(', '))}" placeholder="теги через запятую: работа, стресс"></div>
           ${journalNodeControls(d)}</details>`:''}
           ${dayPlanHtml(d,dayPlanData(d),'embedded-day-plan')}
-          <div style="margin-top:12px"><button class="btn sm" data-act="openDay" data-d="${d}">К плану и метрикам дня</button></div>
   </section>`;
 }
 
