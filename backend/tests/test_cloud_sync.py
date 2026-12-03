@@ -56,9 +56,9 @@ def test_sequential_exchange_and_device_settings(pair):
     exchange(b, folder)
     exchange(a, folder)
     assert get(a) == get(b) == ("work next", b"\x00\xff")
-    assert len(list(folder.glob("*.lgrsync"))) == 2
+    assert len(list(folder.glob("*.lgrsync"))) == 1
     exchange(a, folder)
-    assert len(list(folder.glob("*.lgrsync"))) == 2
+    assert len(list(folder.glob("*.lgrsync"))) == 1
     assert list((a.data_dir / "sync-recovery").glob("*.db"))
     assert not list(folder.glob("*.db*"))
     for file in folder.glob("*.lgrsync"):
@@ -87,22 +87,64 @@ def test_independent_databases_require_explicit_adoption(pair):
 
 
 def test_concurrent_edits_preserve_branches(pair):
-    a, b, folder = pair
-    put(a, "base")
-    exchange(a, folder, initialize=True)
-    exchange(b, folder)
-    put(a, "home change")
-    put(b, "work change")
-    exchange(a, folder)
-    with pytest.raises(sync.SyncError, match="Оба компьютера"):
-        exchange(b, folder)
-    assert get(a)[0] == "home change"
-    assert get(b)[0] == "work change"
-    versions, heads, *_ = sync.scan(folder, PASSWORD)
-    assert len(versions) == 3 and len(heads) == 2
-    with pytest.raises(sync.SyncError, match="несколько ветвей"):
-        exchange(a, folder)
-    assert get(a)[0] == "home change"
+    a,b,folder=pair
+    put(a,"base")
+    exchange(a,folder,initialize=True)
+    exchange(b,folder)
+    put(a,"home change")
+    put(b,"work change")
+    exchange(a,folder)
+    before=(folder/"lifegraph.lgrsync").read_bytes()
+    with pytest.raises(sync.SyncError,match="вне записей"):
+        exchange(b,folder)
+    assert get(a)[0]=="home change" and get(b)[0]=="work change"
+    assert (folder/"lifegraph.lgrsync").read_bytes()==before
+    assert len(list(folder.glob("*.lgrsync")))==1
+
+
+def test_same_day_records_merge_both_directions(pair):
+    from lifegraph import repo
+    a,b,folder=pair
+    exchange(a,folder,initialize=True)
+    exchange(b,folder)
+    def note(cfg,ident,text):
+        with db.session(cfg) as conn:
+            repo.apply_sync(conn,{"inbox":{"upsert":[{"id":ident,"text":text,"date":"2026-12-03","type":"thought","t":1700000000000,"updated":1700000000000}]}})
+    note(a,"a","Дома")
+    note(b,"b","На работе")
+    exchange(a,folder)
+    exchange(b,folder)
+    exchange(a,folder)
+    for cfg in (a,b):
+        with db.reader(cfg) as conn:
+            assert {r["text"] for r in repo.list_inbox(conn)}=={"Дома","На работе"}
+    note(a,"c","Дома снова")
+    note(b,"d","На работе снова")
+    exchange(b,folder)
+    exchange(a,folder)
+    exchange(b,folder)
+    for cfg in (a,b):
+        with db.reader(cfg) as conn:
+            assert {r["id"] for r in repo.list_inbox(conn)}=={"a","b","c","d"}
+    assert [p.name for p in folder.glob("*.lgrsync")]==["lifegraph.lgrsync"]
+
+
+def test_conflicting_record_edit_is_not_overwritten(pair):
+    from lifegraph import repo
+    a,b,folder=pair
+    item={"id":"same","text":"Исходная","t":1000,"updated":1000}
+    with db.session(a) as conn:
+        repo.apply_sync(conn,{"inbox":{"upsert":[item]}})
+    exchange(a,folder,initialize=True)
+    exchange(b,folder)
+    for cfg,text in ((a,"Дома"),(b,"На работе")):
+        with db.session(cfg) as conn:
+            repo.apply_sync(conn,{"inbox":{"upsert":[{**item,"text":text,"updated":2000}]}})
+    exchange(a,folder)
+    with pytest.raises(sync.SyncError,match="Конфликт одной записи"):
+        exchange(b,folder)
+    with db.reader(b) as conn:
+        assert repo.list_inbox(conn)[0]["text"]=="На работе"
 
 
 def test_wrong_password_and_corruption_do_not_replace_local(pair):
@@ -123,19 +165,37 @@ def test_wrong_password_and_corruption_do_not_replace_local(pair):
     assert get(b)[0] == "base"
 
 
-def test_missing_ancestor_blocks_transfer(pair):
-    a, b, folder = pair
-    put(a, "base")
-    exchange(a, folder, initialize=True)
-    exchange(b, folder)
-    put(a, "next")
-    exchange(a, folder)
-    versions, _, *_ = sync.scan(folder, PASSWORD)
-    root = next(v for v in versions.values() if v["meta"]["parent"] is None)
-    root["path"].unlink()
-    with pytest.raises(sync.SyncError, match="не полностью"):
-        exchange(b, folder)
-    assert get(b)[0] == "base"
+def test_stale_snapshot_blocks_transfer(pair):
+    a,b,folder=pair
+    put(a,"base")
+    exchange(a,folder,initialize=True)
+    old=(folder/"lifegraph.lgrsync").read_bytes()
+    exchange(b,folder)
+    put(a,"next")
+    exchange(a,folder)
+    exchange(b,folder)
+    (folder/"lifegraph.lgrsync").write_bytes(old)
+    with pytest.raises(sync.SyncError,match="не продолжает"):
+        exchange(b,folder)
+    assert get(b)[0]=="next"
+
+
+def test_legacy_history_conversion_preserves_files(pair):
+    a,b,folder=pair
+    put(a,"legacy")
+    logical,schema=sync.fingerprint(a.db_path)
+    _,_,salt,cipher=sync.scan(folder,PASSWORD)
+    old=sync.publish(folder,a.db_path,logical,schema,None,cipher,salt,"home")
+    sync.mark(a,old)
+    exchange(a,folder)
+    assert (folder/"lifegraph.lgrsync").exists()
+    assert (folder/(old["id"]+sync.EXT)).exists()
+    exchange(b,folder)
+    put(b,"updated")
+    exchange(b,folder)
+    exchange(a,folder)
+    assert get(a)[0]=="updated"
+    assert len(list(folder.glob("*.lgrsync")))==2
 
 
 def test_local_lock_prevents_exchange_while_running(pair):
@@ -190,7 +250,7 @@ def test_recover_after_publish_before_baseline_update(pair, monkeypatch):
         exchange(a, folder)
     monkeypatch.setattr(sync, "mark", real_mark)
     exchange(a, folder)
-    assert len(list(folder.glob("*.lgrsync"))) == 2
+    assert len(list(folder.glob("*.lgrsync"))) == 1
     exchange(b, folder)
     assert get(b)[0] == "next"
 

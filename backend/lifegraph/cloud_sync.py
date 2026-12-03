@@ -168,11 +168,11 @@ def _header(path: Path):
         return salt, meta, f.tell()
 
 
-def scan(folder: Path, password: str):
+def scan(folder: Path, password: str, *, legacy_only=False):
     """Read authenticated history. A missing ancestor or fork blocks replacement."""
     if not folder.is_dir():
         raise SyncError("Облачная папка недоступна.")
-    paths = sorted(folder.glob("*" + EXT))
+    paths = sorted(p for p in folder.glob("*" + EXT) if not legacy_only or p.name != "lifegraph.lgrsync")
     versions = {}
     cipher = None
     salt = None
@@ -247,7 +247,7 @@ def publish(folder: Path, local: Path, logical: str, schema: int, parent: str | 
 
 
 def mark(cfg: Config, m: dict, local_hash: str | None = None):
-    atomic_json(baseline_path(cfg), {"id": m["id"], "hash": local_hash or m["hash"]})
+    atomic_json(baseline_path(cfg), {"id": m["id"], "hash": local_hash or m["hash"], **({"single": True} if m.get("single") else {})})
 
 
 def recover(cfg: Config, local: Path) -> Path:
@@ -369,7 +369,8 @@ def status(cfg: Config) -> dict:
 def synchronize(cfg: Config, folder: Path, password: str, device: str, *, initialize=False, adopt=False, publish_only=False) -> str:
     """Exchange and persist a local receipt. Caller must hold the local lock."""
     try:
-        result = _exchange(cfg, folder, password, device, initialize=initialize, adopt=adopt, publish_only=publish_only)
+        from .single_sync import exchange
+        result = exchange(cfg, folder, password, device, initialize=initialize, adopt=adopt, publish_only=publish_only)
     except (SyncError, OSError, ValueError, sqlite3.Error) as exc:
         # Do not log password, key or payload. Only domain errors have safe public messages.
         message = str(exc) if isinstance(exc, SyncError) else "Ошибка чтения, записи или проверки базы. Подробности в консоли."
