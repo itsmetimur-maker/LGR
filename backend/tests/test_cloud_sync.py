@@ -548,3 +548,65 @@ def test_merge_keeps_deletion_and_independent_graph_change(pair):
         with db.reader(cfg) as conn:
             assert [r["id"] for r in repo.list_inbox(conn)]==["new-note"]
             assert [r["id"] for r in repo.list_nodes(conn)]==["new"]
+
+
+def test_normal_launcher_receives_without_prompts(pair, monkeypatch):
+    from lifegraph import cloud_secret
+    import uvicorn
+    a,b,folder=pair
+    put(a,"home")
+    exchange(a,folder,initialize=True)
+    exchange(b,folder)
+    put(a,"home latest")
+    exchange(a,folder)
+    runner=_wizard_runner()
+    monkeypatch.setattr(sys,"argv",["run.py","--data",str(b.data_dir),"--no-browser"])
+    monkeypatch.setenv("LIFEGRAPH_DATA",str(b.data_dir))
+    monkeypatch.setattr(runner,"port_busy",lambda *_:False)
+    monkeypatch.setattr(cloud_secret,"load",lambda *_:PASSWORD)
+    monkeypatch.setattr(runner.getpass,"getpass",lambda *_:pytest.fail("Unexpected password prompt"))
+    monkeypatch.setattr("builtins.input",lambda *_:pytest.fail("Unexpected confirmation"))
+    def serve(app,*args,**kwargs):
+        assert get(b)[0]=="home latest"
+        assert callable(app.state.cloud_auto_publish)
+        put(b,"work latest")
+    monkeypatch.setattr(uvicorn,"run",serve)
+    runner.main()
+    exchange(a,folder)
+    assert get(a)[0]=="work latest"
+
+
+def test_auto_worker_publishes_saved_records_and_retries(pair, monkeypatch):
+    import time
+    from starlette.testclient import TestClient
+    from lifegraph import app as application, repo
+    a,b,folder=pair
+    exchange(a,folder,initialize=True)
+    exchange(b,folder)
+    monkeypatch.setattr(application,"CLOUD_RETRY_SECONDS",0.15)
+    monkeypatch.setattr(application,"CLOUD_DEBOUNCE_SECONDS",0.05)
+    app=application.create_app(a,static_dir=a.data_dir/"no-frontend")
+    calls=[]
+    def publish():
+        calls.append(True)
+        if len(calls)==1:
+            sync.record_status(a,"error","Test temporary failure")
+            raise sync.SyncError("Test temporary failure")
+        return sync.synchronize(a,folder,PASSWORD,"home",publish_only=True)
+    app.state.cloud_auto_publish=publish
+    app.state.cloud_publish=publish
+    app.state.cloud_sync_session=True
+    with TestClient(app) as c:
+        assert c.get("/api/cloud-sync").json()["automatic"]
+        assert c.post("/api/sync",json={"inbox":{"upsert":[{"id":"auto","text":"Автоматически","t":1000,"updated":1000}]}}).status_code==200
+        deadline=time.monotonic()+15
+        while time.monotonic()<deadline:
+            status=c.get("/api/cloud-sync").json()
+            if len(calls)>=2 and not status["busy"] and not status["pending"] and status["last"]["outcome"]=="ok":
+                break
+            time.sleep(.05)
+        else:
+            pytest.fail("Automatic publish did not complete")
+    exchange(b,folder)
+    with db.reader(b) as conn:
+        assert [x["text"] for x in repo.list_inbox(conn)]==["Автоматически"]

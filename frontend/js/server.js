@@ -92,6 +92,30 @@ const Server = {
   setStatus(st, err=''){ this.status = st; this.error = err; if (typeof App !== 'undefined' && App.renderFoot) App.renderFoot(); },
   async info(){ const r = await fetch('api/info', {cache:'no-store'}); return r.json(); },
   async cloudStatus(){ const r=await fetch('api/cloud-sync',{cache:'no-store'}); const j=await r.json(); if(!r.ok) throw new Error(j.error || 'HTTP '+r.status); return j; },
+  async refreshCloudIndicator(){
+    if(!this.enabled || Store.memoryOnly || this.cloudPublishing || this.cloudStatusBusy)return;
+    this.cloudStatusBusy=true;
+    const rev=this.cloudRevision;
+    try{
+      const c=await this.cloudStatus();
+      if(this.cloudPublishing || rev!==this.cloudRevision || !c.configured || !c.linked)return;
+      if(c.last?.outcome==='error'){
+        this.cloudIndicator='error';this.cloudMessage=c.last.message||'Ошибка обмена; локальные данные сохранены.';
+      }else if(c.automatic){
+        const dirty=this.busy || this.status!=='ok' || (this.last && this.diff(this.last,this.index(Store.state),Store.state));
+        this.cloudIndicator=c.busy?'busy':(dirty||c.pending)?'dirty':c.last?.outcome==='ok'?'ok':'idle';
+        this.cloudMessage=(c.last?.message||'Автоматическая синхронизация')+' Доставка на другой ПК облачным клиентом не подтверждена.';
+      }
+      App.renderFoot();
+    }catch(e){/* local status remains independent of the cloud connection */}
+    finally{this.cloudStatusBusy=false;}
+  },
+  startCloudIndicator(){
+    if(!this.enabled || Store.memoryOnly || this.cloudStatusTimer)return;
+    this.refreshCloudIndicator();
+    this.cloudStatusTimer=setInterval(()=>this.refreshCloudIndicator(),3000);
+    window.addEventListener('focus',()=>this.refreshCloudIndicator());
+  },
   async cloudPublish(){
     if(!this.enabled || !this.last || Store.memoryOnly) throw new Error('Локальное сохранение недоступно.');
     // Give an already running save a chance to finish, rather than asking for a second click.

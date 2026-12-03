@@ -131,10 +131,13 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--data", help="папка данных (по умолчанию data/ в проекте)")
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--local-only", action="store_true", help="явно отключить автоматический обмен на этот сеанс")
     ap.add_argument("--cloud-sync", action="store_true", help="обмен базой до запуска и после штатной остановки")
     ap.add_argument("--cloud-setup", action="store_true", help="интерактивное первичное подключение в режиме обмена")
     ap.add_argument("--remember-cloud-password", action="store_true", help="предложить запомнить пароль в Windows")
     args = ap.parse_args()
+    if args.local_only and args.cloud_sync:
+        ap.error("--local-only несовместим с --cloud-sync")
     if args.cloud_setup and not args.cloud_sync:
         ap.error("--cloud-setup требует --cloud-sync")
     if not is_loopback_host(args.host):
@@ -171,7 +174,7 @@ def main() -> None:
     print(f"Адрес:    {url}")
     print("Остановить сервер: Ctrl+C или закрыть это окно.\n")
 
-    from lifegraph import cloud_sync, manual_snapshot
+    from lifegraph import cloud_sync, cloud_secret, manual_snapshot
 
     try:
         with cloud_sync.local_lock(cfg):
@@ -185,9 +188,40 @@ def main() -> None:
                     if "Ошибка восстановления" in str(e):
                         raise
                     print("Ручной импорт не выполнен:", e, file=sys.stderr)
-            # One password per session; it is not saved or passed as an argument.
+            # A previously connected Windows PC starts exchange even via start.bat.
+            # First setup and password storage remain explicit; never prompt on an ordinary start.
             exchange = None
-            if args.cloud_sync:
+            auto_linked = (not args.local_only and cloud_sync.baseline_path(cfg).is_file()
+                           and not manual_snapshot.pending(cfg).exists())
+            if auto_linked:
+                try:
+                    password = cloud_secret.load(cfg)
+                    settings = cloud_sync.read_json(cloud_sync.folder_config(cfg))
+                    if password is None or not settings.get("folder"):
+                        if args.cloud_sync:
+                            exchange = prepare_cloud_session(cfg, interactive_setup=args.cloud_setup,
+                                                             remember_password=args.remember_cloud_password)
+                        else:
+                            cloud_sync.record_status(cfg, "error", "Автоматический обмен не настроен: один раз запустите start-sync.bat и сохраните пароль.")
+                    else:
+                        folder = Path(settings["folder"])
+                        exchange_lock = threading.Lock()
+                        def exchange(*, publish_only=False):
+                            with exchange_lock:
+                                return cloud_sync.synchronize(cfg, folder, password, socket.gethostname(),
+                                                              publish_only=publish_only)
+                        try:
+                            print("Перед запуском:", exchange())
+                        except (cloud_sync.SyncError, OSError, ValueError, sqlite3.Error) as e:
+                            if "Ошибка восстановления" in str(e) or not cfg.db_path.is_file():
+                                raise
+                            print("Обмен отложен; локальная база доступна:", e, file=sys.stderr)
+                except (cloud_sync.SyncError, OSError, ValueError, sqlite3.Error) as e:
+                    if args.cloud_sync or "Ошибка восстановления" in str(e) or not cfg.db_path.is_file():
+                        raise
+                    cloud_sync.record_status(cfg, "error", "Не удалось подключить автоматический обмен. Локальная база сохранена.")
+                    print("Автоматический обмен недоступен:", e, file=sys.stderr)
+            elif args.cloud_sync:
                 exchange = prepare_cloud_session(cfg, interactive_setup=args.cloud_setup, remember_password=args.remember_cloud_password)
             if not args.no_browser:
                 threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
@@ -195,6 +229,7 @@ def main() -> None:
             app.state.cloud_sync_session = exchange is not None
             if exchange is not None:
                 app.state.cloud_publish = lambda: exchange(publish_only=True)
+                app.state.cloud_auto_publish = app.state.cloud_publish
             try:
                 uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
             except KeyboardInterrupt:
@@ -208,8 +243,9 @@ def main() -> None:
                     print("Дождитесь окончания передачи файлов облачным клиентом, прежде чем работать на другом ПК.")
                 except (cloud_sync.SyncError, OSError, ValueError, sqlite3.Error) as e:
                     print("Обмен после завершения не выполнен:", e, file=sys.stderr)
-                    print("Локальная база сохранена. Не заменяйте её; проверьте общую историю через sync.bat.", file=sys.stderr)
-                    sys.exit(1)
+                    print("Локальная база сохранена. При следующем запуске обмен будет повторён.", file=sys.stderr)
+                    if "Ошибка восстановления" in str(e):
+                        sys.exit(1)
     except (cloud_sync.SyncError, OSError, ValueError, sqlite3.Error) as e:
         print("Запуск/синхронизация остановлены:", e, file=sys.stderr)
         sys.exit(1)

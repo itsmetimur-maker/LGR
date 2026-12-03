@@ -30,6 +30,7 @@ const App = {
     const v = location.hash.slice(1); this.setView(VIEW_ORDER.includes(v) ? v : 'overview');
     if(this.view==='overview') Chat.setSize('collapsed');
     this.renderPanel(); this.renderFoot();
+    if(Store.server)Server.startCloudIndicator();
     if (Store.server && !D.s.nodes.length && !(D.s.inbox||[]).length && !Object.keys(D.s.journal||{}).length && !(D.s.discoveries||[]).length) UI.welcome();
   },
   applyTheme(){
@@ -635,7 +636,7 @@ const Act = {
       }
       const r=await Server.cloudPublish();
       Server.cloudIndicator=r.current?'ok':'dirty';
-      Server.cloudMessage=r.current?r.message+' Доставка на другой ПК облачным клиентом не подтверждена.':'Снимок подготовлен, но появились новые изменения. Нажмите кнопку ещё раз после сохранения.';
+      Server.cloudMessage=r.current?r.message+' Доставка на другой ПК облачным клиентом не подтверждена.':'Снимок подготовлен, новые изменения будут отправлены автоматически в режиме обмена.';
       toast(Server.cloudMessage);
     }
     catch(e){Server.cloudIndicator='error';Server.cloudMessage=e.message;toast(e.message,'bad');}
@@ -670,7 +671,7 @@ const Act = {
     }catch(e){toast(e.message,'bad');}
   },
   cloudInstructions: () => {
-    UI.open('<h3 data-lg-icon="sync">Синхронизация между компьютерами</h3><div class="small" style="line-height:1.6"><p><b>Первое подключение.</b> Закройте LGR после сохранения. На обоих ПК откройте <code>start-sync.bat</code>. На ПК с основной базой выберите создание общей истории, на другом — подключение к существующей. Укажите одну общую папку и используйте один пароль. Если базы различаются, автоматической замены не будет; сравните их и сохраните резервные копии.</p><p><b>Обычная работа.</b> Дождитесь загрузки файлов облачным клиентом, запустите <code>.\\start-sync.bat --port 8801</code>. Перед остановкой проверьте статус сохранения, закройте вкладки, нажмите Ctrl+C в консоли. Дождитесь завершения обмена и доставки файлов перед работой на другом ПК.</p><p><b>При конфликте.</b> Не удаляйте снимки и не заменяйте базу вручную. Все ветви сохраняются. Обычный start.bat позволяет работать локально без обмена. Автоматическое объединение пока не реализовано.</p><p>Полная инструкция: docs/cloud-sync.md. Облачный статус не подтверждает доставку на другой ПК.</p></div><div class="actions"><button class="btn" data-close>Закрыть</button></div>');
+    UI.open('<h3 data-lg-icon="sync">Синхронизация между компьютерами</h3><div class="small" style="line-height:1.6"><p><b>Первое подключение.</b> На обоих ПК один раз запустите start-sync.bat, укажите общую папку и пароль, разрешите Windows запомнить пароль.</p><p><b>Обычная работа.</b> Запускайте LGR через start.bat или start-sync.bat. Перед открытием базы выполняется получение и безопасное объединение; сохранённые изменения отправляются автоматически во время работы и при штатном завершении. Кнопка обмена необязательна.</p><p><b>Ошибки.</b> Локальная работа продолжается, отправка повторяется. Если облачная версия требует замены работающей базы, она будет получена при следующем запуске. Конфликтующие правки не перезаписываются. Облачный клиент отвечает за фактическую доставку файла.</p><p>Для осознанной работы без обмена: start.bat --local-only.</p></div><div class="actions"><button class="btn" data-close>Закрыть</button></div>');
   },
   srvBackup: async () => { try { const r = await Server.backup(); toast('Резервная копия создана: ' + r.file); App.renderView(); } catch(e) { toast('Не удалось: ' + e.message, 'bad'); } },
   demo: async () => { if (await UI.confirm('Заменить текущие данные демо-данными? Можно отменить через Ctrl+Z.', 'Загрузить')) { Store.replace(makeDemo(), 'Загружены демо-данные'); Graph.sync({layout:true}); } },

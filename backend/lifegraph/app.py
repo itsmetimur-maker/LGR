@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import sqlite3
@@ -29,6 +30,39 @@ from .config import Config, default_data_dir, frontend_dir
 
 log = logging.getLogger("lifegraph")
 
+CLOUD_RETRY_SECONDS = 30
+CLOUD_DEBOUNCE_SECONDS = 2
+
+
+async def auto_cloud_worker(app, cfg):
+    """Send only committed data, coalesce edits and retry without browser input.
+    Receiving a snapshot remains an offline operation to protect live clients.
+    """
+    wake = app.state.cloud_wake
+    while not app.state.cloud_stop:
+        try:
+            await asyncio.wait_for(wake.wait(), timeout=CLOUD_RETRY_SECONDS)
+        except asyncio.TimeoutError:
+            pass
+        wake.clear()
+        if app.state.cloud_stop:
+            break
+        await asyncio.sleep(CLOUD_DEBOUNCE_SECONDS)
+        if app.state.cloud_stop:
+            break
+        generation = app.state.cloud_generation
+        app.state.cloud_busy = True
+        try:
+            await run_in_threadpool(app.state.cloud_auto_publish)
+            app.state.cloud_published_generation = generation
+        except (cloud_sync.SyncError, OSError, ValueError, RuntimeError, sqlite3.Error):
+            # synchronize() writes a safe diagnostic receipt. Retry at the next
+            # interval or edit; no dialog and no destructive fallback.
+            log.debug("Автоматический обмен отложен")
+        finally:
+            app.state.cloud_busy = False
+
+
 
 class NoCacheStatic(StaticFiles):
     """Файлы интерфейса без кэша браузера: после обновления программы сразу видна новая версия."""
@@ -51,8 +85,23 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         b = db.daily_backup(cfg)
         if b:
             log.info("Резервная копия: %s", b.name)
-        yield
-        app.state.graceful_shutdown = True
+        task = None
+        if callable(getattr(app.state, "cloud_auto_publish", None)):
+            app.state.cloud_wake = asyncio.Event()
+            app.state.cloud_stop = False
+            app.state.cloud_busy = False
+            app.state.cloud_generation = 0
+            app.state.cloud_published_generation = 0
+            app.state.cloud_wake.set()
+            task = asyncio.create_task(auto_cloud_worker(app, cfg))
+        try:
+            yield
+        finally:
+            if task is not None:
+                app.state.cloud_stop = True
+                app.state.cloud_wake.set()
+                await task
+            app.state.graceful_shutdown = True
 
     # ------------------------------------------------------------ помощники
     async def body(request: Request):
@@ -68,7 +117,11 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         """Выполнить изменение в транзакции; ошибки данных — 400 с текстом."""
         try:
             with db.session(cfg) as conn:
-                return fn(conn)
+                result = fn(conn)
+            if hasattr(app.state, "cloud_wake"):
+                app.state.cloud_generation += 1
+                app.state.cloud_wake.set()
+            return result
         except repo.ValidationError as e:
             raise HTTPException(400, str(e)) from None
 
@@ -91,6 +144,9 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         result["sessionEnabled"] = bool(getattr(request.app.state, "cloud_sync_session", False))
         result["canPublish"] = callable(getattr(request.app.state, "cloud_publish", None))
         result["passwordRemembered"] = cloud_secret.supported() and cloud_secret.path(cfg).is_file()
+        result["automatic"] = callable(getattr(request.app.state, "cloud_auto_publish", None))
+        result["busy"] = bool(getattr(request.app.state, "cloud_busy", False))
+        result["pending"] = getattr(request.app.state, "cloud_generation", 0) != getattr(request.app.state, "cloud_published_generation", 0)
         return ok(result)
 
     async def cloud_publish(request):

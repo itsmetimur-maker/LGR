@@ -477,7 +477,7 @@ const Views = {
         const c = await Server.cloudStatus();
         if (!el.isConnected) return;
         const last = c.last || {};
-        const state = !c.configured ? 'Не настроена' : !c.folderAvailable ? 'Папка недоступна' : !c.linked ? 'Не подключена к общей истории' : c.sessionEnabled ? 'Обмен при запуске и завершении' : 'Локальный сеанс';
+        const state = !c.configured ? 'Не настроена' : !c.folderAvailable ? 'Папка недоступна' : !c.linked ? 'Не подключена к общей истории' : c.automatic ? 'Автоматический обмен' : c.sessionEnabled ? 'Обмен при запуске и завершении' : 'Локальный сеанс';
         const time = last.time ? new Date(last.time).toLocaleString('ru-RU') : 'Обмен ещё не выполнялся';
         el.classList.remove('muted');
         el.innerHTML = `<dl class="kv"><dt>Режим</dt><dd>${esc(state)}</dd><dt>Папка</dt><dd style="overflow-wrap:anywhere">${esc(c.folder || 'Не выбрана')}</dd>
@@ -486,7 +486,7 @@ const Views = {
           <div class="small muted" style="margin:8px 0">Состояние относится только к этому ПК и последней операции. Доставка файлов облачным сервисом и наличие новых версий на другом ПК не проверены.</div>
           <div class="row wrap">${c.canPublish && !Store.memoryOnly ? '<button class="btn sm primary" data-act="cloudPublish">Сохранить в облако</button>' : ''}${!c.sessionEnabled && !c.linked ? '<button class="btn sm" data-act="cloudConfigure">Указать папку</button>' : ''}<button class="btn sm" data-act="cloudInstructions">Как синхронизировать</button></div>
           ${c.linked && !c.sessionEnabled ? '<div class="small muted" style="margin-top:8px">Для автоматического обмена остановите LGR и запустите start-sync.bat.</div>' : ''}
-          ${c.sessionEnabled ? '<div class="small muted" style="margin-top:8px">Перед Ctrl+C дождитесь сохранения данных, затем закройте вкладки LGR. Перед переходом на другой ПК дождитесь завершения передачи файлов облачным клиентом.</div>' : ''}`;
+          ${c.sessionEnabled ? '<div class="small muted" style="margin-top:8px">Записи отправляются автоматически. Ошибки отображаются в верхней панели; повторная отправка выполняется без нажатия кнопки. Доставка зависит от облачного клиента.</div>' : ''}`;
       } catch(e) { if(el.isConnected) el.textContent = 'Состояние обмена недоступно: '+e.message; }
     },
     async kbCard(){
