@@ -3,7 +3,7 @@
 // The same entry point is used in the full day plan and the overview.
 const dayCreateButton=day=>`<button type="button" class="day-create-rocket" data-act="dayCreateNode" data-due="${esc(day)}" title="Создать элемент: цель, действие, сфера и другие" aria-label="Создать элемент"><img class="day-rocket-raster" src="assets/rocket.png" alt="" aria-hidden="true" draggable="false"></button>`;
 const icon = (n, color) => `<span class="ti" style="color:${color || D.color(n.id)}">${TYPES[n.type].icon}</span>`;
-const sphereChip = id => { const s = D.sphereOf(id); return s ? `<span class="pill"><i class="sw" style="background:${s.color}"></i>${esc(s.title)}</span>` : ''; };
+const sphereChip = id => { const s = D.sphereOf(id); return s ? `<span class="pill"><i class="sw" style="background:${displaySphereColor(s.color)}"></i>${esc(s.title)}</span>` : ''; };
 const statusPill = st => st ? `<span class="pill ${st==='done'?'good':st==='active'?'acc':st==='dropped'?'bad':''}">${STATUSES[st]}</span>` : '';
 const progBar = (v, color) => `<div class="bar" title="${pct(v)}"><i style="width:${Math.round((v||0)*100)}%;${color?'background:'+color:''}"></i></div>`;
 const fcPill = f => !f ? '' : f.status === 'ok' ? `<span class="pill good">успеваю</span>` : f.status === 'warn' ? `<span class="pill warn">на грани</span>` : f.status === 'bad' ? `<span class="pill bad">не успеваю</span>` : f.status === 'done' ? `<span class="pill good">достигнута</span>` : `<span class="pill" title="${esc(f.text)}">нет прогноза</span>`;
@@ -358,8 +358,8 @@ const Views = {
             ${top.map(x => `<div class="hbar" data-act="sel" data-id="${x.n.id}"><span class="lbl">${TYPES[x.n.type].icon} ${esc(x.n.title)}</span><span class="b"><i style="width:${x.s}%;background:${D.color(x.n.id)}"></i></span><span class="num small">${Math.round(x.s)}</span></div>`).join('')}
             <div class="explain">Personalized PageRank: значимость стартует в активных целях (пропорционально важности) и перетекает по связям к действиям, привычкам и навыкам, которые на эти цели работают. Барьеры (вес −) в расчёт не входят и учитываются отдельно как «давление».</div></div>
           <div class="card"><h3 data-lg-icon="balance">Баланс сфер <span class="sub">отметки за 28 дней</span></h3>
-            ${bal.map(b => `<div style="margin:6px 0" data-act="sel" data-id="${b.sphere.id}"><div class="row small"><i class="sw" style="background:${b.sphere.color}"></i><b>${esc(b.sphere.title)}</b><span class="muted" style="margin-left:auto">факт ${pct(b.actual)} · желаемо ${pct(b.desired)}</span></div>
-              <div style="position:relative;height:12px;background:var(--surface2);border-radius:3px;margin-top:3px"><i style="position:absolute;left:0;top:0;bottom:0;width:${b.actual*100}%;background:${b.sphere.color};border-radius:3px;opacity:.8"></i><i style="position:absolute;top:-3px;bottom:-3px;left:${b.desired*100}%;width:2px;background:var(--text)"></i></div></div>`).join('')}
+            ${bal.map(b => `<div style="margin:6px 0" data-act="sel" data-id="${b.sphere.id}"><div class="row small"><i class="sw" style="background:${displaySphereColor(b.sphere.color)}"></i><b>${esc(b.sphere.title)}</b><span class="muted" style="margin-left:auto">факт ${pct(b.actual)} · желаемо ${pct(b.desired)}</span></div>
+              <div style="position:relative;height:12px;background:var(--surface2);border-radius:3px;margin-top:3px"><i style="position:absolute;left:0;top:0;bottom:0;width:${b.actual*100}%;background:${displaySphereColor(b.sphere.color)};border-radius:3px;opacity:.8"></i><i style="position:absolute;top:-3px;bottom:-3px;left:${b.desired*100}%;width:2px;background:var(--text)"></i></div></div>`).join('')}
             <div class="small faint">Чёрная засечка — желаемая доля внимания (задаётся в свойствах сферы).</div></div>
         </div>
       </div>

@@ -30,7 +30,14 @@ const isSkillPractice=x=>x?.source==='Практика навыка'||String(x?.
 const generalDiscoveries=()=> (D.s.discoveries||[]).filter(x=>!isSkillPractice(x));
 const recordOptions=(type='entry')=>Object.entries(JOURNAL_TYPES).map(([k,v])=>`<option value="${k}" ${recordType(type)===k?'selected':''}>${esc(v)}</option>`).join('');
 const recordGlyph=(type,cls='lg-glyph')=>LGRIcons.glyph(RECORD_ICONS[recordType(type)],cls);
-const SPHERE_COLORS = ['#2f9e6b','#3b6ef5','#e8823a','#8b5cf6','#d6455d','#0ea5a4','#b7791f','#64748b'];
+// Preserve stored colors; render legacy or custom red hues as orange.
+const displaySphereColor=value=>{
+  if(typeof value!=='string'||!/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(value))return '#8a8a90';
+  let h=value.slice(1).toLowerCase();if(h.length===3)h=h.split('').map(c=>c+c).join('');
+  const [r,g,b]=[0,2,4].map(i=>parseInt(h.slice(i,i+2),16));
+  return r>g&&r>b&&Math.abs(g-b)<=(r-Math.min(g,b))*.25?'#c56a28':'#'+h;
+};
+const SPHERE_COLORS = ['#2f9e6b','#3b6ef5','#e8823a','#8b5cf6','#c56a28','#0ea5a4','#b7791f','#64748b'];
 const WD = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 const MONTHS = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
 const STORE_KEY = 'lifegraph.proto.v1';
@@ -193,7 +200,7 @@ const D = {
     for (const e of this.out(id)) { if (e.type === 'part') continue; if (e.type==='influences' && e.weight < 0) continue; const s = this.sphereOf(e.target, seen); if (s) return s; }
     return null;
   },
-  color(id){ const s = this.sphereOf(id); return s?.color || '#8a8a90'; },
+  color(id){ const s = this.sphereOf(id); return displaySphereColor(s?.color); },
   check(date, id){ return this.s.checks[date + '|' + id]; },
   metricVal(mid, date){ const m = this.s.metricValues[mid]; return m ? m[date] : undefined; },
   isScheduled(h, date){

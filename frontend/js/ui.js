@@ -3,7 +3,7 @@
 function toast(msg, kind, undo){
   const el = document.createElement('div'); el.className = 'toast';
   el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button>Отменить</button>' : ''}`;
-  if (kind === 'bad') el.style.background = '#a12b40';
+  if (kind === 'bad') el.style.background = '#ad571d';
   if (undo) el.querySelector('button').onclick = () => { Store.undo(); el.remove(); };
   $('#toasts').appendChild(el); setTimeout(() => el.remove(), undo ? 5000 : 2600);
 }
@@ -142,7 +142,7 @@ const Panel = {
       ${diags.length > 6 ? `<a href="#" data-act="view" data-v="analytics" class="small">Все ${diags.length} →</a>` : ''}
       <div class="section-title" data-lg-icon="quick">Быстрые действия</div>
       <div class="row wrap"><button class="btn sm" data-act="quick">Быстрый ввод · Ctrl+B (И)</button><button class="btn sm" data-act="new" data-type="goal">+ Цель</button><button class="btn sm" data-act="chatFocus">Спросить ИИ · /</button></div>
-      <div class="explain" style="margin-top:14px">Легенда графа: форма — тип узла, цвет — сфера, размер — влияние, заливка — прогресс. Сплошная стрелка — «влияет +», красный пунктир — «ослабляет», точки — «требует», синий пунктир — «измеряет».</div>`;
+      <div class="explain" style="margin-top:14px">Легенда графа: форма — тип узла, цвет — сфера, размер — влияние, заливка — прогресс. Сплошная стрелка — «влияет +», оранжевый пунктир — «ослабляет», точки — «требует», синий пунктир — «измеряет».</div>`;
   },
   node(n){
     const t = App.panelTab; const out = D.out(n.id), inc = D.inc(n.id);
@@ -200,7 +200,7 @@ const Panel = {
       h += `<div class="row">${F('kind','Вид')}${F('capacity','Доступно','number','step="any"')}${F('unit','Ед.')}</div><div class="small muted" style="margin-bottom:8px">Запланированный расход: <b>${fmtNum(used)}</b> ${esc(n.unit||'')}</div>`;
     }
     if (n.type === 'sphere') {
-      h += this.fld('Цвет', `<div class="row">${SPHERE_COLORS.map(c => `<button class="btn sm" style="background:${c};width:24px;height:24px;padding:0;border:${n.color===c?'3px solid var(--text)':'0'}" data-act="color" data-id="${n.id}" data-v="${c}"></button>`).join('')}</div>`);
+      h += this.fld('Цвет', `<div class="row">${SPHERE_COLORS.map(c => `<button class="btn sm" style="background:${c};width:24px;height:24px;padding:0;border:${displaySphereColor(n.color)===c?'3px solid var(--text)':'0'}" data-act="color" data-id="${n.id}" data-v="${c}"></button>`).join('')}</div>`);
       h += F('share', 'Желаемая доля внимания, %', 'number', 'min="0" max="100"');
       const pr = Analytics.progress(n.id); if (pr) h += `<div class="small muted" style="margin-bottom:8px">Средний прогресс целей: <b>${pct(pr.value)}</b></div>`;
     }

@@ -114,7 +114,7 @@ const Graph = {
   nodeData(n){
     const sp = D.sphereOf(n.id);
     const raw = n.type === 'sphere' ? n.color : sp?.color;
-    const color = typeof raw === 'string' && /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(raw) ? raw : '#8a8a90';
+    const color = displaySphereColor(raw);
     const inf = Analytics.inf(n.id); const pr = (n.type === 'goal' || n.type === 'habit' || n.type === 'skill') ? Analytics.progress(n.id) : null;
     const size = n.type === 'sphere' ? 70 : n.type === 'goal' ? 40 + inf * 0.36 : n.type === 'metric' || n.type === 'resource' ? 28 : 28 + inf * 0.3;
     const d = {id: n.id, label: n.title, type: n.type, shape: TYPES[n.type].shape, color, tint: mix(color, this.bg || '#ffffff', 0.78), size: Math.round(size),
