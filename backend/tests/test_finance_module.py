@@ -57,3 +57,27 @@ def test_independent_finance_changes_merge_with_graph(tmp_path):
         with db.reader(cfg) as c:
             assert {x["id"] for x in finance.state(c)["operations"]}=={"home","work"}
             assert c.execute("SELECT title FROM nodes WHERE id='g'").fetchone()[0]=="Граф"
+
+
+def test_finance_import_atomic_idempotent(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as c:
+        url="/api/modules/finance"
+        raw={"row":2,"date":"2026-01-03","category":"Продукты","note":"Хлеб","amount":100,"type":"Расход","account":"Карта"}
+        data={"format":"lifegraph-finance-import","version":1,"currency":"RUB","source":"test_import",
+              "accounts":[account("a","Карта")],
+              "categories":[{"id":"food","name":"Продукты","kind":"expense"}],
+              "rows":[{"raw":raw,"operation":expense("unused",100)|{"date":raw["date"],"category_id":"food"},"reason":""},
+                      {"raw":raw|{"row":3,"type":"Перевод"},"operation":None,"reason":"Уточнить"}]}
+        assert c.post(url+"/import",json=data).json()=={"added":1,"pending":1,"skipped":0}
+        assert c.post(url+"/import",json=data).json()=={"added":0,"pending":0,"skipped":2}
+        state=c.get(url).json()
+        assert len(state["operations"])==1 and len(state["imports"])==2 and state["accounts"][0]["opening_verified"]==0
+        assert state["operations"][0]["category_id"]=="default_food"
+        bad={**data,"rows":[{"raw":raw|{"amount":101},"operation":None,"reason":"Изменено"}]}
+        assert c.post(url+"/import",json=bad).status_code==400
+        assert c.get(url).json()==state
+        pending=state["imports"][1]
+        assert c.post(url+"/resolve",json={"id":pending["id"],"operation":expense("unused",100)|{"date":raw["date"]}}).status_code==200
+        assert len(c.get(url).json()["operations"])==2
+        assert c.post(url+"/resolve",json={"id":pending["id"],"operation":expense("unused",100)|{"date":raw["date"]}}).status_code==400

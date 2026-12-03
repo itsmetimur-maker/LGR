@@ -198,19 +198,22 @@ def same_payload(table, left, right, info):
 
 
 def merge(base, local, incoming, output):
-    # Version 9 only adds independent finance tables. Upgrade verified temporary
-    # copies, never the originals used for fingerprint/recovery or live storage.
+    # Versions 9/10 only add finance tables/metadata. Upgrade verified temporary
+    # copies, never originals or the live database.
     versions={s.fingerprint(p)[1] for p in (base,local,incoming)}
-    if versions == {8,9}:
-        migration=next(p for n,p in db.available_migrations() if n==9)
+    if len(versions)>1 and versions <= {8,9,10}:
+        target=max(versions)
+        migrations=db.available_migrations()
         with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
             copies=[]
             for i,path in enumerate((base,local,incoming)):
                 copy=Path(tmp)/f"{i}.db"
                 s.snapshot(path,copy)
                 with contextlib.closing(sqlite3.connect(copy)) as conn:
-                    if conn.execute("PRAGMA user_version").fetchone()[0]==8:
-                        conn.executescript("BEGIN;\n"+migration.read_text(encoding="utf-8")+"\nPRAGMA user_version=9;\nCOMMIT;")
+                    current=conn.execute("PRAGMA user_version").fetchone()[0]
+                    for n,migration in migrations:
+                        if current<n<=target:
+                            conn.executescript("BEGIN;\n"+migration.read_text(encoding="utf-8")+f"\nPRAGMA user_version={n};\nCOMMIT;")
                 copies.append(copy)
             return merge(*copies,output)
     # Merge each plugin record independently by ID.

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import json
 import re
 import sqlite3
 import uuid
@@ -10,7 +12,7 @@ from ..repo import ValidationError
 
 ID = "finance"
 MANIFEST = {"id": ID, "title": "Учёт финансов", "version": 1, "currency": "RUB"}
-TABLES = ("finance_accounts", "finance_categories", "finance_operations")
+TABLES = ("finance_accounts", "finance_categories", "finance_operations", "finance_import_rows")
 KINDS = {"accounts": TABLES[0], "categories": TABLES[1], "operations": TABLES[2]}
 LIMIT = 10**12
 
@@ -42,8 +44,11 @@ def row(conn, table, key):
     return dict(r) if r else None
 
 def state(conn):
-    return {kind: [dict(r) for r in conn.execute("SELECT * FROM "+table+" ORDER BY id")]
-            for kind,table in KINDS.items()}
+    result = {kind: [dict(r) for r in conn.execute("SELECT * FROM "+table+" ORDER BY id")]
+              for kind,table in KINDS.items()}
+    result["imports"] = [{**dict(r), "raw":json.loads(r["raw"])}
+                         for r in conn.execute("SELECT * FROM finance_import_rows ORDER BY source,row_number")]
+    return result
 
 def reference(conn, table, value, old=None):
     item = row(conn, table, ident(value))
@@ -57,6 +62,10 @@ def validate(conn):
         error("Категория не соответствует виду финансовой операции")
 
 def mutate(conn, kind, payload):
+    if kind == "import":
+        return import_batch(conn, payload)
+    if kind == "resolve":
+        return resolve_import(conn, payload)
     if kind not in KINDS or not isinstance(payload, dict):
         error("Неизвестный тип финансовой записи")
     table = KINDS[kind]
@@ -74,7 +83,8 @@ def mutate(conn, kind, payload):
         return {"deleted": key}
     if kind == "accounts":
         fields = {"name":text(payload.get("name"),120,True), "opening":amount(payload.get("opening"),True),
-                  "archived":flag(payload.get("archived",0))}
+                  "archived":flag(payload.get("archived",0)),
+                  "opening_verified":flag(payload.get("opening_verified", old["opening_verified"] if old else 1))}
     elif kind == "categories":
         k = payload.get("kind")
         if k not in ("income","expense") or (old and old["kind"] != k):
@@ -123,3 +133,144 @@ def mutate(conn, kind, payload):
         raise ValidationError("Нарушена целостность финансовой записи") from e
     validate(conn)
     return item
+
+
+def canonical(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+def stable(prefix, value):
+    return prefix + hashlib.sha256(value.encode("utf-8")).hexdigest()[:40]
+
+def import_row(conn, kind, value):
+    """Stable imported revision: independent imports of identical data can merge."""
+    item = mutate(conn, kind, value)
+    revision = stable("imp_", canonical({k:v for k,v in item.items() if k!="revision"}))
+    conn.execute("UPDATE "+KINDS[kind]+" SET revision=? WHERE id=?", (revision, item["id"]))
+    return item["id"]
+
+def import_batch(conn, payload):
+    if not isinstance(payload, dict) or payload.get("format") != "lifegraph-finance-import" or payload.get("version") != 1 or payload.get("currency") != "RUB":
+        error("Неизвестный формат финансового импорта")
+    source = ident(payload.get("source"))
+    rows = payload.get("rows")
+    accounts = payload.get("accounts")
+    categories = payload.get("categories")
+    if not isinstance(rows,list) or not 1<=len(rows)<=20000 or not isinstance(accounts,list) or not isinstance(categories,list) or len(accounts)>200 or len(categories)>500:
+        error("Некорректный объём импортируемых данных")
+    # Validate raw identifiers and preserve exact source row semantics before writing.
+    checked=[]
+    seen=set()
+    for entry in rows:
+        if not isinstance(entry,dict) or not isinstance(entry.get("raw"),dict):
+            error("Некорректная исходная строка")
+        raw=entry["raw"]
+        number=raw.get("row")
+        if type(number) is not int or not 1<=number<=1000000 or number in seen:
+            error("Повторный или некорректный номер исходной строки")
+        seen.add(number)
+        if set(raw)!={"row","date","category","note","amount","type","account"}:
+            error("Некорректные поля исходной строки")
+        for key in ("category","note","type","account"):
+            text(raw[key],2000)
+        if raw["date"] is not None:
+            try:
+                if not isinstance(raw["date"],str) or dt.date.fromisoformat(raw["date"]).isoformat()!=raw["date"]:
+                    raise ValueError()
+            except ValueError:
+                error("Некорректная дата исходной строки")
+        if raw["amount"] is not None:
+            amount(raw["amount"],True)
+        op=entry.get("operation")
+        reason=text(entry.get("reason",""),500)
+        if op is not None:
+            if not isinstance(op,dict) or op.get("date")!=raw["date"] or op.get("amount")!=raw["amount"]:
+                error("Сумма или дата операции не совпадает с исходной строкой")
+            if reason:
+                error("Строка не может одновременно быть проведена и требовать сверки")
+        elif not reason:
+            error("Укажите причину отложенной строки")
+        raw_json=canonical(raw)
+        key=stable("raw_",source+":"+str(number))
+        existing=conn.execute("SELECT raw FROM finance_import_rows WHERE id=?", (key,)).fetchone()
+        if existing and existing[0]!=raw_json:
+            error(f"Исходная строка {number} изменилась. Импорт остановлен без перезаписи.")
+        checked.append((key,number,raw_json,op,reason,bool(existing)))
+    # An exact repeat is a no-op, even if the user later edited/deleted operations.
+    if all(x[-1] for x in checked):
+        return {"added":0,"pending":0,"skipped":len(checked)}
+    amap,cmap={},{}
+    for kind,items,mapping in (("accounts",accounts,amap),("categories",categories,cmap)):
+        table=KINDS[kind]
+        for item in items:
+            if not isinstance(item,dict):
+                error("Некорректный справочник")
+            key=ident(item.get("id"))
+            if key in mapping:
+                error("Повторный идентификатор справочника")
+            name=text(item.get("name"),120,True)
+            old=row(conn,table,key)
+            if old:
+                if old["archived"]:
+                    error("Импортируемый счёт или категория в архиве")
+                if kind=="categories" and old["kind"]!=item.get("kind"):
+                    error("Тип категории изменился")
+                mapping[key]=key
+                continue
+            # Reuse an existing category of the same kind/name, never assume
+            # an existing account's opening balance is historical.
+            candidates=[dict(r) for r in conn.execute("SELECT * FROM "+table) if r["name"].strip().casefold()==name.casefold() and (kind=="accounts" or r["kind"]==item.get("kind"))]
+            if candidates:
+                if kind=="accounts" or len(candidates)!=1 or candidates[0]["archived"]:
+                    error("Совпадение имени счёта или неоднозначная категория: "+name)
+                mapping[key]=candidates[0]["id"]
+                continue
+            if kind=="accounts":
+                item={**item,"opening":0,"opening_verified":False,"archived":False}
+            else:
+                item={**item,"archived":False}
+            mapping[key]=import_row(conn,kind,item)
+    if payload.get("archive_unused_defaults") is True:
+        defaults=("default_salary","default_other_income","default_food","default_home","default_transport","default_health","default_other_expense")
+        for key in defaults:
+            old=row(conn,KINDS["categories"],key)
+            if old and key not in cmap.values() and old["revision"]=="initial" and not conn.execute("SELECT 1 FROM finance_operations WHERE category_id=?", (key,)).fetchone():
+                import_row(conn,"categories",{**old,"archived":True})
+    added=pending=skipped=0
+    for key,number,raw_json,op,reason,exists in checked:
+        if exists:
+            skipped+=1
+            continue
+        op_id=None
+        if op is not None:
+            # Whitelist properties, resolve foreign IDs from the validated dictionaries.
+            if op.get("account_id") not in amap or (op.get("kind")!="transfer" and op.get("category_id") not in cmap) or (op.get("kind")=="transfer" and op.get("target_id") not in amap):
+                error(f"Исходная строка {number}: нет счёта или категории")
+            op_id=stable("fop_",key)
+            if row(conn,KINDS["operations"],op_id):
+                error("Идентификатор импортируемой операции уже занят")
+            import_row(conn,"operations",{"id":op_id,"kind":op.get("kind"),"date":op.get("date"),"amount":op.get("amount"),"account_id":amap[op["account_id"]],"target_id":amap.get(op.get("target_id")),"category_id":cmap.get(op.get("category_id")),"note":op.get("note","")})
+            added+=1
+        else:
+            pending+=1
+        conn.execute("INSERT INTO finance_import_rows(id,source,row_number,raw,operation_id,reason) VALUES (?,?,?,?,?,?)",(key,source,number,raw_json,op_id,reason))
+    return {"added":added,"pending":pending,"skipped":skipped}
+
+def resolve_import(conn, payload):
+    if not isinstance(payload,dict) or not isinstance(payload.get("operation"),dict):
+        error("Некорректное уточнение")
+    key=ident(payload.get("id"))
+    raw=row(conn,TABLES[3],key)
+    if not raw or raw["operation_id"] or not raw["reason"]:
+        error("Строка уже разобрана или не найдена")
+    original=json.loads(raw["raw"])
+    op=payload["operation"]
+    if original["amount"] is not None and op.get("amount")!=original["amount"]:
+        error("Сумма не совпадает с исходной записью")
+    if original["date"] is not None and op.get("date")!=original["date"]:
+        error("Дата не совпадает с исходной записью")
+    op_id=stable("fop_",key)
+    if row(conn,KINDS["operations"],op_id):
+        error("Операция уже существует")
+    result=mutate(conn,"operations",{**op,"id":op_id})
+    conn.execute("UPDATE finance_import_rows SET operation_id=?,reason='' WHERE id=?", (op_id,key))
+    return result

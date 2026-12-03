@@ -236,6 +236,8 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         if module is None:
             raise HTTPException(404, "Модуль не найден")
         data = await body(request)
+        if request.path_params["kind"] == "import":
+            db.backup(cfg, reason="before-finance-import")
         return ok(write(lambda conn: module.mutate(conn, request.path_params["kind"], data)))
 
     # ------------------------------------------------------------ состояние целиком
