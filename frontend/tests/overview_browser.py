@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory() as work:
             })
             api("modules/finance/operations", {
                 "id":"pending_account_operation","date":today,"kind":"expense","amount":100,
-                "account_id":"pending_cash","category_id":"default_food","note":"Операция по счёту с незавершённым импортом",
+                "account_id":"pending_cash","category_id":"rule_exp_pitanie","note":"Операция по счёту с незавершённым импортом",
             })
             page.locator('#toolbar [data-fin="reload"]').click()
             main_card = page.locator('.fin-account').filter(has_text="Тестовая карта")
@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#finDate').fill(today)
             page.locator('#finSource').select_option(main_account_id)
             page.locator('#finAmount').fill("25,10")
-            page.locator('#finCat').select_option("default_food")
+            page.locator('#finCat').select_option("rule_exp_pitanie")
             page.locator('#finNote').fill("Финансовая проверка")
             page.locator('#finNode').select_option("goal")
             with page.expect_response(lambda r:r.url.endswith("/api/modules/finance/operations") and r.request.method=="POST") as saved:
@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory() as work:
             ):
                 api("modules/finance/operations",{
                     "id":ident,"date":date,"kind":"expense","amount":100,
-                    "account_id":main_account_id,"category_id":"default_food","note":note,
+                    "account_id":main_account_id,"category_id":"rule_exp_pitanie","note":note,
                 })
             page.locator('#toolbar [data-fin="reload"]').click()
             page.locator('#finDateFrom').fill(range_start)
@@ -158,7 +158,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('[data-fin="new-op"][data-kind="expense"]').click()
             page.locator('#finDate').fill(today)
             page.locator('#finAmount').fill("10")
-            page.locator('#finCat').select_option("default_food")
+            page.locator('#finCat').select_option("rule_exp_pitanie")
             page.locator('#finSave').click()
             expect(page.locator('.fin-total')).to_contain_text("12\u00a0335,67",timeout=10000)
             page.locator('#globalSearch').fill("Финансовая проверка")
