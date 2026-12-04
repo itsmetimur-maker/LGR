@@ -764,3 +764,51 @@ def test_initial_connection_ignores_edge_created_only(pair):
     exchange(b,folder)
     assert sync.status(b)["linked"]
     assert not list((b.data_dir/"sync-recovery").glob("initial-merge-*.json"))
+
+
+
+def test_dropbox_conflict_copy_with_same_database_is_ignored_and_preserved(pair):
+    a, _, folder = pair
+    put(a, "unchanged")
+    exchange(a, folder, initialize=True)
+    main = folder / "lifegraph.lgrsync"
+    conflict = folder / "lifegraph (Конфликтующая копия с компьютера TIMUR 2026-12-04).lgrsync"
+    conflict.write_bytes(main.read_bytes())
+
+    assert "Данные совпадают" in exchange(a, folder)
+    assert main.exists() and conflict.exists()
+    assert conflict.read_bytes() == main.read_bytes()
+
+
+def test_dropbox_conflict_copy_with_different_database_is_reported_and_preserved(pair):
+    import datetime as dt
+    import hashlib
+    import uuid
+    import tempfile
+    from lifegraph import single_sync
+
+    a, _, folder = pair
+    put(a, "main version")
+    exchange(a, folder, initialize=True)
+    main = folder / "lifegraph.lgrsync"
+    conflict = folder / "lifegraph (Конфликтующая копия с компьютера TIMUR 2026-12-04).lgrsync"
+
+    version, salt, cipher, _ = single_sync.read_current(main, PASSWORD)
+    with tempfile.TemporaryDirectory() as tmp:
+        altered = Path(tmp) / "altered.db"
+        sync.load_payload(version, cipher, altered)
+        with sqlite3.connect(altered) as conn:
+            conn.execute("UPDATE cloud_sync_test SET text='conflicting version' WHERE id=1")
+        logical, schema = sync.fingerprint(altered)
+        payload = altered.read_bytes()
+        meta = {**version["meta"], "id": uuid.uuid4().hex, "hash": logical, "schema": schema,
+                "payload": hashlib.sha256(payload).hexdigest(),
+                "created": dt.datetime.now(dt.timezone.utc).isoformat()}
+        conflict.write_bytes(sync._encode(cipher, salt, meta, payload))
+
+    main_before, conflict_before = main.read_bytes(), conflict.read_bytes()
+    with pytest.raises(sync.SyncError, match="cloud_sync_test"):
+        exchange(a, folder)
+    assert main.read_bytes() == main_before
+    assert conflict.read_bytes() == conflict_before
+    assert get(a)[0] == "main version"
