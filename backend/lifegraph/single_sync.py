@@ -6,6 +6,7 @@ branch, or replace a running database. Legacy snapshots are retained unchanged.
 from __future__ import annotations
 
 import contextlib
+from collections import Counter
 import datetime as dt
 import hashlib
 import json
@@ -83,6 +84,66 @@ def read_current(path, password):
     if digest(path) != stamp:
         raise s.SyncError("Облачный файл изменился во время чтения. Повторите обмен.")
     return {"meta":meta,"path":path,"offset":offset},salt,cipher,stamp
+
+
+def is_provider_conflict_copy(path):
+    name = path.name.casefold()
+    return "конфликт" in name or "conflict" in name
+
+
+def database_difference_summary(left, right):
+    """Describe differing tables and row counts without exposing user data."""
+    with contextlib.closing(sqlite3.connect(left)) as a, contextlib.closing(sqlite3.connect(right)) as b:
+        ta, tb = tables(a), tables(b)
+        changed = []
+        for table in sorted(set(ta) | set(tb)):
+            if table not in ta or table not in tb:
+                changed.append(f"{table}: таблица есть только в одной версии")
+                continue
+            ca = Counter(tuple(row) for row in a.execute("SELECT * FROM " + quote(table)))
+            cb = Counter(tuple(row) for row in b.execute("SELECT * FROM " + quote(table)))
+            removed = sum((ca - cb).values())
+            added = sum((cb - ca).values())
+            if ta[table] != tb[table] or added or removed:
+                changed.append(f"{table}: в копии +{added}/-{removed} строк")
+        return changed[:12]
+
+
+def validate_provider_conflict_copies(folder, current, salt, cipher):
+    """A Dropbox conflict copy is not a history node. Authenticate and compare its DB."""
+    copies = sorted(p for p in folder.glob("*" + s.EXT)
+                    if p != current["path"] and is_provider_conflict_copy(p))
+    if not copies:
+        return
+    with tempfile.TemporaryDirectory(prefix="lgr-conflict-check-") as tmp:
+        main_db = Path(tmp) / "current.db"
+        s.load_payload(current, cipher, main_db)
+        main_hash = s.fingerprint(main_db)[0]
+        for index, path in enumerate(copies):
+            try:
+                copy_salt, token, offset = s._header(path)
+                if copy_salt != salt:
+                    raise s.SyncError("Конфликтующая копия использует другую историю шифрования.")
+                meta = json.loads(cipher.decrypt(token))
+                if not isinstance(meta, dict) or not all(
+                    isinstance(meta.get(k), str) for k in ("id", "hash", "payload", "created", "device")
+                ) or type(meta.get("schema")) is not int:
+                    raise s.SyncError("Некорректные метаданные конфликтующей копии.")
+                candidate = {"meta": meta, "path": path, "offset": offset}
+                copy_db = Path(tmp) / f"conflict-{index}.db"
+                s.load_payload(candidate, cipher, copy_db)
+            except s.SyncError:
+                raise
+            except Exception as exc:
+                raise s.SyncError(f"Не удалось проверить конфликтующую копию «{path.name}». Обе версии сохранены.") from exc
+            if s.fingerprint(copy_db)[0] == main_hash:
+                continue
+            differences = database_difference_summary(main_db, copy_db)
+            detail = "; ".join(differences) if differences else "различается содержимое или версия схемы"
+            raise s.SyncError(
+                f"Конфликтующая копия Dropbox «{path.name}» содержит отличающиеся данные: {detail}. "
+                "Автоматический обмен остановлен. Основной файл и конфликтующая копия сохранены."
+            )
 
 
 def publish(folder, source, logical, schema, prior, salt, cipher, device, expected, legacy_head):
@@ -447,8 +508,11 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         m=version["meta"]
         # Old files are untouched; validate their head when present. New files
         # from a legacy client or provider conflict copies must not be ignored.
-        if any(p!=path for p in folder.glob("*"+s.EXT)):
-            legacy,heads,old_salt,_=s.scan(folder,password,legacy_only=True)
+        conflict_copies = {p.name for p in folder.glob("*" + s.EXT)
+                           if p != path and is_provider_conflict_copy(p)}
+        validate_provider_conflict_copies(folder, version, salt, cipher)
+        if any(p != path and p.name not in conflict_copies for p in folder.glob("*" + s.EXT)):
+            legacy,heads,old_salt,_=s.scan(folder,password,legacy_only=True,exclude_names=conflict_copies)
             if heads != [m.get("legacyHead")] or salt!=old_salt:
                 raise s.SyncError("Обнаружена дополнительная облачная ветвь. Обе версии сохранены.")
         legacy_head=m.get("legacyHead")
