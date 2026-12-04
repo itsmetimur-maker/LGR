@@ -420,12 +420,13 @@ def recovery_details(main_path: Path, conflict_path: Path):
                        "category_id", "note", "node_id", "sequence"], "operations")
         for side in ("only_main", "only_conflict", "changed_shared"):
             for item in ops[side]:
-                record = item.get("main") or item.get("conflict")
-                if record is None:
-                    continue
-                record["account_name"] = account_names.get(record.get("account_id"))
-                record["target_account_name"] = account_names.get(record.get("target_id"))
-                record["category_name"] = category_names.get(record.get("category_id"))
+                for version in ("main", "conflict"):
+                    record = item.get(version)
+                    if record is None:
+                        continue
+                    record["account_name"] = account_names.get(record.get("account_id"))
+                    record["target_account_name"] = account_names.get(record.get("target_id"))
+                    record["category_name"] = category_names.get(record.get("category_id"))
         report["operations"] = ops
 
         imports = compare("finance_import_rows",
