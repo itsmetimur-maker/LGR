@@ -1,7 +1,8 @@
-"""One mutable encrypted cloud snapshot, with a verified local three-way merge base.
+"""Immutable encrypted cloud snapshots with a verified local three-way merge base.
 
-The cloud client is transport, not a distributed lock. Never overwrite an unknown
-branch, or replace a running database. Legacy snapshots are retained unchanged.
+Each publication is a new file linked to its parent snapshot. Dropbox is transport,
+not a distributed lock or a delivery receipt. Parallel or incomplete histories are
+preserved and rejected; legacy mutable snapshots remain read-only during migration.
 """
 from __future__ import annotations
 
