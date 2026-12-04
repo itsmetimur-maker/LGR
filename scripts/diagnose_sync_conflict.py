@@ -34,11 +34,6 @@ def safe_value(value):
     return value
 
 
-def signature(values):
-    return json.dumps([safe_value(v) for v in values], ensure_ascii=False,
-                      sort_keys=True, separators=(",", ":"))
-
-
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as stream:
@@ -140,8 +135,8 @@ def compare_databases(main_path: Path, conflict_path: Path, main_name: str, conf
 
             # This exact-row multiset comparison reproduces the algorithm used
             # by database_difference_summary() in the LifeGraph exchange guard.
-            left_exact = Counter(signature(row) for row in left_rows)
-            right_exact = Counter(signature(row) for row in right_rows)
+            left_exact = Counter(tuple(row) for row in left_rows)
+            right_exact = Counter(tuple(row) for row in right_rows)
             item["exact_only_main"] = sum((left_exact - right_exact).values())
             item["exact_only_conflict"] = sum((right_exact - left_exact).values())
             item["row_count_delta_conflict_minus_main"] = len(right_rows) - len(left_rows)
