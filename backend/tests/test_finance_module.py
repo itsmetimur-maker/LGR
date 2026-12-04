@@ -28,9 +28,17 @@ def test_categories_are_limited_to_data_validation_rules(tmp_path):
         url="/api/modules/finance"
         state=client.get(url).json()
         allowed=[x for x in state["categories"] if x["allowed"]]
+        assert state["category_catalog"]==[
+            "Питание","Дети","Родители","Бензин","Бытовые расходы","Строительство",
+            "Коммунальные расходы","Одежда","Красота и Здоровье","Дом. Животные",
+            "Ремонт и обслуживание машин","OZON","Развлечения и праздники, подарки",
+            "Самообразование","Связь и интернет","Услуги","Вывод в наличные",
+            "Наличные","Корректировка",
+        ]
         assert {x["name"] for x in allowed}==expected
-        assert len(allowed)==19
-        assert {x["name"] for x in allowed if x["kind"]=="income"}=={"Корректировка"}
+        assert len(allowed)==38
+        assert {x["name"] for x in allowed if x["kind"]=="income"}==expected
+        assert {x["name"] for x in allowed if x["kind"]=="expense"}==expected
         assert client.post(url+"/categories",json={
             "id":"category_not_allowed","name":"Продукты","kind":"expense","archived":False,
         }).status_code==400
