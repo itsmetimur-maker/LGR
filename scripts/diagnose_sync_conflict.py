@@ -345,8 +345,9 @@ def recovery_details(main_path: Path, conflict_path: Path):
         "automatic_merge_performed": False,
         "decisions": "Все предложения являются кандидатами на проверку, не командами к объединению.",
     }
-    with contextlib.closing(sqlite3.connect(main_path)) as main, \\
-         contextlib.closing(sqlite3.connect(conflict_path)) as conflict:
+    with contextlib.ExitStack() as stack:
+        main = stack.enter_context(contextlib.closing(sqlite3.connect(main_path)))
+        conflict = stack.enter_context(contextlib.closing(sqlite3.connect(conflict_path)))
         def table_map(conn, table):
             cols = [row[1] for row in conn.execute("PRAGMA table_info(" + sql_name(table) + ")")]
             if not cols:
