@@ -224,7 +224,7 @@ def mutate(conn, kind, payload):
     elif kind == "budgets":
         period = payload.get("period")
         try:
-            if not isinstance(period,str) or not re.fullmatch(r"\\d{4}-(0[1-9]|1[0-2])",period):
+            if not isinstance(period,str) or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])",period):
                 raise ValueError()
             dt.date.fromisoformat(period+"-01")
         except ValueError:
