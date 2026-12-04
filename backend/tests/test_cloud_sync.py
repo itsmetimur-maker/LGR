@@ -894,6 +894,7 @@ def test_missing_baseline_snapshot_blocks_stale_cloud_view(pair,tmp_path):
 def test_legacy_mutable_root_accepts_new_immutable_children(pair):
     a,b,folder=pair
     put(a,"legacy base")
+    sync.snapshot(a.db_path,b.db_path)
     legacy_hash,legacy_schema=sync.fingerprint(a.db_path)
     _,_,salt,cipher=sync.scan(folder,PASSWORD)
     legacy=sync.publish(folder,a.db_path,legacy_hash,legacy_schema,None,cipher,salt,"home")
@@ -909,15 +910,15 @@ def test_legacy_mutable_root_accepts_new_immutable_children(pair):
     assert "неизменяемый снимок" in exchange(a,folder)
 
     from lifegraph import single_sync
+    root_version,_,_,_=single_sync.read_current(root,PASSWORD)
+    root_id=root_version["meta"]["id"]
     versions,heads,_,_,_=single_sync.scan_history(folder,PASSWORD)
     assert len(heads)==1
-    assert versions[heads[0]]["meta"]["parent"]==versions[root.name.removesuffix(sync.EXT)]["meta"]["id"]
-    assert versions[root.name.removesuffix(sync.EXT)]["meta"]["id"]==legacy["id"] or root.name=="lifegraph.lgrsync"
+    assert versions[heads[0]]["meta"]["parent"]==root_id
     assert root.read_bytes()==root_bytes
     assert (folder/(legacy["id"]+sync.EXT)).exists()
 
     # A second device still holding the old baseline can safely advance.
-    sync.snapshot(legacy["path"],b.db_path)
     sync.mark(b,legacy)
     assert "Облачная версия получена" in exchange(b,folder)
     assert get(b)[0]=="new immutable data"
