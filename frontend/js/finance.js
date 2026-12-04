@@ -99,7 +99,10 @@ const Finance = (() => {
         '<div class="muted small">Бюджет задаётся отдельно на каждый месяц и категорию расходов. Категории без заданного плана не входят в общий план.</div></section>';
     },
     settingsHtml(){
-      if(!this.loaded){this.load();return '<div class="card fin-settings"><h3 data-lg-icon="finance">Учёт финансов</h3><div class="muted small">Загрузка счетов и категорий…</div></div>';}
+      if(!this.loaded){
+        if(!this.busy&&!this.error)this.load();
+        return '<div class="card fin-settings"><h3 data-lg-icon="finance">Учёт финансов</h3><div class="muted small">'+esc(this.error||'Загрузка счетов и категорий…')+'</div>'+(this.error?'<button class="btn sm" data-fin-setting="retry-load">Повторить</button>':'')+'</div>';
+      }
       const categories=[...this.data.categories].sort((a,b)=>Number(a.archived)-Number(b.archived)||a.name.localeCompare(b.name,'ru'));
       const active=categories.filter(x=>!x.archived).length;
       const rows=categories.map(x=>{
@@ -327,7 +330,8 @@ const Finance = (() => {
     const setting=e.target.closest('[data-fin-setting]');
     if(setting){
       const item=get(F.data.categories,setting.dataset.id);
-      if(setting.dataset.finSetting==='add-category')F.editCategory();
+      if(setting.dataset.finSetting==='retry-load'){F.error='';F.load();}
+      else if(setting.dataset.finSetting==='add-category')F.editCategory();
       else if(setting.dataset.finSetting==='edit-category'&&item)F.editCategory(item);
       else if(setting.dataset.finSetting==='delete-category'&&item&&!Number(item.usage_count||0)&&!Number(item.budget_count||0)){
         if(window.confirm('Удалить категорию «'+item.name+'» безвозвратно?')){
