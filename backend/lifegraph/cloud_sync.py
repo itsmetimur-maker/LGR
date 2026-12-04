@@ -194,8 +194,17 @@ def scan(folder: Path, password: str, *, legacy_only=False, exclude_names=()):
             raise SyncError("Некорректная история версий.")
         # Cloud may generate a duplicate/conflict copy; keep one if authenticated metadata agrees.
         existing = versions.get(m["id"])
-        if existing and existing["meta"] != m:
-            raise SyncError("Конфликт идентификаторов версий.")
+        if existing:
+            if existing["meta"] != m:
+                raise SyncError("Конфликт идентификаторов версий.")
+            # Dropbox may retain a provider-generated duplicate. It is harmless
+            # only when the encrypted bytes are exactly the same.
+            previous_hash = hashlib.sha256(existing["path"].read_bytes()).digest()
+            current_hash = hashlib.sha256(p.read_bytes()).digest()
+            if previous_hash != current_hash:
+                raise SyncError("Разные файлы используют один идентификатор снимка. Обе версии сохранены.")
+            if existing["path"].name == m["id"] + EXT:
+                continue
         versions[m["id"]] = {"meta": m, "path": p, "offset": offset}
     if not versions:
         salt = os.urandom(16)
