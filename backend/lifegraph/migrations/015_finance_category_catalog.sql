@@ -8,9 +8,15 @@ CREATE TEMP TABLE finance_category_dedupe_map (
 
 INSERT INTO finance_category_dedupe_map(old_id, canonical_id)
 SELECT source.id,
-       (SELECT MIN(candidate.id)
-        FROM finance_categories AS candidate
-        WHERE trim(candidate.name) = trim(source.name) COLLATE NOCASE)
+       COALESCE(
+           (SELECT MIN(preferred.id)
+            FROM finance_categories AS preferred
+            WHERE trim(preferred.name) = trim(source.name) COLLATE NOCASE
+              AND preferred.id LIKE 'rule_exp_%'),
+           (SELECT MIN(candidate.id)
+            FROM finance_categories AS candidate
+            WHERE trim(candidate.name) = trim(source.name) COLLATE NOCASE)
+       )
 FROM finance_categories AS source;
 
 UPDATE finance_operations
