@@ -49,23 +49,19 @@ const Finance = (() => {
     known(key){
       return !!this.checkpoint(key)||(!this.hasPendingForAccount(key)&&get(this.data.accounts,key)?.opening_verified!==0);
     },
-    balance(key){
-      const checkpoint=this.checkpoint(key),included=new Set(checkpoint?.included_ids||[]);
-      const historical=new Set((this.data.imports||[]).map(r=>r.operation_id).filter(Boolean));
-      let total=integer(checkpoint?checkpoint.amount:get(this.data.accounts,key)?.opening);
-      for(const x of this.data.operations){
-        if(x.date>todayISO())continue;
-        if(checkpoint&&(x.date<checkpoint.date||(x.date===checkpoint.date&&(included.has(x.id)||historical.has(x.id)))))continue;
-        const n=integer(x.amount);if(x.account_id===key)total+=x.kind==='income'?n:-n;if(x.kind==='transfer'&&x.target_id===key)total+=n;
-      }
-      return total;
-    },
+    balance(key){return integer(get(this.data.accounts,key)?.current_balance);},
     accountName(key){return get(this.data.accounts,key)?.name||'—';},
     categoryName(key){return get(this.data.categories,key)?.name||'—';},
     title(x){return x.kind==='transfer'?this.accountName(x.account_id)+' → '+this.accountName(x.target_id):this.categoryName(x.category_id);},
     monthRows(){return this.data.operations.filter(x=>x.date.startsWith(this.month+'-'));},
-    filtered(){const q=norm(this.query);return this.monthRows().filter(x=>(!this.kind||x.kind===this.kind)&&(!this.account||x.account_id===this.account||x.target_id===this.account)&&(!this.category||x.category_id===this.category)&&(!q||norm([this.title(x),x.note,KIND[x.kind],x.date,decimal(x.amount),this.accountName(x.account_id),D.node(x.node_id)?.title].join(' ')).includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));},
-    rows(){return this.filtered().map(x=>'<button type="button" class="fin-op" data-fin="operation" data-id="'+esc(x.id)+'"><time>'+esc(x.date.slice(8)+'.'+x.date.slice(5,7))+'</time><span class="fin-op-name"><b>'+esc(this.title(x))+'</b><small>'+esc(x.kind==='transfer'?'Перевод':this.accountName(x.account_id))+(x.note?' · '+esc(x.note):'')+(x.node_id?' · '+esc(D.node(x.node_id)?.title||'Связанный элемент'):'')+'</small></span><strong class="'+(x.kind==='income'?'fin-positive':x.kind==='expense'?'fin-negative':'')+'">'+esc(x.kind==='transfer'?money(x.amount):money(x.kind==='expense'?-integer(x.amount):integer(x.amount),true))+'</strong>'+LGRIcons.glyph('edit','lg-glyph lg-glyph-small')+'</button>').join('')||'<div class="empty">Нет операций за выбранный период</div>';},
+    filtered(){const q=norm(this.query);return this.monthRows().filter(x=>(!this.kind||x.kind===this.kind)&&(!this.account||x.account_id===this.account||x.target_id===this.account)&&(!this.category||x.category_id===this.category)&&(!q||norm([this.title(x),x.note,KIND[x.kind],x.date,decimal(x.amount),this.accountName(x.account_id),D.node(x.node_id)?.title].join(' ')).includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||b.sequence-a.sequence||b.id.localeCompare(a.id));},
+    rows(){return this.filtered().map(x=>{
+      const after=value=>value==null?'—':money(value);
+      const balanceLine=x.kind==='transfer'
+        ?'<small class="fin-op-balance">После перевода: '+esc(this.accountName(x.account_id))+' — '+esc(after(x.balance_after))+' · '+esc(this.accountName(x.target_id))+' — '+esc(after(x.target_balance_after))+'</small>'
+        :'<small class="fin-op-balance">Остаток после операции: '+esc(after(x.balance_after))+'</small>';
+      return '<button type="button" class="fin-op" data-fin="operation" data-id="'+esc(x.id)+'"><time>'+esc(x.date.slice(8)+'.'+x.date.slice(5,7))+'</time><span class="fin-op-name"><b>'+esc(this.title(x))+'</b><small>'+esc(x.kind==='transfer'?'Перевод':this.accountName(x.account_id))+(x.note?' · '+esc(x.note):'')+(x.node_id?' · '+esc(D.node(x.node_id)?.title||'Связанный элемент'):'')+'</small>'+balanceLine+'</span><strong class="'+(x.kind==='income'?'fin-positive':x.kind==='expense'?'fin-negative':'')+'">'+esc(x.kind==='transfer'?money(x.amount):money(x.kind==='expense'?-integer(x.amount):integer(x.amount),true))+'</strong>'+LGRIcons.glyph('edit','lg-glyph lg-glyph-small')+'</button>';
+    }).join('')||'<div class="empty">Нет операций за выбранный период</div>';},
     render(){
       if(!Store.server||Store.memoryOnly)return '<div class="empty">Финансовый модуль доступен только в режиме локального сервера.</div>';
       if(!this.loaded)return '<div class="card"><p>'+esc(this.error||'Загрузка финансов…')+'</p><button class="btn" data-fin="reload">Повторить</button></div>';

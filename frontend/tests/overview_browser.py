@@ -102,7 +102,10 @@ with tempfile.TemporaryDirectory() as work:
                 page.locator('#finSave').click()
             assert saved.value.status==200, saved.value.text()
             expect(page.locator('#finOperations')).to_contain_text("Финансовая проверка")
-            assert api("modules/finance")["operations"][0]["amount"]==2510
+            expect(page.locator('#finOperations')).to_contain_text("Остаток после операции: 975,15 ₽")
+            operation_state=api("modules/finance")["operations"][0]
+            assert operation_state["amount"]==2510
+            assert operation_state["balance_after"]==97515
             assert api("modules/finance")["operations"][0]["node_id"]=="goal"
             page.locator('[data-fin="reconcile"]').click()
             page.locator('#finActualBalance').fill("12345,67")

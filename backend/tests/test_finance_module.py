@@ -124,6 +124,45 @@ def test_finance_import_atomic_idempotent(tmp_path):
         assert c.post(url+"/resolve",json={"id":pending["id"],"operation":expense("unused",100)|{"date":raw["date"]}}).status_code==400
 
 
+def test_operation_balances_use_stable_day_order_and_transfers(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as c:
+        url="/api/modules/finance"
+        def save(kind,data): return c.post(url+"/"+kind,json=data)
+        assert save("accounts",account("a","Основная карта",1_000_000)).status_code==200
+        assert save("accounts",account("b","Накопления",200_000)).status_code==200
+        date="2026-03-03"
+        book={"id":"book","date":date,"kind":"expense","amount":120_000,
+              "account_id":"a","category_id":"default_other_expense","note":"Книга"}
+        salary={"id":"salary","date":date,"kind":"income","amount":500_000,
+                "account_id":"a","category_id":"default_salary","note":"Доход"}
+        transfer={"id":"move","date":date,"kind":"transfer","amount":100_000,
+                  "account_id":"a","target_id":"b","category_id":None,"note":"Перевод"}
+        assert save("operations",book).status_code==200
+        assert save("operations",salary).status_code==200
+        assert save("operations",transfer).status_code==200
+
+        state=c.get(url).json()
+        ops={x["id"]:x for x in state["operations"]}
+        assert [ops[x]["sequence"] for x in ("book","salary","move")]==[1,2,3]
+        assert ops["book"]["balance_after"]==880_000
+        assert ops["salary"]["balance_after"]==1_380_000
+        assert ops["move"]["balance_after"]==1_280_000
+        assert ops["move"]["target_balance_after"]==300_000
+        accounts={x["id"]:x for x in state["accounts"]}
+        assert accounts["a"]["current_balance"]==1_280_000
+        assert accounts["b"]["current_balance"]==300_000
+
+        # A newly recorded transaction on the same date follows the existing order.
+        later={"id":"later","date":date,"kind":"expense","amount":50_000,
+               "account_id":"a","category_id":"default_food","note":"Позже"}
+        assert save("operations",later).status_code==200
+        updated=c.get(url).json()
+        rows={x["id"]:x for x in updated["operations"]}
+        assert rows["later"]["sequence"]==4
+        assert rows["later"]["balance_after"]==1_230_000
+
+
 def test_balance_reconciliation_preserves_ledger(tmp_path):
     cfg=Config(tmp_path/"data")
     with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as c:
@@ -137,9 +176,22 @@ def test_balance_reconciliation_preserves_ledger(tmp_path):
         check=response.json()
         assert check["amount"]==123456 and check["included_ids"]==["old"]
         after=c.get(url).json()
-        assert after["operations"]==before["operations"]
-        assert after["accounts"]==before["accounts"]
+        assert [
+            {k:v for k,v in item.items() if k not in ("balance_after","target_balance_after")}
+            for item in after["operations"]
+        ] == [
+            {k:v for k,v in item.items() if k not in ("balance_after","target_balance_after")}
+            for item in before["operations"]
+        ]
+        # The checkpoint is the actual balance after the already-recorded transaction.
+        assert after["operations"][0]["balance_after"]==123456
+        assert after["accounts"][0]["current_balance"]==123456
         assert c.post(url+"/operations",json=expense("new",200)).status_code==200
-        assert c.get(url).json()["reconciliations"][0]==check
+        after_new=c.get(url).json()
+        assert after_new["reconciliations"][0]==check
+        balances={x["id"]:x["balance_after"] for x in after_new["operations"]}
+        assert balances["old"]==123456
+        assert balances["new"]==123256
+        assert after_new["accounts"][0]["current_balance"]==123256
         assert c.post(url+"/reconcile",json=payload).status_code==400
         assert c.post(url+"/reconcile",json={**payload,"revision":check["revision"],"amount":123256}).status_code==200

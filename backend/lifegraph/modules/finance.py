@@ -43,14 +43,129 @@ def row(conn, table, key):
     r = conn.execute("SELECT * FROM "+table+" WHERE id=?", (key,)).fetchone()
     return dict(r) if r else None
 
+def operation_delta(operation, account_id):
+    """Signed cash movement for one account; transfers affect both accounts."""
+    value = int(operation["amount"])
+    if operation["account_id"] == account_id:
+        return value if operation["kind"] == "income" else -value
+    if operation["kind"] == "transfer" and operation["target_id"] == account_id:
+        return value
+    return 0
+
+
+def operation_order(operation):
+    return (operation["date"], int(operation.get("sequence", 0)), operation["id"])
+
+
+def ledger_calculations(accounts, operations, reconciliations, today=None):
+    """Single source of truth for current and transaction-level account balances.
+
+    Reconciliations anchor balances on their date. Operations included in that
+    reconciliation are reverse-calculated for their own historical balance;
+    later operations on the same day continue forward from the checkpoint.
+    """
+    today = today or dt.date.today().isoformat()
+    ordered = sorted(operations, key=operation_order)
+    positions = {item["id"]: index for index, item in enumerate(ordered)}
+    checkpoints = {item["id"]: item for item in reconciliations}
+    account_balances = {}
+    operation_balances = {}
+
+    for account in accounts:
+        account_id = account["id"]
+        checkpoint = checkpoints.get(account_id)
+        included = set(checkpoint["included_ids"]) if checkpoint else set()
+        opening = int(account["opening"])
+        verified = bool(account.get("opening_verified", 1))
+
+        current = int(checkpoint["amount"]) if checkpoint else opening
+        for operation in ordered:
+            if operation["date"] > today:
+                continue
+            if checkpoint and (
+                operation["date"] < checkpoint["date"]
+                or (operation["date"] == checkpoint["date"] and operation["id"] in included)
+            ):
+                continue
+            current += operation_delta(operation, account_id)
+        account_balances[account_id] = current if checkpoint or verified else None
+
+        for operation in ordered:
+            delta = operation_delta(operation, account_id)
+            if not delta:
+                continue
+            position = positions[operation["id"]]
+            if checkpoint and operation["date"] < checkpoint["date"]:
+                if not verified:
+                    value = None
+                else:
+                    value = opening + sum(
+                        operation_delta(prior, account_id)
+                        for prior in ordered if positions[prior["id"]] <= position
+                    )
+            elif checkpoint and operation["date"] == checkpoint["date"]:
+                if operation["id"] in included:
+                    # The checkpoint already includes this transaction and all
+                    # other included transactions on the same date.
+                    value = int(checkpoint["amount"]) - sum(
+                        operation_delta(later, account_id)
+                        for later in ordered
+                        if later["date"] == checkpoint["date"]
+                        and later["id"] in included
+                        and positions[later["id"]] > position
+                    )
+                else:
+                    # This transaction was recorded after the checkpoint.
+                    value = int(checkpoint["amount"]) + sum(
+                        operation_delta(prior, account_id)
+                        for prior in ordered
+                        if prior["date"] == checkpoint["date"]
+                        and prior["id"] not in included
+                        and positions[prior["id"]] <= position
+                    )
+            elif checkpoint:
+                # Carry the checkpoint forward, including post-checkpoint
+                # transactions added later on the checkpoint date.
+                value = int(checkpoint["amount"]) + sum(
+                    operation_delta(prior, account_id)
+                    for prior in ordered
+                    if (
+                        prior["date"] > checkpoint["date"]
+                        or (prior["date"] == checkpoint["date"] and prior["id"] not in included)
+                    )
+                    and positions[prior["id"]] <= position
+                )
+            elif verified:
+                value = opening + sum(
+                    operation_delta(prior, account_id)
+                    for prior in ordered if positions[prior["id"]] <= position
+                )
+            else:
+                value = None
+            operation_balances.setdefault(operation["id"], {})[account_id] = value
+
+    return account_balances, operation_balances, ordered
+
+
 def state(conn):
-    result = {kind: [dict(r) for r in conn.execute("SELECT * FROM "+table+" ORDER BY id")]
-              for kind,table in KINDS.items()}
-    result["imports"] = [{**dict(r), "raw":json.loads(r["raw"])}
-                         for r in conn.execute("SELECT * FROM finance_import_rows ORDER BY source,row_number")]
-    result["reconciliations"] = [{**dict(r),"included_ids":json.loads(r["included_ids"])}
-                                 for r in conn.execute("SELECT * FROM finance_reconciliations ORDER BY id")]
-    return result
+    accounts = [dict(r) for r in conn.execute("SELECT * FROM finance_accounts ORDER BY id")]
+    categories = [dict(r) for r in conn.execute("SELECT * FROM finance_categories ORDER BY id")]
+    operations = [dict(r) for r in conn.execute("SELECT * FROM finance_operations")]
+    imports = [{**dict(r), "raw":json.loads(r["raw"])}
+               for r in conn.execute("SELECT * FROM finance_import_rows ORDER BY source,row_number")]
+    reconciliations = [{**dict(r),"included_ids":json.loads(r["included_ids"])}
+                       for r in conn.execute("SELECT * FROM finance_reconciliations ORDER BY id")]
+    balances, after, ordered = ledger_calculations(accounts, operations, reconciliations)
+    for account in accounts:
+        account["current_balance"] = balances[account["id"]]
+    for operation in ordered:
+        values = after.get(operation["id"], {})
+        operation["balance_after"] = values.get(operation["account_id"])
+        operation["target_balance_after"] = (
+            values.get(operation["target_id"]) if operation["kind"] == "transfer" else None
+        )
+    return {"accounts":accounts,"categories":categories,"operations":ordered,
+            "imports":imports,"reconciliations":reconciliations}
 
 def reference(conn, table, value, old=None):
     item = row(conn, table, ident(value))
@@ -135,7 +250,15 @@ def mutate(conn, kind, payload):
         node=payload.get("node_id") or None
         if node is not None and not conn.execute("SELECT 1 FROM nodes WHERE id=?", (ident(node),)).fetchone():
             error("Связанный элемент графа не найден")
-        fields={"date":date,"kind":k,"amount":amount(payload.get("amount")),
+        sequence = (
+            int(previous["sequence"])
+            if old and previous["date"] == date
+            else conn.execute(
+                "SELECT COALESCE(MAX(sequence),0)+1 FROM finance_operations WHERE date=?",
+                (date,),
+            ).fetchone()[0]
+        )
+        fields={"date":date,"sequence":sequence,"kind":k,"amount":amount(payload.get("amount")),
                 "account_id":account["id"],"target_id":target,"category_id":category,
                 "note":text(payload.get("note",""),2000),"node_id":node}
     # Repeating the same save after a lost response must not duplicate an operation.
