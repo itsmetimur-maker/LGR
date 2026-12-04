@@ -95,7 +95,7 @@ const Finance = (() => {
       });
       const totalPlan=plans.reduce((n,x)=>n+x.plan,0n);
       const totalFact=plans.reduce((n,x)=>n+x.fact,0n);
-      return '<section class="card fin-budget"><h3 data-lg-icon="target">Бюджет на '+esc(this.month)+'</h3>'+
+      return '<section class="card fin-budget"><h3 data-lg-icon="finance">Бюджет на '+esc(this.month)+'</h3>'+
         '<div class="fin-stats"><div><small>План по заданным категориям</small><b>'+money(totalPlan)+'</b></div>'+
         '<div><small>Фактические расходы по ним</small><b class="fin-negative">'+money(-totalFact)+'</b></div>'+
         '<div><small>Остаток бюджета</small><b>'+money(totalPlan-totalFact,true)+'</b></div></div>'+
@@ -119,19 +119,19 @@ const Finance = (() => {
       const period=this.dateFrom||this.dateTo
         ?(this.dateFrom||'начало')+' — '+(this.dateTo||'сегодня')
         :'вся история';
-      return '<section class="card fin-analytics"><h3 data-lg-icon="chart">Финансовая аналитика <span class="sub">'+esc(period)+'</span></h3>'+
+      return '<section class="card fin-analytics"><h3 data-lg-icon="finance">Финансовая аналитика <span class="sub">'+esc(period)+'</span></h3>'+
         '<div class="section-title">ОФР · финансовый результат</div><div class="fin-stats">'+
         '<div><small>Поступления с типом «Доход»</small><b class="fin-positive">'+money(income,true)+'</b></div>'+
         '<div><small>Расходы</small><b class="fin-negative">'+money(-expenses)+'</b></div>'+
         '<div><small>Разница доходов и расходов</small><b>'+money(income-expenses,true)+'</b></div></div>'+
         '<div class="section-title">ОДДС · движение денежных средств</div><div class="fin-stats">'+
-        '<div><small>Внешние поступления</small><b class="fin-positive">'+money(income,true)+'</b></div>'+
+        '<div><small>Поступления с типом «Доход»</small><b class="fin-positive">'+money(income,true)+'</b></div>'+
         '<div><small>Выплаты</small><b class="fin-negative">'+money(-expenses)+'</b></div>'+
         '<div><small>Внутренние переводы</small><b>'+money(transfers)+'</b></div></div>'+
         '<div class="section-title">Баланс · денежные активы</div><div class="row wrap"><b class="fin-total">'+money(balances)+'</b><span class="muted small">Сумма известных остатков по активным счетам, включая отдельные счета вкладов.</span></div>'+
         (byType.length?'<div class="fin-stats">'+byType.map(x=>'<div><small>'+esc(x.label)+'</small><b>'+money(x.amount)+'</b></div>').join('')+'</div>':'')+
         (unknown?'<div class="muted small">Итог неполный: остаток не подтверждён или есть незавершённый импорт по '+unknown+' счёт(ам).</div>':'')+
-        '<div class="muted small">Переводы между собственными счетами не считаются доходом или расходом и не изменяют общий денежный капитал. Вклад учитывается как отдельный счёт; его пополнение оформляется переводом, проценты — доходом.</div></section>';
+        '<div class="muted small">Переводы между собственными счетами не считаются доходом или расходом. Вклад учитывается как отдельный счёт: пополнение оформляется переводом, проценты — доходом. Это сумма остатков по счетам, а не чистый капитал: обязательства и рыночная оценка имущества пока не учитываются.</div></section>';
     },
     render(){
       if(!Store.server||Store.memoryOnly)return '<div class="empty">Финансовый модуль доступен только в режиме локального сервера.</div>';
