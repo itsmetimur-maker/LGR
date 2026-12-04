@@ -113,6 +113,9 @@ const Finance = (() => {
       const known=accounts.filter(x=>this.known(x.id));
       const unknown=accounts.length-known.length;
       const balances=known.reduce((n,x)=>n+this.balance(x.id),0n);
+      const byType=Object.entries(ACCOUNT_TYPE).map(([type,label])=>({
+        label,amount:known.filter(x=>(x.account_type||'bank')===type).reduce((n,x)=>n+this.balance(x.id),0n)
+      })).filter(x=>x.amount!==0n);
       const period=this.dateFrom||this.dateTo
         ?(this.dateFrom||'начало')+' — '+(this.dateTo||'сегодня')
         :'вся история';
@@ -126,6 +129,7 @@ const Finance = (() => {
         '<div><small>Выплаты</small><b class="fin-negative">'+money(-expenses)+'</b></div>'+
         '<div><small>Внутренние переводы</small><b>'+money(transfers)+'</b></div></div>'+
         '<div class="section-title">Баланс · денежные активы</div><div class="row wrap"><b class="fin-total">'+money(balances)+'</b><span class="muted small">Сумма известных остатков по активным счетам, включая отдельные счета вкладов.</span></div>'+
+        (byType.length?'<div class="fin-stats">'+byType.map(x=>'<div><small>'+esc(x.label)+'</small><b>'+money(x.amount)+'</b></div>').join('')+'</div>':'')+
         (unknown?'<div class="muted small">Итог неполный: остаток не подтверждён или есть незавершённый импорт по '+unknown+' счёт(ам).</div>':'')+
         '<div class="muted small">Переводы между собственными счетами не считаются доходом или расходом и не изменяют общий денежный капитал. Вклад учитывается как отдельный счёт; его пополнение оформляется переводом, проценты — доходом.</div></section>';
     },
