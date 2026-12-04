@@ -63,10 +63,11 @@ def ledger_calculations(accounts, operations, reconciliations, today=None):
     Reconciliations anchor balances on their date. Operations included in that
     reconciliation are reverse-calculated for their own historical balance;
     later operations on the same day continue forward from the checkpoint.
+    Prefix sums keep the calculation linear in the number of operations per
+    account, including when a ledger contains a long imported history.
     """
     today = today or dt.date.today().isoformat()
     ordered = sorted(operations, key=operation_order)
-    positions = {item["id"]: index for index, item in enumerate(ordered)}
     checkpoints = {item["id"]: item for item in reconciliations}
     account_balances = {}
     operation_balances = {}
@@ -77,9 +78,30 @@ def ledger_calculations(accounts, operations, reconciliations, today=None):
         included = set(checkpoint["included_ids"]) if checkpoint else set()
         opening = int(account["opening"])
         verified = bool(account.get("opening_verified", 1))
+        deltas = [operation_delta(item, account_id) for item in ordered]
+
+        prefix = [0]
+        after_checkpoint = [0]
+        included_suffix = [0] * (len(ordered) + 1)
+        for index, operation in enumerate(ordered):
+            delta = deltas[index]
+            prefix.append(prefix[-1] + delta)
+            is_after_checkpoint = bool(checkpoint) and (
+                operation["date"] > checkpoint["date"]
+                or (operation["date"] == checkpoint["date"] and operation["id"] not in included)
+            )
+            after_checkpoint.append(after_checkpoint[-1] + (delta if is_after_checkpoint else 0))
+        for index in range(len(ordered) - 1, -1, -1):
+            operation = ordered[index]
+            is_included_checkpoint_operation = bool(checkpoint) and (
+                operation["date"] == checkpoint["date"] and operation["id"] in included
+            )
+            included_suffix[index] = included_suffix[index + 1] + (
+                deltas[index] if is_included_checkpoint_operation else 0
+            )
 
         current = int(checkpoint["amount"]) if checkpoint else opening
-        for operation in ordered:
+        for index, operation in enumerate(ordered):
             if operation["date"] > today:
                 continue
             if checkpoint and (
@@ -87,61 +109,26 @@ def ledger_calculations(accounts, operations, reconciliations, today=None):
                 or (operation["date"] == checkpoint["date"] and operation["id"] in included)
             ):
                 continue
-            current += operation_delta(operation, account_id)
+            current += deltas[index]
         account_balances[account_id] = current if checkpoint or verified else None
 
-        for operation in ordered:
-            delta = operation_delta(operation, account_id)
-            if not delta:
+        for index, operation in enumerate(ordered):
+            if not deltas[index]:
                 continue
-            position = positions[operation["id"]]
             if checkpoint and operation["date"] < checkpoint["date"]:
-                if not verified:
-                    value = None
-                else:
-                    value = opening + sum(
-                        operation_delta(prior, account_id)
-                        for prior in ordered if positions[prior["id"]] <= position
-                    )
+                value = opening + prefix[index + 1] if verified else None
             elif checkpoint and operation["date"] == checkpoint["date"]:
                 if operation["id"] in included:
-                    # The checkpoint already includes this transaction and all
-                    # other included transactions on the same date.
-                    value = int(checkpoint["amount"]) - sum(
-                        operation_delta(later, account_id)
-                        for later in ordered
-                        if later["date"] == checkpoint["date"]
-                        and later["id"] in included
-                        and positions[later["id"]] > position
-                    )
+                    # The checkpoint includes this transaction and all later
+                    # transactions on that date that were present at reconcile.
+                    value = int(checkpoint["amount"]) - included_suffix[index + 1]
                 else:
                     # This transaction was recorded after the checkpoint.
-                    value = int(checkpoint["amount"]) + sum(
-                        operation_delta(prior, account_id)
-                        for prior in ordered
-                        if prior["date"] == checkpoint["date"]
-                        and prior["id"] not in included
-                        and positions[prior["id"]] <= position
-                    )
+                    value = int(checkpoint["amount"]) + after_checkpoint[index + 1]
             elif checkpoint:
-                # Carry the checkpoint forward, including post-checkpoint
-                # transactions added later on the checkpoint date.
-                value = int(checkpoint["amount"]) + sum(
-                    operation_delta(prior, account_id)
-                    for prior in ordered
-                    if (
-                        prior["date"] > checkpoint["date"]
-                        or (prior["date"] == checkpoint["date"] and prior["id"] not in included)
-                    )
-                    and positions[prior["id"]] <= position
-                )
-            elif verified:
-                value = opening + sum(
-                    operation_delta(prior, account_id)
-                    for prior in ordered if positions[prior["id"]] <= position
-                )
+                value = int(checkpoint["amount"]) + after_checkpoint[index + 1]
             else:
-                value = None
+                value = opening + prefix[index + 1] if verified else None
             operation_balances.setdefault(operation["id"], {})[account_id] = value
 
     return account_balances, operation_balances, ordered
