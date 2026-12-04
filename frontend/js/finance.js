@@ -215,20 +215,56 @@ const Finance = (() => {
         }catch(e){if(token===seq)err.textContent=e.message;}};
       go.onclick=async()=>{if(!payload)return;go.disabled=true;file.disabled=true;try{const result=await api('/import',payload);if(go.isConnected)UI.close();if(this.busy)await this.busy;await this.load();toast('Импорт: '+result.added+' операций, '+result.pending+' для сверки, '+result.skipped+' уже сохранено.');}catch(e){if(err.isConnected){err.textContent=e.message;go.disabled=false;file.disabled=false;}else toast(e.message,'bad');}};
     },
-    review(){
-      const pending=this.pending();
-      UI.open('<h3>Исходные строки финансового импорта</h3><p class="muted small">Все исходные строки доступны в выгрузке «Финансы JSON». Здесь можно выбрать непроведённую строку для уточнения.</p><div class="row wrap" style="margin-bottom:10px"><button class="btn primary sm" id="finResolveIncome" '+(!this.pendingIncome().length?'disabled':'')+'>Провести поступления с типом «Доход» ('+this.pendingIncome().length+')</button></div><label class="fld"><span>Показать</span><select id="finReviewMode" class="inp"><option value="pending">Требуют сверки ('+pending.length+')</option><option value="all">Все исходные строки ('+(this.data.imports||[]).length+')</option></select></label><input id="finReviewQuery" class="inp" placeholder="Поиск по дате, категории, сумме или описанию"><div id="finReviewList" class="fin-review-list"></div><div class="actions"><button class="btn" data-close>Закрыть</button></div>');
-      const mode=$('#finReviewMode'),query=$('#finReviewQuery'),list=$('#finReviewList');
-      const resolveIncome=$('#finResolveIncome');
-      if(resolveIncome)resolveIncome.onclick=async()=>{
-        resolveIncome.disabled=true;
+    incomeSourceGroups(){
+      const pending=this.pendingIncome(),groups=new Map();
+      for(const item of pending){
+        const label=String(item.raw?.account||'').trim()||'(счёт не указан)';
+        const key=norm(label);
+        if(!groups.has(key))groups.set(key,{label,count:0,amount:0n,suggestion:''});
+        const group=groups.get(key);group.count++;group.amount+=integer(item.raw?.amount);
+      }
+      for(const group of groups.values()){
+        const linked=this.data.imports.filter(x=>x.operation_id&&norm(x.raw?.account)===norm(group.label))
+          .map(x=>get(this.data.operations,x.operation_id)?.account_id).filter(Boolean);
+        const unique=[...new Set(linked)];
+        if(unique.length===1)group.suggestion=unique[0];
+        else{
+          const direct=this.data.accounts.filter(a=>!a.archived&&norm(a.name)===norm(group.label));
+          if(direct.length===1)group.suggestion=direct[0].id;
+        }
+      }
+      return [...groups.values()].sort((a,b)=>a.label.localeCompare(b.label,'ru'));
+    },
+    mapAndPostIncome(){
+      const pending=this.pendingIncome(),groups=this.incomeSourceGroups();
+      if(!pending.length)return;
+      const fields=groups.map((g,i)=>'<label class="fld"><span>'+esc(g.label)+' · '+g.count+' строк · '+money(g.amount)+'</span><select class="inp" data-income-account="'+i+'">'+options(this.data.accounts.filter(a=>!a.archived),g.suggestion,'Выберите счёт LifeGraph')+'</select></label>').join('');
+      UI.open('<h3>Сопоставление счетов для доходов</h3><p class="muted small">В исходном файле тип «Доход» указан у '+(this.data.imports||[]).filter(x=>String(x.raw?.type||'').trim().toLocaleLowerCase('ru-RU')==='доход').length+' строк. Ниже выберите, на какой счёт LifeGraph зачислять каждую группу исходных записей. Предложенные значения основаны на уже проведённых строках; проверьте их перед проведением.</p>'+fields+'<div id="finIncomeMapError" class="fin-negative small" role="alert"></div><div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="finIncomeMapConfirm">Провести '+pending.length+' доходных строк</button></div>');
+      const confirm=$('#finIncomeMapConfirm'),error=$('#finIncomeMapError');
+      confirm.onclick=async()=>{
+        const account_map={};
+        for(let i=0;i<groups.length;i++){
+          const select=$('#modal [data-income-account="'+i+'"]');
+          if(!select?.value){error.textContent='Не выбран счёт для «'+groups[i].label+'».';return;}
+          account_map[groups[i].label]=select.value;
+        }
+        confirm.disabled=true;error.textContent='';
         try{
-          const result=await api('/resolve_income',{});
+          const result=await api('/resolve_income',{account_map});
           if(!await this.load())throw Error(this.error||'Не удалось обновить финансовые данные.');
           this.review();
-          toast('Проведено доходных поступлений: '+result.processed+'. Не удалось автоматически сопоставить: '+result.skipped+'.');
-        }catch(e){if(resolveIncome.isConnected){$('#finError').textContent=e.message;resolveIncome.disabled=false;}else toast(e.message,'bad');}
+          const skippedText=result.skipped?'; осталось без проведения: '+result.skipped+' ('+Object.entries(result.skipped_by_account||{}).map(([k,v])=>k+': '+v).join(', ')+')':'';
+          toast('Проведено доходных поступлений: '+result.processed+skippedText+'.');
+        }catch(e){error.textContent=e.message;confirm.disabled=false;}
       };
+    },
+    review(){
+      const pending=this.pending(),incomeRows=(this.data.imports||[]).filter(x=>String(x.raw?.type||'').trim().toLocaleLowerCase('ru-RU')==='доход');
+      const pendingIncome=this.pendingIncome().length,postedIncome=incomeRows.filter(x=>x.operation_id).length;
+      UI.open('<h3>Исходные строки финансового импорта</h3><p class="muted small">Все исходные строки сохранены. Доходные строки можно провести группами после явного сопоставления исходных счетов со счетами LifeGraph.</p><div class="card" style="margin:8px 0"><b>Доходы из импорта</b><div class="fin-stats"><div><small>Всего в источнике</small><b>'+incomeRows.length+'</b></div><div><small>Уже проведено</small><b>'+postedIncome+'</b></div><div><small>Ожидает проведения</small><b>'+pendingIncome+'</b></div></div><button class="btn primary sm" id="finResolveIncome" '+(!pendingIncome?'disabled':'')+'>Сопоставить счета и провести доходы ('+pendingIncome+')</button></div><label class="fld"><span>Показать</span><select id="finReviewMode" class="inp"><option value="pending">Требуют сверки ('+pending.length+')</option><option value="all">Все исходные строки ('+(this.data.imports||[]).length+')</option></select></label><input id="finReviewQuery" class="inp" placeholder="Поиск по дате, категории, сумме или описанию"><div id="finReviewList" class="fin-review-list"></div><div class="actions"><button class="btn" data-close>Закрыть</button></div>');
+      const mode=$('#finReviewMode'),query=$('#finReviewQuery'),list=$('#finReviewList');
+      const resolveIncome=$('#finResolveIncome');
+      if(resolveIncome)resolveIncome.onclick=()=>this.mapAndPostIncome();
       const render=()=>{const q=norm(query.value);const rows=(mode.value==='all'?this.data.imports:pending).filter(x=>!q||norm([x.row_number,x.raw.date,x.raw.category,x.raw.note,x.raw.type,x.raw.account,x.raw.amount==null?'':decimal(x.raw.amount)].join(' ')).includes(q));
         list.innerHTML=rows.map(x=>'<button class="fin-op" type="button" data-row-id="'+esc(x.id)+'"><span class="fin-op-name"><b>Строка '+x.row_number+' · '+esc(x.raw.date||'без даты')+' · '+esc(x.raw.type||'без типа')+'</b><small>'+esc([x.raw.account,x.raw.category,x.raw.note].filter(Boolean).join(' · '))+'</small><small>'+esc(x.reason||(this.data.operations.some(o=>o.id===x.operation_id)?'Проведено':'Операция удалена, источник сохранён'))+'</small></span><strong>'+esc(x.raw.amount==null?'—':money(x.raw.amount))+'</strong></button>').join('')||'<p class="muted small">Нет строк</p>';};
       mode.onchange=render;query.oninput=render;list.onclick=e=>{const el=e.target.closest('[data-row-id]');if(!el)return;const x=get(this.data.imports,el.dataset.rowId);if(!x)return;const op=get(this.data.operations,x.operation_id);if(op)return this.editOperation(op);if(pending.includes(x))this.chooseResolution(x);};render();
