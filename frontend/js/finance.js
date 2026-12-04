@@ -100,7 +100,7 @@ const Finance = (() => {
         '<div class="muted small">Бюджет задаётся отдельно на каждый месяц и категорию расходов. Категории без заданного плана не входят в общий план.</div></section>';
     },
     settingsHtml(){
-      return '<div class="card fin-settings"><h3 data-lg-icon="finance">Учёт финансов</h3><div class="small muted">Настройки отображения финансового плагина. Они сохраняются отдельно на этом устройстве.</div><label class="chk"><input type="checkbox" id="finShowArchivedAccounts" '+(this.showArchivedAccounts?'checked':'')+'> Показывать архивные счета</label><div class="small muted">Архивные счета скрыты в основном списке. Включите показ, чтобы открыть или восстановить счёт.</div><label class="chk"><input type="checkbox" id="finShowArchivedCategories" '+(this.showArchivedCategories?'checked':'')+'> Показывать архивные категории</label><div class="small muted">Архивные категории скрыты в списках и фильтрах по умолчанию.</div></div>';
+      return '<div class="card fin-settings"><h3 data-lg-icon="finance">Учёт финансов</h3><div class="small muted">Настройки отображения финансового плагина. Они сохраняются отдельно на этом устройстве.</div><label class="chk"><input type="checkbox" id="finShowArchivedAccounts" '+(this.showArchivedAccounts?'checked':'')+'> Показывать архивные счета</label><div class="small muted">Архивные счета скрыты в основном списке. Включите показ, чтобы открыть или восстановить счёт.</div><label class="chk"><input type="checkbox" id="finShowArchivedCategories" '+(this.showArchivedCategories?'checked':'')+'> Показывать архивные категории</label><div class="small muted">Показывать или скрывать можно только категории из утверждённого списка. Другие названия не появляются в выборе.</div></div>';
     },
     analyticsHtml(){
       const all=this.data.operations,year=this.month.slice(0,4);
@@ -261,7 +261,8 @@ const Finance = (() => {
           const result=await api('/resolve_income',{account_map});
           if(!await this.load())throw Error(this.error||'Не удалось обновить финансовые данные.');
           this.review();
-          const skippedText=result.skipped?'; осталось без проведения: '+result.skipped+' ('+Object.entries(result.skipped_by_account||{}).map(([k,v])=>k+': '+v).join(', ')+')':'';
+          const skippedParts=[...Object.entries(result.skipped_by_account||{}).map(([k,v])=>k+': '+v+' (счёт)'),...Object.entries(result.skipped_by_category||{}).map(([k,v])=>k+': '+v+' (категория)')];
+          const skippedText=result.skipped?'; осталось без проведения: '+result.skipped+(skippedParts.length?' ('+skippedParts.join(', ')+')':''):'';
           toast('Проведено доходных поступлений: '+result.processed+skippedText+'.');
         }catch(e){error.textContent=e.message;confirm.disabled=false;}
       };
