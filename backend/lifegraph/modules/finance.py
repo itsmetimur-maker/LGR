@@ -434,9 +434,29 @@ def resolve_income_batch(conn):
             skipped += 1
             continue
         account_name = str(raw.get("account", "")).strip().casefold()
-        accounts = [dict(r) for r in conn.execute(
-            "SELECT * FROM finance_accounts WHERE archived=0"
-        ) if r["name"].strip().casefold() == account_name]
+        # Prefer the source-account mapping already demonstrated by posted
+        # rows from this same import batch. The raw workbook label (for example
+        # "Карта 3") need not equal the LifeGraph account name ("Альфа").
+        mapped_ids = set()
+        linked = conn.execute(
+            "SELECT raw,operation_id FROM finance_import_rows "
+            "WHERE source=? AND operation_id IS NOT NULL",
+            (item["source"],),
+        ).fetchall()
+        for linked_row in linked:
+            linked_raw = json.loads(linked_row["raw"])
+            if str(linked_raw.get("account", "")).strip().casefold() != account_name:
+                continue
+            linked_operation = row(conn, TABLES[2], linked_row["operation_id"])
+            if linked_operation:
+                mapped_ids.add(linked_operation["account_id"])
+        if len(mapped_ids) == 1:
+            accounts = [row(conn, TABLES[0], next(iter(mapped_ids)))]
+            accounts = [a for a in accounts if a and not a["archived"]]
+        else:
+            accounts = [dict(r) for r in conn.execute(
+                "SELECT * FROM finance_accounts WHERE archived=0"
+            ) if r["name"].strip().casefold() == account_name]
         if len(accounts) != 1:
             skipped += 1
             continue
