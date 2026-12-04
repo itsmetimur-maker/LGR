@@ -23,7 +23,7 @@ const Finance = (() => {
     const data=await res.json().catch(()=>({}));if(!res.ok)throw Error(data.error||data.detail||('HTTP '+res.status));return data;
   };
   const F={
-    data:empty(),loaded:false,busy:null,error:'',month:todayISO().slice(0,7),account:'',kind:'',category:'',query:'',
+    data:empty(),loaded:false,busy:null,error:'',month:todayISO().slice(0,7),account:'',kind:'',category:'',query:'',dateFrom:'',dateTo:'',
     showArchivedAccounts:(()=>{try{return localStorage.getItem('lgr.finance.showArchivedAccounts')==='1';}catch(e){return false;}})(),
     view:{title:'Учёт финансов',toolbar(){return '<div class="row wrap"><button class="btn sm" data-fin="reload">Обновить</button><button class="btn sm" data-fin="csv">Операции CSV</button><button class="btn sm" data-fin="json">Финансы JSON</button><button class="btn sm" data-fin="import">Импорт истории</button></div>';},render(){return F.render();},after(){F.bind();}},
     settingsHtml(){
@@ -54,16 +54,31 @@ const Finance = (() => {
     categoryName(key){return get(this.data.categories,key)?.name||'—';},
     title(x){return x.kind==='transfer'?this.accountName(x.account_id)+' → '+this.accountName(x.target_id):this.categoryName(x.category_id);},
     monthRows(){return this.data.operations.filter(x=>x.date.startsWith(this.month+'-'));},
-    filtered(){const q=norm(this.query);return this.monthRows().filter(x=>(!this.kind||x.kind===this.kind)&&(!this.account||x.account_id===this.account||x.target_id===this.account)&&(!this.category||x.category_id===this.category)&&(!q||norm([this.title(x),x.note,KIND[x.kind],x.date,decimal(x.amount),this.accountName(x.account_id),D.node(x.node_id)?.title].join(' ')).includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||b.sequence-a.sequence||b.id.localeCompare(a.id));},
-    rows(){return this.filtered().map(x=>{
-      const after=value=>value==null?'—':money(value);
-      const sourceAfter=this.known(x.account_id)?x.balance_after:null;
-      const targetAfter=x.kind==='transfer'&&this.known(x.target_id)?x.target_balance_after:null;
-      const balanceLine=x.kind==='transfer'
-        ?'<small class="fin-op-balance">После перевода: '+esc(this.accountName(x.account_id))+' — '+esc(after(sourceAfter))+' · '+esc(this.accountName(x.target_id))+' — '+esc(after(targetAfter))+'</small>'
-        :'<small class="fin-op-balance">Остаток после операции: '+esc(after(sourceAfter))+'</small>';
-      return '<button type="button" class="fin-op" data-fin="operation" data-id="'+esc(x.id)+'"><time>'+esc(x.date.slice(8)+'.'+x.date.slice(5,7))+'</time><span class="fin-op-name"><b>'+esc(this.title(x))+'</b><small>'+esc(x.kind==='transfer'?'Перевод':this.accountName(x.account_id))+(x.note?' · '+esc(x.note):'')+(x.node_id?' · '+esc(D.node(x.node_id)?.title||'Связанный элемент'):'')+'</small>'+balanceLine+'</span><strong class="'+(x.kind==='income'?'fin-positive':x.kind==='expense'?'fin-negative':'')+'">'+esc(x.kind==='transfer'?money(x.amount):money(x.kind==='expense'?-integer(x.amount):integer(x.amount),true))+'</strong>'+LGRIcons.glyph('edit','lg-glyph lg-glyph-small')+'</button>';
-    }).join('')||'<div class="empty">Нет операций за выбранный период</div>';},
+    filtered(){
+      if(this.dateFrom&&this.dateTo&&this.dateFrom>this.dateTo)return [];
+      const q=norm(this.query);
+      return this.data.operations.filter(x=>
+        (!this.dateFrom||x.date>=this.dateFrom)&&
+        (!this.dateTo||x.date<=this.dateTo)&&
+        (!this.kind||x.kind===this.kind)&&
+        (!this.account||x.account_id===this.account||x.target_id===this.account)&&
+        (!this.category||x.category_id===this.category)&&
+        (!q||norm([this.title(x),x.note,KIND[x.kind],x.date,decimal(x.amount),this.accountName(x.account_id),D.node(x.node_id)?.title].join(' ')).includes(q))
+      ).sort((a,b)=>b.date.localeCompare(a.date)||b.sequence-a.sequence||b.id.localeCompare(a.id));
+    },
+    rows(){
+      if(this.dateFrom&&this.dateTo&&this.dateFrom>this.dateTo)
+        return '<div class="empty">Начальная дата периода позже конечной. Исправьте границы периода.</div>';
+      return this.filtered().map(x=>{
+        const after=value=>value==null?'—':money(value);
+        const sourceAfter=this.known(x.account_id)?x.balance_after:null;
+        const targetAfter=x.kind==='transfer'&&this.known(x.target_id)?x.target_balance_after:null;
+        const balanceLine=x.kind==='transfer'
+          ?'<small class="fin-op-balance">После перевода: '+esc(this.accountName(x.account_id))+' — '+esc(after(sourceAfter))+' · '+esc(this.accountName(x.target_id))+' — '+esc(after(targetAfter))+'</small>'
+          :'<small class="fin-op-balance">Остаток после операции: '+esc(after(sourceAfter))+'</small>';
+        return '<button type="button" class="fin-op" data-fin="operation" data-id="'+esc(x.id)+'"><time>'+esc(x.date.slice(8)+'.'+esc(x.date.slice(5,7))+'</time><span class="fin-op-name"><b>'+esc(this.title(x))+'</b><small>'+esc(x.kind==='transfer'?'Перевод':this.accountName(x.account_id))+(x.note?' · '+esc(x.note):'')+(x.node_id?' · '+esc(D.node(x.node_id)?.title||'Связанный элемент'):'')+'</small>'+balanceLine+'</span><strong class="'+(x.kind==='income'?'fin-positive':x.kind==='expense'?'fin-negative':'')+'">'+esc(x.kind==='transfer'?money(x.amount):money(x.kind==='expense'?-integer(x.amount):integer(x.amount),true))+'</strong>'+LGRIcons.glyph('edit','lg-glyph lg-glyph-small')+'</button>';
+      }).join('')||'<div class="empty">Нет операций за выбранный период</div>';
+    },
     render(){
       if(!Store.server||Store.memoryOnly)return '<div class="empty">Финансовый модуль доступен только в режиме локального сервера.</div>';
       if(!this.loaded)return '<div class="card"><p>'+esc(this.error||'Загрузка финансов…')+'</p><button class="btn" data-fin="reload">Повторить</button></div>';
@@ -81,18 +96,18 @@ const Finance = (() => {
       return '<div class="fin-workspace">'+(this.error?'<div class="card fin-negative">'+esc(this.error)+' · <button class="btn sm" data-fin="reload">Повторить</button></div>':'')+
         '<div class="card fin-summary"><div class="row wrap"><h3 data-lg-icon="finance" style="flex:1;margin:0">Текущий остаток · RUB</h3><input class="inp sm" type="month" id="finMonth" aria-label="Месяц" value="'+esc(this.month)+'"></div>'+summary+'<div class="fin-stats"><div><small>Учтённые доходы за месяц</small><b class="fin-positive">'+money(income,true)+'</b></div><div><small>Учтённые расходы за месяц</small><b class="fin-negative">'+money(-expenses)+'</b></div><div><small>Разница учтённых операций</small><b>'+money(income-expenses,true)+'</b></div></div><div class="row wrap">'+['expense','income','transfer'].map(k=>'<button class="btn '+(k==='expense'?'primary':'')+'" data-fin="new-op" data-kind="'+k+'" '+(!a.some(x=>!x.archived)||(k==='transfer'&&a.filter(x=>!x.archived).length<2)?'disabled':'')+'>+ '+KIND[k]+'</button>').join('')+'</div></div>'+
         '<div class="fin-columns"><div class="card"><h3 data-lg-icon="finance">Счета <button class="btn sm" style="margin-left:auto" data-fin="account">+ Счёт</button></h3>'+accountRows+'<details style="margin-top:12px"><summary>Категории</summary><div class="fin-categories">'+categoryRows+'<div class="row wrap" style="margin-top:10px"><button class="btn sm" data-fin="new-category" data-kind="expense">+ Расход</button><button class="btn sm" data-fin="new-category" data-kind="income">+ Доход</button></div></div></details><div class="section-title">Расходы по категориям</div>'+ (expBy.map(x=>'<div class="fin-breakdown"><div class="row"><span>'+esc(x.cat.name)+'</span><b>'+money(x.amount)+'</b></div><div class="bar"><i style="width:'+Number(x.amount*1000n/expenses)/10+'%;background:var(--bad)"></i></div></div>').join('')||'<div class="muted small">Расходов нет</div>')+'</div>'+
-        '<div class="card"><h3 data-lg-icon="history">Операции</h3><div class="fin-filters"><input class="inp" id="finQuery" placeholder="Поиск по операциям" value="'+esc(this.query)+'"><select class="inp sm" id="finAccount" aria-label="Счёт">'+options(a,this.account,'Все счета')+'</select><select class="inp sm" id="finKind" aria-label="Вид операции"><option value="">Все виды</option>'+Object.entries(KIND).map(([k,n])=>'<option value="'+k+'" '+(this.kind===k?'selected':'')+'>'+n+'</option>').join('')+'</select><select class="inp sm" id="finCategory" aria-label="Категория">'+options(c,this.category,'Все категории')+'</select></div><div id="finOperations">'+this.rows()+'</div></div></div>'+review+'</div>';
+        '<div class="card"><h3 data-lg-icon="history">Операции</h3><div class="fin-filters"><input class="inp" id="finQuery" placeholder="Поиск по операциям" value="'+esc(this.query)+'"><select class="inp sm" id="finAccount" aria-label="Счёт">'+options(a,this.account,'Все счета')+'</select><select class="inp sm" id="finKind" aria-label="Вид операции"><option value="">Все виды</option>'+Object.entries(KIND).map(([k,n])=>'<option value="'+k+'" '+(this.kind===k?'selected':'')+'>'+n+'</option>').join('')+'</select><select class="inp sm" id="finCategory" aria-label="Категория">'+options(c,this.category,'Все категории')+'</select></div><div class="fin-period-filter"><label class="fld"><span>Дата с</span><input class="inp sm" type="date" id="finDateFrom" value="'+esc(this.dateFrom)+'"></label><label class="fld"><span>Дата по</span><input class="inp sm" type="date" id="finDateTo" value="'+esc(this.dateTo)+'"></label><button type="button" class="btn sm" data-fin="clear-period" '+(!this.dateFrom&&!this.dateTo?'disabled':'')+'>Сбросить период</button></div><div id="finOperations">'+this.rows()+'</div></div></div>'+review+'</div>';
     },
     bind(){
       const root=$('#view');if(!root)return;
       // Use a single delegate on the persistent view, gated by the module.
       root.onclick=e=>{if(App.view!=='finance')return;const el=e.target.closest('[data-fin]');if(!el)return;this.handle(el.dataset);};
-      const controls={finMonth:'month',finAccount:'account',finKind:'kind',finCategory:'category'};
+      const controls={finMonth:'month',finAccount:'account',finKind:'kind',finCategory:'category',finDateFrom:'dateFrom',finDateTo:'dateTo'};
       for(const [key,field] of Object.entries(controls)){const el=$('#'+key);if(el)el.onchange=()=>{if(field==='month'&&!el.value)return;this[field]=el.value;App.renderView();};}
       const main=$('#finMainAccount');if(main)main.onchange=()=>{if(main.value){this.setMain(main.value);App.renderView();}};
       const q=$('#finQuery');if(q)q.oninput=()=>{this.query=q.value;$('#finOperations').innerHTML=this.rows();};
     },
-    handle(d){if(d.fin==='reconcile')return this.editBalance(get(this.data.accounts,d.id));if(d.fin==='review')return this.review();if(d.fin==='reload')return this.load();if(d.fin==='account')return this.editAccount(get(this.data.accounts,d.id));if(d.fin==='category'||d.fin==='new-category')return this.editCategory(get(this.data.categories,d.id),d.kind);if(d.fin==='new-op'||d.fin==='operation')return this.editOperation(get(this.data.operations,d.id),d.kind);},
+    handle(d){if(d.fin==='reconcile')return this.editBalance(get(this.data.accounts,d.id));if(d.fin==='review')return this.review();if(d.fin==='reload')return this.load();if(d.fin==='clear-period'){this.dateFrom='';this.dateTo='';return App.renderView();}if(d.fin==='account')return this.editAccount(get(this.data.accounts,d.id));if(d.fin==='category'||d.fin==='new-category')return this.editCategory(get(this.data.categories,d.id),d.kind);if(d.fin==='new-op'||d.fin==='operation')return this.editOperation(get(this.data.operations,d.id),d.kind);},
     async save(kind,payload,button,error){
       button.disabled=true;error.textContent='';
       try{await api('/'+kind,payload);if(button.isConnected)UI.close();if(this.busy)await this.busy;await this.load();toast('Финансовые данные сохранены');}

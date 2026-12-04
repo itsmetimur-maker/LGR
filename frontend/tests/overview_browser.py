@@ -109,7 +109,32 @@ with tempfile.TemporaryDirectory() as work:
             assert saved.value.status==200, saved.value.text()
             expect(page.locator('#finOperations')).to_contain_text("Финансовая проверка")
             expect(page.locator('#finOperations')).to_contain_text("Остаток после операции: 975,15 ₽")
-            operation_state=api("modules/finance")["operations"][0]
+            # Operations can be filtered by an independent arbitrary date interval.
+            today_date=datetime.date.fromisoformat(today)
+            before_date=(today_date-datetime.timedelta(days=30)).isoformat()
+            range_start=(today_date-datetime.timedelta(days=20)).isoformat()
+            range_end=(today_date-datetime.timedelta(days=10)).isoformat()
+            after_date=(today_date-datetime.timedelta(days=5)).isoformat()
+            for ident,date,note in (
+                ("period_before",before_date,"До периода"),
+                ("period_inside",range_start,"В периоде"),
+                ("period_after",after_date,"После периода"),
+            ):
+                api("modules/finance/operations",{
+                    "id":ident,"date":date,"kind":"expense","amount":100,
+                    "account_id":main_account_id,"category_id":"default_food","note":note,
+                })
+            page.locator('#toolbar [data-fin="reload"]').click()
+            page.locator('#finDateFrom').fill(range_start)
+            page.locator('#finDateTo').fill(range_end)
+            expect(page.locator('#finOperations')).to_contain_text("В периоде")
+            expect(page.locator('#finOperations')).not_to_contain_text("До периода")
+            expect(page.locator('#finOperations')).not_to_contain_text("После периода")
+            page.locator('#view [data-fin="clear-period"]').click()
+            expect(page.locator('#finOperations')).to_contain_text("До периода")
+            expect(page.locator('#finOperations')).to_contain_text("После периода")
+            operation_state=api("modules/finance")["operations"]
+            operation_state=next(x for x in operation_state if x["note"]=="Финансовая проверка")
             assert operation_state["amount"]==2510
             assert operation_state["balance_after"]==97515
             assert api("modules/finance")["operations"][0]["node_id"]=="goal"
