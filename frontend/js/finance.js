@@ -35,6 +35,10 @@ const Finance = (() => {
       return this.busy;
     },
     pending(){return (this.data.imports||[]).filter(x=>!x.operation_id&&x.reason&&!x.reason.startsWith('Исключено: '));},
+    hasPendingForAccount(key){
+      const name=norm(get(this.data.accounts,key)?.name);
+      return !!name&&this.pending().some(x=>norm(x.raw?.account)===name);
+    },
     checkpoint(key){return get(this.data.reconciliations||[],key);},
     mainAccount(){
       const accounts=this.data.accounts.filter(a=>!a.archived);
@@ -43,7 +47,7 @@ const Finance = (() => {
     },
     setMain(key){try{localStorage.setItem('lgr.finance.mainAccount',key);}catch(e){}},
     known(key){
-      return !!this.checkpoint(key)||(!this.pending().length&&get(this.data.accounts,key)?.opening_verified!==0);
+      return !!this.checkpoint(key)||(!this.hasPendingForAccount(key)&&get(this.data.accounts,key)?.opening_verified!==0);
     },
     balance(key){
       const checkpoint=this.checkpoint(key),included=new Set(checkpoint?.included_ids||[]);

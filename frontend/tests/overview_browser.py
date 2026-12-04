@@ -62,9 +62,38 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#finOpening').fill("1000,25")
             page.locator('#finSave').click()
             expect(page.locator('.fin-account')).to_contain_text("Тестовая карта")
+            main_account_id = next(x["id"] for x in api("modules/finance")["accounts"] if x["name"]=="Тестовая карта")
+            # An unresolved imported row for another account must not hide this account's balance.
+            api("modules/finance/accounts", {
+                "id":"pending_cash","name":"Тестовые наличные","opening":250000,"archived":False,
+            })
+            # An account with an unverified opening balance must remain hidden without any pending row.
+            api("modules/finance/accounts", {
+                "id":"unverified_account","name":"Неподтверждённый счёт",
+                "opening":50000,"opening_verified":False,"archived":False,
+            })
+            api("modules/finance/import", {
+                "format":"lifegraph-finance-import","version":1,"currency":"RUB",
+                "source":"browser_pending_account",
+                "accounts":[{"id":"pending_cash","name":"Тестовые наличные"}],
+                "categories":[],
+                "rows":[{
+                    "raw":{"row":1,"date":today,"category":"Прочее","note":"Отложенная тестовая строка",
+                           "amount":1000,"type":"Расход","account":"Тестовые наличные"},
+                    "operation":None,"reason":"Тестовая строка требует уточнения",
+                }],
+            })
+            page.locator('#toolbar [data-fin="reload"]').click()
+            main_card = page.locator('.fin-account').filter(has_text="Тестовая карта")
+            pending_card = page.locator('.fin-account').filter(has_text="Тестовые наличные")
+            unverified_card = page.locator('.fin-account').filter(has_text="Неподтверждённый счёт")
+            expect(main_card.locator('b')).to_contain_text("1 000,25")
+            expect(page.locator('.fin-total')).to_contain_text("1 000,25")
+            expect(pending_card.locator('b')).to_have_text("—")
+            expect(unverified_card.locator('b')).to_have_text("—")
             page.locator('[data-fin="new-op"][data-kind="expense"]').click()
             page.locator('#finDate').fill(today)
-            page.locator('#finSource').select_option(api("modules/finance")["accounts"][0]["id"])
+            page.locator('#finSource').select_option(main_account_id)
             page.locator('#finAmount').fill("25,10")
             page.locator('#finCat').select_option("default_food")
             page.locator('#finNote').fill("Финансовая проверка")
