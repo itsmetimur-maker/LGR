@@ -247,7 +247,7 @@ def test_operation_balances_use_stable_day_order_and_transfers(tmp_path):
         book={"id":"book","date":date,"kind":"expense","amount":120_000,
               "account_id":"a","category_id":"rule_exp_pitanie","note":"Книга"}
         salary={"id":"salary","date":date,"kind":"income","amount":500_000,
-                "account_id":"a","category_id":"default_salary","note":"Доход"}
+                "account_id":"a","category_id":"rule_inc_korrektirovka","note":"Доход"}
         transfer={"id":"move","date":date,"kind":"transfer","amount":100_000,
                   "account_id":"a","target_id":"b","category_id":None,"note":"Перевод"}
         assert save("operations",book).status_code==200
@@ -267,7 +267,7 @@ def test_operation_balances_use_stable_day_order_and_transfers(tmp_path):
 
         # A newly recorded transaction on the same date follows the existing order.
         later={"id":"later","date":date,"kind":"expense","amount":50_000,
-               "account_id":"a","category_id":"default_food","note":"Позже"}
+               "account_id":"a","category_id":"rule_exp_pitanie","note":"Позже"}
         assert save("operations",later).status_code==200
         updated=c.get(url).json()
         rows={x["id"]:x for x in updated["operations"]}
