@@ -130,6 +130,50 @@ def test_finance_import_atomic_idempotent(tmp_path):
         assert c.post(url+"/resolve",json={"id":pending["id"],"operation":expense("unused",100)|{"date":raw["date"]}}).status_code==400
 
 
+
+def test_imported_income_rows_are_posted_from_source_type(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        rows=[]
+        for number,date,amount,note in (
+            (1,"2026-03-01",125000,"Поступление"),
+            (2,"2026-03-02",75000,"Корректировка остатка"),
+        ):
+            rows.append({"raw":{
+                "row":number,"date":date,"category":"Корректировка",
+                "note":note,"amount":amount,"type":"Доход","account":"Альфа",
+            },"operation":None,"reason":"Исходная строка помечена как доход"})
+        rows.append({"raw":{
+            "row":3,"date":"2026-03-03","category":"Продукты",
+            "note":"Покупка","amount":5000,"type":"Расход","account":"Альфа",
+        },"operation":None,"reason":"Ожидает отдельного разбора"})
+        payload={
+            "format":"lifegraph-finance-import","version":1,"currency":"RUB",
+            "source":"income-source-type-test",
+            "accounts":[account("alpha","Альфа")],"categories":[],"rows":rows,
+        }
+        imported=client.post(url+"/import",json=payload)
+        assert imported.status_code==200,imported.text
+        assert imported.json()=={"added":0,"pending":3,"skipped":0}
+
+        posted=client.post(url+"/resolve_income",json={})
+        assert posted.status_code==200,posted.text
+        assert posted.json()=={"processed":2,"skipped":0}
+
+        state=client.get(url).json()
+        assert len(state["operations"])==2
+        assert sum(x["amount"] for x in state["operations"])==200000
+        assert all(x["kind"]=="income" for x in state["operations"])
+        assert {x["note"] for x in state["operations"]}=={"Поступление","Корректировка остатка"}
+        category=next(x for x in state["categories"] if x["name"]=="Корректировка")
+        assert category["kind"]=="income"
+        assert state["accounts"][0]["current_balance"]==200000
+        pending=[x for x in state["imports"] if not x["operation_id"]]
+        assert len(pending)==1 and pending[0]["raw"]["type"]=="Расход"
+        assert client.post(url+"/resolve_income",json={}).json()=={"processed":0,"skipped":0}
+
+
 def test_operation_balances_use_stable_day_order_and_transfers(tmp_path):
     cfg=Config(tmp_path/"data")
     with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as c:
