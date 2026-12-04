@@ -235,10 +235,10 @@ def mutate(conn, kind, payload):
                   "opening_verified":flag(payload.get("opening_verified", old["opening_verified"] if old else 1))}
     elif kind == "categories":
         name = text(payload.get("name"),120,True)
-        duplicate = conn.execute(
-            "SELECT 1 FROM finance_categories WHERE trim(name)=trim(?) COLLATE NOCASE AND id<>? LIMIT 1",
-            (name, key),
-        ).fetchone()
+        duplicate = any(
+            item["id"] != key and item["name"].strip().casefold() == name.casefold()
+            for item in conn.execute("SELECT id,name FROM finance_categories")
+        )
         if duplicate:
             error("Категория с таким названием уже существует")
         # 'kind' remains only as a legacy storage field. A category is shared
