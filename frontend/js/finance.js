@@ -27,7 +27,7 @@ const Finance = (() => {
     showArchivedAccounts:(()=>{try{return localStorage.getItem('lgr.finance.showArchivedAccounts')==='1';}catch(e){return false;}})(),
     view:{title:'Учёт финансов',toolbar(){return '<div class="row wrap"><button class="btn sm" data-fin="reload">Обновить</button><button class="btn sm" data-fin="csv">Операции CSV</button><button class="btn sm" data-fin="json">Финансы JSON</button><button class="btn sm" data-fin="import">Импорт истории</button></div>';},render(){return F.render();},after(){F.bind();}},
     settingsHtml(){
-      return '<div class="card"><h3 data-lg-icon="finance">Учёт финансов</h3><label class="chk"><input type="checkbox" id="finShowArchivedAccounts" '+(this.showArchivedAccounts?'checked':'')+'> Показывать архивные счета в списке</label><div class="small muted">Архивные счета скрыты по умолчанию. Включите показ, чтобы открыть их, восстановить или удалить неиспользуемый счёт.</div></div>';
+      return '<div class="card"><h3 data-lg-icon="finance">Учёт финансов</h3><label class="chk"><input type="checkbox" id="finShowArchivedAccounts" '+(this.showArchivedAccounts?'checked':'')+'> Показывать архивные счета в списке</label><div class="small muted">Архивные счета скрыты по умолчанию. Включите показ, чтобы открыть их или восстановить. Настройка действует только в этом браузере.</div></div>';
     },
     async load(){
       if(this.busy)return this.busy;
