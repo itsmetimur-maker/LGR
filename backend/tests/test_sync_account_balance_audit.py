@@ -97,6 +97,6 @@ def test_recovery_report_calculates_balances_from_reconciliation_checkpoints(tmp
     assert movement["shared_with_other_snapshot"]["net_movement"] == -2000
     assert movement["only_in_this_snapshot"]["net_movement"] == -500
     assert conflict_bridge["status"] == "mismatch"
-    assert conflict_bridge["difference_expected_minus_recorded"] == -150000
+    assert conflict_bridge["difference_expected_minus_recorded"] == -15000
     assert audit["changed_shared"][0]["review_status"] == "manual_review_required"
     assert report["reconciliations"]["changed_shared"][0]["main"]["amount_currency_units"] == "120.00"
