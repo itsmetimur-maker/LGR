@@ -337,6 +337,171 @@ def finance_details(main_path: Path, conflict_path: Path):
         }
     return details
 
+
+def recovery_details(main_path: Path, conflict_path: Path):
+    """Build a local review plan with selected values; never modify either database."""
+    report = {
+        "notice": "Содержит финансовые значения и описания. Хранить локально; не отправлять в репозиторий.",
+        "automatic_merge_performed": False,
+        "decisions": "Все предложения являются кандидатами на проверку, не командами к объединению.",
+    }
+    with contextlib.closing(sqlite3.connect(main_path)) as main, \\
+         contextlib.closing(sqlite3.connect(conflict_path)) as conflict:
+        def table_map(conn, table):
+            cols = [row[1] for row in conn.execute("PRAGMA table_info(" + sql_name(table) + ")")]
+            if not cols:
+                return {}, []
+            rows = conn.execute("SELECT * FROM " + sql_name(table)).fetchall()
+            return ({row[0]: dict(zip(cols, row)) for row in rows}, cols)
+
+        def amount_text(value):
+            if value is None:
+                return None
+            value = int(value)
+            sign = "-" if value < 0 else ""
+            value = abs(value)
+            return f"{sign}{value // 100}.{value % 100:02d}"
+
+        def selected(row, fields):
+            if row is None:
+                return None
+            result = {}
+            for field in fields:
+                if field in row:
+                    value = row[field]
+                    if isinstance(value, bytes):
+                        value = safe_value(value)
+                    result[field] = value
+            if "amount" in result:
+                result["amount_currency_units"] = amount_text(result["amount"])
+            if "opening" in result:
+                result["opening_currency_units"] = amount_text(result["opening"])
+            return result
+
+        def compare(table, fields, label, name_maps=None):
+            left, _ = table_map(main, table)
+            right, _ = table_map(conflict, table)
+            only_left, only_right, changed = [], [], []
+            for ident in sorted(set(left) - set(right), key=str):
+                entry = {"id": ident, "main": selected(left[ident], fields),
+                         "review_status": "candidate_from_main_only"}
+                only_left.append(entry)
+            for ident in sorted(set(right) - set(left), key=str):
+                entry = {"id": ident, "conflict": selected(right[ident], fields),
+                         "review_status": "candidate_from_conflict_only"}
+                only_right.append(entry)
+            for ident in sorted(set(left) & set(right), key=str):
+                a, b = left[ident], right[ident]
+                changed_fields = [key for key in fields if key in a and key in b and a[key] != b[key]]
+                if changed_fields:
+                    changed.append({
+                        "id": ident,
+                        "changed_fields": changed_fields,
+                        "main": selected(a, fields),
+                        "conflict": selected(b, fields),
+                        "review_status": "manual_review_required",
+                    })
+            return {"only_main": only_left, "only_conflict": only_right, "changed_shared": changed}
+
+        # Resolve display names without exposing the unabridged database rows.
+        main_accounts, _ = table_map(main, "finance_accounts")
+        conflict_accounts, _ = table_map(conflict, "finance_accounts")
+        main_categories, _ = table_map(main, "finance_categories")
+        conflict_categories, _ = table_map(conflict, "finance_categories")
+        account_names = {
+            ident: row.get("name") for ident, row in {**conflict_accounts, **main_accounts}.items()
+        }
+        category_names = {
+            ident: row.get("name") for ident, row in {**conflict_categories, **main_categories}.items()
+        }
+
+        ops = compare("finance_operations",
+                      ["date", "kind", "amount", "account_id", "target_id",
+                       "category_id", "note", "node_id", "sequence"], "operations")
+        for side in ("only_main", "only_conflict", "changed_shared"):
+            for item in ops[side]:
+                record = item.get("main") or item.get("conflict")
+                if record is None:
+                    continue
+                record["account_name"] = account_names.get(record.get("account_id"))
+                record["target_account_name"] = account_names.get(record.get("target_id"))
+                record["category_name"] = category_names.get(record.get("category_id"))
+        report["operations"] = ops
+
+        imports = compare("finance_import_rows",
+                          ["source", "row_number", "operation_id", "reason"], "imports")
+        report["import_rows"] = imports
+
+        accounts = compare("finance_accounts",
+                           ["name", "account_type", "opening", "opening_verified",
+                            "archived", "revision"], "accounts")
+        report["accounts"] = accounts
+
+        categories = compare("finance_categories",
+                             ["name", "kind", "archived", "revision"], "categories")
+        report["categories"] = categories
+
+        budgets = compare("finance_budgets",
+                          ["period", "category_id", "amount", "revision"], "budgets")
+        for side in ("only_main", "only_conflict", "changed_shared"):
+            for item in budgets[side]:
+                for version in ("main", "conflict"):
+                    record = item.get(version)
+                    if record:
+                        record["category_name"] = category_names.get(record.get("category_id"))
+        report["budgets"] = budgets
+
+        nodes = compare("nodes",
+                        ["type", "title", "description", "tags", "importance",
+                         "status", "archived", "props"], "nodes")
+        report["nodes"] = nodes
+
+        edges = compare("edges",
+                        ["source", "target", "type", "weight", "comment", "origin"], "edges")
+        report["edges"] = edges
+
+        # Give each changed import row the selected operation metadata on both sides.
+        main_imports, _ = table_map(main, "finance_import_rows")
+        conflict_imports, _ = table_map(conflict, "finance_import_rows")
+        main_ops, _ = table_map(main, "finance_operations")
+        conflict_ops, _ = table_map(conflict, "finance_operations")
+        import_context = []
+        changed_ids = {
+            item["id"] for group in ("only_main", "only_conflict", "changed_shared")
+            for item in imports[group]
+        }
+        for ident in sorted(changed_ids, key=str):
+            a, b = main_imports.get(ident), conflict_imports.get(ident)
+            def linked(op_id, op_map, accounts_map, categories_map):
+                row = op_map.get(op_id) if op_id else None
+                if row is None:
+                    return None
+                return {
+                    "operation_id": op_id,
+                    "date": row.get("date"),
+                    "kind": row.get("kind"),
+                    "amount_currency_units": amount_text(row.get("amount")),
+                    "account_name": accounts_map.get(row.get("account_id"), {}).get("name"),
+                    "category_name": categories_map.get(row.get("category_id"), {}).get("name"),
+                    "note": row.get("note"),
+                }
+            import_context.append({
+                "import_row_id": ident,
+                "main": {
+                    "source": a.get("source"), "row_number": a.get("row_number"),
+                    "operation_id": a.get("operation_id"), "reason": a.get("reason"),
+                    "linked_operation": linked(a.get("operation_id"), main_ops, main_accounts, main_categories),
+                } if a else None,
+                "conflict": {
+                    "source": b.get("source"), "row_number": b.get("row_number"),
+                    "operation_id": b.get("operation_id"), "reason": b.get("reason"),
+                    "linked_operation": linked(b.get("operation_id"), conflict_ops, conflict_accounts, conflict_categories),
+                } if b else None,
+            })
+        report["import_row_operation_context"] = import_context
+
+    return report
+
 def decrypt_snapshot(path: Path, cipher, salt: bytes, dest: Path):
     file_salt, token, offset = sync._header(path)
     if file_salt != salt:
@@ -386,6 +551,7 @@ def main():
         conflict_meta = decrypt_snapshot(conflict_file, cipher, salt, conflict_db)
         report = compare_databases(main_db, conflict_db, main_file.name, conflict_file.name)
         report["finance_details"] = finance_details(main_db, conflict_db)
+        report["recovery_plan"] = recovery_details(main_db, conflict_db)
 
     final_hashes = {
         "main": sha256_file(main_file),
