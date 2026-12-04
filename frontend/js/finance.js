@@ -194,7 +194,7 @@ const Finance = (() => {
         resolveIncome.disabled=true;
         try{
           const result=await api('/resolve_income',{});
-          await this.load();
+          if(!await this.load())throw Error(this.error||'Не удалось обновить финансовые данные.');
           this.review();
           toast('Проведено доходных поступлений: '+result.processed+'. Не удалось автоматически сопоставить: '+result.skipped+'.');
         }catch(e){if(resolveIncome.isConnected){$('#finError').textContent=e.message;resolveIncome.disabled=false;}else toast(e.message,'bad');}
