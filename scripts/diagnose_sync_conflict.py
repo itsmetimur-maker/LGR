@@ -409,10 +409,12 @@ def recovery_details(main_path: Path, conflict_path: Path):
         main_categories, _ = table_map(main, "finance_categories")
         conflict_categories, _ = table_map(conflict, "finance_categories")
         account_names = {
-            ident: row.get("name") for ident, row in {**conflict_accounts, **main_accounts}.items()
+            "main": {ident: row.get("name") for ident, row in main_accounts.items()},
+            "conflict": {ident: row.get("name") for ident, row in conflict_accounts.items()},
         }
         category_names = {
-            ident: row.get("name") for ident, row in {**conflict_categories, **main_categories}.items()
+            "main": {ident: row.get("name") for ident, row in main_categories.items()},
+            "conflict": {ident: row.get("name") for ident, row in conflict_categories.items()},
         }
 
         ops = compare("finance_operations",
@@ -424,9 +426,9 @@ def recovery_details(main_path: Path, conflict_path: Path):
                     record = item.get(version)
                     if record is None:
                         continue
-                    record["account_name"] = account_names.get(record.get("account_id"))
-                    record["target_account_name"] = account_names.get(record.get("target_id"))
-                    record["category_name"] = category_names.get(record.get("category_id"))
+                    record["account_name"] = account_names[version].get(record.get("account_id"))
+                    record["target_account_name"] = account_names[version].get(record.get("target_id"))
+                    record["category_name"] = category_names[version].get(record.get("category_id"))
         report["operations"] = ops
 
         imports = compare("finance_import_rows",
@@ -449,7 +451,7 @@ def recovery_details(main_path: Path, conflict_path: Path):
                 for version in ("main", "conflict"):
                     record = item.get(version)
                     if record:
-                        record["category_name"] = category_names.get(record.get("category_id"))
+                        record["category_name"] = category_names[version].get(record.get("category_id"))
         report["budgets"] = budgets
 
         nodes = compare("nodes",
