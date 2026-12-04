@@ -33,18 +33,19 @@ def test_category_catalog_migration_merges_duplicates_and_preserves_links(tmp_pa
                 id TEXT PRIMARY KEY, category_id TEXT NOT NULL REFERENCES finance_categories(id)
             );
             INSERT INTO finance_categories VALUES
-                ('cat_exp','Питание','expense',0,'r1'),
-                ('cat_inc','Питание','income',0,'r2');
+                ('finc_old','Питание','expense',0,'r0'),
+                ('rule_exp_pitanie','Питание','expense',0,'r1'),
+                ('rule_inc_pitanie','Питание','income',0,'r2');
             INSERT INTO finance_operations VALUES
-                ('expense_op','cat_exp'),('income_op','cat_inc');
-            INSERT INTO finance_budgets VALUES ('budget','cat_inc');
+                ('expense_op','finc_old'),('income_op','rule_inc_pitanie');
+            INSERT INTO finance_budgets VALUES ('budget','rule_inc_pitanie');
         """)
         migration=Path(__file__).resolve().parents[1]/"lifegraph"/"migrations"/"015_finance_category_catalog.sql"
         conn.executescript("BEGIN;\n"+migration.read_text(encoding="utf-8")+"\nCOMMIT;")
         categories=conn.execute("SELECT id,name FROM finance_categories").fetchall()
-        assert categories==[("cat_exp","Питание")]
-        assert {row[0] for row in conn.execute("SELECT category_id FROM finance_operations")}=={"cat_exp"}
-        assert conn.execute("SELECT category_id FROM finance_budgets WHERE id='budget'").fetchone()[0]=="cat_exp"
+        assert categories==[("rule_exp_pitanie","Питание")]
+        assert {row[0] for row in conn.execute("SELECT category_id FROM finance_operations")}=={"rule_exp_pitanie"}
+        assert conn.execute("SELECT category_id FROM finance_budgets WHERE id='budget'").fetchone()[0]=="rule_exp_pitanie"
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute("INSERT INTO finance_categories VALUES ('duplicate','Питание','expense',0,'r3')")
     finally:
