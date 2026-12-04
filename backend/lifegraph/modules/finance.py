@@ -16,16 +16,6 @@ TABLES = ("finance_accounts", "finance_categories", "finance_operations", "finan
 KINDS = {"accounts": TABLES[0], "categories": TABLES[1], "operations": TABLES[2], "budgets": TABLES[5]}
 LIMIT = 10**12
 
-# Exact category whitelist from the workbook's data-validation source:
-# '1. Операции'!B2:B1285 -> '3. Аналитика'!A2:A20.
-ALLOWED_CATEGORY_NAMES = (
-    "Питание", "Дети", "Родители", "Бензин", "Бытовые расходы",
-    "Строительство", "Коммунальные расходы", "Одежда", "Красота и Здоровье",
-    "Дом. Животные", "Ремонт и обслуживание машин", "OZON",
-    "Развлечения и праздники, подарки", "Самообразование", "Связь и интернет",
-    "Услуги", "Вывод в наличные", "Наличные", "Корректировка",
-)
-ALLOWED_CATEGORY_SET = frozenset(ALLOWED_CATEGORY_NAMES)
 
 def error(message):
     raise ValidationError(message)
@@ -147,7 +137,14 @@ def ledger_calculations(accounts, operations, reconciliations, today=None):
 
 def state(conn):
     accounts = [dict(r) for r in conn.execute("SELECT * FROM finance_accounts ORDER BY id")]
-    categories = [{**dict(r), "allowed": r["name"] in ALLOWED_CATEGORY_SET} for r in conn.execute("SELECT * FROM finance_categories ORDER BY id")]
+    categories = [dict(r) for r in conn.execute("SELECT * FROM finance_categories ORDER BY name COLLATE NOCASE,id")]
+    for category in categories:
+        category["usage_count"] = conn.execute(
+            "SELECT COUNT(*) FROM finance_operations WHERE category_id=?", (category["id"],)
+        ).fetchone()[0]
+        category["budget_count"] = conn.execute(
+            "SELECT COUNT(*) FROM finance_budgets WHERE category_id=?", (category["id"],)
+        ).fetchone()[0]
     operations = [dict(r) for r in conn.execute("SELECT * FROM finance_operations")]
     imports = [{**dict(r), "raw":json.loads(r["raw"])}
                for r in conn.execute("SELECT * FROM finance_import_rows ORDER BY source,row_number")]
@@ -163,7 +160,7 @@ def state(conn):
             values.get(operation["target_id"]) if operation["kind"] == "transfer" else None
         )
     budgets = [dict(r) for r in conn.execute("SELECT * FROM finance_budgets ORDER BY period,category_id")]
-    return {"accounts":accounts,"categories":categories,"category_catalog":list(ALLOWED_CATEGORY_NAMES),
+    return {"accounts":accounts,"categories":categories,"category_catalog":categories,
             "operations":ordered,"imports":imports,"reconciliations":reconciliations,"budgets":budgets}
 
 def reference(conn, table, value, old=None):
@@ -173,12 +170,9 @@ def reference(conn, table, value, old=None):
     return item
 
 def validate(conn):
-    if conn.execute("""SELECT 1 FROM finance_operations o JOIN finance_categories c
-      ON c.id=o.category_id WHERE c.kind<>o.kind LIMIT 1""").fetchone():
-        error("Категория не соответствует виду финансовой операции")
-    if conn.execute("""SELECT 1 FROM finance_budgets b JOIN finance_categories c
-      ON c.id=b.category_id WHERE c.kind<>'expense' LIMIT 1""").fetchone():
-        error("Бюджет можно назначать только категории расходов")
+    # Categories are independent of operation type and can be used by both
+    # income and expense entries. Foreign keys protect all remaining links.
+    return None
 
 def mutate(conn, kind, payload):
     if kind == "reconcile":
@@ -196,12 +190,24 @@ def mutate(conn, kind, payload):
     old = row(conn, table, key)
     expected = payload.get("revision")
     if payload.get("delete") is True:
-        if kind not in ("operations", "accounts", "budgets"):
-            error("Категории нельзя удалять из истории")
+        if kind not in ("operations", "accounts", "budgets", "categories"):
+            error("Нельзя удалить этот тип финансовой записи")
         if not old:
             return {"deleted": key}
         if expected != old["revision"]:
             error("Запись изменилась. Обновите список перед удалением.")
+        if kind == "categories":
+            operation_count = conn.execute(
+                "SELECT COUNT(*) FROM finance_operations WHERE category_id=?", (key,)
+            ).fetchone()[0]
+            budget_count = conn.execute(
+                "SELECT COUNT(*) FROM finance_budgets WHERE category_id=?", (key,)
+            ).fetchone()[0]
+            if operation_count or budget_count:
+                reasons=[]
+                if operation_count: reasons.append("операций: "+str(operation_count))
+                if budget_count: reasons.append("бюджетов: "+str(budget_count))
+                error("Нельзя удалить используемую категорию ("+", ".join(reasons)+"). Переведите её в архив.")
         if kind == "accounts":
             operation_count = conn.execute(
                 "SELECT COUNT(*) FROM finance_operations WHERE account_id=? OR target_id=?",
@@ -228,19 +234,17 @@ def mutate(conn, kind, payload):
                   "account_type":account_type, "archived":flag(payload.get("archived",0)),
                   "opening_verified":flag(payload.get("opening_verified", old["opening_verified"] if old else 1))}
     elif kind == "categories":
-        k = payload.get("kind")
-        if k not in ("income","expense") or (old and old["kind"] != k):
-            error("Нельзя менять вид существующей категории")
         name = text(payload.get("name"),120,True)
-        if name not in ALLOWED_CATEGORY_SET:
-            error("Категории задаются только справочником «Правила проверки данных»")
         duplicate = conn.execute(
-            "SELECT 1 FROM finance_categories WHERE kind=? AND name=? AND id<>? LIMIT 1",
-            (k, name, key),
+            "SELECT 1 FROM finance_categories WHERE trim(name)=trim(?) COLLATE NOCASE AND id<>? LIMIT 1",
+            (name, key),
         ).fetchone()
         if duplicate:
-            error("Такая категория уже существует для этого вида операции")
-        fields = {"name":name, "kind":k,"archived":flag(payload.get("archived",0))}
+            error("Категория с таким названием уже существует")
+        # 'kind' remains only as a legacy storage field. A category is shared
+        # by income, expense and budget entries and is displayed only once.
+        legacy_kind = old["kind"] if old else "expense"
+        fields = {"name":name, "kind":legacy_kind,"archived":flag(payload.get("archived",0))}
     elif kind == "budgets":
         period = payload.get("period")
         try:
@@ -250,8 +254,6 @@ def mutate(conn, kind, payload):
         except ValueError:
             error("Укажите корректный месяц бюджета")
         category = reference(conn, TABLES[1], payload.get("category_id"), old.get("category_id") if old else None)
-        if category["kind"] != "expense" or category["name"] not in ALLOWED_CATEGORY_SET:
-            error("Бюджет можно назначать только категориям расходов из утверждённого справочника")
         planned = payload.get("amount")
         if type(planned) is not int or not 1 <= planned <= LIMIT:
             error("Сумма бюджета должна быть положительной")
@@ -275,10 +277,6 @@ def mutate(conn, kind, payload):
                 error("Для перевода нужны два разных счёта")
         else:
             c=reference(conn,TABLES[1],payload.get("category_id"),previous.get("category_id"))
-            if c["kind"]!=k:
-                error("Категория не соответствует виду операции")
-            if c["name"] not in ALLOWED_CATEGORY_SET and previous.get("category_id") != c["id"]:
-                error("Выберите категорию из справочника «Правила проверки данных»")
             category=c["id"]
         node=payload.get("node_id") or None
         if node is not None and not conn.execute("SELECT 1 FROM nodes WHERE id=?", (ident(node),)).fetchone():
@@ -384,19 +382,16 @@ def import_batch(conn, payload):
             if key in mapping:
                 error("Повторный идентификатор справочника")
             name=text(item.get("name"),120,True)
-            if kind=="categories" and name not in ALLOWED_CATEGORY_SET:
-                error("Категория «"+name+"» отсутствует в справочнике «Правила проверки данных»")
             old=row(conn,table,key)
             if old:
                 if old["archived"]:
                     error("Импортируемый счёт или категория в архиве")
-                if kind=="categories" and old["kind"]!=item.get("kind"):
-                    error("Тип категории изменился")
                 mapping[key]=key
                 continue
-            # Reuse an existing category of the same kind/name, never assume
-            # an existing account's opening balance is historical.
-            candidates=[dict(r) for r in conn.execute("SELECT * FROM "+table) if r["name"].strip().casefold()==name.casefold() and (kind=="accounts" or r["kind"]==item.get("kind"))]
+            # One category name maps to one ID regardless of income/expense.
+            # Account names remain a separate, stricter mapping.
+            candidates=[dict(r) for r in conn.execute("SELECT * FROM "+table)
+                        if r["name"].strip().casefold()==name.casefold()]
             if candidates:
                 if kind=="accounts" or len(candidates)!=1 or candidates[0]["archived"]:
                     error("Совпадение имени счёта или неоднозначная категория: "+name)
@@ -405,7 +400,7 @@ def import_batch(conn, payload):
             if kind=="accounts":
                 item={**item,"opening":0,"opening_verified":False,"archived":False}
             else:
-                item={**item,"archived":False}
+                item={**item,"kind":"expense","archived":False}
             mapping[key]=import_row(conn,kind,item)
     if payload.get("archive_unused_defaults") is True:
         defaults=("default_salary","default_other_income","default_food","default_home","default_transport","default_health","default_other_expense")
@@ -536,33 +531,30 @@ def resolve_income_batch(conn, payload):
             continue
 
         category_name = str(raw.get("category", "")).strip()
-        if category_name not in ALLOWED_CATEGORY_SET:
+        if not category_name:
             skipped += 1
-            label = category_name or "(категория не указана)"
+            label = "(категория не указана)"
             skipped_by_category[label] = skipped_by_category.get(label, 0) + 1
             continue
         category_key = category_name.casefold()
-        categories = [dict(r) for r in conn.execute(
-            "SELECT * FROM finance_categories WHERE kind='income' AND archived=0"
-        ) if r["name"].strip().casefold() == category_key]
-        if len(categories) > 1:
+        matches = [dict(r) for r in conn.execute("SELECT * FROM finance_categories")
+                   if r["name"].strip().casefold() == category_key]
+        if len(matches) > 1:
             skipped += 1
+            skipped_by_category[category_name] = skipped_by_category.get(category_name, 0) + 1
             continue
-        if categories:
-            category = categories[0]
-        else:
-            category_id = stable("fic_", "income:" + category_key)
-            existing = row(conn, TABLES[1], category_id)
-            if existing and (existing["kind"] != "income" or existing["archived"]):
+        if matches:
+            category = matches[0]
+            if category["archived"]:
                 skipped += 1
+                skipped_by_category[category_name] = skipped_by_category.get(category_name, 0) + 1
                 continue
-            if existing:
-                category = existing
-            else:
-                category = mutate(conn, "categories", {
-                    "id": category_id, "name": category_name,
-                    "kind": "income", "archived": False,
-                })
+        else:
+            category_id = stable("fic_", "category:" + category_key)
+            category = mutate(conn, "categories", {
+                "id": category_id, "name": category_name,
+                "archived": False,
+            })
         operation_id = stable("fop_", item["id"])
         if row(conn, TABLES[2], operation_id):
             skipped += 1
