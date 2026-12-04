@@ -201,8 +201,9 @@ const Finance = (() => {
         item?(b,e)=>{if(!window.confirm('Удалить план для категории «'+category.name+'» за '+this.month+'?'))return;this.save('budgets',{id:x.id,revision:x.revision,delete:true},b,e);}:null);
     },
     editCategory(item,kind='expense'){
-      const x=item||{id:id(),name:'',kind,archived:0};
-      this.modal(item?'Категория':'Новая категория','<div class="small muted">'+KIND[x.kind]+'</div><label class="fld"><span>Название</span><input id="finName" class="inp" maxlength="120" autofocus value="'+esc(x.name)+'"></label><label class="chk"><input type="checkbox" id="finArchived" '+(x.archived?'checked':'')+'> В архиве</label>',(b,e)=>this.save('categories',{...x,name:$('#finName').value,archived:$('#finArchived').checked},b,e));
+      if(!item||!item.allowed)return;
+      const x=item;
+      this.modal('Категория · '+x.name,'<div class="small muted">'+KIND[x.kind]+'</div><p><b>'+esc(x.name)+'</b></p><div class="muted small">Название задано справочником «Правила проверки данных» и не редактируется.</div><label class="chk"><input type="checkbox" id="finArchived" '+(x.archived?'checked':'')+'> В архиве</label>',(b,e)=>this.save('categories',{...x,name:x.name,archived:$('#finArchived').checked},b,e));
     },
     editOperation(item,kind='expense',rawRow=null){
       const raw=rawRow?.raw;
