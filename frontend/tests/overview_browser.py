@@ -166,7 +166,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#globalSearchResults .global-search-result').filter(has_text="Финансы")).to_be_visible()
             page.locator('#globalSearch').press("Escape")
             page.locator('[data-v="settings"].nav-item').click()
-            expect(page.locator(".fin-setting-category")).to_have_count(19)
+            expect(page.locator(".fin-setting-category:not(.archived)")).to_have_count(19)
             page.locator('[data-module-toggle="finance"]').uncheck()
             expect(page.locator('#moduleItems [data-v="finance"]')).to_have_count(0)
             assert len(api("modules/finance")["operations"])==2
