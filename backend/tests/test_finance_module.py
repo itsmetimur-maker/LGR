@@ -198,9 +198,9 @@ def test_imported_income_rows_are_posted_from_source_type(tmp_path):
         assert imported.status_code==200,imported.text
         assert imported.json()=={"added":1,"pending":3,"skipped":0}
 
-        posted=client.post(url+"/resolve_income",json={})
+        posted=client.post(url+"/resolve_income",json={"account_map":{"Карта 3":"alpha"}})
         assert posted.status_code==200,posted.text
-        assert posted.json()=={"processed":2,"skipped":0}
+        assert posted.json()=={"processed":2,"skipped":0,"skipped_by_account":{}}
 
         state=client.get(url).json()
         assert len(state["operations"])==3
@@ -212,7 +212,7 @@ def test_imported_income_rows_are_posted_from_source_type(tmp_path):
         assert state["accounts"][0]["current_balance"]==300000
         pending=[x for x in state["imports"] if not x["operation_id"]]
         assert len(pending)==1 and pending[0]["raw"]["type"]=="Расход"
-        assert client.post(url+"/resolve_income",json={}).json()=={"processed":0,"skipped":0}
+        assert client.post(url+"/resolve_income",json={"account_map":{"Карта 3":"alpha"}}).json()=={"processed":0,"skipped":0,"skipped_by_account":{}}
 
 
 def test_operation_balances_use_stable_day_order_and_transfers(tmp_path):
