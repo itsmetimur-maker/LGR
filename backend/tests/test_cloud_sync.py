@@ -962,6 +962,33 @@ def test_dropbox_conflict_copy_with_same_database_is_ignored_and_preserved(pair)
     assert conflict.read_bytes() == main.read_bytes()
 
 
+def test_dropbox_conflict_copy_with_same_id_but_different_encryption_is_rejected(pair):
+    import tempfile
+    from lifegraph import single_sync
+
+    a, _, folder = pair
+    put(a, "unchanged")
+    main = create_legacy_mutable_snapshot(a, folder)
+    conflict = folder / "lifegraph (Конфликтующая копия с компьютера TIMUR 2026-12-04).lgrsync"
+
+    version, salt, cipher, _ = single_sync.read_current(main, PASSWORD)
+    with tempfile.TemporaryDirectory() as tmp:
+        payload_path = Path(tmp) / "payload.db"
+        sync.load_payload(version, cipher, payload_path)
+        payload = payload_path.read_bytes()
+    # Fernet encryption is randomized: this has the same metadata and DB payload,
+    # but is not a byte-identical copy of the original snapshot.
+    conflict.write_bytes(sync._encode(cipher, salt, version["meta"], payload))
+
+    main_before, conflict_before = main.read_bytes(), conflict.read_bytes()
+    assert conflict_before != main_before
+    with pytest.raises(sync.SyncError, match="тот же ID"):
+        exchange(a, folder)
+    assert main.read_bytes() == main_before
+    assert conflict.read_bytes() == conflict_before
+    assert get(a)[0] == "unchanged"
+
+
 def test_dropbox_conflict_copy_with_different_database_is_reported_and_preserved(pair):
     import datetime as dt
     import hashlib
