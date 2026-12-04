@@ -185,13 +185,15 @@ def compare_databases(main_path: Path, conflict_path: Path, main_name: str, conf
 
             # Exact row differences must include key-only and changed-key rows;
             # if not, retain the inconsistency visibly rather than hiding it.
-            keyed_delta = (
-                item.get("primary_key_only_main_count", 0)
-                + item.get("primary_key_only_conflict_count", 0)
-            )
-            if main_pk and item["exact_only_main"] + item["exact_only_conflict"] < keyed_delta:
-                report["cross_check"]["all_exact_row_differences_reconciled"] = False
-                item["cross_check_warning"] = "Exact-row and primary-key comparisons do not reconcile."
+            if main_pk:
+                expected_main = item["primary_key_only_main_count"] + len(item["changed"])
+                expected_conflict = item["primary_key_only_conflict_count"] + len(item["changed"])
+                if (item["exact_only_main"] != expected_main
+                        or item["exact_only_conflict"] != expected_conflict):
+                    report["cross_check"]["all_exact_row_differences_reconciled"] = False
+                    item["cross_check_warning"] = (
+                        "Exact-row counts do not equal primary-key-only rows plus changed shared records."
+                    )
 
             if (item["exact_only_main"] or item["exact_only_conflict"] or item["changed"]
                     or item.get("schema_status")):
