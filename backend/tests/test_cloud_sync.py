@@ -56,9 +56,9 @@ def test_sequential_exchange_and_device_settings(pair):
     exchange(b, folder)
     exchange(a, folder)
     assert get(a) == get(b) == ("work next", b"\x00\xff")
-    assert len(list(folder.glob("*.lgrsync"))) == 1
+    assert len(list(folder.glob("*.lgrsync"))) == 2
     exchange(a, folder)
-    assert len(list(folder.glob("*.lgrsync"))) == 1
+    assert len(list(folder.glob("*.lgrsync"))) == 2
     assert list((a.data_dir / "sync-recovery").glob("*.db"))
     assert not list(folder.glob("*.db*"))
     for file in folder.glob("*.lgrsync"):
@@ -94,12 +94,12 @@ def test_concurrent_edits_preserve_branches(pair):
     put(a,"home change")
     put(b,"work change")
     exchange(a,folder)
-    before=(folder/"lifegraph.lgrsync").read_bytes()
+    before={p.name:p.read_bytes() for p in folder.glob("*.lgrsync")}
     with pytest.raises(sync.SyncError,match="вне записей"):
         exchange(b,folder)
     assert get(a)[0]=="home change" and get(b)[0]=="work change"
-    assert (folder/"lifegraph.lgrsync").read_bytes()==before
-    assert len(list(folder.glob("*.lgrsync")))==1
+    assert {p.name:p.read_bytes() for p in folder.glob("*.lgrsync")}==before
+    assert len(before)==2
 
 
 def test_same_day_records_merge_both_directions(pair):
@@ -129,7 +129,9 @@ def test_same_day_records_merge_both_directions(pair):
         with db.reader(cfg) as conn:
             assert {r["id"] for r in repo.list_inbox(conn)}=={"a","b","c","d"}
             assert all(r["nodeIds"]==["work"] for r in repo.list_inbox(conn))
-    assert [p.name for p in folder.glob("*.lgrsync")]==["lifegraph.lgrsync"]
+    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    assert len(versions)>=5 and len(heads)==1
+    assert all(p.name!="lifegraph.lgrsync" for p in folder.glob("*.lgrsync"))
 
 
 def test_conflicting_record_edit_is_not_overwritten(pair):
@@ -168,18 +170,23 @@ def test_wrong_password_and_corruption_do_not_replace_local(pair):
     assert get(b)[0] == "base"
 
 
-def test_stale_snapshot_blocks_transfer(pair):
+def test_stale_snapshot_history_blocks_transfer(pair,tmp_path):
     a,b,folder=pair
     put(a,"base")
     exchange(a,folder,initialize=True)
-    old=(folder/"lifegraph.lgrsync").read_bytes()
+    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    original=versions[heads[0]]["path"]
     exchange(b,folder)
     put(a,"next")
     exchange(a,folder)
     exchange(b,folder)
-    (folder/"lifegraph.lgrsync").write_bytes(old)
-    with pytest.raises(sync.SyncError,match="не продолжает"):
-        exchange(b,folder)
+    stale_folder=tmp_path/"stale-cloud"
+    stale_folder.mkdir()
+    (stale_folder/original.name).write_bytes(original.read_bytes())
+    before=sync.fingerprint(b.db_path)
+    with pytest.raises(sync.SyncError,match="исходная версия отсутствует"):
+        exchange(b,stale_folder)
+    assert sync.fingerprint(b.db_path)==before
     assert get(b)[0]=="next"
 
 
@@ -191,14 +198,16 @@ def test_legacy_history_conversion_preserves_files(pair):
     old=sync.publish(folder,a.db_path,logical,schema,None,cipher,salt,"home")
     sync.mark(a,old)
     exchange(a,folder)
-    assert (folder/"lifegraph.lgrsync").exists()
     assert (folder/(old["id"]+sync.EXT)).exists()
+    assert not (folder/"lifegraph.lgrsync").exists()
     exchange(b,folder)
     put(b,"updated")
     exchange(b,folder)
     exchange(a,folder)
     assert get(a)[0]=="updated"
-    assert len(list(folder.glob("*.lgrsync")))==2
+    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    assert len(versions)==2 and len(heads)==1
+    assert (folder/(old["id"]+sync.EXT)).exists()
 
 
 def test_local_lock_prevents_exchange_while_running(pair):
@@ -631,7 +640,7 @@ def test_first_connection_merges_independent_entries(pair):
             notes={x["id"]:x for x in repo.list_inbox(conn)}
             assert set(notes)=={"note-home","note-work"}
             assert notes["note-work"]["nodeIds"]==["work"]
-    assert len(list(folder.glob("*.lgrsync")))==1
+    assert len(list(folder.glob("*.lgrsync")))>=2
     assert len(list((b.data_dir/"sync-recovery").glob("*.db")))>=2
 
 
@@ -767,12 +776,116 @@ def test_initial_connection_ignores_edge_created_only(pair):
 
 
 
+def test_snapshots_are_immutable_unique_and_linked(pair):
+    a,b,folder=pair
+    put(a,"first")
+    exchange(a,folder,initialize=True)
+    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    first_id=heads[0]
+    first_path=versions[first_id]["path"]
+    first_bytes=first_path.read_bytes()
+    assert versions[first_id]["meta"]["parent"] is None
+    assert versions[first_id]["meta"]["immutableVersion"]==2
+
+    put(a,"second")
+    exchange(a,folder)
+    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    second_id=heads[0]
+    assert second_id!=first_id
+    assert versions[second_id]["meta"]["parent"]==first_id
+    assert first_path.read_bytes()==first_bytes
+    assert len(versions)==2
+
+    put(a,"third")
+    exchange(a,folder)
+    exchange(b,folder)
+    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    assert len(versions)==3 and len(heads)==1
+    assert versions[heads[0]]["meta"]["parent"]==second_id
+    assert first_path.read_bytes()==first_bytes
+    assert get(b)[0]=="third"
+    assert not (folder/"lifegraph.lgrsync").exists()
+
+
+def test_parallel_immutable_branches_are_preserved(pair,tmp_path):
+    import shutil
+    from lifegraph import single_sync
+
+    a,b,folder=pair
+    put(a,"base")
+    exchange(a,folder,initialize=True)
+    exchange(b,folder)
+    versions,heads,salt,cipher=sync.scan(folder,PASSWORD)
+    base=versions[heads[0]]
+    stale_folder=tmp_path/"stale-cache"
+    stale_folder.mkdir()
+    shutil.copy2(base["path"],stale_folder/base["path"].name)
+
+    put(a,"home branch")
+    exchange(a,folder)
+    put(b,"work branch")
+    local=tmp_path/"work-branch.db"
+    sync.snapshot(b.db_path,local)
+    logical,schema=sync.fingerprint(local)
+    branch=single_sync.publish(stale_folder,local,logical,schema,base["meta"],salt,cipher,"work")
+    branch_path=stale_folder/(branch["id"]+sync.EXT)
+    shared_branch=folder/branch_path.name
+    shutil.copy2(branch_path,shared_branch)
+
+    before=sync.fingerprint(a.db_path)
+    with pytest.raises(sync.SyncError,match="параллельные ветви"):
+        exchange(a,folder)
+    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    assert len(heads)==2
+    assert (folder/(branch["id"]+sync.EXT)).read_bytes()==branch_path.read_bytes()
+    assert sync.fingerprint(a.db_path)==before
+    assert get(a)[0]=="home branch"
+
+
+def test_partial_snapshot_transfer_blocks_without_replacing_local_database(pair):
+    import uuid
+
+    a,b,folder=pair
+    put(a,"complete")
+    exchange(a,folder,initialize=True)
+    exchange(b,folder)
+    before=sync.fingerprint(b.db_path)
+    partial=folder/(uuid.uuid4().hex+sync.EXT)
+    partial.write_bytes(b"LGRSYNC1-partial-upload")
+    with pytest.raises(sync.SyncError,match="Неполный заголовок"):
+        exchange(b,folder)
+    assert sync.fingerprint(b.db_path)==before
+    assert get(b)[0]=="complete"
+    assert partial.exists()
+
+
+def test_missing_baseline_snapshot_blocks_stale_cloud_view(pair,tmp_path):
+    a,b,folder=pair
+    put(a,"base")
+    exchange(a,folder,initialize=True)
+    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    original=versions[heads[0]]["path"]
+    exchange(b,folder)
+    put(a,"newer")
+    exchange(a,folder)
+    exchange(b,folder)
+    stale=tmp_path/"stale-dropbox-view"
+    stale.mkdir()
+    (stale/original.name).write_bytes(original.read_bytes())
+
+    before=sync.fingerprint(b.db_path)
+    with pytest.raises(sync.SyncError,match="исходная версия отсутствует"):
+        exchange(b,stale)
+    assert sync.fingerprint(b.db_path)==before
+    assert get(b)[0]=="newer"
+
+
 def test_dropbox_conflict_copy_with_same_database_is_ignored_and_preserved(pair):
     a, _, folder = pair
     put(a, "unchanged")
     exchange(a, folder, initialize=True)
-    main = folder / "lifegraph.lgrsync"
-    conflict = folder / "lifegraph (Конфликтующая копия с компьютера TIMUR 2026-12-04).lgrsync"
+    main = next(folder.glob("*.lgrsync"))
+    conflict = folder / (main.stem + " (Конфликтующая копия с компьютера TIMUR 2026-12-04).lgrsync")
     conflict.write_bytes(main.read_bytes())
 
     assert "Данные совпадают" in exchange(a, folder)
@@ -785,15 +898,15 @@ def test_dropbox_conflict_copy_with_different_database_is_reported_and_preserved
     import hashlib
     import uuid
     import tempfile
-    from lifegraph import single_sync
 
     a, _, folder = pair
     put(a, "main version")
     exchange(a, folder, initialize=True)
-    main = folder / "lifegraph.lgrsync"
+    versions, heads, salt, cipher = sync.scan(folder, PASSWORD)
+    version = versions[heads[0]]
+    main = version["path"]
     conflict = folder / "lifegraph (Конфликтующая копия с компьютера TIMUR 2026-12-04).lgrsync"
 
-    version, salt, cipher, _ = single_sync.read_current(main, PASSWORD)
     with tempfile.TemporaryDirectory() as tmp:
         altered = Path(tmp) / "altered.db"
         sync.load_payload(version, cipher, altered)
@@ -805,13 +918,14 @@ def test_dropbox_conflict_copy_with_different_database_is_reported_and_preserved
             conn.close()
         logical, schema = sync.fingerprint(altered)
         payload = altered.read_bytes()
-        meta = {**version["meta"], "id": uuid.uuid4().hex, "hash": logical, "schema": schema,
+        meta = {**version["meta"], "id": uuid.uuid4().hex, "parent": None,
+                "hash": logical, "schema": schema,
                 "payload": hashlib.sha256(payload).hexdigest(),
                 "created": dt.datetime.now(dt.timezone.utc).isoformat()}
         conflict.write_bytes(sync._encode(cipher, salt, meta, payload))
 
     main_before, conflict_before = main.read_bytes(), conflict.read_bytes()
-    with pytest.raises(sync.SyncError, match="cloud_sync_test"):
+    with pytest.raises(sync.SyncError, match="независимые исходные версии"):
         exchange(a, folder)
     assert main.read_bytes() == main_before
     assert conflict.read_bytes() == conflict_before
