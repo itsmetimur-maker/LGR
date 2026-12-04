@@ -11,9 +11,9 @@ import uuid
 from ..repo import ValidationError
 
 ID = "finance"
-MANIFEST = {"id": ID, "title": "Учёт финансов", "version": 1, "currency": "RUB"}
-TABLES = ("finance_accounts", "finance_categories", "finance_operations", "finance_import_rows", "finance_reconciliations")
-KINDS = {"accounts": TABLES[0], "categories": TABLES[1], "operations": TABLES[2]}
+MANIFEST = {"id": ID, "title": "Учёт финансов", "version": 2, "currency": "RUB"}
+TABLES = ("finance_accounts", "finance_categories", "finance_operations", "finance_import_rows", "finance_reconciliations", "finance_budgets")
+KINDS = {"accounts": TABLES[0], "categories": TABLES[1], "operations": TABLES[2], "budgets": TABLES[5]}
 LIMIT = 10**12
 
 def error(message):
@@ -151,8 +151,9 @@ def state(conn):
         operation["target_balance_after"] = (
             values.get(operation["target_id"]) if operation["kind"] == "transfer" else None
         )
+    budgets = [dict(r) for r in conn.execute("SELECT * FROM finance_budgets ORDER BY period,category_id")]
     return {"accounts":accounts,"categories":categories,"operations":ordered,
-            "imports":imports,"reconciliations":reconciliations}
+            "imports":imports,"reconciliations":reconciliations,"budgets":budgets}
 
 def reference(conn, table, value, old=None):
     item = row(conn, table, ident(value))
@@ -164,6 +165,9 @@ def validate(conn):
     if conn.execute("""SELECT 1 FROM finance_operations o JOIN finance_categories c
       ON c.id=o.category_id WHERE c.kind<>o.kind LIMIT 1""").fetchone():
         error("Категория не соответствует виду финансовой операции")
+    if conn.execute("""SELECT 1 FROM finance_budgets b JOIN finance_categories c
+      ON c.id=b.category_id WHERE c.kind<>'expense' LIMIT 1""").fetchone():
+        error("Бюджет можно назначать только категории расходов")
 
 def mutate(conn, kind, payload):
     if kind == "reconcile":
@@ -181,7 +185,7 @@ def mutate(conn, kind, payload):
     old = row(conn, table, key)
     expected = payload.get("revision")
     if payload.get("delete") is True:
-        if kind not in ("operations", "accounts"):
+        if kind not in ("operations", "accounts", "budgets"):
             error("Категории нельзя удалять из истории")
         if not old:
             return {"deleted": key}
@@ -206,14 +210,32 @@ def mutate(conn, kind, payload):
         conn.execute("DELETE FROM "+table+" WHERE id=?", (key,))
         return {"deleted": key}
     if kind == "accounts":
+        account_type = payload.get("account_type", old.get("account_type", "bank") if old else "bank")
+        if account_type not in ("cash","bank","deposit","investment","property","other"):
+            error("Неизвестное назначение счёта")
         fields = {"name":text(payload.get("name"),120,True), "opening":amount(payload.get("opening"),True),
-                  "archived":flag(payload.get("archived",0)),
+                  "account_type":account_type, "archived":flag(payload.get("archived",0)),
                   "opening_verified":flag(payload.get("opening_verified", old["opening_verified"] if old else 1))}
     elif kind == "categories":
         k = payload.get("kind")
         if k not in ("income","expense") or (old and old["kind"] != k):
             error("Нельзя менять вид существующей категории")
         fields = {"name":text(payload.get("name"),120,True), "kind":k,"archived":flag(payload.get("archived",0))}
+    elif kind == "budgets":
+        period = payload.get("period")
+        try:
+            if not isinstance(period,str) or not re.fullmatch(r"\\d{4}-(0[1-9]|1[0-2])",period):
+                raise ValueError()
+            dt.date.fromisoformat(period+"-01")
+        except ValueError:
+            error("Укажите корректный месяц бюджета")
+        category = reference(conn, TABLES[1], payload.get("category_id"), old.get("category_id") if old else None)
+        if category["kind"] != "expense":
+            error("Бюджет можно назначать только категории расходов")
+        planned = payload.get("amount")
+        if type(planned) is not int or not 1 <= planned <= LIMIT:
+            error("Сумма бюджета должна быть положительной")
+        fields = {"period":period,"category_id":category["id"],"amount":planned}
     else:
         k = payload.get("kind")
         if k not in ("income","expense","transfer"):
