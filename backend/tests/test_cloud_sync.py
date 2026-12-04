@@ -43,6 +43,39 @@ def exchange(cfg, folder, **kwargs):
         return sync.synchronize(cfg, folder, PASSWORD, cfg.data_dir.name, **kwargs)
 
 
+def create_legacy_mutable_snapshot(cfg, folder):
+    """Build a pre-upgrade fixed-name snapshot to exercise migration safeguards."""
+    import datetime as dt
+    import hashlib
+    import uuid
+    import tempfile
+
+    from lifegraph import single_sync
+
+    with tempfile.TemporaryDirectory() as tmp:
+        snapshot = Path(tmp) / "snapshot.db"
+        sync.snapshot(cfg.db_path, snapshot)
+        logical, schema = sync.fingerprint(snapshot)
+        _, _, salt, cipher = sync.scan(folder, PASSWORD)
+        payload = snapshot.read_bytes()
+        meta = {
+            "id": uuid.uuid4().hex,
+            "parent": None,
+            "single": 1,
+            "hash": logical,
+            "schema": schema,
+            "payload": hashlib.sha256(payload).hexdigest(),
+            "created": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "device": cfg.data_dir.name,
+            "ancestors": [],
+            "legacyHead": None,
+        }
+        path = folder / "lifegraph.lgrsync"
+        sync.atomic_bytes(path, sync._encode(cipher, salt, meta, payload))
+    sync.mark(cfg, meta)
+    return path
+
+
 def test_sequential_exchange_and_device_settings(pair):
     a, b, folder = pair
     put(a, "home first")
@@ -883,9 +916,8 @@ def test_missing_baseline_snapshot_blocks_stale_cloud_view(pair,tmp_path):
 def test_dropbox_conflict_copy_with_same_database_is_ignored_and_preserved(pair):
     a, _, folder = pair
     put(a, "unchanged")
-    exchange(a, folder, initialize=True)
-    main = next(folder.glob("*.lgrsync"))
-    conflict = folder / (main.stem + " (Конфликтующая копия с компьютера TIMUR 2026-12-04).lgrsync")
+    main = create_legacy_mutable_snapshot(a, folder)
+    conflict = folder / "lifegraph (Конфликтующая копия с компьютера TIMUR 2026-12-04).lgrsync"
     conflict.write_bytes(main.read_bytes())
 
     assert "Данные совпадают" in exchange(a, folder)
@@ -898,15 +930,14 @@ def test_dropbox_conflict_copy_with_different_database_is_reported_and_preserved
     import hashlib
     import uuid
     import tempfile
+    from lifegraph import single_sync
 
     a, _, folder = pair
     put(a, "main version")
-    exchange(a, folder, initialize=True)
-    versions, heads, salt, cipher = sync.scan(folder, PASSWORD)
-    version = versions[heads[0]]
-    main = version["path"]
+    main = create_legacy_mutable_snapshot(a, folder)
     conflict = folder / "lifegraph (Конфликтующая копия с компьютера TIMUR 2026-12-04).lgrsync"
 
+    version, salt, cipher, _ = single_sync.read_current(main, PASSWORD)
     with tempfile.TemporaryDirectory() as tmp:
         altered = Path(tmp) / "altered.db"
         sync.load_payload(version, cipher, altered)
@@ -918,14 +949,13 @@ def test_dropbox_conflict_copy_with_different_database_is_reported_and_preserved
             conn.close()
         logical, schema = sync.fingerprint(altered)
         payload = altered.read_bytes()
-        meta = {**version["meta"], "id": uuid.uuid4().hex, "parent": None,
-                "hash": logical, "schema": schema,
+        meta = {**version["meta"], "id": uuid.uuid4().hex, "hash": logical, "schema": schema,
                 "payload": hashlib.sha256(payload).hexdigest(),
                 "created": dt.datetime.now(dt.timezone.utc).isoformat()}
         conflict.write_bytes(sync._encode(cipher, salt, meta, payload))
 
     main_before, conflict_before = main.read_bytes(), conflict.read_bytes()
-    with pytest.raises(sync.SyncError, match="независимые исходные версии"):
+    with pytest.raises(sync.SyncError, match="cloud_sync_test"):
         exchange(a, folder)
     assert main.read_bytes() == main_before
     assert conflict.read_bytes() == conflict_before
