@@ -1,8 +1,8 @@
-"""Read-only row-level comparison of the main and Dropbox-conflict LifeGraph snapshots.
+"""Read-only, cross-checked comparison of two encrypted LifeGraph sync snapshots.
 
-The script never writes to either .lgrsync file or to the live LifeGraph database.
-It decrypts both snapshots into a temporary directory and writes a metadata-only
-report (record keys and changed column names; no cell values).
+The utility decrypts both snapshots into a temporary directory. It never writes
+to either .lgrsync file or to the live LifeGraph database. The report contains
+record keys and changed column names, never cell values.
 """
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import argparse
 import base64
 import contextlib
 import getpass
+import hashlib
 import json
 import sqlite3
 import sys
@@ -27,32 +28,87 @@ def sql_name(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'
 
 
-def json_value(value):
+def safe_value(value):
     if isinstance(value, bytes):
         return {"bytes_base64": base64.b64encode(value).decode("ascii")}
     return value
 
 
-def row_key(values):
-    return json.dumps([json_value(v) for v in values], ensure_ascii=False, sort_keys=True)
+def signature(values):
+    return json.dumps([safe_value(v) for v in values], ensure_ascii=False,
+                      sort_keys=True, separators=(",", ":"))
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def inspect_tables(conn):
-    names = [r[0] for r in conn.execute(
+    names = [row[0] for row in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
     )]
     result = {}
     for table in names:
         info = list(conn.execute("PRAGMA table_info(" + sql_name(table) + ")"))
-        columns = [r[1] for r in info]
-        pk = [r[1] for r in sorted((r for r in info if r[5]), key=lambda r: r[5])]
-        result[table] = (columns, pk)
+        columns = [row[1] for row in info]
+        primary_key = [row[1] for row in sorted((row for row in info if row[5]), key=lambda row: row[5])]
+        result[table] = {"columns": columns, "primary_key": primary_key}
     return result
 
 
-def compare_databases(main_path: Path, conflict_path: Path):
-    report = {"main": main_path.name, "conflict": conflict_path.name, "tables": []}
-    with contextlib.closing(sqlite3.connect(main_path)) as main, contextlib.closing(sqlite3.connect(conflict_path)) as conflict:
+def table_rows(conn, table, columns):
+    selected = ", ".join(sql_name(column) for column in columns)
+    return list(conn.execute("SELECT " + selected + " FROM " + sql_name(table)))
+
+
+def integrity_report(conn):
+    fk_errors = [
+        {"table": row[0], "rowid": row[1], "parent_table": row[2], "foreign_key_index": row[3]}
+        for row in conn.execute("PRAGMA foreign_key_check")
+    ]
+    finance_import_orphans = 0
+    table_names = {row[0] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'"
+    )}
+    if {"finance_import_rows", "finance_operations"} <= table_names:
+        finance_import_orphans = conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM finance_import_rows AS imported
+            WHERE imported.operation_id IS NOT NULL
+              AND trim(imported.operation_id) <> ''
+              AND NOT EXISTS (
+                  SELECT 1 FROM finance_operations AS operation
+                  WHERE operation.id = imported.operation_id
+              )
+            """
+        ).fetchone()[0]
+    return {
+        "foreign_key_violations": fk_errors,
+        "foreign_key_violation_count": len(fk_errors),
+        # operation_id is intentionally not declared as a SQL foreign key in
+        # the import table, so report its orphan count separately.
+        "finance_import_rows_without_operation": finance_import_orphans,
+    }
+
+
+def compare_databases(main_path: Path, conflict_path: Path, main_name: str, conflict_name: str):
+    report = {
+        "main_file": main_name,
+        "conflict_file": conflict_name,
+        "tables": [],
+        "integrity": {},
+        "cross_check": {
+            "meaning": "exact_only_* counts should match the row-multiset comparison used by LifeGraph",
+            "all_exact_row_differences_reconciled": True,
+        },
+    }
+    with contextlib.closing(sqlite3.connect(main_path)) as main, \
+         contextlib.closing(sqlite3.connect(conflict_path)) as conflict:
         main_schema, conflict_schema = inspect_tables(main), inspect_tables(conflict)
         for table in sorted(set(main_schema) | set(conflict_schema)):
             item = {"table": table, "only_main": [], "only_conflict": [], "changed": []}
@@ -60,48 +116,91 @@ def compare_databases(main_path: Path, conflict_path: Path):
                 item["schema_status"] = "only_main" if table in main_schema else "only_conflict"
                 report["tables"].append(item)
                 continue
-            main_cols, main_pk = main_schema[table]
-            conflict_cols, conflict_pk = conflict_schema[table]
+
+            main_def, conflict_def = main_schema[table], conflict_schema[table]
+            main_cols, conflict_cols = main_def["columns"], conflict_def["columns"]
+            main_pk, conflict_pk = main_def["primary_key"], conflict_def["primary_key"]
+            item.update({
+                "main_rows": main.execute("SELECT COUNT(*) FROM " + sql_name(table)).fetchone()[0],
+                "conflict_rows": conflict.execute("SELECT COUNT(*) FROM " + sql_name(table)).fetchone()[0],
+                "main_primary_key": main_pk,
+                "conflict_primary_key": conflict_pk,
+            })
+
             if main_cols != conflict_cols or main_pk != conflict_pk:
                 item["schema_status"] = "different"
                 item["main_columns"] = main_cols
                 item["conflict_columns"] = conflict_cols
-                item["main_primary_key"] = main_pk
-                item["conflict_primary_key"] = conflict_pk
                 report["tables"].append(item)
+                report["cross_check"]["all_exact_row_differences_reconciled"] = False
                 continue
-            item["primary_key"] = main_pk
-            cols = ", ".join(sql_name(c) for c in main_cols)
+
+            left_rows = table_rows(main, table, main_cols)
+            right_rows = table_rows(conflict, table, conflict_cols)
+
+            # This exact-row multiset comparison reproduces the algorithm used
+            # by database_difference_summary() in the LifeGraph exchange guard.
+            left_exact = Counter(signature(row) for row in left_rows)
+            right_exact = Counter(signature(row) for row in right_rows)
+            item["exact_only_main"] = sum((left_exact - right_exact).values())
+            item["exact_only_conflict"] = sum((right_exact - left_exact).values())
+            item["row_count_delta_conflict_minus_main"] = len(right_rows) - len(left_rows)
+
             if main_pk:
-                def load(conn):
-                    out = {}
-                    for values in conn.execute("SELECT " + cols + " FROM " + sql_name(table)):
-                        record = dict(zip(main_cols, values))
-                        key = tuple(record[c] for c in main_pk)
-                        out[key] = record
-                    return out
-                a, b = load(main), load(conflict)
-                for key in sorted(set(a) - set(b), key=repr):
-                    item["only_main"].append([json_value(v) for v in key])
-                for key in sorted(set(b) - set(a), key=repr):
-                    item["only_conflict"].append([json_value(v) for v in key])
-                for key in sorted(set(a) & set(b), key=repr):
-                    changed_cols = [c for c in main_cols if a[key][c] != b[key][c]]
-                    if changed_cols:
-                        item["changed"].append({"key": [json_value(v) for v in key],
-                                                 "columns": changed_cols})
+                positions = [main_cols.index(column) for column in main_pk]
+
+                def keyed(rows):
+                    result = {}
+                    for row in rows:
+                        key = tuple(row[position] for position in positions)
+                        if key in result:
+                            raise ValueError(f"Повторный первичный ключ в таблице {table}.")
+                        result[key] = row
+                    return result
+
+                left, right = keyed(left_rows), keyed(right_rows)
+                item["only_main"] = [
+                    [safe_value(value) for value in key]
+                    for key in sorted(set(left) - set(right), key=repr)
+                ]
+                item["only_conflict"] = [
+                    [safe_value(value) for value in key]
+                    for key in sorted(set(right) - set(left), key=repr)
+                ]
+                for key in sorted(set(left) & set(right), key=repr):
+                    changed_columns = [
+                        column for column, a, b in zip(main_cols, left[key], right[key])
+                        if a != b
+                    ]
+                    if changed_columns:
+                        item["changed"].append({
+                            "key": [safe_value(value) for value in key],
+                            "columns": changed_columns,
+                        })
+                item["primary_key_only_main_count"] = len(left) - len(set(left) & set(right))
+                item["primary_key_only_conflict_count"] = len(right) - len(set(left) & set(right))
             else:
-                def counts(conn):
-                    return Counter(row_key(row) for row in conn.execute(
-                        "SELECT " + cols + " FROM " + sql_name(table)
-                    ))
-                ca, cb = counts(main), counts(conflict)
-                item["unkeyed_rows_only_main"] = sum((ca - cb).values())
-                item["unkeyed_rows_only_conflict"] = sum((cb - ca).values())
-            if (item.get("only_main") or item.get("only_conflict") or item.get("changed")
-                    or item.get("unkeyed_rows_only_main") or item.get("unkeyed_rows_only_conflict")
+                item["unkeyed_rows_only_main"] = item["exact_only_main"]
+                item["unkeyed_rows_only_conflict"] = item["exact_only_conflict"]
+
+            # Exact row differences must include key-only and changed-key rows;
+            # if not, retain the inconsistency visibly rather than hiding it.
+            keyed_delta = (
+                item.get("primary_key_only_main_count", 0)
+                + item.get("primary_key_only_conflict_count", 0)
+            )
+            if main_pk and item["exact_only_main"] + item["exact_only_conflict"] < keyed_delta:
+                report["cross_check"]["all_exact_row_differences_reconciled"] = False
+                item["cross_check_warning"] = "Exact-row and primary-key comparisons do not reconcile."
+
+            if (item["exact_only_main"] or item["exact_only_conflict"] or item["changed"]
                     or item.get("schema_status")):
                 report["tables"].append(item)
+
+        report["integrity"] = {
+            "main": integrity_report(main),
+            "conflict": integrity_report(conflict),
+        }
     return report
 
 
@@ -117,6 +216,14 @@ def decrypt_snapshot(path: Path, cipher, salt: bytes, dest: Path):
         raise sync.SyncError(f"Некорректные метаданные «{path.name}».")
     version = {"meta": meta, "path": path, "offset": offset}
     sync.load_payload(version, cipher, dest)
+    return {
+        "id": meta.get("id"),
+        "created": meta.get("created"),
+        "device": meta.get("device"),
+        "schema": meta.get("schema"),
+        "logical_hash": meta.get("hash"),
+        "payload_hash": meta.get("payload"),
+    }
 
 
 def main():
@@ -131,26 +238,56 @@ def main():
     main_file, conflict_file = folder / args.main, folder / args.conflict
     if not main_file.is_file() or not conflict_file.is_file():
         parser.error("Не найден основной файл или конфликтующая копия. Проверьте имена и путь.")
+
+    initial_hashes = {
+        "main": sha256_file(main_file),
+        "conflict": sha256_file(conflict_file),
+    }
     password = getpass.getpass("Пароль синхронизации LifeGraph: ")
     salt, _, _ = sync._header(main_file)
     cipher = sync._key(password, salt)
 
     with tempfile.TemporaryDirectory(prefix="lifegraph-diff-") as tmp:
         main_db, conflict_db = Path(tmp) / "main.db", Path(tmp) / "conflict.db"
-        decrypt_snapshot(main_file, cipher, salt, main_db)
-        decrypt_snapshot(conflict_file, cipher, salt, conflict_db)
-        report = compare_databases(main_db, conflict_db)
+        main_meta = decrypt_snapshot(main_file, cipher, salt, main_db)
+        conflict_meta = decrypt_snapshot(conflict_file, cipher, salt, conflict_db)
+        report = compare_databases(main_db, conflict_db, main_file.name, conflict_file.name)
+
+    final_hashes = {
+        "main": sha256_file(main_file),
+        "conflict": sha256_file(conflict_file),
+    }
+    report["source_snapshots"] = {
+        "main": {"filename": main_file.name, "encrypted_sha256": initial_hashes["main"], **main_meta},
+        "conflict": {"filename": conflict_file.name, "encrypted_sha256": initial_hashes["conflict"], **conflict_meta},
+        "unchanged_during_analysis": initial_hashes == final_hashes,
+    }
+    if initial_hashes != final_hashes:
+        report["cross_check"]["all_exact_row_differences_reconciled"] = False
+        report["cross_check"]["warning"] = "Один из исходных облачных файлов изменился во время анализа."
 
     output = Path(args.output).expanduser().resolve()
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Отчёт сохранён: {output}")
-    print(f"Таблиц с различиями: {len(report['tables'])}")
+    print("Исходные файлы не изменялись программой.")
+    print("Исходные снимки не менялись во время анализа:", report["source_snapshots"]["unchanged_during_analysis"])
+    print("Сверка точных строк согласована:", report["cross_check"]["all_exact_row_differences_reconciled"])
+    print("Проверка внешних ключей:")
+    for label in ("main", "conflict"):
+        integrity = report["integrity"][label]
+        print(f"  {label}: SQL FK violations={integrity['foreign_key_violation_count']}, "
+              f"импорт без операции={integrity['finance_import_rows_without_operation']}")
+    print("Таблицы с расхождениями:")
     for item in report["tables"]:
-        print(f"- {item['table']}: только в основном={len(item.get('only_main', []))}, "
-              f"только в копии={len(item.get('only_conflict', []))}, "
-              f"изменённых записей={len(item.get('changed', []))}, "
-              f"строк без ключа: основная={item.get('unkeyed_rows_only_main', 0)}, "
-              f"копия={item.get('unkeyed_rows_only_conflict', 0)}")
+        print(
+            f"  {item['table']}: строк main={item.get('main_rows', '?')}, "
+            f"копия={item.get('conflict_rows', '?')}; "
+            f"точно отличается main-only={item.get('exact_only_main', '?')}, "
+            f"copy-only={item.get('exact_only_conflict', '?')}; "
+            f"PK-only main={item.get('primary_key_only_main_count', '?')}, "
+            f"copy={item.get('primary_key_only_conflict_count', '?')}; "
+            f"изменённых общих записей={len(item.get('changed', []))}"
+        )
 
 
 if __name__ == "__main__":
