@@ -66,8 +66,18 @@ def make_snapshot(path, opening: int, verified: int, checkpoint_amount: int) -> 
 def test_recovery_report_calculates_balances_from_reconciliation_checkpoints(tmp_path):
     main_path = tmp_path / "main.db"
     conflict_path = tmp_path / "conflict.db"
-    make_snapshot(main_path, opening=10000, verified=1, checkpoint_amount=12000)
+    make_snapshot(main_path, opening=14500, verified=1, checkpoint_amount=12000)
     make_snapshot(conflict_path, opening=0, verified=0, checkpoint_amount=13000)
+
+    main_conn = sqlite3.connect(main_path)
+    try:
+        main_conn.execute(
+            "INSERT INTO finance_operations VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            ("op3", "2026-11-30", 1, "expense", 500, "acc", None, "cat", "", None, "r3"),
+        )
+        main_conn.commit()
+    finally:
+        main_conn.close()
 
     report = recovery_details(main_path, conflict_path, as_of="2026-12-04")
     audit = report["account_balance_audit"]
@@ -77,5 +87,16 @@ def test_recovery_report_calculates_balances_from_reconciliation_checkpoints(tmp
     assert audit["conflict"]["acc"]["calculated_balance"] == 12000
     assert audit["main"]["acc"]["reconciliation_included_operation_ids"] == ["op1"]
     assert audit["main"]["acc"]["balance_basis"] == "reconciliation_checkpoint"
+    main_bridge = audit["main"]["acc"]["reconciliation_bridge"]
+    conflict_bridge = audit["conflict"]["acc"]["reconciliation_bridge"]
+    assert main_bridge["status"] == "matches"
+    assert main_bridge["difference_expected_minus_recorded"] == 0
+    movement = main_bridge["operations_before_or_included_on_reconciliation_date"]
+    assert movement["operation_count"] == 2
+    assert movement["net_movement"] == -2500
+    assert movement["shared_with_other_snapshot"]["net_movement"] == -2000
+    assert movement["only_in_this_snapshot"]["net_movement"] == -500
+    assert conflict_bridge["status"] == "mismatch"
+    assert conflict_bridge["difference_expected_minus_recorded"] == -150000
     assert audit["changed_shared"][0]["review_status"] == "manual_review_required"
     assert report["reconciliations"]["changed_shared"][0]["main"]["amount_currency_units"] == "120.00"
