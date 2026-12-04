@@ -13,7 +13,28 @@ def account(key,name,opening=0):
     return {"id":key,"name":name,"opening":opening,"archived":False}
 
 def expense(key, cents=150):
-    return {"id":key,"date":"2026-12-03","kind":"expense","amount":cents,"account_id":"a","category_id":"default_food","note":"Хлеб"}
+    return {"id":key,"date":"2026-12-03","kind":"expense","amount":cents,"account_id":"a","category_id":"rule_exp_pitanie","note":"Хлеб"}
+
+def test_categories_are_limited_to_data_validation_rules(tmp_path):
+    cfg=Config(tmp_path/"data")
+    expected={
+        "Питание","Дети","Родители","Бензин","Бытовые расходы","Строительство",
+        "Коммунальные расходы","Одежда","Красота и Здоровье","Дом. Животные",
+        "Ремонт и обслуживание машин","OZON","Развлечения и праздники, подарки",
+        "Самообразование","Связь и интернет","Услуги","Вывод в наличные",
+        "Наличные","Корректировка",
+    }
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        state=client.get(url).json()
+        allowed=[x for x in state["categories"] if x["allowed"]]
+        assert {x["name"] for x in allowed}==expected
+        assert len(allowed)==19
+        assert {x["name"] for x in allowed if x["kind"]=="income"}=={"Корректировка"}
+        assert client.post(url+"/categories",json={
+            "id":"category_not_allowed","name":"Продукты","kind":"expense","archived":False,
+        }).status_code==400
+
 
 def test_finance_api(tmp_path):
     cfg=Config(tmp_path/"data")
@@ -121,7 +142,7 @@ def test_finance_account_purpose_and_monthly_budget(tmp_path):
         assert accounts["cash"]["account_type"]=="cash"
         assert all("account_type" in x for x in state["accounts"])
 
-        budget={"id":"food_2026_03","period":"2026-03","category_id":"default_food","amount":3500000}
+        budget={"id":"food_2026_03","period":"2026-03","category_id":"rule_exp_pitanie","amount":3500000}
         created=save("budgets",budget)
         assert created.status_code==200,created.text
         item=created.json()
@@ -132,7 +153,7 @@ def test_finance_account_purpose_and_monthly_budget(tmp_path):
         assert len(state["budgets"])==1
         assert state["budgets"][0]["amount"]==4000000
         assert save("budgets",budget|{"id":"bad_period","period":"2026-13"}).status_code==400
-        assert save("budgets",budget|{"id":"income_budget","category_id":"default_salary"}).status_code==400
+        assert save("budgets",budget|{"id":"income_budget","category_id":"rule_inc_korrektirovka"}).status_code==400
         assert save("budgets",{"id":item["id"],"revision":changed.json()["revision"],"delete":True}).status_code==200
         assert client.get(url).json()["budgets"]==[]
 
@@ -141,17 +162,17 @@ def test_finance_import_atomic_idempotent(tmp_path):
     cfg=Config(tmp_path/"data")
     with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as c:
         url="/api/modules/finance"
-        raw={"row":2,"date":"2026-01-03","category":"Продукты","note":"Хлеб","amount":100,"type":"Расход","account":"Карта"}
+        raw={"row":2,"date":"2026-01-03","category":"Питание","note":"Хлеб","amount":100,"type":"Расход","account":"Карта"}
         data={"format":"lifegraph-finance-import","version":1,"currency":"RUB","source":"test_import",
               "accounts":[account("a","Карта")],
-              "categories":[{"id":"food","name":"Продукты","kind":"expense"}],
+              "categories":[{"id":"food","name":"Питание","kind":"expense"}],
               "rows":[{"raw":raw,"operation":expense("unused",100)|{"date":raw["date"],"category_id":"food"},"reason":""},
                       {"raw":raw|{"row":3,"type":"Перевод"},"operation":None,"reason":"Уточнить"}]}
         assert c.post(url+"/import",json=data).json()=={"added":1,"pending":1,"skipped":0}
         assert c.post(url+"/import",json=data).json()=={"added":0,"pending":0,"skipped":2}
         state=c.get(url).json()
         assert len(state["operations"])==1 and len(state["imports"])==2 and state["accounts"][0]["opening_verified"]==0
-        assert state["operations"][0]["category_id"]=="default_food"
+        assert state["operations"][0]["category_id"]=="rule_exp_pitanie"
         bad={**data,"rows":[{"raw":raw|{"amount":101},"operation":None,"reason":"Изменено"}]}
         assert c.post(url+"/import",json=bad).status_code==400
         assert c.get(url).json()==state
@@ -185,13 +206,13 @@ def test_imported_income_rows_are_posted_from_source_type(tmp_path):
             "amount":100000,"type":"Доход","account":"Карта 3",
         },"operation":{
             "id":"salary","date":"2026-01-15","kind":"income","amount":100000,
-            "account_id":"alpha","category_id":"default_salary","note":"ЗП",
+            "account_id":"alpha","category_id":"rule_inc_korrektirovka","note":"ЗП",
         },"reason":""})
         payload={
             "format":"lifegraph-finance-import","version":1,"currency":"RUB",
             "source":"income-source-type-test",
             "accounts":[account("alpha","Альфа")],
-            "categories":[{"id":"default_salary","name":"Заработная плата","kind":"income"}],
+            "categories":[{"id":"rule_inc_korrektirovka","name":"Корректировка","kind":"income"}],
             "rows":rows,
         }
         imported=client.post(url+"/import",json=payload)
@@ -200,7 +221,7 @@ def test_imported_income_rows_are_posted_from_source_type(tmp_path):
 
         posted=client.post(url+"/resolve_income",json={"account_map":{"Карта 3":"alpha"}})
         assert posted.status_code==200,posted.text
-        assert posted.json()=={"processed":2,"skipped":0,"skipped_by_account":{}}
+        assert posted.json()=={"processed":2,"skipped":0,"skipped_by_account":{},"skipped_by_category":{}}
 
         state=client.get(url).json()
         assert len(state["operations"])==3
@@ -212,7 +233,7 @@ def test_imported_income_rows_are_posted_from_source_type(tmp_path):
         assert state["accounts"][0]["current_balance"]==300000
         pending=[x for x in state["imports"] if not x["operation_id"]]
         assert len(pending)==1 and pending[0]["raw"]["type"]=="Расход"
-        assert client.post(url+"/resolve_income",json={"account_map":{"Карта 3":"alpha"}}).json()=={"processed":0,"skipped":0,"skipped_by_account":{}}
+        assert client.post(url+"/resolve_income",json={"account_map":{"Карта 3":"alpha"}}).json()=={"processed":0,"skipped":0,"skipped_by_account":{},"skipped_by_category":{}}
 
 
 def test_operation_balances_use_stable_day_order_and_transfers(tmp_path):
@@ -224,7 +245,7 @@ def test_operation_balances_use_stable_day_order_and_transfers(tmp_path):
         assert save("accounts",account("b","Накопления",200_000)).status_code==200
         date="2026-03-03"
         book={"id":"book","date":date,"kind":"expense","amount":120_000,
-              "account_id":"a","category_id":"default_other_expense","note":"Книга"}
+              "account_id":"a","category_id":"rule_exp_pitanie","note":"Книга"}
         salary={"id":"salary","date":date,"kind":"income","amount":500_000,
                 "account_id":"a","category_id":"default_salary","note":"Доход"}
         transfer={"id":"move","date":date,"kind":"transfer","amount":100_000,
