@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/cloud-snapshot-sync
+      - fix/immutable-dropbox-snapshots
   workflow_dispatch:
 permissions:
   contents: read
