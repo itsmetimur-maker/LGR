@@ -163,8 +163,8 @@ def state(conn):
             values.get(operation["target_id"]) if operation["kind"] == "transfer" else None
         )
     budgets = [dict(r) for r in conn.execute("SELECT * FROM finance_budgets ORDER BY period,category_id")]
-    return {"accounts":accounts,"categories":categories,"operations":ordered,
-            "imports":imports,"reconciliations":reconciliations,"budgets":budgets}
+    return {"accounts":accounts,"categories":categories,"category_catalog":list(ALLOWED_CATEGORY_NAMES),
+            "operations":ordered,"imports":imports,"reconciliations":reconciliations,"budgets":budgets}
 
 def reference(conn, table, value, old=None):
     item = row(conn, table, ident(value))
