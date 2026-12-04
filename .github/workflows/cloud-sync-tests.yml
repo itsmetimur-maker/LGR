@@ -1,4 +1,4 @@
-name: Cloud sync acceptance tests
+name: Cloud sync acceptance tests — immutable snapshots
 on:
   push:
     branches:
