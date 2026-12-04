@@ -106,15 +106,15 @@ def test_finance_api(tmp_path):
         assert save("operations",expense("one",1234)).status_code==200
         assert save("operations",expense("one",100)).status_code==400
         assert save("operations",expense("bad",1.01)).status_code==400
-        assert save("operations",{**expense("bad2"),"kind":"income"}).status_code==400
+        assert save("operations",{**expense("same_category_income"),"kind":"income"}).status_code==200
         assert save("operations",{**expense("bad3"),"kind":"transfer","target_id":"a"}).status_code==400
         assert save("operations",{**expense("transfer",500),"kind":"transfer","target_id":"b","category_id":None}).status_code==200
         st=c.get(url).json()
-        assert len(st["operations"])==2 and st["operations"][0]["amount"]==1234
+        assert len(st["operations"])==3 and st["operations"][0]["amount"]==1234
         assert "finance" not in c.get("/api/state").json()
         old=st["operations"][0]
         assert save("operations",{"id":"one","delete":True,"revision":old["revision"]}).status_code==200
-        assert len(c.get(url).json()["operations"])==1
+        assert len(c.get(url).json()["operations"])==2
 
 def test_account_delete_requires_no_operations_or_reconciliation(tmp_path):
     cfg=Config(tmp_path/"data")
@@ -211,7 +211,10 @@ def test_finance_account_purpose_and_monthly_budget(tmp_path):
         assert len(state["budgets"])==1
         assert state["budgets"][0]["amount"]==4000000
         assert save("budgets",budget|{"id":"bad_period","period":"2026-13"}).status_code==400
-        assert save("budgets",budget|{"id":"income_budget","category_id":"rule_inc_korrektirovka"}).status_code==400
+        income_budget=save("budgets",budget|{"id":"income_budget","category_id":"rule_inc_korrektirovka"})
+        assert income_budget.status_code==200,income_budget.text
+        assert len(client.get(url).json()["budgets"])==2
+        assert save("budgets",{"id":"income_budget","revision":income_budget.json()["revision"],"delete":True}).status_code==200
         assert save("budgets",{"id":item["id"],"revision":changed.json()["revision"],"delete":True}).status_code==200
         assert client.get(url).json()["budgets"]==[]
 
