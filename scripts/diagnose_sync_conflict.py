@@ -2,7 +2,7 @@
 
 The utility decrypts both snapshots into a temporary directory. It never writes
 to either .lgrsync file or to the live LifeGraph database. The report contains
-record keys and changed column names, never cell values.
+a detailed local recovery review plan with changed record values; treat the JSON report as sensitive financial data.
 """
 from __future__ import annotations
 
