@@ -168,11 +168,13 @@ def _header(path: Path):
         return salt, meta, f.tell()
 
 
-def scan(folder: Path, password: str, *, legacy_only=False):
+def scan(folder: Path, password: str, *, legacy_only=False, exclude_names=()):
     """Read authenticated history. A missing ancestor or fork blocks replacement."""
     if not folder.is_dir():
         raise SyncError("Облачная папка недоступна.")
-    paths = sorted(p for p in folder.glob("*" + EXT) if not legacy_only or p.name != "lifegraph.lgrsync")
+    excluded = set(exclude_names)
+    paths = sorted(p for p in folder.glob("*" + EXT)
+                   if p.name not in excluded and (not legacy_only or p.name != "lifegraph.lgrsync"))
     versions = {}
     cipher = None
     salt = None
