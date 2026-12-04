@@ -37,6 +37,38 @@ def test_finance_api(tmp_path):
         assert save("operations",{"id":"one","delete":True,"revision":old["revision"]}).status_code==200
         assert len(c.get(url).json()["operations"])==1
 
+def test_account_delete_requires_no_operations_or_reconciliation(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as c:
+        url="/api/modules/finance"
+        def save(kind,data): return c.post(url+"/"+kind,json=data)
+
+        unused=save("accounts",account("unused","Пустой счёт",2500)).json()
+        deleted=save("accounts",{"id":"unused","revision":unused["revision"],"delete":True})
+        assert deleted.status_code==200
+        assert all(x["id"]!="unused" for x in c.get(url).json()["accounts"])
+
+        assert save("accounts",account("a","Основной")).status_code==200
+        assert save("accounts",account("b","Счёт-получатель")).status_code==200
+        assert save("operations",expense("linked",100)).status_code==200
+        assert save("operations",{
+            "id":"transfer","date":"2026-12-03","kind":"transfer","amount":50,
+            "account_id":"a","target_id":"b","category_id":None,"note":"Перевод",
+        }).status_code==200
+        state=c.get(url).json()
+        revisions={x["id"]:x["revision"] for x in state["accounts"]}
+        assert save("accounts",{"id":"a","revision":revisions["a"],"delete":True}).status_code==400
+        assert save("accounts",{"id":"b","revision":revisions["b"],"delete":True}).status_code==400
+        assert {x["id"] for x in c.get(url).json()["accounts"]}=={"a","b"}
+
+        reconciled=save("accounts",account("checked","Сверенный счёт")).json()
+        checkpoint=save("reconcile",{"id":"checked","date":"2026-12-04","amount":12345})
+        assert checkpoint.status_code==200
+        blocked=save("accounts",{"id":"checked","revision":reconciled["revision"],"delete":True})
+        assert blocked.status_code==400
+        assert any(x["id"]=="checked" for x in c.get(url).json()["accounts"])
+
+
 def test_independent_finance_changes_merge_with_graph(tmp_path):
     a,b=Config(tmp_path/"home"),Config(tmp_path/"work")
     folder=tmp_path/"cloud";folder.mkdir()
