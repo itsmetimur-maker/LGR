@@ -201,6 +201,142 @@ def compare_databases(main_path: Path, conflict_path: Path, main_name: str, conf
     return report
 
 
+
+def finance_details(main_path: Path, conflict_path: Path):
+    """Expose only finance record IDs, dates, types and relationship keys; no amounts or notes."""
+    details = {}
+    with contextlib.closing(sqlite3.connect(main_path)) as main, \
+         contextlib.closing(sqlite3.connect(conflict_path)) as conflict:
+        main_tables = {r[0] for r in main.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        conflict_tables = {r[0] for r in conflict.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        required = {"finance_accounts", "finance_categories", "finance_budgets",
+                    "finance_operations", "finance_import_rows"}
+        if not required <= main_tables or not required <= conflict_tables:
+            return {"available": False, "reason": "В одном из снимков отсутствуют финансовые таблицы."}
+
+        def keyed(conn, table):
+            return {row[0]: dict(zip([c[1] for c in conn.execute(
+                "PRAGMA table_info(" + sql_name(table) + ")")], row))
+                for row in conn.execute("SELECT * FROM " + sql_name(table))}
+
+        main_categories = keyed(main, "finance_categories")
+        conflict_categories = keyed(conflict, "finance_categories")
+        details["categories"] = {
+            "only_main": [
+                {"id": ident, "name": row.get("name"), "kind": row.get("kind"), "archived": row.get("archived")}
+                for ident, row in sorted(main_categories.items()) if ident not in conflict_categories
+            ],
+            "only_conflict": [
+                {"id": ident, "name": row.get("name"), "kind": row.get("kind"), "archived": row.get("archived")}
+                for ident, row in sorted(conflict_categories.items()) if ident not in main_categories
+            ],
+        }
+
+        main_budgets = keyed(main, "finance_budgets")
+        conflict_budgets = keyed(conflict, "finance_budgets")
+        details["budgets"] = {
+            "only_main": [
+                {"id": ident, "period": row.get("period"), "category_id": row.get("category_id"),
+                 "category_name": main_categories.get(row.get("category_id"), {}).get("name")}
+                for ident, row in sorted(main_budgets.items()) if ident not in conflict_budgets
+            ],
+            "only_conflict": [
+                {"id": ident, "period": row.get("period"), "category_id": row.get("category_id"),
+                 "category_name": conflict_categories.get(row.get("category_id"), {}).get("name")}
+                for ident, row in sorted(conflict_budgets.items()) if ident not in main_budgets
+            ],
+        }
+
+        main_ops = keyed(main, "finance_operations")
+        conflict_ops = keyed(conflict, "finance_operations")
+
+        def operation_meta(ident, row, categories):
+            return {
+                "id": ident,
+                "date": row.get("date"),
+                "kind": row.get("kind"),
+                "account_id": row.get("account_id"),
+                "target_id": row.get("target_id"),
+                "category_id": row.get("category_id"),
+                "category_name": categories.get(row.get("category_id"), {}).get("name"),
+                "node_id": row.get("node_id"),
+                "sequence": row.get("sequence"),
+            }
+
+        details["operations"] = {
+            "only_main": [
+                operation_meta(ident, row, main_categories)
+                for ident, row in sorted(main_ops.items()) if ident not in conflict_ops
+            ],
+            "only_conflict": [
+                operation_meta(ident, row, conflict_categories)
+                for ident, row in sorted(conflict_ops.items()) if ident not in main_ops
+            ],
+        }
+
+        main_imports = keyed(main, "finance_import_rows")
+        conflict_imports = keyed(conflict, "finance_import_rows")
+        changed_links = []
+        main_only_op_ids = set(main_ops) - set(conflict_ops)
+        conflict_only_op_ids = set(conflict_ops) - set(main_ops)
+        relation_counts = Counter()
+        for ident in sorted(set(main_imports) & set(conflict_imports)):
+            left = main_imports[ident]
+            right = conflict_imports[ident]
+            left_op = left.get("operation_id")
+            right_op = right.get("operation_id")
+            if left_op != right_op:
+                left_exists = bool(left_op and left_op in main_ops)
+                right_exists = bool(right_op and right_op in conflict_ops)
+                if left_op in main_only_op_ids:
+                    relation_counts["main_import_points_to_main_only_operation"] += 1
+                if right_op in conflict_only_op_ids:
+                    relation_counts["conflict_import_points_to_conflict_only_operation"] += 1
+                if left_op == right_op:
+                    relation = "same"
+                elif left_exists and right_exists:
+                    relation = "both_exist_different_links"
+                elif left_exists and not right_exists:
+                    relation = "only_main_link_resolves"
+                elif right_exists and not left_exists:
+                    relation = "only_conflict_link_resolves"
+                elif not left_op and not right_op:
+                    relation = "both_unlinked"
+                else:
+                    relation = "neither_side_resolves"
+                relation_counts[relation] += 1
+                changed_links.append({
+                    "import_row_id": ident,
+                    "main_operation_id": left_op,
+                    "conflict_operation_id": right_op,
+                    "main_link_resolves": left_exists,
+                    "conflict_link_resolves": right_exists,
+                    "relationship": relation,
+                    "reason_changed": left.get("reason") != right.get("reason"),
+                })
+        details["import_links"] = {
+            "changed_link_count": len(changed_links),
+            "relationship_counts": dict(sorted(relation_counts.items())),
+            "changed_links": changed_links,
+        }
+
+        # Account labels and monetary values are intentionally omitted.
+        main_accounts = keyed(main, "finance_accounts")
+        conflict_accounts = keyed(conflict, "finance_accounts")
+        details["accounts"] = {
+            "shared_account_count": len(set(main_accounts) & set(conflict_accounts)),
+            "changed_accounts": [
+                {"id": ident, "changed_columns": [
+                    column for column in main_accounts[ident]
+                    if main_accounts[ident][column] != conflict_accounts[ident][column]
+                ]}
+                for ident in sorted(set(main_accounts) & set(conflict_accounts))
+                if any(main_accounts[ident][column] != conflict_accounts[ident][column]
+                       for column in main_accounts[ident])
+            ],
+        }
+    return details
+
 def decrypt_snapshot(path: Path, cipher, salt: bytes, dest: Path):
     file_salt, token, offset = sync._header(path)
     if file_salt != salt:
@@ -249,6 +385,7 @@ def main():
         main_meta = decrypt_snapshot(main_file, cipher, salt, main_db)
         conflict_meta = decrypt_snapshot(conflict_file, cipher, salt, conflict_db)
         report = compare_databases(main_db, conflict_db, main_file.name, conflict_file.name)
+        report["finance_details"] = finance_details(main_db, conflict_db)
 
     final_hashes = {
         "main": sha256_file(main_file),
