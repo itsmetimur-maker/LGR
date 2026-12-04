@@ -96,7 +96,13 @@ def test_independent_finance_changes_merge_with_graph(tmp_path):
     ex(a);ex(b);ex(a)
     for cfg in (a,b):
         with db.reader(cfg) as c:
-            assert {x["id"] for x in finance.state(c)["operations"]}=={"home","work"}
+            state=finance.state(c)
+            assert {x["id"] for x in state["operations"]}=={"home","work"}
+            # Both independent devices assigned local sequence 1. The ID
+            # tie-breaker provides the same deterministic merged order on each.
+            assert [(x["sequence"],x["id"]) for x in state["operations"]]==[(1,"home"),(1,"work")]
+            assert [x["balance_after"] for x in state["operations"]]==[9877,9421]
+            assert state["accounts"][0]["current_balance"]==9421
             assert c.execute("SELECT title FROM nodes WHERE id='g'").fetchone()[0]=="Граф"
 
 
