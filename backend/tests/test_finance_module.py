@@ -1,5 +1,6 @@
 from __future__ import annotations
 import sys
+import sqlite3
 from pathlib import Path
 import pytest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -14,6 +15,41 @@ def account(key,name,opening=0):
 
 def expense(key, cents=150):
     return {"id":key,"date":"2026-12-03","kind":"expense","amount":cents,"account_id":"a","category_id":"rule_exp_pitanie","note":"Хлеб"}
+
+def test_category_catalog_migration_merges_duplicates_and_preserves_links(tmp_path):
+    database=tmp_path/"category-migration.db"
+    conn=sqlite3.connect(database)
+    try:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.executescript("""
+            CREATE TABLE finance_categories(
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
+                archived INTEGER NOT NULL, revision TEXT NOT NULL
+            );
+            CREATE TABLE finance_operations(
+                id TEXT PRIMARY KEY, category_id TEXT REFERENCES finance_categories(id)
+            );
+            CREATE TABLE finance_budgets(
+                id TEXT PRIMARY KEY, category_id TEXT NOT NULL REFERENCES finance_categories(id)
+            );
+            INSERT INTO finance_categories VALUES
+                ('cat_exp','Питание','expense',0,'r1'),
+                ('cat_inc','Питание','income',0,'r2');
+            INSERT INTO finance_operations VALUES
+                ('expense_op','cat_exp'),('income_op','cat_inc');
+            INSERT INTO finance_budgets VALUES ('budget','cat_inc');
+        """)
+        migration=Path(__file__).resolve().parents[1]/"lifegraph"/"migrations"/"015_finance_category_catalog.sql"
+        conn.executescript("BEGIN;\n"+migration.read_text(encoding="utf-8")+"\nCOMMIT;")
+        categories=conn.execute("SELECT id,name FROM finance_categories").fetchall()
+        assert categories==[("cat_exp","Питание")]
+        assert {row[0] for row in conn.execute("SELECT category_id FROM finance_operations")}=={"cat_exp"}
+        assert conn.execute("SELECT category_id FROM finance_budgets WHERE id='budget'").fetchone()[0]=="cat_exp"
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO finance_categories VALUES ('duplicate','Питание','expense',0,'r3')")
+    finally:
+        conn.close()
+
 
 def test_categories_are_unique_and_user_managed(tmp_path):
     cfg=Config(tmp_path/"data")
