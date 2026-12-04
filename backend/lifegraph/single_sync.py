@@ -149,6 +149,14 @@ def validate_provider_conflict_copies(folder, current, salt, cipher):
                     # An orphaned conflict copy is a candidate history node. The
                     # history scanner below will validate its parent and payload.
                     continue
+                # A duplicate ID must identify the exact same encrypted snapshot,
+                # not merely a database with an equal logical fingerprint.
+                if candidate["meta"]["id"] == target["meta"]["id"]:
+                    if candidate["meta"] != target["meta"] or path.read_bytes() != target["path"].read_bytes():
+                        raise s.SyncError(
+                            f"Конфликтующая копия «{path.name}» использует тот же ID, "
+                            "но отличается от исходного зашифрованного снимка. Обе версии сохранены."
+                        )
                 target_db = Path(tmp) / f"target-{index}.db"
                 copy_db = Path(tmp) / f"copy-{index}.db"
                 target_key = target["meta"]["id"]
