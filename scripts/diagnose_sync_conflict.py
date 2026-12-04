@@ -584,7 +584,7 @@ def recovery_details(main_path: Path, conflict_path: Path, as_of: str | None = N
             compared_fields = (
                 "opening", "opening_verified", "reconciliation_date",
                 "reconciliation_amount", "reconciliation_included_operation_ids",
-                "calculated_balance",
+                "calculated_balance", "reconciliation_bridge",
             )
             if any(left.get(field) != right.get(field) for field in compared_fields):
                 changed_balance_audit.append({
