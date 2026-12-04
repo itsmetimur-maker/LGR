@@ -299,7 +299,8 @@ def test_recover_after_publish_before_baseline_update(pair, monkeypatch):
         exchange(a, folder)
     monkeypatch.setattr(sync, "mark", real_mark)
     exchange(a, folder)
-    assert len(list(folder.glob("*.lgrsync"))) == 1
+    versions, heads, _, _ = sync.scan(folder, PASSWORD)
+    assert len(versions) == 2 and len(heads) == 1
     exchange(b, folder)
     assert get(b)[0] == "next"
 
