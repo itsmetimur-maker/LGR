@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as work:
             # The first optional module, independent from the five core navigation entries.
             page.locator('#moduleItems [data-v="finance"]').click()
             expect(page.locator('.fin-workspace')).to_be_visible(timeout=10000)
-            page.locator('[data-fin="account"]').click()
+            page.locator('.fin-summary [data-fin="account"]').click()
             page.locator('#finName').fill("Тестовая карта")
             page.locator('#finOpening').fill("1000,25")
             page.locator('#finSave').click()
@@ -97,6 +97,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(unverified_card.locator('b')).to_have_text("—")
             pending_operation=page.locator('#finOperations .fin-op').filter(has_text="Операция по счёту с незавершённым импортом")
             expect(pending_operation).to_contain_text("Остаток после операции: —")
+            expect(page.locator(".fin-categories .btn")).to_have_count(19)
             page.locator('[data-fin="new-op"][data-kind="expense"]').click()
             page.locator('#finDate').fill(today)
             page.locator('#finSource').select_option(main_account_id)
