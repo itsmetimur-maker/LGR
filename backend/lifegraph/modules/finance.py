@@ -172,6 +172,8 @@ def mutate(conn, kind, payload):
         return import_batch(conn, payload)
     if kind == "resolve":
         return resolve_import(conn, payload)
+    if kind == "resolve_income":
+        return resolve_income_batch(conn)
     if kind not in KINDS or not isinstance(payload, dict):
         error("Неизвестный тип финансовой записи")
     table = KINDS[kind]
@@ -410,6 +412,72 @@ def resolve_import(conn, payload):
     result=mutate(conn,"operations",{**op,"id":op_id})
     conn.execute("UPDATE finance_import_rows SET operation_id=?,reason='' WHERE id=?", (op_id,key))
     return result
+
+
+def resolve_income_batch(conn):
+    """Post every unresolved source row explicitly marked as income.
+
+    The source type is authoritative for this batch action. Category and note
+    are preserved as labels; words such as "Корректировка" are not interpreted
+    as instructions to discard or reclassify the incoming amount.
+    """
+    pending = conn.execute(
+        "SELECT * FROM finance_import_rows WHERE operation_id IS NULL "
+        "AND reason<>'' AND reason NOT LIKE 'Исключено: %' ORDER BY source,row_number"
+    ).fetchall()
+    processed = skipped = 0
+    for item in pending:
+        raw = json.loads(item["raw"])
+        if str(raw.get("type", "")).strip().casefold() != "доход":
+            continue
+        if not raw.get("date") or type(raw.get("amount")) is not int or raw["amount"] <= 0:
+            skipped += 1
+            continue
+        account_name = str(raw.get("account", "")).strip().casefold()
+        accounts = [dict(r) for r in conn.execute(
+            "SELECT * FROM finance_accounts WHERE archived=0"
+        ) if r["name"].strip().casefold() == account_name]
+        if len(accounts) != 1:
+            skipped += 1
+            continue
+        category_name = str(raw.get("category", "")).strip() or "Прочие поступления"
+        category_key = category_name.casefold()
+        categories = [dict(r) for r in conn.execute(
+            "SELECT * FROM finance_categories WHERE kind='income' AND archived=0"
+        ) if r["name"].strip().casefold() == category_key]
+        if len(categories) > 1:
+            skipped += 1
+            continue
+        if categories:
+            category = categories[0]
+        else:
+            category_id = stable("fic_", "income:" + category_key)
+            existing = row(conn, TABLES[1], category_id)
+            if existing and (existing["kind"] != "income" or existing["archived"]):
+                skipped += 1
+                continue
+            if existing:
+                category = existing
+            else:
+                category = mutate(conn, "categories", {
+                    "id": category_id, "name": category_name,
+                    "kind": "income", "archived": False,
+                })
+        operation_id = stable("fop_", item["id"])
+        if row(conn, TABLES[2], operation_id):
+            skipped += 1
+            continue
+        mutate(conn, "operations", {
+            "id": operation_id, "date": raw["date"], "kind": "income",
+            "amount": raw["amount"], "account_id": accounts[0]["id"],
+            "category_id": category["id"], "note": raw.get("note", ""),
+        })
+        conn.execute(
+            "UPDATE finance_import_rows SET operation_id=?,reason='' WHERE id=?",
+            (operation_id, item["id"]),
+        )
+        processed += 1
+    return {"processed": processed, "skipped": skipped}
 
 
 def reconcile(conn, payload):
