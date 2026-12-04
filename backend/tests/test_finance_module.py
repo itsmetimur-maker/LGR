@@ -135,6 +135,7 @@ def test_imported_income_rows_are_posted_from_source_type(tmp_path):
     cfg=Config(tmp_path/"data")
     with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
         url="/api/modules/finance"
+        assert client.post(url+"/accounts",json=account("alpha","Альфа")).status_code==200
         rows=[]
         for number,date,amount,note in (
             (1,"2026-03-01",125000,"Поступление"),
