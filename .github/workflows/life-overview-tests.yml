@@ -1,7 +1,7 @@
 name: Life overview acceptance
 on:
   push:
-    branches: [feature/life-overview, feature/finance-account-delete-archive]
+    branches: [feature/life-overview]
   workflow_dispatch:
 permissions:
   contents: read
