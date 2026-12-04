@@ -77,12 +77,28 @@ def mutate(conn, kind, payload):
     old = row(conn, table, key)
     expected = payload.get("revision")
     if payload.get("delete") is True:
-        if kind != "operations":
-            error("Счета и категории можно архивировать, но не удалять из истории")
+        if kind not in ("operations", "accounts"):
+            error("Категории нельзя удалять из истории")
         if not old:
             return {"deleted": key}
         if expected != old["revision"]:
             error("Запись изменилась. Обновите список перед удалением.")
+        if kind == "accounts":
+            operation_count = conn.execute(
+                "SELECT COUNT(*) FROM finance_operations WHERE account_id=? OR target_id=?",
+                (key, key),
+            ).fetchone()[0]
+            has_reconciliation = conn.execute(
+                "SELECT 1 FROM finance_reconciliations WHERE id=?", (key,)
+            ).fetchone() is not None
+            if operation_count or has_reconciliation:
+                reasons = []
+                if operation_count:
+                    reasons.append("операций: "+str(operation_count))
+                if has_reconciliation:
+                    reasons.append("сверка фактического остатка")
+                error("Нельзя удалить счёт: он связан с "+", ".join(reasons)+
+                      ". Переведите его в архив, чтобы скрыть из списка.")
         conn.execute("DELETE FROM "+table+" WHERE id=?", (key,))
         return {"deleted": key}
     if kind == "accounts":
