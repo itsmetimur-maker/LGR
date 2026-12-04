@@ -797,8 +797,12 @@ def test_dropbox_conflict_copy_with_different_database_is_reported_and_preserved
     with tempfile.TemporaryDirectory() as tmp:
         altered = Path(tmp) / "altered.db"
         sync.load_payload(version, cipher, altered)
-        with sqlite3.connect(altered) as conn:
+        conn = sqlite3.connect(altered)
+        try:
             conn.execute("UPDATE cloud_sync_test SET text='conflicting version' WHERE id=1")
+            conn.commit()
+        finally:
+            conn.close()
         logical, schema = sync.fingerprint(altered)
         payload = altered.read_bytes()
         meta = {**version["meta"], "id": uuid.uuid4().hex, "hash": logical, "schema": schema,
