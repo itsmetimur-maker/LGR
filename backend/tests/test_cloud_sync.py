@@ -74,6 +74,34 @@ def create_legacy_mutable_snapshot(cfg, folder, *, legacy_head=None, ancestors=N
     return path
 
 
+def create_legacy_append_only_snapshot(cfg, folder):
+    """Build the append-only snapshot format used before immutableVersion=2."""
+    import datetime as dt
+    import hashlib
+    import uuid
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        snapshot = Path(tmp) / "snapshot.db"
+        sync.snapshot(cfg.db_path, snapshot)
+        logical, schema = sync.fingerprint(snapshot)
+        _, _, salt, cipher = sync.scan(folder, PASSWORD)
+        payload = snapshot.read_bytes()
+        meta = {
+            "id": uuid.uuid4().hex,
+            "parent": None,
+            "hash": logical,
+            "schema": schema,
+            "payload": hashlib.sha256(payload).hexdigest(),
+            "created": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "device": cfg.data_dir.name,
+        }
+        path = folder / (meta["id"] + sync.EXT)
+        sync.atomic_bytes(path, sync._encode(cipher, salt, meta, payload))
+    sync.mark(cfg, meta)
+    return meta, path
+
+
 def test_sequential_exchange_and_device_settings(pair):
     a, b, folder = pair
     put(a, "home first")
@@ -204,12 +232,9 @@ def test_wrong_password_and_corruption_do_not_replace_local(pair):
 def test_legacy_history_conversion_preserves_files(pair):
     a,b,folder=pair
     put(a,"legacy")
-    logical,schema=sync.fingerprint(a.db_path)
-    _,_,salt,cipher=sync.scan(folder,PASSWORD)
-    old=sync.publish(folder,a.db_path,logical,schema,None,cipher,salt,"home")
-    sync.mark(a,old)
+    old,old_path=create_legacy_append_only_snapshot(a,folder)
     exchange(a,folder)
-    assert (folder/(old["id"]+sync.EXT)).exists()
+    assert old_path.exists()
     assert not (folder/"lifegraph.lgrsync").exists()
     exchange(b,folder)
     put(b,"updated")
@@ -218,7 +243,8 @@ def test_legacy_history_conversion_preserves_files(pair):
     assert get(a)[0]=="updated"
     versions,heads,_,_=sync.scan(folder,PASSWORD)
     assert len(versions)==2 and len(heads)==1
-    assert (folder/(old["id"]+sync.EXT)).exists()
+    assert old_path.exists()
+    assert versions[heads[0]]["meta"]["parent"]==old["id"]
 
 
 def test_local_lock_prevents_exchange_while_running(pair):
@@ -895,9 +921,7 @@ def test_legacy_mutable_root_accepts_new_immutable_children(pair):
     a,b,folder=pair
     put(a,"legacy base")
     sync.snapshot(a.db_path,b.db_path)
-    legacy_hash,legacy_schema=sync.fingerprint(a.db_path)
-    _,_,salt,cipher=sync.scan(folder,PASSWORD)
-    legacy=sync.publish(folder,a.db_path,legacy_hash,legacy_schema,None,cipher,salt,"home")
+    legacy,legacy_path=create_legacy_append_only_snapshot(a,folder)
     put(a,"current legacy-root data")
     root=create_legacy_mutable_snapshot(
         a,folder,legacy_head=legacy["id"],
@@ -916,7 +940,7 @@ def test_legacy_mutable_root_accepts_new_immutable_children(pair):
     assert len(heads)==1
     assert versions[heads[0]]["meta"]["parent"]==root_id
     assert root.read_bytes()==root_bytes
-    assert (folder/(legacy["id"]+sync.EXT)).exists()
+    assert legacy_path.exists()
 
     # A second device still holding the old baseline can safely advance.
     sync.mark(b,legacy)
