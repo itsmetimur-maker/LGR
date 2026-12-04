@@ -133,11 +133,22 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#view [data-fin="clear-period"]').click()
             expect(page.locator('#finOperations')).to_contain_text("До периода")
             expect(page.locator('#finOperations')).to_contain_text("После периода")
+            # Open-ended intervals are supported as well.
+            page.locator('#finDateFrom').fill(range_start)
+            expect(page.locator('#finOperations')).to_contain_text("В периоде")
+            expect(page.locator('#finOperations')).to_contain_text("После периода")
+            expect(page.locator('#finOperations')).not_to_contain_text("До периода")
+            page.locator('#finDateFrom').fill("")
+            page.locator('#finDateTo').fill(range_end)
+            expect(page.locator('#finOperations')).to_contain_text("До периода")
+            expect(page.locator('#finOperations')).to_contain_text("В периоде")
+            expect(page.locator('#finOperations')).not_to_contain_text("После периода")
+            page.locator('#view [data-fin="clear-period"]').click()
             operation_state=api("modules/finance")["operations"]
             operation_state=next(x for x in operation_state if x["note"]=="Финансовая проверка")
             assert operation_state["amount"]==2510
             assert operation_state["balance_after"]==97515
-            assert api("modules/finance")["operations"][0]["node_id"]=="goal"
+            assert operation_state["node_id"]=="goal"
             page.locator('[data-fin="reconcile"]').click()
             page.locator('#finActualBalance').fill("12345,67")
             page.locator('#finSave').click()
