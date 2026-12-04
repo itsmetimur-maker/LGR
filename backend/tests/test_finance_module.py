@@ -75,11 +75,20 @@ def test_independent_finance_changes_merge_with_graph(tmp_path):
     db.migrate(a)
     with db.session(a) as c:
         finance.mutate(c,"accounts",account("a","Карта",10000))
+        finance.mutate(c,"accounts",account("unused","Пустой счёт"))
     def ex(cfg,**kw):
         sync.configure(cfg,folder)
         with sync.local_lock(cfg):
             sync.synchronize(cfg,folder,"finance-test-password",cfg.data_dir.name,**kw)
     ex(a,initialize=True);ex(b)
+    with db.session(a) as c:
+        unused=finance.state(c)["accounts"]
+        unused=next(x for x in unused if x["id"]=="unused")
+        finance.mutate(c,"accounts",{"id":"unused","revision":unused["revision"],"delete":True})
+    ex(a);ex(b);ex(a)
+    for cfg in (a,b):
+        with db.reader(cfg) as c:
+            assert all(x["id"]!="unused" for x in finance.state(c)["accounts"])
     with db.session(a) as c: finance.mutate(c,"operations",expense("home",123))
     with db.session(b) as c:
         finance.mutate(c,"operations",expense("work",456))
