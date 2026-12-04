@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
+import datetime as dt
 import getpass
 import hashlib
 import json
@@ -22,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from lifegraph import cloud_sync as sync  # noqa: E402
+from lifegraph.modules.finance import ledger_calculations  # noqa: E402
 
 
 def sql_name(value: str) -> str:
@@ -338,7 +340,7 @@ def finance_details(main_path: Path, conflict_path: Path):
     return details
 
 
-def recovery_details(main_path: Path, conflict_path: Path):
+def recovery_details(main_path: Path, conflict_path: Path, as_of: str | None = None):
     """Build a local review plan with selected values; never modify either database."""
     report = {
         "notice": "Содержит финансовые значения и описания. Хранить локально; не отправлять в репозиторий.",
@@ -441,6 +443,108 @@ def recovery_details(main_path: Path, conflict_path: Path):
                             "archived", "revision"], "accounts")
         report["accounts"] = accounts
 
+        reconciliations = compare(
+            "finance_reconciliations",
+            ["date", "amount", "included_ids", "revision"],
+            "reconciliations",
+        )
+        report["reconciliations"] = reconciliations
+        for side in ("only_main", "only_conflict", "changed_shared"):
+            for item in reconciliations[side]:
+                for version in ("main", "conflict"):
+                    record = item.get(version)
+                    if record:
+                        record["included_ids"] = json.loads(record.get("included_ids") or "[]")
+                        record["included_operation_count"] = len(record["included_ids"])
+
+        # Use the same balance calculation as the Finance module. A differing
+        # opening balance is not enough to judge an account if a reconciliation
+        # checkpoint anchors its balance on a later date.
+        balance_date = as_of or dt.date.today().isoformat()
+
+        def balance_audit(conn):
+            account_map, _ = table_map(conn, "finance_accounts")
+            operation_map, _ = table_map(conn, "finance_operations")
+            reconciliation_map, _ = table_map(conn, "finance_reconciliations")
+            reconciliations_for_calc = []
+            for item in reconciliation_map.values():
+                normalized = dict(item)
+                normalized["included_ids"] = json.loads(normalized.get("included_ids") or "[]")
+                reconciliations_for_calc.append(normalized)
+            balances, _, ordered_operations = ledger_calculations(
+                list(account_map.values()),
+                list(operation_map.values()),
+                reconciliations_for_calc,
+                today=balance_date,
+            )
+            result = {}
+            for account_id, account in account_map.items():
+                checkpoint = reconciliation_map.get(account_id)
+                included_ids = (
+                    json.loads(checkpoint.get("included_ids") or "[]")
+                    if checkpoint else []
+                )
+                balance = balances.get(account_id)
+                result[account_id] = {
+                    "id": account_id,
+                    "name": account.get("name"),
+                    "account_type": account.get("account_type"),
+                    "opening": account.get("opening"),
+                    "opening_currency_units": amount_text(account.get("opening")),
+                    "opening_verified": account.get("opening_verified", 1),
+                    "reconciliation_date": checkpoint.get("date") if checkpoint else None,
+                    "reconciliation_amount": checkpoint.get("amount") if checkpoint else None,
+                    "reconciliation_amount_currency_units": (
+                        amount_text(checkpoint.get("amount")) if checkpoint else None
+                    ),
+                    "reconciliation_included_operation_count": len(included_ids),
+                    "reconciliation_included_operation_ids": included_ids,
+                    "operation_count": sum(
+                        1 for operation in ordered_operations
+                        if operation.get("account_id") == account_id
+                        or (operation.get("kind") == "transfer"
+                            and operation.get("target_id") == account_id)
+                    ),
+                    "calculated_balance": balance,
+                    "calculated_balance_currency_units": amount_text(balance),
+                    "balance_basis": (
+                        "reconciliation_checkpoint" if checkpoint
+                        else "verified_opening" if account.get("opening_verified", 1)
+                        else "unverified_opening"
+                    ),
+                }
+            return result
+
+        main_balance_audit = balance_audit(main)
+        conflict_balance_audit = balance_audit(conflict)
+        changed_balance_audit = []
+        for account_id in sorted(set(main_balance_audit) & set(conflict_balance_audit)):
+            left = main_balance_audit[account_id]
+            right = conflict_balance_audit[account_id]
+            compared_fields = (
+                "opening", "opening_verified", "reconciliation_date",
+                "reconciliation_amount", "reconciliation_included_operation_ids",
+                "calculated_balance",
+            )
+            if any(left.get(field) != right.get(field) for field in compared_fields):
+                changed_balance_audit.append({
+                    "id": account_id,
+                    "main": left,
+                    "conflict": right,
+                    "review_status": "manual_review_required",
+                })
+        report["account_balance_audit"] = {
+            "as_of": balance_date,
+            "calculation_source": "lifegraph.modules.finance.ledger_calculations",
+            "main": main_balance_audit,
+            "conflict": conflict_balance_audit,
+            "changed_shared": changed_balance_audit,
+            "notice": (
+                "Calculated balances use the production Finance calculation. "
+                "A reconciliation checkpoint overrides the opening balance from its date."
+            ),
+        }
+
         categories = compare("finance_categories",
                              ["name", "kind", "archived", "revision"], "categories")
         report["categories"] = categories
@@ -534,7 +638,14 @@ def main():
     parser.add_argument("--main", default="lifegraph.lgrsync", help="main snapshot filename")
     parser.add_argument("--conflict", required=True, help="exact Dropbox conflict-copy filename")
     parser.add_argument("--output", default="lifegraph-conflict-diff.json", help="local report path")
+    parser.add_argument("--as-of", help="balance calculation date (YYYY-MM-DD); defaults to the local current date")
     args = parser.parse_args()
+    if args.as_of:
+        try:
+            if dt.date.fromisoformat(args.as_of).isoformat() != args.as_of:
+                raise ValueError()
+        except ValueError:
+            parser.error("--as-of должен иметь формат YYYY-MM-DD")
 
     folder = Path(args.folder).expanduser().resolve()
     main_file, conflict_file = folder / args.main, folder / args.conflict
@@ -555,7 +666,7 @@ def main():
         conflict_meta = decrypt_snapshot(conflict_file, cipher, salt, conflict_db)
         report = compare_databases(main_db, conflict_db, main_file.name, conflict_file.name)
         report["finance_details"] = finance_details(main_db, conflict_db)
-        report["recovery_plan"] = recovery_details(main_db, conflict_db)
+        report["recovery_plan"] = recovery_details(main_db, conflict_db, as_of=args.as_of)
 
     final_hashes = {
         "main": sha256_file(main_file),
