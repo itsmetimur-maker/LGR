@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from lifegraph import cloud_sync as sync  # noqa: E402
-from lifegraph.modules.finance import ledger_calculations  # noqa: E402
+from lifegraph.modules.finance import ledger_calculations, operation_delta  # noqa: E402
 
 
 def sql_name(value: str) -> str:
@@ -462,7 +462,7 @@ def recovery_details(main_path: Path, conflict_path: Path, as_of: str | None = N
         # checkpoint anchors its balance on a later date.
         balance_date = as_of or dt.date.today().isoformat()
 
-        def balance_audit(conn):
+        def balance_audit(conn, peer_operation_ids):
             account_map, _ = table_map(conn, "finance_accounts")
             operation_map, _ = table_map(conn, "finance_operations")
             reconciliation_map, _ = table_map(conn, "finance_reconciliations")
@@ -485,6 +485,63 @@ def recovery_details(main_path: Path, conflict_path: Path, as_of: str | None = N
                     if checkpoint else []
                 )
                 balance = balances.get(account_id)
+
+                bridge = None
+                if checkpoint:
+                    movement_groups = {
+                        "shared_with_other_snapshot": {"operation_count": 0, "net_movement": 0},
+                        "only_in_this_snapshot": {"operation_count": 0, "net_movement": 0},
+                    }
+                    for operation in operation_map.values():
+                        is_before_checkpoint = operation.get("date", "") < checkpoint["date"]
+                        is_included_on_checkpoint_date = (
+                            operation.get("date") == checkpoint["date"]
+                            and operation.get("id") in included_ids
+                        )
+                        if not (is_before_checkpoint or is_included_on_checkpoint_date):
+                            continue
+                        delta = operation_delta(operation, account_id)
+                        if not delta:
+                            continue
+                        group = (
+                            "shared_with_other_snapshot"
+                            if operation["id"] in peer_operation_ids
+                            else "only_in_this_snapshot"
+                        )
+                        movement_groups[group]["operation_count"] += 1
+                        movement_groups[group]["net_movement"] += delta
+
+                    total_count = sum(item["operation_count"] for item in movement_groups.values())
+                    total_movement = sum(item["net_movement"] for item in movement_groups.values())
+                    expected_checkpoint = int(account["opening"]) + total_movement
+                    bridge_difference = expected_checkpoint - int(checkpoint["amount"])
+                    opening_verified = bool(account.get("opening_verified", 1))
+                    for item in movement_groups.values():
+                        item["net_movement_currency_units"] = amount_text(item["net_movement"])
+                    bridge = {
+                        "date": checkpoint.get("date"),
+                        "opening": account.get("opening"),
+                        "opening_currency_units": amount_text(account.get("opening")),
+                        "opening_verified": account.get("opening_verified", 1),
+                        "operations_before_or_included_on_reconciliation_date": {
+                            "operation_count": total_count,
+                            "net_movement": total_movement,
+                            "net_movement_currency_units": amount_text(total_movement),
+                            **movement_groups,
+                        },
+                        "expected_reconciliation_amount": expected_checkpoint,
+                        "expected_reconciliation_amount_currency_units": amount_text(expected_checkpoint),
+                        "recorded_reconciliation_amount": checkpoint.get("amount"),
+                        "recorded_reconciliation_amount_currency_units": amount_text(checkpoint.get("amount")),
+                        "difference_expected_minus_recorded": bridge_difference,
+                        "difference_expected_minus_recorded_currency_units": amount_text(bridge_difference),
+                        "status": (
+                            "opening_unverified" if not opening_verified
+                            else "matches" if bridge_difference == 0
+                            else "mismatch"
+                        ),
+                    }
+
                 result[account_id] = {
                     "id": account_id,
                     "name": account.get("name"),
@@ -512,11 +569,14 @@ def recovery_details(main_path: Path, conflict_path: Path, as_of: str | None = N
                         else "verified_opening" if account.get("opening_verified", 1)
                         else "unverified_opening"
                     ),
+                    "reconciliation_bridge": bridge,
                 }
             return result
 
-        main_balance_audit = balance_audit(main)
-        conflict_balance_audit = balance_audit(conflict)
+        main_operation_ids = set(table_map(main, "finance_operations")[0])
+        conflict_operation_ids = set(table_map(conflict, "finance_operations")[0])
+        main_balance_audit = balance_audit(main, conflict_operation_ids)
+        conflict_balance_audit = balance_audit(conflict, main_operation_ids)
         changed_balance_audit = []
         for account_id in sorted(set(main_balance_audit) & set(conflict_balance_audit)):
             left = main_balance_audit[account_id]
@@ -541,7 +601,10 @@ def recovery_details(main_path: Path, conflict_path: Path, as_of: str | None = N
             "changed_shared": changed_balance_audit,
             "notice": (
                 "Calculated balances use the production Finance calculation. "
-                "A reconciliation checkpoint overrides the opening balance from its date."
+                "The reconciliation bridge compares opening plus signed movements before the checkpoint "
+                "and operations included on its date against the recorded checkpoint. "
+                "A mismatch may also reflect backdated operations entered after reconciliation; "
+                "shared and snapshot-only movements are reported separately."
             ),
         }
 
