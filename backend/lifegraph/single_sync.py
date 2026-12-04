@@ -198,7 +198,7 @@ def same_payload(table, left, right, info):
 
 
 def merge(base, local, incoming, output):
-    # Versions 9-12 only add finance tables/metadata. Upgrade verified temporary
+    # Versions 9-13 only add finance tables/metadata. Upgrade verified temporary
     # copies, never originals or the live database.
     versions={s.fingerprint(p)[1] for p in (base,local,incoming)}
     if len(versions)>1 and versions <= {8,9,10,11,12,13}:
