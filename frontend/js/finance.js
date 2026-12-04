@@ -130,7 +130,7 @@ const Finance = (() => {
         '<div class="section-title">Финансовый результат · '+period+'</div><div class="fin-stats">'+
         '<div><small>Доходы</small><b class="fin-positive">'+money(income,true)+'</b></div>'+
         '<div><small>Расходы</small><b class="fin-negative">'+money(-expenses)+'</b></div>'+
-        '<div><small>Остаток доходов после расходов</small><b>'+money(result,true)+'</b></div></div>'+
+        '<div><small>Доходы минус расходы</small><b>'+money(result,true)+'</b></div></div>'+
         '<div class="section-title">Перемещения между своими счетами</div><div class="fin-stats">'+
         '<div><small>Количество переводов</small><b>'+transfers.length+'</b></div>'+
         '<div><small>Сумма переводов</small><b>'+money(sum(transfers))+'</b></div></div>'+
