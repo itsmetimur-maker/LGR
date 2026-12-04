@@ -177,7 +177,7 @@ def mutate(conn, kind, payload):
     if kind == "resolve":
         return resolve_import(conn, payload)
     if kind == "resolve_income":
-        return resolve_income_batch(conn)
+        return resolve_income_batch(conn, payload)
     if kind not in KINDS or not isinstance(payload, dict):
         error("Неизвестный тип финансовой записи")
     table = KINDS[kind]
@@ -436,52 +436,80 @@ def resolve_import(conn, payload):
     return result
 
 
-def resolve_income_batch(conn):
-    """Post every unresolved source row explicitly marked as income.
+def resolve_income_batch(conn, payload):
+    """Post pending source rows explicitly marked as income.
 
-    The source type is authoritative for this batch action. Category and note
-    are preserved as labels; words such as "Корректировка" are not interpreted
-    as instructions to discard or reclassify the incoming amount.
+    Source-account labels are not assumed to be LifeGraph account names.
+    The caller can explicitly map each source label to an existing account;
+    previously linked rows are used only as a suggestion/fallback.
     """
+    if not isinstance(payload, dict):
+        error("Некорректное сопоставление доходов")
+    supplied = payload.get("account_map", {})
+    if not isinstance(supplied, dict):
+        error("Сопоставление счетов должно быть объектом")
+    account_map = {}
+    for label, account_id in supplied.items():
+        if not isinstance(label, str) or not label.strip():
+            error("Некорректное название исходного счёта")
+        account = row(conn, TABLES[0], ident(account_id))
+        if not account or account["archived"]:
+            error("Для доходов выберите существующий активный счёт")
+        account_map[label.strip().casefold()] = account["id"]
+
     pending = conn.execute(
         "SELECT * FROM finance_import_rows WHERE operation_id IS NULL "
         "AND reason<>'' AND reason NOT LIKE 'Исключено: %' ORDER BY source,row_number"
     ).fetchall()
     processed = skipped = 0
+    skipped_by_account = {}
     for item in pending:
         raw = json.loads(item["raw"])
         if str(raw.get("type", "")).strip().casefold() != "доход":
             continue
+        account_name = str(raw.get("account", "")).strip()
+        account_id = account_map.get(account_name.casefold())
+
+        # Backward-compatible fallback: infer only when all already posted
+        # rows with this source label point to exactly one active account.
+        if not account_id:
+            mapped_ids = set()
+            linked = conn.execute(
+                "SELECT raw,operation_id FROM finance_import_rows "
+                "WHERE source=? AND operation_id IS NOT NULL",
+                (item["source"],),
+            ).fetchall()
+            for linked_row in linked:
+                linked_raw = json.loads(linked_row["raw"])
+                if str(linked_raw.get("account", "")).strip().casefold() != account_name.casefold():
+                    continue
+                linked_operation = row(conn, TABLES[2], linked_row["operation_id"])
+                if linked_operation:
+                    mapped_ids.add(linked_operation["account_id"])
+            if len(mapped_ids) == 1:
+                candidate = row(conn, TABLES[0], next(iter(mapped_ids)))
+                if candidate and not candidate["archived"]:
+                    account_id = candidate["id"]
+            elif len(mapped_ids) == 0:
+                matches = [dict(r) for r in conn.execute(
+                    "SELECT * FROM finance_accounts WHERE archived=0"
+                ) if r["name"].strip().casefold() == account_name.casefold()]
+                if len(matches) == 1:
+                    account_id = matches[0]["id"]
+
+        if not account_id:
+            skipped += 1
+            skipped_by_account[account_name or "(счёт не указан)"] = (
+                skipped_by_account.get(account_name or "(счёт не указан)", 0) + 1
+            )
+            continue
         if not raw.get("date") or type(raw.get("amount")) is not int or raw["amount"] <= 0:
             skipped += 1
+            skipped_by_account[account_name or "(счёт не указан)"] = (
+                skipped_by_account.get(account_name or "(счёт не указан)", 0) + 1
+            )
             continue
-        account_name = str(raw.get("account", "")).strip().casefold()
-        # Prefer the source-account mapping already demonstrated by posted
-        # rows from this same import batch. The raw workbook label (for example
-        # "Карта 3") need not equal the LifeGraph account name ("Альфа").
-        mapped_ids = set()
-        linked = conn.execute(
-            "SELECT raw,operation_id FROM finance_import_rows "
-            "WHERE source=? AND operation_id IS NOT NULL",
-            (item["source"],),
-        ).fetchall()
-        for linked_row in linked:
-            linked_raw = json.loads(linked_row["raw"])
-            if str(linked_raw.get("account", "")).strip().casefold() != account_name:
-                continue
-            linked_operation = row(conn, TABLES[2], linked_row["operation_id"])
-            if linked_operation:
-                mapped_ids.add(linked_operation["account_id"])
-        if len(mapped_ids) == 1:
-            accounts = [row(conn, TABLES[0], next(iter(mapped_ids)))]
-            accounts = [a for a in accounts if a and not a["archived"]]
-        else:
-            accounts = [dict(r) for r in conn.execute(
-                "SELECT * FROM finance_accounts WHERE archived=0"
-            ) if r["name"].strip().casefold() == account_name]
-        if len(accounts) != 1:
-            skipped += 1
-            continue
+
         category_name = str(raw.get("category", "")).strip() or "Прочие поступления"
         category_key = category_name.casefold()
         categories = [dict(r) for r in conn.execute(
@@ -511,7 +539,7 @@ def resolve_income_batch(conn):
             continue
         mutate(conn, "operations", {
             "id": operation_id, "date": raw["date"], "kind": "income",
-            "amount": raw["amount"], "account_id": accounts[0]["id"],
+            "amount": raw["amount"], "account_id": account_id,
             "category_id": category["id"], "note": raw.get("note", ""),
         })
         conn.execute(
@@ -519,7 +547,8 @@ def resolve_income_batch(conn):
             (operation_id, item["id"]),
         )
         processed += 1
-    return {"processed": processed, "skipped": skipped}
+    return {"processed": processed, "skipped": skipped,
+            "skipped_by_account": skipped_by_account}
 
 
 def reconcile(conn, payload):
