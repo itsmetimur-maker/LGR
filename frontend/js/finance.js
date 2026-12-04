@@ -2,6 +2,7 @@
 /* Finance is deliberately separate from Store/graph undo/AI prompt context. */
 const Finance = (() => {
   const KIND={expense:'Расход',income:'Доход',transfer:'Перевод'};
+  const ACCOUNT_TYPE={cash:'Наличные',bank:'Банковский счёт',deposit:'Вклад',investment:'Инвестиции',property:'Имущество',other:'Другое'};
   const integer=x=>BigInt(x||0);
   const money=(c,sign=false)=>{const n=integer(c),a=n<0n?-n:n;return (n<0n?'−':sign&&n>0n?'+':'')+(a/100n).toLocaleString('ru-RU')+','+String(a%100n).padStart(2,'0')+' ₽';};
   const decimal=c=>{const n=integer(c),a=n<0n?-n:n;return (n<0n?'-':'')+String(a/100n)+'.'+String(a%100n).padStart(2,'0');};
@@ -14,7 +15,7 @@ const Finance = (() => {
     return Number(n);
   }
   const id=()=>globalThis.crypto?.randomUUID?.()||uid('fin');
-  const empty=()=>({accounts:[],categories:[],operations:[],imports:[],reconciliations:[]});
+  const empty=()=>({accounts:[],categories:[],operations:[],imports:[],reconciliations:[],budgets:[]});
   const get=(rows,key)=>rows.find(x=>x.id===key);
   const sum=(rows)=>rows.reduce((n,x)=>n+integer(x.amount),0n);
   const options=(rows,selected,placeholder='Выберите')=>'<option value="">'+esc(placeholder)+'</option>'+rows.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===selected?'selected':'')+'>'+esc(x.name||x.title)+(x.archived?' · архив':'')+'</option>').join('');
@@ -81,6 +82,26 @@ const Finance = (() => {
         return '<button type="button" class="fin-op" data-fin="operation" data-id="'+esc(x.id)+'"><time>'+esc(x.date.slice(8)+'.'+x.date.slice(5,7))+'</time><span class="fin-op-name"><b>'+esc(this.title(x))+'</b><small>'+esc(x.kind==='transfer'?'Перевод':this.accountName(x.account_id))+(x.note?' · '+esc(x.note):'')+(x.node_id?' · '+esc(D.node(x.node_id)?.title||'Связанный элемент'):'')+'</small>'+balanceLine+'</span><strong class="'+(x.kind==='income'?'fin-positive':x.kind==='expense'?'fin-negative':'')+'">'+esc(x.kind==='transfer'?money(x.amount):money(x.kind==='expense'?-integer(x.amount):integer(x.amount),true))+'</strong>'+LGRIcons.glyph('edit','lg-glyph lg-glyph-small')+'</button>';
       }).join('')||'<div class="empty">Нет операций за выбранный период</div>';
     },
+    budgetHtml(){
+      const categories=this.data.categories.filter(x=>x.kind==='expense'&&(!x.archived||(this.data.budgets||[]).some(b=>b.period===this.month&&b.category_id===x.id)));
+      if(!categories.length)return '';
+      const rows=this.monthRows().filter(x=>x.kind==='expense');
+      const plans=categories.map(category=>{
+        const budget=(this.data.budgets||[]).find(x=>x.period===this.month&&x.category_id===category.id);
+        const fact=sum(rows.filter(x=>x.category_id===category.id));
+        const plan=budget?integer(budget.amount):0n;
+        const percent=plan?Number(fact*10000n/plan)/100:0;
+        return {category,budget,fact,plan,percent};
+      });
+      const totalPlan=plans.reduce((n,x)=>n+x.plan,0n);
+      const totalFact=plans.reduce((n,x)=>n+x.fact,0n);
+      return '<section class="card fin-budget"><h3 data-lg-icon="target">Бюджет на '+esc(this.month)+'</h3>'+
+        '<div class="fin-stats"><div><small>План по заданным категориям</small><b>'+money(totalPlan)+'</b></div>'+
+        '<div><small>Фактические расходы по ним</small><b class="fin-negative">'+money(-totalFact)+'</b></div>'+
+        '<div><small>Остаток бюджета</small><b>'+money(totalPlan-totalFact,true)+'</b></div></div>'+
+        plans.map(x=>'<div class="fin-breakdown"><div class="row"><span>'+esc(x.category.name)+'</span><b>'+money(x.fact)+' / '+(x.budget?money(x.plan):'план не задан')+'</b><button class="btn sm" data-fin="budget" data-id="'+esc(x.category.id)+'">'+(x.budget?'Изменить':'Задать план')+'</button></div>'+(x.budget?'<div class="bar"><i style="width:'+Math.min(100,Math.max(0,x.percent))+'%;background:'+(x.percent>100?'var(--bad)':'var(--accent)')+'"></i></div><small class="muted">'+x.percent.toFixed(1)+'% от плана</small>':'')+'</div>').join('')+
+        '<div class="muted small">Бюджет задаётся отдельно на каждый месяц и категорию расходов. Категории без заданного плана не входят в общий план.</div></section>';
+    },
     analyticsHtml(){
       const rows=this.data.operations.filter(x=>
         (!this.dateFrom||x.date>=this.dateFrom)&&(!this.dateTo||x.date<=this.dateTo)
@@ -120,11 +141,12 @@ const Finance = (() => {
 
       const expBy=c.filter(x=>x.kind==='expense').map(cat=>({cat,amount:sum(rows.filter(x=>x.kind==='expense'&&x.category_id===cat.id))})).filter(x=>x.amount>0n).sort((a,b)=>a.amount>b.amount?-1:a.amount<b.amount?1:0);
       const visibleAccounts=a.filter(x=>this.showArchivedAccounts||!x.archived);
-      const accountRows=visibleAccounts.map(x=>'<button type="button" class="fin-account" data-fin="account" data-id="'+esc(x.id)+'"><span>'+esc(x.name)+(x.archived?' <small class="muted">· архив</small>':'')+'</span><b>'+(this.known(x.id)?money(this.balance(x.id)):'—')+'</b></button>').join('')||(a.length?'<div class="empty">Архивные счета скрыты. Покажите их в Настройках → Учёт финансов.</div>':'<div class="empty">Добавьте первый счёт с начальным остатком.</div>');
+      const accountRows=visibleAccounts.map(x=>'<button type="button" class="fin-account" data-fin="account" data-id="'+esc(x.id)+'"><span>'+esc(x.name)+' <small class="muted">· '+esc(ACCOUNT_TYPE[x.account_type]||ACCOUNT_TYPE.bank)+(x.archived?' · архив':'')+'</small>'+'</span><b>'+(this.known(x.id)?money(this.balance(x.id)):'—')+'</b></button>').join('')||(a.length?'<div class="empty">Архивные счета скрыты. Покажите их в Настройках → Учёт финансов.</div>':'<div class="empty">Добавьте первый счёт с начальным остатком.</div>');
       const categoryRows=['expense','income'].map(k=>'<div class="section-title">'+KIND[k]+'ы</div>'+c.filter(x=>x.kind===k&&(this.showArchivedCategories||!x.archived)).map(x=>'<button class="btn sm '+(x.archived?'ghost muted':'')+'" data-fin="category" data-id="'+esc(x.id)+'">'+esc(x.name)+(x.archived?' · архив':'')+'</button>').join(' ')).join('');
       return '<div class="fin-workspace">'+(this.error?'<div class="card fin-negative">'+esc(this.error)+' · <button class="btn sm" data-fin="reload">Повторить</button></div>':'')+
         '<div class="card fin-summary"><div class="row wrap"><h3 data-lg-icon="finance" style="flex:1;margin:0">Текущий остаток · RUB</h3><input class="inp sm" type="month" id="finMonth" aria-label="Месяц" value="'+esc(this.month)+'"></div>'+summary+'<div class="fin-stats"><div><small>Учтённые доходы за месяц</small><b class="fin-positive">'+money(income,true)+'</b></div><div><small>Учтённые расходы за месяц</small><b class="fin-negative">'+money(-expenses)+'</b></div><div><small>Разница учтённых операций</small><b>'+money(income-expenses,true)+'</b></div></div><div class="row wrap">'+['expense','income','transfer'].map(k=>'<button class="btn '+(k==='expense'?'primary':'')+'" data-fin="new-op" data-kind="'+k+'" '+(!a.some(x=>!x.archived)||(k==='transfer'&&a.filter(x=>!x.archived).length<2)?'disabled':'')+'>+ '+KIND[k]+'</button>').join('')+'</div></div>'+
         this.analyticsHtml()+
+        this.budgetHtml()+this.analyticsHtml()+
         '<div class="fin-columns"><div class="card"><h3 data-lg-icon="finance">Счета <button class="btn sm" style="margin-left:auto" data-fin="account">+ Счёт</button></h3>'+accountRows+'<details style="margin-top:12px"><summary>Категории</summary><div class="fin-categories">'+categoryRows+'<div class="row wrap" style="margin-top:10px"><button class="btn sm" data-fin="new-category" data-kind="expense">+ Расход</button><button class="btn sm" data-fin="new-category" data-kind="income">+ Доход</button></div></div></details><div class="section-title">Расходы по категориям</div>'+ (expBy.map(x=>'<div class="fin-breakdown"><div class="row"><span>'+esc(x.cat.name)+'</span><b>'+money(x.amount)+'</b></div><div class="bar"><i style="width:'+Number(x.amount*1000n/expenses)/10+'%;background:var(--bad)"></i></div></div>').join('')||'<div class="muted small">Расходов нет</div>')+'</div>'+
         '<div class="card"><h3 data-lg-icon="history">Операции</h3><div class="fin-filters"><input class="inp" id="finQuery" placeholder="Поиск по операциям" value="'+esc(this.query)+'"><select class="inp sm" id="finAccount" aria-label="Счёт">'+options(a,this.account,'Все счета')+'</select><select class="inp sm" id="finKind" aria-label="Вид операции"><option value="">Все виды</option>'+Object.entries(KIND).map(([k,n])=>'<option value="'+k+'" '+(this.kind===k?'selected':'')+'>'+n+'</option>').join('')+'</select><select class="inp sm" id="finCategory" aria-label="Категория">'+options(c.filter(x=>!x.archived||x.id===this.category),this.category,'Все категории')+'</select></div><div class="fin-period-filter"><label class="fld"><span>Дата с</span><input class="inp sm" type="date" id="finDateFrom" value="'+esc(this.dateFrom)+'"></label><label class="fld"><span>Дата по</span><input class="inp sm" type="date" id="finDateTo" value="'+esc(this.dateTo)+'"></label><button type="button" class="btn sm" data-fin="clear-period" '+(!this.dateFrom&&!this.dateTo?'disabled':'')+'>Сбросить период</button></div><div id="finOperations">'+this.rows()+'</div></div></div>'+review+'</div>';
     },
@@ -137,7 +159,7 @@ const Finance = (() => {
       const main=$('#finMainAccount');if(main)main.onchange=()=>{if(main.value){this.setMain(main.value);App.renderView();}};
       const q=$('#finQuery');if(q)q.oninput=()=>{this.query=q.value;$('#finOperations').innerHTML=this.rows();};
     },
-    handle(d){if(d.fin==='reconcile')return this.editBalance(get(this.data.accounts,d.id));if(d.fin==='review')return this.review();if(d.fin==='reload')return this.load();if(d.fin==='clear-period'){this.dateFrom='';this.dateTo='';return App.renderView();}if(d.fin==='account')return this.editAccount(get(this.data.accounts,d.id));if(d.fin==='category'||d.fin==='new-category')return this.editCategory(get(this.data.categories,d.id),d.kind);if(d.fin==='new-op'||d.fin==='operation')return this.editOperation(get(this.data.operations,d.id),d.kind);},
+    handle(d){if(d.fin==='reconcile')return this.editBalance(get(this.data.accounts,d.id));if(d.fin==='review')return this.review();if(d.fin==='reload')return this.load();if(d.fin==='clear-period'){this.dateFrom='';this.dateTo='';return App.renderView();}if(d.fin==='account')return this.editAccount(get(this.data.accounts,d.id));if(d.fin==='budget'){const category=get(this.data.categories,d.id);if(category)return this.editBudget(category,(this.data.budgets||[]).find(x=>x.period===this.month&&x.category_id===category.id));}if(d.fin==='category'||d.fin==='new-category')return this.editCategory(get(this.data.categories,d.id),d.kind);if(d.fin==='new-op'||d.fin==='operation')return this.editOperation(get(this.data.operations,d.id),d.kind);},
     async save(kind,payload,button,error){
       button.disabled=true;error.textContent='';
       try{await api('/'+kind,payload);if(button.isConnected)UI.close();if(this.busy)await this.busy;await this.load();toast('Финансовые данные сохранены');}
@@ -153,7 +175,7 @@ const Finance = (() => {
       this.modal('Текущий остаток · '+item.name,'<label class="fld"><span>Фактический остаток на карте сейчас, ₽</span><input id="finActualBalance" class="inp" inputmode="decimal" autofocus placeholder="Введите сумму из банка" value="'+(cp?decimal(this.balance(item.id)):'')+'"></label><p class="muted small">Дата сверки: '+esc(todayISO())+'. Укажите остаток с учётом уже совершённых сегодня платежей. Предыдущая история не изменится, сверка не считается доходом или расходом. Перед сверкой завершите синхронизацию на другом ПК.</p>',(b,e)=>{const amount=cents($('#finActualBalance').value,true);this.setMain(item.id);return this.save('reconcile',{id:item.id,date:todayISO(),amount,revision:cp?.revision},b,e);});
     },
     editAccount(item){
-      const x=item||{id:id(),name:'',opening:0,opening_verified:1,archived:0};
+      const x=item||{id:id(),name:'',opening:0,opening_verified:1,account_type:'bank',archived:0};
       const operationCount=item?this.data.operations.filter(o=>o.account_id===x.id||o.target_id===x.id).length:0;
       const hasReconciliation=!!(item&&this.checkpoint(x.id));
       const canDelete=!!item&&operationCount===0&&!hasReconciliation;
@@ -161,7 +183,13 @@ const Finance = (() => {
       if(operationCount)links.push('операции: '+operationCount);
       if(hasReconciliation)links.push('сверка фактического остатка');
       const deleteInfo=item?(canDelete?'<div class="muted small">Счёт не используется в операциях и не имеет сверок. Его можно удалить окончательно; начальный остаток также будет удалён.</div>':'<div class="muted small">Физическое удаление недоступно: счёт связан с '+links.join(', ')+'. Чтобы убрать его из рабочего списка, отметьте «В архиве».</div>'):'';
-      this.modal(item?'Счёт':'Новый счёт','<label class="fld"><span>Название</span><input id="finName" class="inp" maxlength="120" autofocus value="'+esc(x.name)+'"></label><label class="fld"><span>Начальный остаток, ₽ (не доход)</span><input id="finOpening" class="inp" inputmode="decimal" value="'+decimal(x.opening)+'"></label><label class="chk"><input type="checkbox" id="finOpeningVerified" '+(x.opening_verified!==0?'checked':'')+'> Начальный остаток подтверждён</label><div class="muted small">Остаток непосредственно перед первой операцией этого счёта, а не текущий банковский остаток.</div><label class="chk"><input type="checkbox" id="finArchived" '+(x.archived?'checked':'')+'> В архиве</label>'+deleteInfo,(b,e)=>this.save('accounts',{...x,name:$('#finName').value,opening:cents($('#finOpening').value,true),opening_verified:$('#finOpeningVerified').checked,archived:$('#finArchived').checked},b,e),canDelete?(b,e)=>{if(!window.confirm('Удалить счёт «'+x.name+'» безвозвратно? Его начальный остаток также будет удалён.'))return;this.save('accounts',{id:x.id,revision:x.revision,delete:true},b,e);}:null);
+      this.modal(item?'Счёт':'Новый счёт','<label class="fld"><span>Название</span><input id="finName" class="inp" maxlength="120" autofocus value="'+esc(x.name)+'"></label><label class="fld"><span>Назначение счёта</span><select id="finAccountType" class="inp">'+Object.entries(ACCOUNT_TYPE).map(([k,v])=>'<option value="'+k+'" '+((x.account_type||'bank')===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label><label class="fld"><span>Начальный остаток, ₽ (не доход)</span><input id="finOpening" class="inp" inputmode="decimal" value="'+decimal(x.opening)+'"></label><label class="chk"><input type="checkbox" id="finOpeningVerified" '+(x.opening_verified!==0?'checked':'')+'> Начальный остаток подтверждён</label><div class="muted small">Остаток непосредственно перед первой операцией этого счёта, а не текущий банковский остаток.</div><label class="chk"><input type="checkbox" id="finArchived" '+(x.archived?'checked':'')+'> В архиве</label>'+deleteInfo,(b,e)=>this.save('accounts',{...x,name:$('#finName').value,opening:cents($('#finOpening').value,true),opening_verified:$('#finOpeningVerified').checked,account_type:$('#finAccountType').value,archived:$('#finArchived').checked},b,e),canDelete?(b,e)=>{if(!window.confirm('Удалить счёт «'+x.name+'» безвозвратно? Его начальный остаток также будет удалён.'))return;this.save('accounts',{id:x.id,revision:x.revision,delete:true},b,e);}:null);
+    },
+    editBudget(category,item=null){
+      const x=item||{id:id(),period:this.month,category_id:category.id,amount:0};
+      this.modal('Бюджет · '+category.name,'<div class="muted small">План расходов на '+esc(this.month)+'</div><label class="fld"><span>Плановая сумма, ₽</span><input id="finBudgetAmount" class="inp" inputmode="decimal" autofocus placeholder="0,00" value="'+(item?decimal(x.amount):'')+'"></label><div class="muted small">Фактические расходы будут автоматически сравниваться с этим планом.</div>',
+        (b,e)=>this.save('budgets',{...x,period:this.month,category_id:category.id,amount:cents($('#finBudgetAmount').value)},b,e),
+        item?(b,e)=>{if(!window.confirm('Удалить план для категории «'+category.name+'» за '+this.month+'?'))return;this.save('budgets',{id:x.id,revision:x.revision,delete:true},b,e);}:null);
     },
     editCategory(item,kind='expense'){
       const x=item||{id:id(),name:'',kind,archived:0};
