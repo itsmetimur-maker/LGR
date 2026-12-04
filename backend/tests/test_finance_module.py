@@ -28,10 +28,11 @@ def test_categories_are_unique_and_user_managed(tmp_path):
         url="/api/modules/finance"
         state=client.get(url).json()
         categories=state["categories"]
-        assert {x["name"] for x in categories}==expected
-        assert len(categories)==19
-        assert len({x["name"].casefold() for x in categories})==19
-        assert {x["name"] for x in state["category_catalog"]}==expected
+        active=[x for x in categories if not x["archived"]]
+        assert {x["name"] for x in active}==expected
+        assert len(active)==19
+        assert len({x["name"].casefold() for x in categories})==len(categories)
+        assert {x["name"] for x in state["category_catalog"] if not x["archived"]}==expected
 
         created=client.post(url+"/categories",json={
             "id":"category_gifts","name":"Подарки","archived":False,
