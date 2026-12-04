@@ -57,9 +57,11 @@ const Finance = (() => {
     filtered(){const q=norm(this.query);return this.monthRows().filter(x=>(!this.kind||x.kind===this.kind)&&(!this.account||x.account_id===this.account||x.target_id===this.account)&&(!this.category||x.category_id===this.category)&&(!q||norm([this.title(x),x.note,KIND[x.kind],x.date,decimal(x.amount),this.accountName(x.account_id),D.node(x.node_id)?.title].join(' ')).includes(q))).sort((a,b)=>b.date.localeCompare(a.date)||b.sequence-a.sequence||b.id.localeCompare(a.id));},
     rows(){return this.filtered().map(x=>{
       const after=value=>value==null?'—':money(value);
+      const sourceAfter=this.known(x.account_id)?x.balance_after:null;
+      const targetAfter=x.kind==='transfer'&&this.known(x.target_id)?x.target_balance_after:null;
       const balanceLine=x.kind==='transfer'
-        ?'<small class="fin-op-balance">После перевода: '+esc(this.accountName(x.account_id))+' — '+esc(after(x.balance_after))+' · '+esc(this.accountName(x.target_id))+' — '+esc(after(x.target_balance_after))+'</small>'
-        :'<small class="fin-op-balance">Остаток после операции: '+esc(after(x.balance_after))+'</small>';
+        ?'<small class="fin-op-balance">После перевода: '+esc(this.accountName(x.account_id))+' — '+esc(after(sourceAfter))+' · '+esc(this.accountName(x.target_id))+' — '+esc(after(targetAfter))+'</small>'
+        :'<small class="fin-op-balance">Остаток после операции: '+esc(after(sourceAfter))+'</small>';
       return '<button type="button" class="fin-op" data-fin="operation" data-id="'+esc(x.id)+'"><time>'+esc(x.date.slice(8)+'.'+x.date.slice(5,7))+'</time><span class="fin-op-name"><b>'+esc(this.title(x))+'</b><small>'+esc(x.kind==='transfer'?'Перевод':this.accountName(x.account_id))+(x.note?' · '+esc(x.note):'')+(x.node_id?' · '+esc(D.node(x.node_id)?.title||'Связанный элемент'):'')+'</small>'+balanceLine+'</span><strong class="'+(x.kind==='income'?'fin-positive':x.kind==='expense'?'fin-negative':'')+'">'+esc(x.kind==='transfer'?money(x.amount):money(x.kind==='expense'?-integer(x.amount):integer(x.amount),true))+'</strong>'+LGRIcons.glyph('edit','lg-glyph lg-glyph-small')+'</button>';
     }).join('')||'<div class="empty">Нет операций за выбранный период</div>';},
     render(){

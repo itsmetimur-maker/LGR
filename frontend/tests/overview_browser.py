@@ -83,6 +83,10 @@ with tempfile.TemporaryDirectory() as work:
                     "operation":None,"reason":"Тестовая строка требует уточнения",
                 }],
             })
+            api("modules/finance/operations", {
+                "id":"pending_account_operation","date":today,"kind":"expense","amount":100,
+                "account_id":"pending_cash","category_id":"default_food","note":"Операция по счёту с незавершённым импортом",
+            })
             page.locator('#toolbar [data-fin="reload"]').click()
             main_card = page.locator('.fin-account').filter(has_text="Тестовая карта")
             pending_card = page.locator('.fin-account').filter(has_text="Тестовые наличные")
@@ -91,6 +95,8 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('.fin-total')).to_contain_text("1 000,25")
             expect(pending_card.locator('b')).to_have_text("—")
             expect(unverified_card.locator('b')).to_have_text("—")
+            pending_operation=page.locator('#finOperations .fin-op').filter(has_text="Операция по счёту с незавершённым импортом")
+            expect(pending_operation).to_contain_text("Остаток после операции: —")
             page.locator('[data-fin="new-op"][data-kind="expense"]').click()
             page.locator('#finDate').fill(today)
             page.locator('#finSource').select_option(main_account_id)
