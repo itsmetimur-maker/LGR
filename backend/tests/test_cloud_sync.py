@@ -129,7 +129,7 @@ def test_same_day_records_merge_both_directions(pair):
         with db.reader(cfg) as conn:
             assert {r["id"] for r in repo.list_inbox(conn)}=={"a","b","c","d"}
             assert all(r["nodeIds"]==["work"] for r in repo.list_inbox(conn))
-    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    versions,heads,_,_=sync.scan(folder,PASSWORD)
     assert len(versions)>=5 and len(heads)==1
     assert all(p.name!="lifegraph.lgrsync" for p in folder.glob("*.lgrsync"))
 
@@ -174,7 +174,7 @@ def test_stale_snapshot_history_blocks_transfer(pair,tmp_path):
     a,b,folder=pair
     put(a,"base")
     exchange(a,folder,initialize=True)
-    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    versions,heads,_,_=sync.scan(folder,PASSWORD)
     original=versions[heads[0]]["path"]
     exchange(b,folder)
     put(a,"next")
@@ -205,7 +205,7 @@ def test_legacy_history_conversion_preserves_files(pair):
     exchange(b,folder)
     exchange(a,folder)
     assert get(a)[0]=="updated"
-    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    versions,heads,_,_=sync.scan(folder,PASSWORD)
     assert len(versions)==2 and len(heads)==1
     assert (folder/(old["id"]+sync.EXT)).exists()
 
@@ -780,7 +780,7 @@ def test_snapshots_are_immutable_unique_and_linked(pair):
     a,b,folder=pair
     put(a,"first")
     exchange(a,folder,initialize=True)
-    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    versions,heads,_,_=sync.scan(folder,PASSWORD)
     first_id=heads[0]
     first_path=versions[first_id]["path"]
     first_bytes=first_path.read_bytes()
@@ -789,7 +789,7 @@ def test_snapshots_are_immutable_unique_and_linked(pair):
 
     put(a,"second")
     exchange(a,folder)
-    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    versions,heads,_,_=sync.scan(folder,PASSWORD)
     second_id=heads[0]
     assert second_id!=first_id
     assert versions[second_id]["meta"]["parent"]==first_id
@@ -799,7 +799,7 @@ def test_snapshots_are_immutable_unique_and_linked(pair):
     put(a,"third")
     exchange(a,folder)
     exchange(b,folder)
-    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    versions,heads,_,_=sync.scan(folder,PASSWORD)
     assert len(versions)==3 and len(heads)==1
     assert versions[heads[0]]["meta"]["parent"]==second_id
     assert first_path.read_bytes()==first_bytes
@@ -835,7 +835,7 @@ def test_parallel_immutable_branches_are_preserved(pair,tmp_path):
     before=sync.fingerprint(a.db_path)
     with pytest.raises(sync.SyncError,match="параллельные ветви"):
         exchange(a,folder)
-    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    versions,heads,_,_=sync.scan(folder,PASSWORD)
     assert len(heads)==2
     assert (folder/(branch["id"]+sync.EXT)).read_bytes()==branch_path.read_bytes()
     assert sync.fingerprint(a.db_path)==before
@@ -863,7 +863,7 @@ def test_missing_baseline_snapshot_blocks_stale_cloud_view(pair,tmp_path):
     a,b,folder=pair
     put(a,"base")
     exchange(a,folder,initialize=True)
-    versions,heads,_,_,_=sync.scan(folder,PASSWORD)
+    versions,heads,_,_=sync.scan(folder,PASSWORD)
     original=versions[heads[0]]["path"]
     exchange(b,folder)
     put(a,"newer")
