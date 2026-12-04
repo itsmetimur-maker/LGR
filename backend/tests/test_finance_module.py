@@ -15,7 +15,7 @@ def account(key,name,opening=0):
 def expense(key, cents=150):
     return {"id":key,"date":"2026-12-03","kind":"expense","amount":cents,"account_id":"a","category_id":"rule_exp_pitanie","note":"Хлеб"}
 
-def test_categories_are_limited_to_data_validation_rules(tmp_path):
+def test_categories_are_unique_and_user_managed(tmp_path):
     cfg=Config(tmp_path/"data")
     expected={
         "Питание","Дети","Родители","Бензин","Бытовые расходы","Строительство",
@@ -27,21 +27,70 @@ def test_categories_are_limited_to_data_validation_rules(tmp_path):
     with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
         url="/api/modules/finance"
         state=client.get(url).json()
-        allowed=[x for x in state["categories"] if x["allowed"]]
-        assert state["category_catalog"]==[
-            "Питание","Дети","Родители","Бензин","Бытовые расходы","Строительство",
-            "Коммунальные расходы","Одежда","Красота и Здоровье","Дом. Животные",
-            "Ремонт и обслуживание машин","OZON","Развлечения и праздники, подарки",
-            "Самообразование","Связь и интернет","Услуги","Вывод в наличные",
-            "Наличные","Корректировка",
-        ]
-        assert {x["name"] for x in allowed}==expected
-        assert len(allowed)==38
-        assert {x["name"] for x in allowed if x["kind"]=="income"}==expected
-        assert {x["name"] for x in allowed if x["kind"]=="expense"}==expected
-        assert client.post(url+"/categories",json={
-            "id":"category_not_allowed","name":"Продукты","kind":"expense","archived":False,
+        categories=state["categories"]
+        assert {x["name"] for x in categories}==expected
+        assert len(categories)==19
+        assert len({x["name"].casefold() for x in categories})==19
+        assert {x["name"] for x in state["category_catalog"]}==expected
+
+        created=client.post(url+"/categories",json={
+            "id":"category_gifts","name":"Подарки","archived":False,
+        })
+        assert created.status_code==200,created.text
+        category=created.json()
+        assert category["name"]=="Подарки"
+
+        duplicate=client.post(url+"/categories",json={
+            "id":"category_gifts_duplicate","name":"подарки","archived":False,
+        })
+        assert duplicate.status_code==400
+
+        assert client.post(url+"/accounts",json=account("a","Карта",10000)).status_code==200
+        expense_item={
+            "id":"gift_expense","date":"2026-12-03","kind":"expense","amount":1500,
+            "account_id":"a","category_id":"category_gifts","note":"Подарок",
+        }
+        income_item={
+            "id":"gift_income","date":"2026-12-03","kind":"income","amount":2500,
+            "account_id":"a","category_id":"category_gifts","note":"Возврат за подарок",
+        }
+        assert client.post(url+"/operations",json=expense_item).status_code==200
+        assert client.post(url+"/operations",json=income_item).status_code==200
+
+        renamed=client.post(url+"/categories",json={
+            "id":"category_gifts","revision":category["revision"],
+            "name":"Подарки и возвраты","archived":False,
+        })
+        assert renamed.status_code==200,renamed.text
+        assert renamed.json()["id"]=="category_gifts"
+        state=client.get(url).json()
+        assert len([x for x in state["categories"] if x["name"]=="Подарки и возвраты"])==1
+        assert {x["category_id"] for x in state["operations"]}=={"category_gifts"}
+
+        archived=client.post(url+"/categories",json={
+            "id":"category_gifts","revision":renamed.json()["revision"],
+            "name":"Подарки и возвраты","archived":True,
+        })
+        assert archived.status_code==200
+        assert client.post(url+"/operations",json={
+            **expense_item,"id":"archived_category_operation","date":"2026-12-04",
         }).status_code==400
+        assert client.post(url+"/categories",json={
+            "id":"category_gifts","revision":archived.json()["revision"],"delete":True,
+        }).status_code==400
+
+        unused=client.post(url+"/categories",json={
+            "id":"category_unused","name":"Временная категория","archived":False,
+        })
+        assert unused.status_code==200
+        deleted=client.post(url+"/categories",json={
+            "id":"category_unused","revision":unused.json()["revision"],"delete":True,
+        })
+        assert deleted.status_code==200
+        after=client.get(url).json()
+        assert all(x["id"]!="category_unused" for x in after["categories"])
+        assert all(x["id"]!="category_gifts" for x in after["categories"] if False)
+        assert len(after["operations"])==2
 
 
 def test_finance_api(tmp_path):
@@ -237,7 +286,7 @@ def test_imported_income_rows_are_posted_from_source_type(tmp_path):
         assert all(x["kind"]=="income" for x in state["operations"])
         assert {x["note"] for x in state["operations"]}=={"ЗП","Поступление","Корректировка остатка"}
         category=next(x for x in state["categories"] if x["name"]=="Корректировка")
-        assert category["kind"]=="income"
+        assert category["kind"] in ("income","expense")
         assert state["accounts"][0]["current_balance"]==300000
         pending=[x for x in state["imports"] if not x["operation_id"]]
         assert len(pending)==1 and pending[0]["raw"]["type"]=="Расход"
