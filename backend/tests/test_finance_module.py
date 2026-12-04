@@ -89,7 +89,7 @@ def test_categories_are_unique_and_user_managed(tmp_path):
         assert deleted.status_code==200
         after=client.get(url).json()
         assert all(x["id"]!="category_unused" for x in after["categories"])
-        assert all(x["id"]!="category_gifts" for x in after["categories"] if False)
+        assert any(x["id"]=="category_gifts" and x["archived"] for x in after["categories"])
         assert len(after["operations"])==2
 
 
