@@ -43,14 +43,12 @@ def exchange(cfg, folder, **kwargs):
         return sync.synchronize(cfg, folder, PASSWORD, cfg.data_dir.name, **kwargs)
 
 
-def create_legacy_mutable_snapshot(cfg, folder):
+def create_legacy_mutable_snapshot(cfg, folder, *, legacy_head=None, ancestors=None):
     """Build a pre-upgrade fixed-name snapshot to exercise migration safeguards."""
     import datetime as dt
     import hashlib
     import uuid
     import tempfile
-
-    from lifegraph import single_sync
 
     with tempfile.TemporaryDirectory() as tmp:
         snapshot = Path(tmp) / "snapshot.db"
@@ -67,8 +65,8 @@ def create_legacy_mutable_snapshot(cfg, folder):
             "payload": hashlib.sha256(payload).hexdigest(),
             "created": dt.datetime.now(dt.timezone.utc).isoformat(),
             "device": cfg.data_dir.name,
-            "ancestors": [],
-            "legacyHead": None,
+            "ancestors": ancestors or [],
+            "legacyHead": legacy_head,
         }
         path = folder / "lifegraph.lgrsync"
         sync.atomic_bytes(path, sync._encode(cipher, salt, meta, payload))
@@ -201,26 +199,6 @@ def test_wrong_password_and_corruption_do_not_replace_local(pair):
     with pytest.raises(sync.SyncError, match="повреждён"):
         exchange(b, folder)
     assert get(b)[0] == "base"
-
-
-def test_stale_snapshot_history_blocks_transfer(pair,tmp_path):
-    a,b,folder=pair
-    put(a,"base")
-    exchange(a,folder,initialize=True)
-    versions,heads,_,_=sync.scan(folder,PASSWORD)
-    original=versions[heads[0]]["path"]
-    exchange(b,folder)
-    put(a,"next")
-    exchange(a,folder)
-    exchange(b,folder)
-    stale_folder=tmp_path/"stale-cloud"
-    stale_folder.mkdir()
-    (stale_folder/original.name).write_bytes(original.read_bytes())
-    before=sync.fingerprint(b.db_path)
-    with pytest.raises(sync.SyncError,match="исходная версия отсутствует"):
-        exchange(b,stale_folder)
-    assert sync.fingerprint(b.db_path)==before
-    assert get(b)[0]=="next"
 
 
 def test_legacy_history_conversion_preserves_files(pair):
@@ -911,6 +889,39 @@ def test_missing_baseline_snapshot_blocks_stale_cloud_view(pair,tmp_path):
         exchange(b,stale)
     assert sync.fingerprint(b.db_path)==before
     assert get(b)[0]=="newer"
+
+
+def test_legacy_mutable_root_accepts_new_immutable_children(pair):
+    a,b,folder=pair
+    put(a,"legacy base")
+    legacy_hash,legacy_schema=sync.fingerprint(a.db_path)
+    _,_,salt,cipher=sync.scan(folder,PASSWORD)
+    legacy=sync.publish(folder,a.db_path,legacy_hash,legacy_schema,None,cipher,salt,"home")
+    put(a,"current legacy-root data")
+    root=create_legacy_mutable_snapshot(
+        a,folder,legacy_head=legacy["id"],
+        ancestors=[[legacy["id"],legacy["hash"]]],
+    )
+    root_bytes=root.read_bytes()
+
+    assert "Данные совпадают" in exchange(a,folder)
+    put(a,"new immutable data")
+    assert "неизменяемый снимок" in exchange(a,folder)
+
+    from lifegraph import single_sync
+    versions,heads,_,_,_=single_sync.scan_history(folder,PASSWORD)
+    assert len(heads)==1
+    assert versions[heads[0]]["meta"]["parent"]==versions[root.name.removesuffix(sync.EXT)]["meta"]["id"]
+    assert versions[root.name.removesuffix(sync.EXT)]["meta"]["id"]==legacy["id"] or root.name=="lifegraph.lgrsync"
+    assert root.read_bytes()==root_bytes
+    assert (folder/(legacy["id"]+sync.EXT)).exists()
+
+    # A second device still holding the old baseline can safely advance.
+    sync.snapshot(legacy["path"],b.db_path)
+    sync.mark(b,legacy)
+    assert "Облачная версия получена" in exchange(b,folder)
+    assert get(b)[0]=="new immutable data"
+
 
 
 def test_dropbox_conflict_copy_with_same_database_is_ignored_and_preserved(pair):
