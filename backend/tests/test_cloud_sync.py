@@ -918,6 +918,38 @@ def test_missing_baseline_snapshot_blocks_stale_cloud_view(pair,tmp_path):
     assert get(b)[0]=="newer"
 
 
+def test_legacy_mutable_root_accepts_embedded_ancestry_without_legacy_payload(pair):
+    a, _, folder = pair
+    put(a, "legacy base")
+    legacy, legacy_path = create_legacy_append_only_snapshot(a, folder)
+    put(a, "current legacy-root data")
+    root = create_legacy_mutable_snapshot(
+        a, folder, legacy_head=legacy["id"],
+        ancestors=[[legacy["id"], legacy["hash"]]],
+    )
+    root_bytes = root.read_bytes()
+
+    # Some old fixed-name stores retain the ancestor ID/hash in metadata,
+    # while the old append-only payload itself is no longer present.
+    legacy_path.unlink()
+
+    before = sync.fingerprint(a.db_path)
+    assert "Данные совпадают" in exchange(a, folder)
+    assert sync.fingerprint(a.db_path) == before
+
+    put(a, "new immutable data")
+    assert "неизменяемый снимок" in exchange(a, folder)
+
+    from lifegraph import single_sync
+    root_version, _, _, _ = single_sync.read_current(root, PASSWORD)
+    root_id = root_version["meta"]["id"]
+    versions, heads, _, _, _ = single_sync.scan_history(folder, PASSWORD)
+    assert len(heads) == 1
+    assert versions[heads[0]]["meta"]["parent"] == root_id
+    assert root.read_bytes() == root_bytes
+    assert not legacy_path.exists()
+
+
 def test_legacy_mutable_root_accepts_new_immutable_children(pair):
     a,b,folder=pair
     put(a,"legacy base")

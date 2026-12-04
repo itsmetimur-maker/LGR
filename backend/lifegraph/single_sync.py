@@ -267,7 +267,21 @@ def scan_history(folder, password):
     expected_legacy_head = current["meta"].get("legacyHead")
     if expected_legacy_head:
         if legacy_heads != [expected_legacy_head]:
-            raise s.SyncError("Старая облачная история загружена не полностью или содержит другую ветвь.")
+            # The old fixed-name format could retain the last legacy head only
+            # as an authenticated ID/hash pair in its ancestry metadata. When
+            # no separate legacy files remain, that embedded first ancestor is
+            # enough to recognize the root. A merge that needs its old payload
+            # still requires a verified local base backup below.
+            lineage = current["meta"].get("ancestors", [])
+            embedded_legacy_root = (
+                not legacy_names
+                and not legacy_heads
+                and current["meta"].get("single") == 1
+                and bool(lineage)
+                and lineage[0][0] == expected_legacy_head
+            )
+            if not embedded_legacy_root:
+                raise s.SyncError("Старая облачная история загружена не полностью или содержит другую ветвь.")
     elif legacy_heads:
         raise s.SyncError("Обнаружена дополнительная облачная ветвь. Все снимки сохранены.")
 
