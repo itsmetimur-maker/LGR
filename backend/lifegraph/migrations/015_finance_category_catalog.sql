@@ -10,7 +10,7 @@ INSERT INTO finance_category_dedupe_map(old_id, canonical_id)
 SELECT source.id,
        (SELECT MIN(candidate.id)
         FROM finance_categories AS candidate
-        WHERE trim(candidate.name) = trim(source.name))
+        WHERE trim(candidate.name) = trim(source.name) COLLATE NOCASE)
 FROM finance_categories AS source;
 
 UPDATE finance_operations
@@ -39,4 +39,4 @@ UPDATE finance_categories SET name = trim(name);
 DROP TABLE finance_category_dedupe_map;
 
 CREATE UNIQUE INDEX finance_categories_name_unique
-    ON finance_categories(name COLLATE NOCASE);
+    ON finance_categories(trim(name) COLLATE NOCASE);
