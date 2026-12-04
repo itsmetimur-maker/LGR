@@ -247,7 +247,7 @@ def test_finance_account_purpose_and_monthly_budget(tmp_path):
         assert len(state["budgets"])==1
         assert state["budgets"][0]["amount"]==4000000
         assert save("budgets",budget|{"id":"bad_period","period":"2026-13"}).status_code==400
-        income_budget=save("budgets",budget|{"id":"income_budget","category_id":"rule_inc_korrektirovka"})
+        income_budget=save("budgets",budget|{"id":"income_budget","category_id":"rule_exp_korrektirovka"})
         assert income_budget.status_code==200,income_budget.text
         assert len(client.get(url).json()["budgets"])==2
         assert save("budgets",{"id":"income_budget","revision":income_budget.json()["revision"],"delete":True}).status_code==200
@@ -344,7 +344,7 @@ def test_operation_balances_use_stable_day_order_and_transfers(tmp_path):
         book={"id":"book","date":date,"kind":"expense","amount":120_000,
               "account_id":"a","category_id":"rule_exp_pitanie","note":"Книга"}
         salary={"id":"salary","date":date,"kind":"income","amount":500_000,
-                "account_id":"a","category_id":"rule_inc_korrektirovka","note":"Доход"}
+                "account_id":"a","category_id":"rule_exp_korrektirovka","note":"Доход"}
         transfer={"id":"move","date":date,"kind":"transfer","amount":100_000,
                   "account_id":"a","target_id":"b","category_id":None,"note":"Перевод"}
         assert save("operations",book).status_code==200
