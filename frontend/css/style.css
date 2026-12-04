@@ -639,3 +639,16 @@ html[data-theme=dark] .day-rocket-raster{filter:invert(.72)}
 @media(max-width:520px){.fin-stats{grid-template-columns:1fr}.fin-op{flex-wrap:wrap}.fin-op>strong{margin-left:auto}}
 
 .fin-import-review .row{justify-content:space-between}.fin-review-list{max-height:52vh;overflow:auto;margin-top:8px}.fin-review-list .fin-op{gap:10px}.fin-review-list .fin-op strong{white-space:nowrap;align-self:flex-start}.fin-import-review h3 .sub{font-weight:400}
+
+.fin-op-name .fin-op-balance{font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+
+.fin-period-filter{display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin:8px 0 12px}
+.fin-period-filter .fld{margin:0;min-width:145px}
+.fin-period-filter .fld input{min-width:0}
+
+.fin-settings{margin-top:12px}
+.fin-setting-categories{margin-top:10px}
+.fin-setting-category{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)}
+.fin-setting-category-info{display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:anywhere}
+.fin-setting-category .row{flex:none}
+@media(max-width:600px){.fin-setting-category{align-items:flex-start;flex-direction:column}.fin-setting-category .row{width:100%}}

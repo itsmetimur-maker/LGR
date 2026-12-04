@@ -11,10 +11,11 @@ import uuid
 from ..repo import ValidationError
 
 ID = "finance"
-MANIFEST = {"id": ID, "title": "Учёт финансов", "version": 1, "currency": "RUB"}
-TABLES = ("finance_accounts", "finance_categories", "finance_operations", "finance_import_rows", "finance_reconciliations")
-KINDS = {"accounts": TABLES[0], "categories": TABLES[1], "operations": TABLES[2]}
+MANIFEST = {"id": ID, "title": "Учёт финансов", "version": 2, "currency": "RUB"}
+TABLES = ("finance_accounts", "finance_categories", "finance_operations", "finance_import_rows", "finance_reconciliations", "finance_budgets")
+KINDS = {"accounts": TABLES[0], "categories": TABLES[1], "operations": TABLES[2], "budgets": TABLES[5]}
 LIMIT = 10**12
+
 
 def error(message):
     raise ValidationError(message)
@@ -43,14 +44,124 @@ def row(conn, table, key):
     r = conn.execute("SELECT * FROM "+table+" WHERE id=?", (key,)).fetchone()
     return dict(r) if r else None
 
+def operation_delta(operation, account_id):
+    """Signed cash movement for one account; transfers affect both accounts."""
+    value = int(operation["amount"])
+    if operation["account_id"] == account_id:
+        return value if operation["kind"] == "income" else -value
+    if operation["kind"] == "transfer" and operation["target_id"] == account_id:
+        return value
+    return 0
+
+
+def operation_order(operation):
+    return (operation["date"], int(operation.get("sequence", 0)), operation["id"])
+
+
+def ledger_calculations(accounts, operations, reconciliations, today=None):
+    """Single source of truth for current and transaction-level account balances.
+
+    Reconciliations anchor balances on their date. Operations included in that
+    reconciliation are reverse-calculated for their own historical balance;
+    later operations on the same day continue forward from the checkpoint.
+    Prefix sums keep the calculation linear in the number of operations per
+    account, including when a ledger contains a long imported history.
+    """
+    today = today or dt.date.today().isoformat()
+    ordered = sorted(operations, key=operation_order)
+    checkpoints = {item["id"]: item for item in reconciliations}
+    account_balances = {}
+    operation_balances = {}
+
+    for account in accounts:
+        account_id = account["id"]
+        checkpoint = checkpoints.get(account_id)
+        included = set(checkpoint["included_ids"]) if checkpoint else set()
+        opening = int(account["opening"])
+        verified = bool(account.get("opening_verified", 1))
+        deltas = [operation_delta(item, account_id) for item in ordered]
+
+        prefix = [0]
+        after_checkpoint = [0]
+        included_suffix = [0] * (len(ordered) + 1)
+        for index, operation in enumerate(ordered):
+            delta = deltas[index]
+            prefix.append(prefix[-1] + delta)
+            is_after_checkpoint = bool(checkpoint) and (
+                operation["date"] > checkpoint["date"]
+                or (operation["date"] == checkpoint["date"] and operation["id"] not in included)
+            )
+            after_checkpoint.append(after_checkpoint[-1] + (delta if is_after_checkpoint else 0))
+        for index in range(len(ordered) - 1, -1, -1):
+            operation = ordered[index]
+            is_included_checkpoint_operation = bool(checkpoint) and (
+                operation["date"] == checkpoint["date"] and operation["id"] in included
+            )
+            included_suffix[index] = included_suffix[index + 1] + (
+                deltas[index] if is_included_checkpoint_operation else 0
+            )
+
+        current = int(checkpoint["amount"]) if checkpoint else opening
+        for index, operation in enumerate(ordered):
+            if operation["date"] > today:
+                continue
+            if checkpoint and (
+                operation["date"] < checkpoint["date"]
+                or (operation["date"] == checkpoint["date"] and operation["id"] in included)
+            ):
+                continue
+            current += deltas[index]
+        account_balances[account_id] = current if checkpoint or verified else None
+
+        for index, operation in enumerate(ordered):
+            if not deltas[index]:
+                continue
+            if checkpoint and operation["date"] < checkpoint["date"]:
+                value = opening + prefix[index + 1] if verified else None
+            elif checkpoint and operation["date"] == checkpoint["date"]:
+                if operation["id"] in included:
+                    # The checkpoint includes this transaction and all later
+                    # transactions on that date that were present at reconcile.
+                    value = int(checkpoint["amount"]) - included_suffix[index + 1]
+                else:
+                    # This transaction was recorded after the checkpoint.
+                    value = int(checkpoint["amount"]) + after_checkpoint[index + 1]
+            elif checkpoint:
+                value = int(checkpoint["amount"]) + after_checkpoint[index + 1]
+            else:
+                value = opening + prefix[index + 1] if verified else None
+            operation_balances.setdefault(operation["id"], {})[account_id] = value
+
+    return account_balances, operation_balances, ordered
+
+
 def state(conn):
-    result = {kind: [dict(r) for r in conn.execute("SELECT * FROM "+table+" ORDER BY id")]
-              for kind,table in KINDS.items()}
-    result["imports"] = [{**dict(r), "raw":json.loads(r["raw"])}
-                         for r in conn.execute("SELECT * FROM finance_import_rows ORDER BY source,row_number")]
-    result["reconciliations"] = [{**dict(r),"included_ids":json.loads(r["included_ids"])}
-                                 for r in conn.execute("SELECT * FROM finance_reconciliations ORDER BY id")]
-    return result
+    accounts = [dict(r) for r in conn.execute("SELECT * FROM finance_accounts ORDER BY id")]
+    categories = [dict(r) for r in conn.execute("SELECT * FROM finance_categories ORDER BY name COLLATE NOCASE,id")]
+    for category in categories:
+        category["usage_count"] = conn.execute(
+            "SELECT COUNT(*) FROM finance_operations WHERE category_id=?", (category["id"],)
+        ).fetchone()[0]
+        category["budget_count"] = conn.execute(
+            "SELECT COUNT(*) FROM finance_budgets WHERE category_id=?", (category["id"],)
+        ).fetchone()[0]
+    operations = [dict(r) for r in conn.execute("SELECT * FROM finance_operations")]
+    imports = [{**dict(r), "raw":json.loads(r["raw"])}
+               for r in conn.execute("SELECT * FROM finance_import_rows ORDER BY source,row_number")]
+    reconciliations = [{**dict(r),"included_ids":json.loads(r["included_ids"])}
+                       for r in conn.execute("SELECT * FROM finance_reconciliations ORDER BY id")]
+    balances, after, ordered = ledger_calculations(accounts, operations, reconciliations)
+    for account in accounts:
+        account["current_balance"] = balances[account["id"]]
+    for operation in ordered:
+        values = after.get(operation["id"], {})
+        operation["balance_after"] = values.get(operation["account_id"])
+        operation["target_balance_after"] = (
+            values.get(operation["target_id"]) if operation["kind"] == "transfer" else None
+        )
+    budgets = [dict(r) for r in conn.execute("SELECT * FROM finance_budgets ORDER BY period,category_id")]
+    return {"accounts":accounts,"categories":categories,"category_catalog":categories,
+            "operations":ordered,"imports":imports,"reconciliations":reconciliations,"budgets":budgets}
 
 def reference(conn, table, value, old=None):
     item = row(conn, table, ident(value))
@@ -59,9 +170,9 @@ def reference(conn, table, value, old=None):
     return item
 
 def validate(conn):
-    if conn.execute("""SELECT 1 FROM finance_operations o JOIN finance_categories c
-      ON c.id=o.category_id WHERE c.kind<>o.kind LIMIT 1""").fetchone():
-        error("Категория не соответствует виду финансовой операции")
+    # Categories are independent of operation type and can be used by both
+    # income and expense entries. Foreign keys protect all remaining links.
+    return None
 
 def mutate(conn, kind, payload):
     if kind == "reconcile":
@@ -70,6 +181,8 @@ def mutate(conn, kind, payload):
         return import_batch(conn, payload)
     if kind == "resolve":
         return resolve_import(conn, payload)
+    if kind == "resolve_income":
+        return resolve_income_batch(conn, payload)
     if kind not in KINDS or not isinstance(payload, dict):
         error("Неизвестный тип финансовой записи")
     table = KINDS[kind]
@@ -77,23 +190,74 @@ def mutate(conn, kind, payload):
     old = row(conn, table, key)
     expected = payload.get("revision")
     if payload.get("delete") is True:
-        if kind != "operations":
-            error("Счета и категории можно архивировать, но не удалять из истории")
+        if kind not in ("operations", "accounts", "budgets", "categories"):
+            error("Нельзя удалить этот тип финансовой записи")
         if not old:
             return {"deleted": key}
         if expected != old["revision"]:
             error("Запись изменилась. Обновите список перед удалением.")
+        if kind == "categories":
+            operation_count = conn.execute(
+                "SELECT COUNT(*) FROM finance_operations WHERE category_id=?", (key,)
+            ).fetchone()[0]
+            budget_count = conn.execute(
+                "SELECT COUNT(*) FROM finance_budgets WHERE category_id=?", (key,)
+            ).fetchone()[0]
+            if operation_count or budget_count:
+                reasons=[]
+                if operation_count: reasons.append("операций: "+str(operation_count))
+                if budget_count: reasons.append("бюджетов: "+str(budget_count))
+                error("Нельзя удалить используемую категорию ("+", ".join(reasons)+"). Переведите её в архив.")
+        if kind == "accounts":
+            operation_count = conn.execute(
+                "SELECT COUNT(*) FROM finance_operations WHERE account_id=? OR target_id=?",
+                (key, key),
+            ).fetchone()[0]
+            has_reconciliation = conn.execute(
+                "SELECT 1 FROM finance_reconciliations WHERE id=?", (key,)
+            ).fetchone() is not None
+            if operation_count or has_reconciliation:
+                reasons = []
+                if operation_count:
+                    reasons.append("операций: "+str(operation_count))
+                if has_reconciliation:
+                    reasons.append("сверка фактического остатка")
+                error("Нельзя удалить счёт: он связан с "+", ".join(reasons)+
+                      ". Переведите его в архив, чтобы скрыть из списка.")
         conn.execute("DELETE FROM "+table+" WHERE id=?", (key,))
         return {"deleted": key}
     if kind == "accounts":
+        account_type = payload.get("account_type", old.get("account_type", "bank") if old else "bank")
+        if account_type not in ("cash","bank","deposit","investment","property","other"):
+            error("Неизвестное назначение счёта")
         fields = {"name":text(payload.get("name"),120,True), "opening":amount(payload.get("opening"),True),
-                  "archived":flag(payload.get("archived",0)),
+                  "account_type":account_type, "archived":flag(payload.get("archived",0)),
                   "opening_verified":flag(payload.get("opening_verified", old["opening_verified"] if old else 1))}
     elif kind == "categories":
-        k = payload.get("kind")
-        if k not in ("income","expense") or (old and old["kind"] != k):
-            error("Нельзя менять вид существующей категории")
-        fields = {"name":text(payload.get("name"),120,True), "kind":k,"archived":flag(payload.get("archived",0))}
+        name = text(payload.get("name"),120,True)
+        duplicate = any(
+            item["id"] != key and item["name"].strip().casefold() == name.casefold()
+            for item in conn.execute("SELECT id,name FROM finance_categories")
+        )
+        if duplicate:
+            error("Категория с таким названием уже существует")
+        # 'kind' remains only as a legacy storage field. A category is shared
+        # by income, expense and budget entries and is displayed only once.
+        legacy_kind = old["kind"] if old else "expense"
+        fields = {"name":name, "kind":legacy_kind,"archived":flag(payload.get("archived",0))}
+    elif kind == "budgets":
+        period = payload.get("period")
+        try:
+            if not isinstance(period,str) or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])",period):
+                raise ValueError()
+            dt.date.fromisoformat(period+"-01")
+        except ValueError:
+            error("Укажите корректный месяц бюджета")
+        category = reference(conn, TABLES[1], payload.get("category_id"), old.get("category_id") if old else None)
+        planned = payload.get("amount")
+        if type(planned) is not int or not 1 <= planned <= LIMIT:
+            error("Сумма бюджета должна быть положительной")
+        fields = {"period":period,"category_id":category["id"],"amount":planned}
     else:
         k = payload.get("kind")
         if k not in ("income","expense","transfer"):
@@ -113,13 +277,19 @@ def mutate(conn, kind, payload):
                 error("Для перевода нужны два разных счёта")
         else:
             c=reference(conn,TABLES[1],payload.get("category_id"),previous.get("category_id"))
-            if c["kind"]!=k:
-                error("Категория не соответствует виду операции")
             category=c["id"]
         node=payload.get("node_id") or None
         if node is not None and not conn.execute("SELECT 1 FROM nodes WHERE id=?", (ident(node),)).fetchone():
             error("Связанный элемент графа не найден")
-        fields={"date":date,"kind":k,"amount":amount(payload.get("amount")),
+        sequence = (
+            int(previous["sequence"])
+            if old and previous["date"] == date
+            else conn.execute(
+                "SELECT COALESCE(MAX(sequence),0)+1 FROM finance_operations WHERE date=?",
+                (date,),
+            ).fetchone()[0]
+        )
+        fields={"date":date,"sequence":sequence,"kind":k,"amount":amount(payload.get("amount")),
                 "account_id":account["id"],"target_id":target,"category_id":category,
                 "note":text(payload.get("note",""),2000),"node_id":node}
     # Repeating the same save after a lost response must not duplicate an operation.
@@ -216,13 +386,12 @@ def import_batch(conn, payload):
             if old:
                 if old["archived"]:
                     error("Импортируемый счёт или категория в архиве")
-                if kind=="categories" and old["kind"]!=item.get("kind"):
-                    error("Тип категории изменился")
                 mapping[key]=key
                 continue
-            # Reuse an existing category of the same kind/name, never assume
-            # an existing account's opening balance is historical.
-            candidates=[dict(r) for r in conn.execute("SELECT * FROM "+table) if r["name"].strip().casefold()==name.casefold() and (kind=="accounts" or r["kind"]==item.get("kind"))]
+            # One category name maps to one ID regardless of income/expense.
+            # Account names remain a separate, stricter mapping.
+            candidates=[dict(r) for r in conn.execute("SELECT * FROM "+table)
+                        if r["name"].strip().casefold()==name.casefold()]
             if candidates:
                 if kind=="accounts" or len(candidates)!=1 or candidates[0]["archived"]:
                     error("Совпадение имени счёта или неоднозначная категория: "+name)
@@ -231,7 +400,7 @@ def import_batch(conn, payload):
             if kind=="accounts":
                 item={**item,"opening":0,"opening_verified":False,"archived":False}
             else:
-                item={**item,"archived":False}
+                item={**item,"kind":"expense","archived":False}
             mapping[key]=import_row(conn,kind,item)
     if payload.get("archive_unused_defaults") is True:
         defaults=("default_salary","default_other_income","default_food","default_home","default_transport","default_health","default_other_expense")
@@ -284,6 +453,125 @@ def resolve_import(conn, payload):
     result=mutate(conn,"operations",{**op,"id":op_id})
     conn.execute("UPDATE finance_import_rows SET operation_id=?,reason='' WHERE id=?", (op_id,key))
     return result
+
+
+def resolve_income_batch(conn, payload):
+    """Post pending source rows explicitly marked as income.
+
+    Source-account labels are not assumed to be LifeGraph account names.
+    The caller can explicitly map each source label to an existing account;
+    previously linked rows are used only as a suggestion/fallback.
+    """
+    if not isinstance(payload, dict):
+        error("Некорректное сопоставление доходов")
+    supplied = payload.get("account_map", {})
+    if not isinstance(supplied, dict):
+        error("Сопоставление счетов должно быть объектом")
+    account_map = {}
+    for label, account_id in supplied.items():
+        if not isinstance(label, str) or not label.strip():
+            error("Некорректное название исходного счёта")
+        account = row(conn, TABLES[0], ident(account_id))
+        if not account or account["archived"]:
+            error("Для доходов выберите существующий активный счёт")
+        account_map[label.strip().casefold()] = account["id"]
+
+    pending = conn.execute(
+        "SELECT * FROM finance_import_rows WHERE operation_id IS NULL "
+        "AND reason<>'' AND reason NOT LIKE 'Исключено: %' ORDER BY source,row_number"
+    ).fetchall()
+    processed = skipped = 0
+    skipped_by_account = {}
+    skipped_by_category = {}
+    for item in pending:
+        raw = json.loads(item["raw"])
+        if str(raw.get("type", "")).strip().casefold() != "доход":
+            continue
+        account_name = str(raw.get("account", "")).strip()
+        account_id = account_map.get(account_name.casefold())
+
+        # Backward-compatible fallback: infer only when all already posted
+        # rows with this source label point to exactly one active account.
+        if not account_id:
+            mapped_ids = set()
+            linked = conn.execute(
+                "SELECT raw,operation_id FROM finance_import_rows "
+                "WHERE source=? AND operation_id IS NOT NULL",
+                (item["source"],),
+            ).fetchall()
+            for linked_row in linked:
+                linked_raw = json.loads(linked_row["raw"])
+                if str(linked_raw.get("account", "")).strip().casefold() != account_name.casefold():
+                    continue
+                linked_operation = row(conn, TABLES[2], linked_row["operation_id"])
+                if linked_operation:
+                    mapped_ids.add(linked_operation["account_id"])
+            if len(mapped_ids) == 1:
+                candidate = row(conn, TABLES[0], next(iter(mapped_ids)))
+                if candidate and not candidate["archived"]:
+                    account_id = candidate["id"]
+            elif len(mapped_ids) == 0:
+                matches = [dict(r) for r in conn.execute(
+                    "SELECT * FROM finance_accounts WHERE archived=0"
+                ) if r["name"].strip().casefold() == account_name.casefold()]
+                if len(matches) == 1:
+                    account_id = matches[0]["id"]
+
+        if not account_id:
+            skipped += 1
+            skipped_by_account[account_name or "(счёт не указан)"] = (
+                skipped_by_account.get(account_name or "(счёт не указан)", 0) + 1
+            )
+            continue
+        if not raw.get("date") or type(raw.get("amount")) is not int or raw["amount"] <= 0:
+            skipped += 1
+            skipped_by_account[account_name or "(счёт не указан)"] = (
+                skipped_by_account.get(account_name or "(счёт не указан)", 0) + 1
+            )
+            continue
+
+        category_name = str(raw.get("category", "")).strip()
+        if not category_name:
+            skipped += 1
+            label = "(категория не указана)"
+            skipped_by_category[label] = skipped_by_category.get(label, 0) + 1
+            continue
+        category_key = category_name.casefold()
+        matches = [dict(r) for r in conn.execute("SELECT * FROM finance_categories")
+                   if r["name"].strip().casefold() == category_key]
+        if len(matches) > 1:
+            skipped += 1
+            skipped_by_category[category_name] = skipped_by_category.get(category_name, 0) + 1
+            continue
+        if matches:
+            category = matches[0]
+            if category["archived"]:
+                skipped += 1
+                skipped_by_category[category_name] = skipped_by_category.get(category_name, 0) + 1
+                continue
+        else:
+            category_id = stable("fic_", "category:" + category_key)
+            category = mutate(conn, "categories", {
+                "id": category_id, "name": category_name,
+                "archived": False,
+            })
+        operation_id = stable("fop_", item["id"])
+        if row(conn, TABLES[2], operation_id):
+            skipped += 1
+            continue
+        mutate(conn, "operations", {
+            "id": operation_id, "date": raw["date"], "kind": "income",
+            "amount": raw["amount"], "account_id": account_id,
+            "category_id": category["id"], "note": raw.get("note", ""),
+        })
+        conn.execute(
+            "UPDATE finance_import_rows SET operation_id=?,reason='' WHERE id=?",
+            (operation_id, item["id"]),
+        )
+        processed += 1
+    return {"processed": processed, "skipped": skipped,
+            "skipped_by_account": skipped_by_account,
+            "skipped_by_category": skipped_by_category}
 
 
 def reconcile(conn, payload):

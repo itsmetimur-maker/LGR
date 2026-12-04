@@ -1,5 +1,6 @@
 from __future__ import annotations
 import sys
+import sqlite3
 from pathlib import Path
 import pytest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -13,7 +14,122 @@ def account(key,name,opening=0):
     return {"id":key,"name":name,"opening":opening,"archived":False}
 
 def expense(key, cents=150):
-    return {"id":key,"date":"2026-12-03","kind":"expense","amount":cents,"account_id":"a","category_id":"default_food","note":"Хлеб"}
+    return {"id":key,"date":"2026-12-03","kind":"expense","amount":cents,"account_id":"a","category_id":"rule_exp_pitanie","note":"Хлеб"}
+
+def test_category_catalog_migration_merges_duplicates_and_preserves_links(tmp_path):
+    database=tmp_path/"category-migration.db"
+    conn=sqlite3.connect(database)
+    try:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.executescript("""
+            CREATE TABLE finance_categories(
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
+                archived INTEGER NOT NULL, revision TEXT NOT NULL
+            );
+            CREATE TABLE finance_operations(
+                id TEXT PRIMARY KEY, category_id TEXT REFERENCES finance_categories(id)
+            );
+            CREATE TABLE finance_budgets(
+                id TEXT PRIMARY KEY, category_id TEXT NOT NULL REFERENCES finance_categories(id)
+            );
+            INSERT INTO finance_categories VALUES
+                ('finc_old','Питание','expense',0,'r0'),
+                ('rule_exp_pitanie','Питание','expense',0,'r1'),
+                ('rule_inc_pitanie','Питание','income',0,'r2');
+            INSERT INTO finance_operations VALUES
+                ('expense_op','finc_old'),('income_op','rule_inc_pitanie');
+            INSERT INTO finance_budgets VALUES ('budget','rule_inc_pitanie');
+        """)
+        migration=Path(__file__).resolve().parents[1]/"lifegraph"/"migrations"/"015_finance_category_catalog.sql"
+        conn.executescript("BEGIN;\n"+migration.read_text(encoding="utf-8")+"\nCOMMIT;")
+        categories=conn.execute("SELECT id,name FROM finance_categories").fetchall()
+        assert categories==[("rule_exp_pitanie","Питание")]
+        assert {row[0] for row in conn.execute("SELECT category_id FROM finance_operations")}=={"rule_exp_pitanie"}
+        assert conn.execute("SELECT category_id FROM finance_budgets WHERE id='budget'").fetchone()[0]=="rule_exp_pitanie"
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO finance_categories VALUES ('duplicate','Питание','expense',0,'r3')")
+    finally:
+        conn.close()
+
+
+def test_categories_are_unique_and_user_managed(tmp_path):
+    cfg=Config(tmp_path/"data")
+    expected={
+        "Питание","Дети","Родители","Бензин","Бытовые расходы","Строительство",
+        "Коммунальные расходы","Одежда","Красота и Здоровье","Дом. Животные",
+        "Ремонт и обслуживание машин","OZON","Развлечения и праздники, подарки",
+        "Самообразование","Связь и интернет","Услуги","Вывод в наличные",
+        "Наличные","Корректировка",
+    }
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        state=client.get(url).json()
+        categories=state["categories"]
+        active=[x for x in categories if not x["archived"]]
+        assert {x["name"] for x in active}==expected
+        assert len(active)==19
+        assert len({x["name"].casefold() for x in categories})==len(categories)
+        assert {x["name"] for x in state["category_catalog"] if not x["archived"]}==expected
+
+        created=client.post(url+"/categories",json={
+            "id":"category_gifts","name":"Подарки","archived":False,
+        })
+        assert created.status_code==200,created.text
+        category=created.json()
+        assert category["name"]=="Подарки"
+
+        duplicate=client.post(url+"/categories",json={
+            "id":"category_gifts_duplicate","name":"подарки","archived":False,
+        })
+        assert duplicate.status_code==400
+
+        assert client.post(url+"/accounts",json=account("a","Карта",10000)).status_code==200
+        expense_item={
+            "id":"gift_expense","date":"2026-12-03","kind":"expense","amount":1500,
+            "account_id":"a","category_id":"category_gifts","note":"Подарок",
+        }
+        income_item={
+            "id":"gift_income","date":"2026-12-03","kind":"income","amount":2500,
+            "account_id":"a","category_id":"category_gifts","note":"Возврат за подарок",
+        }
+        assert client.post(url+"/operations",json=expense_item).status_code==200
+        assert client.post(url+"/operations",json=income_item).status_code==200
+
+        renamed=client.post(url+"/categories",json={
+            "id":"category_gifts","revision":category["revision"],
+            "name":"Подарки и возвраты","archived":False,
+        })
+        assert renamed.status_code==200,renamed.text
+        assert renamed.json()["id"]=="category_gifts"
+        state=client.get(url).json()
+        assert len([x for x in state["categories"] if x["name"]=="Подарки и возвраты"])==1
+        assert {x["category_id"] for x in state["operations"]}=={"category_gifts"}
+
+        archived=client.post(url+"/categories",json={
+            "id":"category_gifts","revision":renamed.json()["revision"],
+            "name":"Подарки и возвраты","archived":True,
+        })
+        assert archived.status_code==200
+        assert client.post(url+"/operations",json={
+            **expense_item,"id":"archived_category_operation","date":"2026-12-04",
+        }).status_code==400
+        assert client.post(url+"/categories",json={
+            "id":"category_gifts","revision":archived.json()["revision"],"delete":True,
+        }).status_code==400
+
+        unused=client.post(url+"/categories",json={
+            "id":"category_unused","name":"Временная категория","archived":False,
+        })
+        assert unused.status_code==200
+        deleted=client.post(url+"/categories",json={
+            "id":"category_unused","revision":unused.json()["revision"],"delete":True,
+        })
+        assert deleted.status_code==200
+        after=client.get(url).json()
+        assert all(x["id"]!="category_unused" for x in after["categories"])
+        assert any(x["id"]=="category_gifts" and x["archived"] for x in after["categories"])
+        assert len(after["operations"])==2
+
 
 def test_finance_api(tmp_path):
     cfg=Config(tmp_path/"data")
@@ -27,15 +143,47 @@ def test_finance_api(tmp_path):
         assert save("operations",expense("one",1234)).status_code==200
         assert save("operations",expense("one",100)).status_code==400
         assert save("operations",expense("bad",1.01)).status_code==400
-        assert save("operations",{**expense("bad2"),"kind":"income"}).status_code==400
+        assert save("operations",{**expense("same_category_income"),"kind":"income"}).status_code==200
         assert save("operations",{**expense("bad3"),"kind":"transfer","target_id":"a"}).status_code==400
         assert save("operations",{**expense("transfer",500),"kind":"transfer","target_id":"b","category_id":None}).status_code==200
         st=c.get(url).json()
-        assert len(st["operations"])==2 and st["operations"][0]["amount"]==1234
+        assert len(st["operations"])==3 and st["operations"][0]["amount"]==1234
         assert "finance" not in c.get("/api/state").json()
         old=st["operations"][0]
         assert save("operations",{"id":"one","delete":True,"revision":old["revision"]}).status_code==200
-        assert len(c.get(url).json()["operations"])==1
+        assert len(c.get(url).json()["operations"])==2
+
+def test_account_delete_requires_no_operations_or_reconciliation(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as c:
+        url="/api/modules/finance"
+        def save(kind,data): return c.post(url+"/"+kind,json=data)
+
+        unused=save("accounts",account("unused","Пустой счёт",2500)).json()
+        deleted=save("accounts",{"id":"unused","revision":unused["revision"],"delete":True})
+        assert deleted.status_code==200
+        assert all(x["id"]!="unused" for x in c.get(url).json()["accounts"])
+
+        assert save("accounts",account("a","Основной")).status_code==200
+        assert save("accounts",account("b","Счёт-получатель")).status_code==200
+        assert save("operations",expense("linked",100)).status_code==200
+        assert save("operations",{
+            "id":"transfer","date":"2026-12-03","kind":"transfer","amount":50,
+            "account_id":"a","target_id":"b","category_id":None,"note":"Перевод",
+        }).status_code==200
+        state=c.get(url).json()
+        revisions={x["id"]:x["revision"] for x in state["accounts"]}
+        assert save("accounts",{"id":"a","revision":revisions["a"],"delete":True}).status_code==400
+        assert save("accounts",{"id":"b","revision":revisions["b"],"delete":True}).status_code==400
+        assert {x["id"] for x in c.get(url).json()["accounts"]}=={"a","b"}
+
+        reconciled=save("accounts",account("checked","Сверенный счёт")).json()
+        checkpoint=save("reconcile",{"id":"checked","date":"2026-12-04","amount":12345})
+        assert checkpoint.status_code==200
+        blocked=save("accounts",{"id":"checked","revision":reconciled["revision"],"delete":True})
+        assert blocked.status_code==400
+        assert any(x["id"]=="checked" for x in c.get(url).json()["accounts"])
+
 
 def test_independent_finance_changes_merge_with_graph(tmp_path):
     a,b=Config(tmp_path/"home"),Config(tmp_path/"work")
@@ -43,11 +191,20 @@ def test_independent_finance_changes_merge_with_graph(tmp_path):
     db.migrate(a)
     with db.session(a) as c:
         finance.mutate(c,"accounts",account("a","Карта",10000))
+        finance.mutate(c,"accounts",account("unused","Пустой счёт"))
     def ex(cfg,**kw):
         sync.configure(cfg,folder)
         with sync.local_lock(cfg):
             sync.synchronize(cfg,folder,"finance-test-password",cfg.data_dir.name,**kw)
     ex(a,initialize=True);ex(b)
+    with db.session(a) as c:
+        unused=finance.state(c)["accounts"]
+        unused=next(x for x in unused if x["id"]=="unused")
+        finance.mutate(c,"accounts",{"id":"unused","revision":unused["revision"],"delete":True})
+    ex(a);ex(b);ex(a)
+    for cfg in (a,b):
+        with db.reader(cfg) as c:
+            assert all(x["id"]!="unused" for x in finance.state(c)["accounts"])
     with db.session(a) as c: finance.mutate(c,"operations",expense("home",123))
     with db.session(b) as c:
         finance.mutate(c,"operations",expense("work",456))
@@ -55,25 +212,65 @@ def test_independent_finance_changes_merge_with_graph(tmp_path):
     ex(a);ex(b);ex(a)
     for cfg in (a,b):
         with db.reader(cfg) as c:
-            assert {x["id"] for x in finance.state(c)["operations"]}=={"home","work"}
+            state=finance.state(c)
+            assert {x["id"] for x in state["operations"]}=={"home","work"}
+            # Both independent devices assigned local sequence 1. The ID
+            # tie-breaker provides the same deterministic merged order on each.
+            assert [(x["sequence"],x["id"]) for x in state["operations"]]==[(1,"home"),(1,"work")]
+            assert [x["balance_after"] for x in state["operations"]]==[9877,9421]
+            assert state["accounts"][0]["current_balance"]==9421
             assert c.execute("SELECT title FROM nodes WHERE id='g'").fetchone()[0]=="Граф"
+
+
+
+def test_finance_account_purpose_and_monthly_budget(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        def save(kind,data): return client.post(url+"/"+kind,json=data)
+        deposit=account("deposit","Вклад Т-Банк",55000000)|{"account_type":"deposit"}
+        assert save("accounts",deposit).status_code==200
+        assert save("accounts",account("cash","Наличные",500000)|{"account_type":"cash"}).status_code==200
+        state=client.get(url).json()
+        accounts={x["id"]:x for x in state["accounts"]}
+        assert accounts["deposit"]["account_type"]=="deposit"
+        assert accounts["cash"]["account_type"]=="cash"
+        assert all("account_type" in x for x in state["accounts"])
+
+        budget={"id":"food_2026_03","period":"2026-03","category_id":"rule_exp_pitanie","amount":3500000}
+        created=save("budgets",budget)
+        assert created.status_code==200,created.text
+        item=created.json()
+        assert item["period"]=="2026-03" and item["amount"]==3500000
+        changed=save("budgets",budget|{"amount":4000000,"revision":item["revision"]})
+        assert changed.status_code==200,changed.text
+        state=client.get(url).json()
+        assert len(state["budgets"])==1
+        assert state["budgets"][0]["amount"]==4000000
+        assert save("budgets",budget|{"id":"bad_period","period":"2026-13"}).status_code==400
+        income_budget=save("budgets",budget|{"id":"income_budget","category_id":"rule_exp_korrektirovka"})
+        assert income_budget.status_code==200,income_budget.text
+        assert len(client.get(url).json()["budgets"])==2
+        assert save("budgets",{"id":"income_budget","revision":income_budget.json()["revision"],"delete":True}).status_code==200
+        assert save("budgets",{"id":item["id"],"revision":changed.json()["revision"],"delete":True}).status_code==200
+        assert client.get(url).json()["budgets"]==[]
 
 
 def test_finance_import_atomic_idempotent(tmp_path):
     cfg=Config(tmp_path/"data")
     with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as c:
         url="/api/modules/finance"
-        raw={"row":2,"date":"2026-01-03","category":"Продукты","note":"Хлеб","amount":100,"type":"Расход","account":"Карта"}
+        raw={"row":2,"date":"2026-01-03","category":"Питание","note":"Хлеб","amount":100,"type":"Расход","account":"Карта"}
         data={"format":"lifegraph-finance-import","version":1,"currency":"RUB","source":"test_import",
               "accounts":[account("a","Карта")],
-              "categories":[{"id":"food","name":"Продукты","kind":"expense"}],
+              "categories":[{"id":"food","name":"Питание","kind":"expense"}],
               "rows":[{"raw":raw,"operation":expense("unused",100)|{"date":raw["date"],"category_id":"food"},"reason":""},
                       {"raw":raw|{"row":3,"type":"Перевод"},"operation":None,"reason":"Уточнить"}]}
         assert c.post(url+"/import",json=data).json()=={"added":1,"pending":1,"skipped":0}
         assert c.post(url+"/import",json=data).json()=={"added":0,"pending":0,"skipped":2}
         state=c.get(url).json()
         assert len(state["operations"])==1 and len(state["imports"])==2 and state["accounts"][0]["opening_verified"]==0
-        assert state["operations"][0]["category_id"]=="default_food"
+        assert state["operations"][0]["category_id"]=="rule_exp_pitanie"
         bad={**data,"rows":[{"raw":raw|{"amount":101},"operation":None,"reason":"Изменено"}]}
         assert c.post(url+"/import",json=bad).status_code==400
         assert c.get(url).json()==state
@@ -81,6 +278,99 @@ def test_finance_import_atomic_idempotent(tmp_path):
         assert c.post(url+"/resolve",json={"id":pending["id"],"operation":expense("unused",100)|{"date":raw["date"]}}).status_code==200
         assert len(c.get(url).json()["operations"])==2
         assert c.post(url+"/resolve",json={"id":pending["id"],"operation":expense("unused",100)|{"date":raw["date"]}}).status_code==400
+
+
+
+def test_imported_income_rows_are_posted_from_source_type(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        assert client.post(url+"/accounts",json=account("alpha","Альфа")).status_code==200
+        rows=[]
+        for number,date,amount,note in (
+            (1,"2026-03-01",125000,"Поступление"),
+            (2,"2026-03-02",75000,"Корректировка остатка"),
+        ):
+            rows.append({"raw":{
+                "row":number,"date":date,"category":"Корректировка",
+                "note":note,"amount":amount,"type":"Доход","account":"Карта 3",
+            },"operation":None,"reason":"Исходная строка помечена как доход"})
+        rows.append({"raw":{
+            "row":3,"date":"2026-03-03","category":"Продукты",
+            "note":"Покупка","amount":5000,"type":"Расход","account":"Карта 3",
+        },"operation":None,"reason":"Ожидает отдельного разбора"})
+        rows.append({"raw":{
+            "row":10,"date":"2026-01-15","category":"","note":"ЗП",
+            "amount":100000,"type":"Доход","account":"Карта 3",
+        },"operation":{
+            "id":"salary","date":"2026-01-15","kind":"income","amount":100000,
+            "account_id":"alpha","category_id":"rule_inc_korrektirovka","note":"ЗП",
+        },"reason":""})
+        payload={
+            "format":"lifegraph-finance-import","version":1,"currency":"RUB",
+            "source":"income-source-type-test",
+            "accounts":[account("alpha","Альфа")],
+            "categories":[{"id":"rule_inc_korrektirovka","name":"Корректировка","kind":"income"}],
+            "rows":rows,
+        }
+        imported=client.post(url+"/import",json=payload)
+        assert imported.status_code==200,imported.text
+        assert imported.json()=={"added":1,"pending":3,"skipped":0}
+
+        posted=client.post(url+"/resolve_income",json={"account_map":{"Карта 3":"alpha"}})
+        assert posted.status_code==200,posted.text
+        assert posted.json()=={"processed":2,"skipped":0,"skipped_by_account":{},"skipped_by_category":{}}
+
+        state=client.get(url).json()
+        assert len(state["operations"])==3
+        assert sum(x["amount"] for x in state["operations"])==300000
+        assert all(x["kind"]=="income" for x in state["operations"])
+        assert {x["note"] for x in state["operations"]}=={"ЗП","Поступление","Корректировка остатка"}
+        category=next(x for x in state["categories"] if x["name"]=="Корректировка")
+        assert category["kind"] in ("income","expense")
+        assert state["accounts"][0]["current_balance"]==300000
+        pending=[x for x in state["imports"] if not x["operation_id"]]
+        assert len(pending)==1 and pending[0]["raw"]["type"]=="Расход"
+        assert client.post(url+"/resolve_income",json={"account_map":{"Карта 3":"alpha"}}).json()=={"processed":0,"skipped":0,"skipped_by_account":{},"skipped_by_category":{}}
+
+
+def test_operation_balances_use_stable_day_order_and_transfers(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as c:
+        url="/api/modules/finance"
+        def save(kind,data): return c.post(url+"/"+kind,json=data)
+        assert save("accounts",account("a","Основная карта",1_000_000)).status_code==200
+        assert save("accounts",account("b","Накопления",200_000)).status_code==200
+        date="2026-03-03"
+        book={"id":"book","date":date,"kind":"expense","amount":120_000,
+              "account_id":"a","category_id":"rule_exp_pitanie","note":"Книга"}
+        salary={"id":"salary","date":date,"kind":"income","amount":500_000,
+                "account_id":"a","category_id":"rule_exp_korrektirovka","note":"Доход"}
+        transfer={"id":"move","date":date,"kind":"transfer","amount":100_000,
+                  "account_id":"a","target_id":"b","category_id":None,"note":"Перевод"}
+        assert save("operations",book).status_code==200
+        assert save("operations",salary).status_code==200
+        assert save("operations",transfer).status_code==200
+
+        state=c.get(url).json()
+        ops={x["id"]:x for x in state["operations"]}
+        assert [ops[x]["sequence"] for x in ("book","salary","move")]==[1,2,3]
+        assert ops["book"]["balance_after"]==880_000
+        assert ops["salary"]["balance_after"]==1_380_000
+        assert ops["move"]["balance_after"]==1_280_000
+        assert ops["move"]["target_balance_after"]==300_000
+        accounts={x["id"]:x for x in state["accounts"]}
+        assert accounts["a"]["current_balance"]==1_280_000
+        assert accounts["b"]["current_balance"]==300_000
+
+        # A newly recorded transaction on the same date follows the existing order.
+        later={"id":"later","date":date,"kind":"expense","amount":50_000,
+               "account_id":"a","category_id":"rule_exp_pitanie","note":"Позже"}
+        assert save("operations",later).status_code==200
+        updated=c.get(url).json()
+        rows={x["id"]:x for x in updated["operations"]}
+        assert rows["later"]["sequence"]==4
+        assert rows["later"]["balance_after"]==1_230_000
 
 
 def test_balance_reconciliation_preserves_ledger(tmp_path):
@@ -96,9 +386,22 @@ def test_balance_reconciliation_preserves_ledger(tmp_path):
         check=response.json()
         assert check["amount"]==123456 and check["included_ids"]==["old"]
         after=c.get(url).json()
-        assert after["operations"]==before["operations"]
-        assert after["accounts"]==before["accounts"]
+        assert [
+            {k:v for k,v in item.items() if k not in ("balance_after","target_balance_after")}
+            for item in after["operations"]
+        ] == [
+            {k:v for k,v in item.items() if k not in ("balance_after","target_balance_after")}
+            for item in before["operations"]
+        ]
+        # The checkpoint is the actual balance after the already-recorded transaction.
+        assert after["operations"][0]["balance_after"]==123456
+        assert after["accounts"][0]["current_balance"]==123456
         assert c.post(url+"/operations",json=expense("new",200)).status_code==200
-        assert c.get(url).json()["reconciliations"][0]==check
+        after_new=c.get(url).json()
+        assert after_new["reconciliations"][0]==check
+        balances={x["id"]:x["balance_after"] for x in after_new["operations"]}
+        assert balances["old"]==123456
+        assert balances["new"]==123256
+        assert after_new["accounts"][0]["current_balance"]==123256
         assert c.post(url+"/reconcile",json=payload).status_code==400
         assert c.post(url+"/reconcile",json={**payload,"revision":check["revision"],"amount":123256}).status_code==200

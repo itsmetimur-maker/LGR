@@ -57,24 +57,99 @@ with tempfile.TemporaryDirectory() as work:
             # The first optional module, independent from the five core navigation entries.
             page.locator('#moduleItems [data-v="finance"]').click()
             expect(page.locator('.fin-workspace')).to_be_visible(timeout=10000)
-            page.locator('[data-fin="account"]').click()
+            page.locator('.fin-summary [data-fin="account"]').click()
             page.locator('#finName').fill("Тестовая карта")
             page.locator('#finOpening').fill("1000,25")
             page.locator('#finSave').click()
             expect(page.locator('.fin-account')).to_contain_text("Тестовая карта")
+            main_account_id = next(x["id"] for x in api("modules/finance")["accounts"] if x["name"]=="Тестовая карта")
+            # An unresolved imported row for another account must not hide this account's balance.
+            api("modules/finance/accounts", {
+                "id":"pending_cash","name":"Тестовые наличные","opening":250000,"archived":False,
+            })
+            # An account with an unverified opening balance must remain hidden without any pending row.
+            api("modules/finance/accounts", {
+                "id":"unverified_account","name":"Неподтверждённый счёт",
+                "opening":50000,"opening_verified":False,"archived":False,
+            })
+            api("modules/finance/import", {
+                "format":"lifegraph-finance-import","version":1,"currency":"RUB",
+                "source":"browser_pending_account",
+                "accounts":[{"id":"pending_cash","name":"Тестовые наличные"}],
+                "categories":[],
+                "rows":[{
+                    "raw":{"row":1,"date":today,"category":"Прочее","note":"Отложенная тестовая строка",
+                           "amount":1000,"type":"Расход","account":"Тестовые наличные"},
+                    "operation":None,"reason":"Тестовая строка требует уточнения",
+                }],
+            })
+            api("modules/finance/operations", {
+                "id":"pending_account_operation","date":today,"kind":"expense","amount":100,
+                "account_id":"pending_cash","category_id":"rule_exp_pitanie","note":"Операция по счёту с незавершённым импортом",
+            })
+            page.locator('#toolbar [data-fin="reload"]').click()
+            main_card = page.locator('.fin-account').filter(has_text="Тестовая карта")
+            pending_card = page.locator('.fin-account').filter(has_text="Тестовые наличные")
+            unverified_card = page.locator('.fin-account').filter(has_text="Неподтверждённый счёт")
+            expect(main_card.locator('b')).to_contain_text("1 000,25")
+            expect(page.locator('.fin-total')).to_contain_text("1 000,25")
+            expect(pending_card.locator('b')).to_have_text("—")
+            expect(unverified_card.locator('b')).to_have_text("—")
+            pending_operation=page.locator('#finOperations .fin-op').filter(has_text="Операция по счёту с незавершённым импортом")
+            expect(pending_operation).to_contain_text("Остаток после операции: —")
             page.locator('[data-fin="new-op"][data-kind="expense"]').click()
             page.locator('#finDate').fill(today)
-            page.locator('#finSource').select_option(api("modules/finance")["accounts"][0]["id"])
+            page.locator('#finSource').select_option(main_account_id)
             page.locator('#finAmount').fill("25,10")
-            page.locator('#finCat').select_option("default_food")
+            expect(page.locator("#finCat option:not([value=''])")).to_have_count(19)
+            page.locator('#finCat').select_option("rule_exp_pitanie")
             page.locator('#finNote').fill("Финансовая проверка")
             page.locator('#finNode').select_option("goal")
             with page.expect_response(lambda r:r.url.endswith("/api/modules/finance/operations") and r.request.method=="POST") as saved:
                 page.locator('#finSave').click()
             assert saved.value.status==200, saved.value.text()
             expect(page.locator('#finOperations')).to_contain_text("Финансовая проверка")
-            assert api("modules/finance")["operations"][0]["amount"]==2510
-            assert api("modules/finance")["operations"][0]["node_id"]=="goal"
+            expect(page.locator('#finOperations')).to_contain_text("Остаток после операции: 975,15 ₽")
+            # Operations can be filtered by an independent arbitrary date interval.
+            today_date=datetime.date.fromisoformat(today)
+            before_date=(today_date-datetime.timedelta(days=30)).isoformat()
+            range_start=(today_date-datetime.timedelta(days=20)).isoformat()
+            range_end=(today_date-datetime.timedelta(days=10)).isoformat()
+            after_date=(today_date-datetime.timedelta(days=5)).isoformat()
+            for ident,date,note in (
+                ("period_before",before_date,"До периода"),
+                ("period_inside",range_start,"В периоде"),
+                ("period_after",after_date,"После периода"),
+            ):
+                api("modules/finance/operations",{
+                    "id":ident,"date":date,"kind":"expense","amount":100,
+                    "account_id":main_account_id,"category_id":"rule_exp_pitanie","note":note,
+                })
+            page.locator('#toolbar [data-fin="reload"]').click()
+            page.locator('#finDateFrom').fill(range_start)
+            page.locator('#finDateTo').fill(range_end)
+            expect(page.locator('#finOperations')).to_contain_text("В периоде")
+            expect(page.locator('#finOperations')).not_to_contain_text("До периода")
+            expect(page.locator('#finOperations')).not_to_contain_text("После периода")
+            page.locator('#view [data-fin="clear-period"]').click()
+            expect(page.locator('#finOperations')).to_contain_text("До периода")
+            expect(page.locator('#finOperations')).to_contain_text("После периода")
+            # Open-ended intervals are supported as well.
+            page.locator('#finDateFrom').fill(range_start)
+            expect(page.locator('#finOperations')).to_contain_text("В периоде")
+            expect(page.locator('#finOperations')).to_contain_text("После периода")
+            expect(page.locator('#finOperations')).not_to_contain_text("До периода")
+            page.locator('#finDateFrom').fill("")
+            page.locator('#finDateTo').fill(range_end)
+            expect(page.locator('#finOperations')).to_contain_text("До периода")
+            expect(page.locator('#finOperations')).to_contain_text("В периоде")
+            expect(page.locator('#finOperations')).not_to_contain_text("После периода")
+            page.locator('#view [data-fin="clear-period"]').click()
+            operation_state=api("modules/finance")["operations"]
+            operation_state=next(x for x in operation_state if x["note"]=="Финансовая проверка")
+            assert operation_state["amount"]==2510
+            assert operation_state["balance_after"]==97515
+            assert operation_state["node_id"]=="goal"
             page.locator('[data-fin="reconcile"]').click()
             page.locator('#finActualBalance').fill("12345,67")
             page.locator('#finSave').click()
@@ -84,13 +159,32 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('[data-fin="new-op"][data-kind="expense"]').click()
             page.locator('#finDate').fill(today)
             page.locator('#finAmount').fill("10")
-            page.locator('#finCat').select_option("default_food")
+            page.locator('#finCat').select_option("rule_exp_pitanie")
             page.locator('#finSave').click()
             expect(page.locator('.fin-total')).to_contain_text("12\u00a0335,67",timeout=10000)
             page.locator('#globalSearch').fill("Финансовая проверка")
             expect(page.locator('#globalSearchResults .global-search-result').filter(has_text="Финансы")).to_be_visible()
             page.locator('#globalSearch').press("Escape")
             page.locator('[data-v="settings"].nav-item').click()
+            expect(page.locator(".fin-setting-category:not(.archived)")).to_have_count(19)
+            page.locator('[data-fin-setting="add-category"]').click()
+            page.locator('#finName').fill("Категория браузерного теста")
+            with page.expect_response(lambda r:r.url.endswith("/api/modules/finance/categories") and r.request.method=="POST") as category_created:
+                page.locator('#finSave').click()
+            assert category_created.value.status==200, category_created.value.text()
+            category_row=page.locator(".fin-setting-category").filter(has_text="Категория браузерного теста")
+            expect(category_row).to_be_visible()
+            category_row.locator('[data-fin-setting="edit-category"]').click()
+            page.locator('#finName').fill("Категория переименована")
+            with page.expect_response(lambda r:r.url.endswith("/api/modules/finance/categories") and r.request.method=="POST") as category_renamed:
+                page.locator('#finSave').click()
+            assert category_renamed.value.status==200, category_renamed.value.text()
+            category_row=page.locator(".fin-setting-category").filter(has_text="Категория переименована")
+            expect(category_row).to_be_visible()
+            page.once("dialog", lambda dialog: dialog.accept())
+            category_row.locator('[data-fin-setting="delete-category"]').click()
+            expect(page.locator(".fin-setting-category").filter(has_text="Категория переименована")).to_have_count(0)
+            expect(page.locator(".fin-setting-category:not(.archived)")).to_have_count(19)
             page.locator('[data-module-toggle="finance"]').uncheck()
             expect(page.locator('#moduleItems [data-v="finance"]')).to_have_count(0)
             assert len(api("modules/finance")["operations"])==2
