@@ -143,33 +143,42 @@ def test_imported_income_rows_are_posted_from_source_type(tmp_path):
         ):
             rows.append({"raw":{
                 "row":number,"date":date,"category":"Корректировка",
-                "note":note,"amount":amount,"type":"Доход","account":"Альфа",
+                "note":note,"amount":amount,"type":"Доход","account":"Карта 3",
             },"operation":None,"reason":"Исходная строка помечена как доход"})
         rows.append({"raw":{
             "row":3,"date":"2026-03-03","category":"Продукты",
-            "note":"Покупка","amount":5000,"type":"Расход","account":"Альфа",
+            "note":"Покупка","amount":5000,"type":"Расход","account":"Карта 3",
         },"operation":None,"reason":"Ожидает отдельного разбора"})
+        rows.append({"raw":{
+            "row":10,"date":"2026-01-15","category":"","note":"ЗП",
+            "amount":100000,"type":"Доход","account":"Карта 3",
+        },"operation":{
+            "id":"salary","date":"2026-01-15","kind":"income","amount":100000,
+            "account_id":"alpha","category_id":"default_salary","note":"ЗП",
+        },"reason":""})
         payload={
             "format":"lifegraph-finance-import","version":1,"currency":"RUB",
             "source":"income-source-type-test",
-            "accounts":[account("alpha","Альфа")],"categories":[],"rows":rows,
+            "accounts":[account("alpha","Альфа")],
+            "categories":[{"id":"default_salary","name":"Заработная плата","kind":"income"}],
+            "rows":rows,
         }
         imported=client.post(url+"/import",json=payload)
         assert imported.status_code==200,imported.text
-        assert imported.json()=={"added":0,"pending":3,"skipped":0}
+        assert imported.json()=={"added":1,"pending":3,"skipped":0}
 
         posted=client.post(url+"/resolve_income",json={})
         assert posted.status_code==200,posted.text
         assert posted.json()=={"processed":2,"skipped":0}
 
         state=client.get(url).json()
-        assert len(state["operations"])==2
-        assert sum(x["amount"] for x in state["operations"])==200000
+        assert len(state["operations"])==3
+        assert sum(x["amount"] for x in state["operations"])==300000
         assert all(x["kind"]=="income" for x in state["operations"])
-        assert {x["note"] for x in state["operations"]}=={"Поступление","Корректировка остатка"}
+        assert {x["note"] for x in state["operations"]}=={"ЗП","Поступление","Корректировка остатка"}
         category=next(x for x in state["categories"] if x["name"]=="Корректировка")
         assert category["kind"]=="income"
-        assert state["accounts"][0]["current_balance"]==200000
+        assert state["accounts"][0]["current_balance"]==300000
         pending=[x for x in state["imports"] if not x["operation_id"]]
         assert len(pending)==1 and pending[0]["raw"]["type"]=="Расход"
         assert client.post(url+"/resolve_income",json={}).json()=={"processed":0,"skipped":0}
