@@ -16,6 +16,17 @@ TABLES = ("finance_accounts", "finance_categories", "finance_operations", "finan
 KINDS = {"accounts": TABLES[0], "categories": TABLES[1], "operations": TABLES[2], "budgets": TABLES[5]}
 LIMIT = 10**12
 
+# Exact category whitelist from the workbook's data-validation source:
+# '1. Операции'!B2:B1285 -> '3. Аналитика'!A2:A20.
+ALLOWED_CATEGORY_NAMES = (
+    "Питание", "Дети", "Родители", "Бензин", "Бытовые расходы",
+    "Строительство", "Коммунальные расходы", "Одежда", "Красота и Здоровье",
+    "Дом. Животные", "Ремонт и обслуживание машин", "OZON",
+    "Развлечения и праздники, подарки", "Самообразование", "Связь и интернет",
+    "Услуги", "Вывод в наличные", "Наличные", "Корректировка",
+)
+ALLOWED_CATEGORY_SET = frozenset(ALLOWED_CATEGORY_NAMES)
+
 def error(message):
     raise ValidationError(message)
 
@@ -136,7 +147,7 @@ def ledger_calculations(accounts, operations, reconciliations, today=None):
 
 def state(conn):
     accounts = [dict(r) for r in conn.execute("SELECT * FROM finance_accounts ORDER BY id")]
-    categories = [dict(r) for r in conn.execute("SELECT * FROM finance_categories ORDER BY id")]
+    categories = [{**dict(r), "allowed": r["name"] in ALLOWED_CATEGORY_SET} for r in conn.execute("SELECT * FROM finance_categories ORDER BY id")]
     operations = [dict(r) for r in conn.execute("SELECT * FROM finance_operations")]
     imports = [{**dict(r), "raw":json.loads(r["raw"])}
                for r in conn.execute("SELECT * FROM finance_import_rows ORDER BY source,row_number")]
@@ -220,7 +231,16 @@ def mutate(conn, kind, payload):
         k = payload.get("kind")
         if k not in ("income","expense") or (old and old["kind"] != k):
             error("Нельзя менять вид существующей категории")
-        fields = {"name":text(payload.get("name"),120,True), "kind":k,"archived":flag(payload.get("archived",0))}
+        name = text(payload.get("name"),120,True)
+        if name not in ALLOWED_CATEGORY_SET:
+            error("Категории задаются только справочником «Правила проверки данных»")
+        duplicate = conn.execute(
+            "SELECT 1 FROM finance_categories WHERE kind=? AND name=? AND id<>? LIMIT 1",
+            (k, name, key),
+        ).fetchone()
+        if duplicate:
+            error("Такая категория уже существует для этого вида операции")
+        fields = {"name":name, "kind":k,"archived":flag(payload.get("archived",0))}
     elif kind == "budgets":
         period = payload.get("period")
         try:
@@ -230,8 +250,8 @@ def mutate(conn, kind, payload):
         except ValueError:
             error("Укажите корректный месяц бюджета")
         category = reference(conn, TABLES[1], payload.get("category_id"), old.get("category_id") if old else None)
-        if category["kind"] != "expense":
-            error("Бюджет можно назначать только категории расходов")
+        if category["kind"] != "expense" or category["name"] not in ALLOWED_CATEGORY_SET:
+            error("Бюджет можно назначать только категориям расходов из утверждённого справочника")
         planned = payload.get("amount")
         if type(planned) is not int or not 1 <= planned <= LIMIT:
             error("Сумма бюджета должна быть положительной")
@@ -257,6 +277,8 @@ def mutate(conn, kind, payload):
             c=reference(conn,TABLES[1],payload.get("category_id"),previous.get("category_id"))
             if c["kind"]!=k:
                 error("Категория не соответствует виду операции")
+            if c["name"] not in ALLOWED_CATEGORY_SET and previous.get("category_id") != c["id"]:
+                error("Выберите категорию из справочника «Правила проверки данных»")
             category=c["id"]
         node=payload.get("node_id") or None
         if node is not None and not conn.execute("SELECT 1 FROM nodes WHERE id=?", (ident(node),)).fetchone():
@@ -362,6 +384,8 @@ def import_batch(conn, payload):
             if key in mapping:
                 error("Повторный идентификатор справочника")
             name=text(item.get("name"),120,True)
+            if kind=="categories" and name not in ALLOWED_CATEGORY_SET:
+                error("Категория «"+name+"» отсутствует в справочнике «Правила проверки данных»")
             old=row(conn,table,key)
             if old:
                 if old["archived"]:
@@ -463,6 +487,7 @@ def resolve_income_batch(conn, payload):
     ).fetchall()
     processed = skipped = 0
     skipped_by_account = {}
+    skipped_by_category = {}
     for item in pending:
         raw = json.loads(item["raw"])
         if str(raw.get("type", "")).strip().casefold() != "доход":
@@ -510,7 +535,12 @@ def resolve_income_batch(conn, payload):
             )
             continue
 
-        category_name = str(raw.get("category", "")).strip() or "Прочие поступления"
+        category_name = str(raw.get("category", "")).strip()
+        if category_name not in ALLOWED_CATEGORY_SET:
+            skipped += 1
+            label = category_name or "(категория не указана)"
+            skipped_by_category[label] = skipped_by_category.get(label, 0) + 1
+            continue
         category_key = category_name.casefold()
         categories = [dict(r) for r in conn.execute(
             "SELECT * FROM finance_categories WHERE kind='income' AND archived=0"
@@ -548,7 +578,8 @@ def resolve_income_batch(conn, payload):
         )
         processed += 1
     return {"processed": processed, "skipped": skipped,
-            "skipped_by_account": skipped_by_account}
+            "skipped_by_account": skipped_by_account,
+            "skipped_by_category": skipped_by_category}
 
 
 def reconcile(conn, payload):
