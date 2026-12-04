@@ -106,6 +106,37 @@ def test_independent_finance_changes_merge_with_graph(tmp_path):
             assert c.execute("SELECT title FROM nodes WHERE id='g'").fetchone()[0]=="Граф"
 
 
+
+def test_finance_account_purpose_and_monthly_budget(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        def save(kind,data): return client.post(url+"/"+kind,json=data)
+        deposit=account("deposit","Вклад Т-Банк",55000000)|{"account_type":"deposit"}
+        assert save("accounts",deposit).status_code==200
+        assert save("accounts",account("cash","Наличные",500000)|{"account_type":"cash"}).status_code==200
+        state=client.get(url).json()
+        accounts={x["id"]:x for x in state["accounts"]}
+        assert accounts["deposit"]["account_type"]=="deposit"
+        assert accounts["cash"]["account_type"]=="cash"
+        assert all("account_type" in x for x in state["accounts"])
+
+        budget={"id":"food_2026_03","period":"2026-03","category_id":"default_food","amount":3500000}
+        created=save("budgets",budget)
+        assert created.status_code==200,created.text
+        item=created.json()
+        assert item["period"]=="2026-03" and item["amount"]==3500000
+        changed=save("budgets",budget|{"amount":4000000,"revision":item["revision"]})
+        assert changed.status_code==200,changed.text
+        state=client.get(url).json()
+        assert len(state["budgets"])==1
+        assert state["budgets"][0]["amount"]==4000000
+        assert save("budgets",budget|{"id":"bad_period","period":"2026-13"}).status_code==400
+        assert save("budgets",budget|{"id":"income_budget","category_id":"default_salary"}).status_code==400
+        assert save("budgets",{"id":item["id"],"revision":changed.json()["revision"],"delete":True}).status_code==200
+        assert client.get(url).json()["budgets"]==[]
+
+
 def test_finance_import_atomic_idempotent(tmp_path):
     cfg=Config(tmp_path/"data")
     with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as c:
