@@ -199,9 +199,13 @@ def publish(folder, source, logical, schema, prior, salt, cipher, device,
             stream.write(encoded)
             stream.flush()
             os.fsync(stream.fileno())
-        # A hard link makes the completed file visible atomically and fails
-        # rather than replacing an existing snapshot with the same name.
-        os.link(tmp, path)
+        # Install only after the complete file has been flushed. On Windows,
+        # rename refuses to replace an existing destination; on POSIX, a hard
+        # link provides the same no-overwrite property.
+        if os.name == "nt":
+            os.rename(tmp, path)
+        else:
+            os.link(tmp, path)
     except FileExistsError as exc:
         raise s.SyncError("Идентификатор нового снимка уже существует. Повторите синхронизацию.") from exc
     except OSError as exc:
