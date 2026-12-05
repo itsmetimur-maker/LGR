@@ -211,7 +211,7 @@ def publish(folder, source, logical, schema, prior, salt, cipher, device,
     if digest(path) != expected:
         raise s.SyncError("Облачный файл изменился во время обмена. Повторите синхронизацию.")
     try:
-        s.atomic_bytes(path, encoded)
+        s.atomic_bytes(path, encoded, replace=expected is not None)
     except OSError as exc:
         raise s.SyncError(
             "Не удалось атомарно обновить lifegraph.lgrsync. "
