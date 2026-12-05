@@ -620,6 +620,30 @@ html[data-theme=dark] .day-rocket-raster{filter:invert(.72)}
 .module-setting>div{flex:1}
 .fin-workspace{max-width:1250px;margin:auto;display:flex;flex-direction:column;gap:14px}
 .fin-summary .fin-total{font-size:2rem;font-weight:650;font-variant-numeric:tabular-nums;margin:8px 0}
+.fin-inline-link{
+  border:0;
+  background:transparent;
+  color:var(--accent);
+  padding:0;
+  margin:8px 0;
+  font:inherit;
+  font-size:.82rem;
+  font-weight:500;
+  line-height:1.35;
+  cursor:pointer;
+  text-decoration:none;
+  white-space:nowrap;
+}
+.fin-inline-link:hover,.fin-inline-link:focus-visible{
+  color:var(--accent);
+  text-decoration:underline;
+  text-underline-offset:2px;
+}
+.fin-inline-link:focus-visible{
+  outline:2px solid var(--accent);
+  outline-offset:3px;
+  border-radius:2px;
+}
 .fin-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}
 .fin-stats>div{display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
 .fin-stats small{color:var(--muted)}.fin-stats b{font-size:1.15rem;font-variant-numeric:tabular-nums}
