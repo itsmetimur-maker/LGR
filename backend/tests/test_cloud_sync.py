@@ -940,12 +940,15 @@ def test_legacy_mutable_root_accepts_embedded_ancestry_without_legacy_payload(pa
     assert "Данные совпадают" in exchange(a, folder)
     assert sync.fingerprint(a.db_path) == before
 
+    original, _, _, _ = single_sync.read_current(root, PASSWORD)
+    original_id = original["meta"]["id"]
+    original_hash = original["meta"]["hash"]
     put(a, "updated single-file data")
     assert "обновлён" in exchange(a, folder)
     version, _, _, _ = single_sync.read_current(root, PASSWORD)
-    root_id = version["meta"]["id"]
     assert root.read_bytes()!=root_bytes
-    assert any(item[0] == root_id for item in version["meta"]["ancestors"])
+    assert version["meta"]["id"] != original_id
+    assert [original_id, original_hash] in version["meta"]["ancestors"]
     assert not legacy_path.exists()
     versions, heads, _, _, _ = single_sync.scan_history(folder, PASSWORD)
     assert len(heads)==1 and len(versions)==1
