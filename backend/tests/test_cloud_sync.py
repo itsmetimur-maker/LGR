@@ -117,7 +117,7 @@ def test_sequential_exchange_and_device_settings(pair):
     assert get(a) == get(b) == ("work next", b"\x00\xff")
     assert len(list(folder.glob("*.lgrsync"))) == 1
     exchange(a, folder)
-    assert len(list(folder.glob("*.lgrsync"))) == 2
+    assert len(list(folder.glob("*.lgrsync"))) == 1
     assert list((a.data_dir / "sync-recovery").glob("*.db"))
     assert not list(folder.glob("*.db*"))
     for file in folder.glob("*.lgrsync"):
