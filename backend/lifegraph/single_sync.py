@@ -183,6 +183,19 @@ def validate_provider_conflict_copies(folder, current, salt, cipher):
     return handled
 
 
+def build_ancestors(prior, legacy_head):
+    """Keep the original legacy head pinned while bounding recent ancestry."""
+    if not prior:
+        return []
+    lineage = [*prior.get("ancestors", []), [prior["id"], prior["hash"]]]
+    if not legacy_head:
+        return lineage[-MAX_ANCESTORS:]
+    pinned = next((item for item in lineage if item[0] == legacy_head), None)
+    if pinned is None:
+        raise s.SyncError("Не найдена подтверждённая исходная версия старой облачной истории.")
+    recent = [item for item in lineage if item != pinned]
+    return [pinned, *recent[-(MAX_ANCESTORS - 1):]]
+
 def publish(folder, source, logical, schema, prior, salt, cipher, device,
             expected=None, legacy_head=None):
     """Atomically replace the one permanent encrypted cloud snapshot.
@@ -192,8 +205,7 @@ def publish(folder, source, logical, schema, prior, salt, cipher, device,
     removed after os.replace completes.
     """
     path = folder / NAME
-    ancestors = ([*prior.get("ancestors", []), [prior["id"], prior["hash"]]]
-                 if prior else [])[-MAX_ANCESTORS:]
+    ancestors = build_ancestors(prior, legacy_head)
     payload = source.read_bytes()
     meta = {
         "id": uuid.uuid4().hex,
