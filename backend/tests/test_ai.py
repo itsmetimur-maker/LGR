@@ -615,7 +615,7 @@ def test_ollama_chat_can_be_interrupted():
             self.wfile.write((json.dumps({"message": {"thinking": "начало"}}) + "\n").encode())
             self.wfile.flush()
             started.set()
-            release.wait(3)
+            release.wait(5)
             try:
                 self.wfile.write((json.dumps({"message": {"content": "готово"}, "done": True}) + "\n").encode())
                 self.wfile.flush()
@@ -639,9 +639,8 @@ def test_ollama_chat_can_be_interrupted():
     try:
         assert started.wait(2), "Ollama did not start streaming"
         assert client.cancel_active()
-        release.set()
         worker.join(2)
-        assert not worker.is_alive(), "generation thread did not stop after socket shutdown"
+        assert not worker.is_alive(), "generation thread did not stop before the server released its stream"
         assert len(errors) == 1 and isinstance(errors[0], OllamaCancelled)
     finally:
         release.set()
