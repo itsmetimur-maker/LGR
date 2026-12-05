@@ -88,10 +88,11 @@ const AI = {
   },
   ask(mode, text, webQueries, focus=App.sel?.kind === 'node' ? App.sel.id : null){
     const period = mode === 'assistant' ? 30 : this.days;
-    this.chatBusy = true; this.renderBar();
-    return this.withLLM(() => this.post('api/ai/chat', {mode, text, analytics: this.snapshot(period), focus,
-      days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null}))
-      .finally(() => { this.chatBusy = false; this.cancelRequested = false; this.renderBar(); });
+    return this.withLLM(() => {
+      this.chatBusy = true; this.renderBar();
+      return this.post('api/ai/chat', {mode, text, analytics: this.snapshot(period), focus,
+        days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null});
+    }).finally(() => { this.chatBusy = false; this.cancelRequested = false; this.renderBar(); });
   },
 
   /** Короткий фоновый разбор новых записей; повторные вызовы сворачиваются backend-отпечатком. */
