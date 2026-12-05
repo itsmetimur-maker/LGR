@@ -730,6 +730,7 @@ const Act = {
   kbChunk: async d => { try { const c = await (await fetch('api/kb/chunk/' + d.id)).json(); UI.open(`<h3>${esc(c.doc)} <span class="faint small">${esc(c.locator)}</span></h3><div style="white-space:pre-wrap;line-height:1.55">${esc(c.text)}</div><div class="actions"><button class="btn" data-close>Закрыть</button></div>`); } catch(e) { toast('Фрагмент не найден', 'bad'); } },
   kbDel: async d => { if (await UI.confirm(`Удалить «${d.t}» из библиотеки?`, 'Удалить')) { await fetch('api/kb/' + d.id, {method: 'DELETE'}); await AI.refresh(); App.renderView(); } },
   aiMode: d => { AI.mode = d.v; AI.renderBar(); $('#chatInput').focus(); },
+  aiCancel: async () => { try { const stopped = await AI.cancel(); if (!stopped) toast('Активный запрос не найден', 'warn'); } catch(e) { toast('Не удалось прервать запрос: ' + e.message, 'bad'); } },
   aiQueue: async (d, el) => { try { await AI.queue(d.mode, d.text || ''); el.outerHTML = '<span class="pill warn">в очереди — выполнится на компьютере с ИИ</span>'; } catch(e) { toast('Не удалось: ' + e.message, 'bad'); } },
   aiQueueRun: async () => { Chat.open(true); const w = Chat.bot('<span class="faint">Выполняю очередь запросов…</span>');
     try { const items = await AI.runQueue(); w.querySelector('.bub').innerHTML = `Выполнено запросов из очереди: ${items.length}.`; Chat.addCopyButton(w.querySelector('.bub'));
