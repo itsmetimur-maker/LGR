@@ -61,7 +61,7 @@ class Ollama:
             if response is not None:
                 try:
                     response.close()
-                except (OSError, ValueError):
+                except (OSError, ValueError, AttributeError):
                     pass
 
     def cancel_active(self) -> bool:
@@ -147,7 +147,7 @@ class Ollama:
             if response is not None:
                 try:
                     response.close()
-                except (OSError, ValueError):
+                except (OSError, ValueError, AttributeError):
                     pass
 
     # ------------------------------------------------------------ сведения
