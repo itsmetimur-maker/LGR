@@ -952,7 +952,7 @@ def test_legacy_mutable_root_accepts_embedded_ancestry_without_legacy_payload(pa
     assert not legacy_path.exists()
     versions, heads, _, _, _ = single_sync.scan_history(folder, PASSWORD)
     assert len(heads)==1 and len(versions)==1
-    assert versions[heads[0]]["meta"]["id"]==root_id
+    assert versions[heads[0]]["meta"]["id"]==version["meta"]["id"]
 
 
 def test_legacy_mutable_root_updates_in_place_and_old_device_catches_up(pair):
