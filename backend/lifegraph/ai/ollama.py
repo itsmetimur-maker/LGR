@@ -1,6 +1,7 @@
 """Клиент локального сервера Ollama (http://127.0.0.1:11434). Только стандартная библиотека Python."""
 from __future__ import annotations
 
+import http.client
 import json
 import socket
 import threading
@@ -49,7 +50,7 @@ class Ollama:
         with self._active_lock:
             response = self._active_response
         if response is None:
-            return False
+            return True
         try:
             sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
             if sock is not None:
@@ -111,7 +112,7 @@ class Ollama:
             except ValueError:
                 pass
             raise OllamaError(f"Ollama ответила ошибкой {e.code}: {detail}") from None
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, ValueError) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, ValueError, http.client.HTTPException) as e:
             if self._cancel_event.is_set():
                 raise OllamaCancelled("Запрос отменён пользователем") from None
             raise OllamaError(f"Нет связи с Ollama ({self.url}): {getattr(e, 'reason', e)}") from None
@@ -122,7 +123,7 @@ class Ollama:
             if response is not None:
                 try:
                     response.close()
-                except OSError:
+                except (OSError, ValueError):
                     pass
 
     # ------------------------------------------------------------ сведения
