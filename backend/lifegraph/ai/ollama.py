@@ -78,8 +78,12 @@ class Ollama:
                     sock.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
-            response.close()
-        except (OSError, ValueError):
+            else:
+                try:
+                    response.close()
+                except (OSError, ValueError, AttributeError):
+                    pass
+        except (OSError, ValueError, AttributeError):
             pass
         return True
 
