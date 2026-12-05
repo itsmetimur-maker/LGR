@@ -249,6 +249,34 @@ def test_legacy_history_conversion_preserves_files(pair):
     assert old_path.exists()
     assert len(list(folder.glob("*.lgrsync")))==2
 
+def test_legacy_fixed_name_root_is_preserved_before_single_file_conversion(pair):
+    from lifegraph import single_sync
+
+    a, _, folder = pair
+    put(a, "legacy fixed-name root")
+    legacy, legacy_path = create_legacy_append_only_snapshot(a, folder)
+
+    fixed_path = folder / "lifegraph.lgrsync"
+    legacy_path.rename(fixed_path)
+    old_bytes = fixed_path.read_bytes()
+
+    # The old fixed-name snapshot is not the new single-file format. Refuse to
+    # overwrite it until it has been retained under its authenticated snapshot ID.
+    with pytest.raises(sync.SyncError, match="Неизвестный формат актуального снимка"):
+        exchange(a, folder)
+    assert fixed_path.read_bytes() == old_bytes
+
+    retained_path = folder / (legacy["id"] + sync.EXT)
+    fixed_path.rename(retained_path)
+    assert "Данные совпадают" in exchange(a, folder)
+
+    assert retained_path.exists()
+    assert retained_path.read_bytes() == old_bytes
+    current, _, _, _ = single_sync.read_current(folder / "lifegraph.lgrsync", PASSWORD)
+    assert current["meta"]["single"] == 1
+    assert current["meta"]["legacyHead"] == legacy["id"]
+    assert [legacy["id"], legacy["hash"]] in current["meta"]["ancestors"]
+
 def test_local_lock_prevents_exchange_while_running(pair):
     a, _, _ = pair
     with sync.local_lock(a):
