@@ -650,7 +650,6 @@ class Assistant:
             w += dt.timedelta(days=7)
         return made
 
-    # ------------------------------------------------------------ главный вход
     # ------------------------------------------------------------ короткий ежедневный анализ
     def daily_insight(self, analytics: dict | None = None) -> dict:
         """Накопительный фоновый разбор новых записей за текущие сутки."""
@@ -759,9 +758,19 @@ class Assistant:
         } | {"model": s["model"]}}
 
     # ------------------------------------------------------------ главный вход
-    def chat(self, mode: str, text: str, analytics: dict | None = None, focus: str | None = None, days: int | None = None, save: bool = True,
-             web_queries: list[str] | None = None, use_library: bool | None = None) -> dict:
+    # ------------------------------------------------------------ главный вход
+    def chat(self, mode: str, text: str, analytics: dict | None = None, focus: str | None = None,
+             days: int | None = None, save: bool = True, web_queries: list[str] | None = None,
+             use_library: bool | None = None) -> dict:
+        """Run one user request with a fresh, request-scoped cancellation signal."""
         self._cancel_event.clear()
+        try:
+            return self._chat_impl(mode, text, analytics, focus, days, save, web_queries, use_library)
+        finally:
+            self._cancel_event.clear()
+
+    def _chat_impl(self, mode: str, text: str, analytics: dict | None = None, focus: str | None = None, days: int | None = None, save: bool = True,
+             web_queries: list[str] | None = None, use_library: bool | None = None) -> dict:
         if mode not in MODES:
             raise ValueError(f"Неизвестный режим: {mode}")
         text = (text or "").strip()
