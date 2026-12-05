@@ -1,9 +1,10 @@
-name: Cloud sync acceptance tests — immutable snapshots
+name: Cloud sync acceptance tests — permanent file
 on:
   push:
     branches:
       - feature/cloud-snapshot-sync
       - fix/immutable-dropbox-snapshots
+      - feature/single-cloud-file
   workflow_dispatch:
 permissions:
   contents: read
