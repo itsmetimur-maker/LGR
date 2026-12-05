@@ -31,9 +31,18 @@ class Ollama:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
         req = urllib.request.Request(self.url + path, data=data, method="POST" if body is not None else "GET",
                                      headers={"Content-Type": "application/json"})
+        response = None
         try:
-            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as r:
-                return json.loads(r.read().decode("utf-8"))
+            response = urllib.request.urlopen(req, timeout=timeout or self.timeout)
+            with self._active_lock:
+                self._active_response = response
+            if self._cancel_event.is_set():
+                self.cancel_active()
+                raise OllamaCancelled("Запрос отменён пользователем")
+            raw = response.read()
+            if self._cancel_event.is_set():
+                raise OllamaCancelled("Запрос отменён пользователем")
+            return json.loads(raw.decode("utf-8"))
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")
             try:
@@ -41,8 +50,19 @@ class Ollama:
             except ValueError:
                 pass
             raise OllamaError(f"Ollama ответила ошибкой {e.code}: {detail}") from None
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, ValueError, http.client.HTTPException) as e:
+            if self._cancel_event.is_set():
+                raise OllamaCancelled("Запрос отменён пользователем") from None
             raise OllamaError(f"Нет связи с Ollama ({self.url}): {getattr(e, 'reason', e)}") from None
+        finally:
+            with self._active_lock:
+                if self._active_response is response:
+                    self._active_response = None
+            if response is not None:
+                try:
+                    response.close()
+                except (OSError, ValueError):
+                    pass
 
     def cancel_active(self) -> bool:
         """Interrupt the current HTTP request to Ollama by closing its response socket."""
