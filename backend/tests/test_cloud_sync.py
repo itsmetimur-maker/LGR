@@ -1011,6 +1011,26 @@ def test_legacy_mutable_root_updates_in_place_and_old_device_catches_up(pair):
     assert len(list(folder.glob("*.lgrsync")))==2
 
 
+def test_legacy_head_remains_pinned_after_many_single_file_updates():
+    from lifegraph import single_sync
+
+    legacy_id = "legacy-root-id"
+    legacy_hash = "legacy-root-hash"
+    prior = {"id": legacy_id, "hash": legacy_hash, "ancestors": []}
+    ancestors = single_sync.build_ancestors(prior, legacy_id)
+
+    for index in range(single_sync.MAX_ANCESTORS + 40):
+        prior = {
+            "id": f"single-{index}",
+            "hash": f"hash-{index}",
+            "ancestors": ancestors,
+        }
+        ancestors = single_sync.build_ancestors(prior, legacy_id)
+
+    assert len(ancestors) == single_sync.MAX_ANCESTORS
+    assert ancestors[0] == [legacy_id, legacy_hash]
+    assert ancestors[-1] == [prior["id"], prior["hash"]]
+
 def test_publish_refuses_to_replace_unexpected_cloud_version(pair,tmp_path):
     from lifegraph import single_sync
 
