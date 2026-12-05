@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from .. import db, repo
 from .assistant import TYPE_RU, prompt
 from . import memory
-from .ollama import OllamaError
+from .ollama import OllamaCancelled, OllamaError
 
 HEADINGS = (
     "Полнота модели", "Согласованность", "Результативность", "Динамика",
@@ -564,6 +564,8 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
             pass_system = first_pass_system if first == 1 else system
             result = _request(ai, settings, pass_system, pass_common + task + evidence,
                               first=first, last=last, max_tokens=max_tokens)
+        except OllamaCancelled:
+            raise
         except OllamaError as exc:
             diagnostics.append({
                 "pass": f"{first}-{last}",
@@ -591,6 +593,8 @@ def run_audit(ai, days: int = 30, analytics: dict | None = None) -> dict:
                     first=first, last=last, max_tokens=max_tokens,
                     repair=(raw_content, initial_errors),
                 )
+            except OllamaCancelled:
+                raise
             except OllamaError as exc:
                 diagnostics.append({
                     "pass": f"{first}-{last}",
