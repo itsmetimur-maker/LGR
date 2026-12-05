@@ -53,6 +53,7 @@ with tempfile.TemporaryDirectory() as work:
             page.on("pageerror",log_page_error)
             page.goto(URL)
             expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
+            page.wait_for_function("() => !AI.checking", timeout=10000)
             # The assistant robot animates only while an AI request is being processed.
             page.evaluate("""() => {
                 window.__aiIndicatorSaved = {status:AI.status, llmBusy:AI.llmBusy};
