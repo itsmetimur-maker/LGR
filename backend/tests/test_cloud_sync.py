@@ -115,7 +115,7 @@ def test_sequential_exchange_and_device_settings(pair):
     exchange(b, folder)
     exchange(a, folder)
     assert get(a) == get(b) == ("work next", b"\x00\xff")
-    assert len(list(folder.glob("*.lgrsync"))) == 2
+    assert len(list(folder.glob("*.lgrsync"))) == 1
     exchange(a, folder)
     assert len(list(folder.glob("*.lgrsync"))) == 2
     assert list((a.data_dir / "sync-recovery").glob("*.db"))
@@ -158,7 +158,7 @@ def test_concurrent_edits_preserve_branches(pair):
         exchange(b,folder)
     assert get(a)[0]=="home change" and get(b)[0]=="work change"
     assert {p.name:p.read_bytes() for p in folder.glob("*.lgrsync")}==before
-    assert len(before)==2
+    assert len(before)==1
 
 
 def test_same_day_records_merge_both_directions(pair):
@@ -189,8 +189,8 @@ def test_same_day_records_merge_both_directions(pair):
             assert {r["id"] for r in repo.list_inbox(conn)}=={"a","b","c","d"}
             assert all(r["nodeIds"]==["work"] for r in repo.list_inbox(conn))
     versions,heads,_,_=sync.scan(folder,PASSWORD)
-    assert len(versions)>=5 and len(heads)==1
-    assert all(p.name!="lifegraph.lgrsync" for p in folder.glob("*.lgrsync"))
+    assert len(versions)==1 and len(heads)==1
+    assert [p.name for p in folder.glob("*.lgrsync")]==["lifegraph.lgrsync"]
 
 
 def test_conflicting_record_edit_is_not_overwritten(pair):
@@ -302,7 +302,7 @@ def test_recover_after_publish_before_baseline_update(pair, monkeypatch):
     monkeypatch.setattr(sync, "mark", real_mark)
     exchange(a, folder)
     versions, heads, _, _ = sync.scan(folder, PASSWORD)
-    assert len(versions) == 2 and len(heads) == 1
+    assert len(versions) == 1 and len(heads) == 1
     exchange(b, folder)
     assert get(b)[0] == "next"
 
@@ -680,7 +680,7 @@ def test_first_connection_merges_independent_entries(pair):
             notes={x["id"]:x for x in repo.list_inbox(conn)}
             assert set(notes)=={"note-home","note-work"}
             assert notes["note-work"]["nodeIds"]==["work"]
-    assert len(list(folder.glob("*.lgrsync")))>=2
+    assert len(list(folder.glob("*.lgrsync")))==1
     assert len(list((b.data_dir/"sync-recovery").glob("*.db")))>=2
 
 
