@@ -4,7 +4,7 @@
    Если ИИ на этом компьютере выключен или недоступен — чат работает на шаблонах (chat.js),
    а тяжёлые запросы можно поставить в очередь «сделать дома». */
 const AI = {
-  status: null, mode: 'assistant', days: 30, checking: false, modelWatchInstalled: false, reviewTimer: null, dailyBusy: false, dailyPending: false, llmBusy: false, cancelRequested: false, llmTail: Promise.resolve(),
+  status: null, mode: 'assistant', days: 30, checking: false, modelWatchInstalled: false, reviewTimer: null, dailyBusy: false, dailyPending: false, llmBusy: false, chatBusy: false, cancelRequested: false, llmTail: Promise.resolve(),
 
   get on(){ return !!(Store.server && this.status && this.status.enabled); },
 
@@ -63,7 +63,7 @@ const AI = {
     return j;
   },
   async cancel(){
-    if (!this.llmBusy || this.cancelRequested) return false;
+    if (!this.chatBusy || this.cancelRequested) return false;
     this.cancelRequested = true; this.renderBar();
     try {
       const r = await fetch('api/ai/cancel', {method:'POST'});
@@ -88,8 +88,10 @@ const AI = {
   },
   ask(mode, text, webQueries, focus=App.sel?.kind === 'node' ? App.sel.id : null){
     const period = mode === 'assistant' ? 30 : this.days;
+    this.chatBusy = true; this.renderBar();
     return this.withLLM(() => this.post('api/ai/chat', {mode, text, analytics: this.snapshot(period), focus,
-      days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null}));
+      days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null}))
+      .finally(() => { this.chatBusy = false; this.cancelRequested = false; this.renderBar(); });
   },
 
   /** Короткий фоновый разбор новых записей; повторные вызовы сворачиваются backend-отпечатком. */
@@ -260,7 +262,7 @@ const AI = {
     }
     const cancelButton = $('#chatAiCancel');
     if (cancelButton) {
-      cancelButton.hidden = !this.llmBusy;
+      cancelButton.hidden = !this.chatBusy;
       cancelButton.disabled = !!this.cancelRequested;
       cancelButton.textContent = this.cancelRequested ? 'Отмена…' : 'Прервать';
       cancelButton.title = this.cancelRequested ? 'Останавливаю генерацию на сервере' : 'Прервать текущий запрос к ИИ';
