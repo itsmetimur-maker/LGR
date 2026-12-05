@@ -25,7 +25,7 @@ from . import VERSION, cloud_secret, cloud_sync, db, device, repo, manual_snapsh
 from .ai import kb, memory
 from . import modules
 from .ai.assistant import AIUnavailable, Assistant
-from .ai.ollama import OllamaError
+from .ai.ollama import OllamaCancelled, OllamaError
 from .catalog import EDGE_TYPES, NODE_TYPES
 from .config import Config, default_data_dir, frontend_dir
 
@@ -380,6 +380,8 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
             return await run_in_threadpool(fn, *args, **kw)
         except AIUnavailable as e:
             raise HTTPException(409, str(e)) from None
+        except OllamaCancelled as e:
+            raise HTTPException(409, str(e)) from None
         except OllamaError as e:
             raise HTTPException(502, str(e)) from None
         except ValueError as e:
@@ -387,6 +389,10 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
 
     async def ai_status(request):
         return ok(await run_in_threadpool(ai.status))
+
+    async def ai_cancel(request):
+        cancelled = await run_in_threadpool(ai.cancel)
+        return ok({"cancelled": bool(cancelled)})
 
     async def ai_config_get(request):
         return ok(device.load(cfg))
@@ -544,7 +550,8 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         Route("/api/nodes/{id}", node_delete, methods=["DELETE"]),
         Route("/api/edges", edges_list, methods=["GET"]), Route("/api/edges", edge_create, methods=["POST"]),
         Route("/api/edges/{id}", edge_delete, methods=["DELETE"]),
-        Route("/api/ai/status", ai_status), Route("/api/ai/config", ai_config_get, methods=["GET"]),
+        Route("/api/ai/status", ai_status), Route("/api/ai/cancel", ai_cancel, methods=["POST"]),
+        Route("/api/ai/config", ai_config_get, methods=["GET"]),
         Route("/api/ai/config", ai_config_put, methods=["PUT"]), Route("/api/ai/chat", ai_chat, methods=["POST"]),
         Route("/api/ai/daily", ai_daily, methods=["POST"]),
         Route("/api/ai/history", ai_history, methods=["GET"]), Route("/api/ai/history", ai_history_clear, methods=["DELETE"]),
