@@ -4,7 +4,7 @@
    Если ИИ на этом компьютере выключен или недоступен — чат работает на шаблонах (chat.js),
    а тяжёлые запросы можно поставить в очередь «сделать дома». */
 const AI = {
-  status: null, mode: 'assistant', days: 30, checking: false, modelWatchInstalled: false, reviewTimer: null, dailyBusy: false, dailyPending: false, llmBusy: false, llmTail: Promise.resolve(),
+  status: null, mode: 'assistant', days: 30, checking: false, modelWatchInstalled: false, reviewTimer: null, dailyBusy: false, dailyPending: false, llmBusy: false, cancelRequested: false, llmTail: Promise.resolve(),
 
   get on(){ return !!(Store.server && this.status && this.status.enabled); },
 
