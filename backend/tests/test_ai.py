@@ -568,7 +568,7 @@ def test_ollama_http_client():
                     return self._send(400, {"error": "old does not support thinking"})
                 obj = {"message": {"content": "Привет"}, "done": True, "model": body["model"],
                        "prompt_eval_count": 12, "eval_count": 40, "eval_duration": 1_000_000_000}
-                raw = (json.dumps(obj, ensure_ascii=False) + "\\n").encode("utf-8")
+                raw = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
                 self.send_response(200); self.send_header("Content-Type", "application/x-ndjson")
                 self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
                 return
@@ -612,12 +612,12 @@ def test_ollama_chat_can_be_interrupted():
             self.send_header("Content-Type", "application/x-ndjson")
             self.send_header("Connection", "close")
             self.end_headers()
-            self.wfile.write((json.dumps({"message": {"thinking": "начало"}}) + "\\n").encode())
+            self.wfile.write((json.dumps({"message": {"thinking": "начало"}}) + "\n").encode())
             self.wfile.flush()
             started.set()
             release.wait(3)
             try:
-                self.wfile.write((json.dumps({"message": {"content": "готово"}, "done": True}) + "\\n").encode())
+                self.wfile.write((json.dumps({"message": {"content": "готово"}, "done": True}) + "\n").encode())
                 self.wfile.flush()
             except OSError:
                 pass
