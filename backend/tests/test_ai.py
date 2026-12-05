@@ -566,7 +566,12 @@ def test_ollama_http_client():
             if self.path == "/api/chat":
                 if body["model"] == "old" and "think" in body:
                     return self._send(400, {"error": "old does not support thinking"})
-                return self._send(200, {"message": {"content": "Привет"}, "prompt_eval_count": 12, "eval_count": 40, "eval_duration": 1_000_000_000})
+                obj = {"message": {"content": "Привет"}, "done": True, "model": body["model"],
+                       "prompt_eval_count": 12, "eval_count": 40, "eval_duration": 1_000_000_000}
+                raw = (json.dumps(obj, ensure_ascii=False) + "\\n").encode("utf-8")
+                self.send_response(200); self.send_header("Content-Type", "application/x-ndjson")
+                self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+                return
             if self.path == "/api/embed":
                 return self._send(200, {"embeddings": [[1.0, 0.0] for _ in body["input"]]})
             self._send(404, {"error": "not found"})
@@ -579,7 +584,7 @@ def test_ollama_http_client():
         r = c.chat("qwen3:8b", [{"role": "user", "content": "x"}], schema={"type": "object"}, think=False, num_ctx=8192)
         assert r["content"] == "Привет" and r["tokensPerSec"] == 40.0 and r["evalTokens"] == 40
         path, body = seen[-1]
-        assert body["format"] == {"type": "object"} and body["think"] is False and body["options"]["num_ctx"] == 8192 and body["stream"] is False
+        assert body["format"] == {"type": "object"} and body["think"] is False and body["options"]["num_ctx"] == 8192 and body["stream"] is True
         r = c.chat("old", [{"role": "user", "content": "x"}], think=False)       # модель без режима рассуждений — повтор без think
         assert r["content"] == "Привет" and "think" not in seen[-1][1]
         assert c.embed("bge-m3", ["а", "б"]) == [[1.0, 0.0], [1.0, 0.0]]
@@ -587,6 +592,61 @@ def test_ollama_http_client():
         srv.shutdown()
     with pytest.raises(OllamaError, match="Нет связи"):
         Ollama("http://127.0.0.1:9", timeout=1).models()
+
+
+def test_ollama_chat_can_be_interrupted():
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from lifegraph.ai.ollama import Ollama, OllamaCancelled
+
+    started = threading.Event()
+    release = threading.Event()
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write((json.dumps({"message": {"thinking": "начало"}}) + "\\n").encode())
+            self.wfile.flush()
+            started.set()
+            release.wait(3)
+            try:
+                self.wfile.write((json.dumps({"message": {"content": "готово"}, "done": True}) + "\\n").encode())
+                self.wfile.flush()
+            except OSError:
+                pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    client = Ollama(f"http://127.0.0.1:{srv.server_port}", timeout=5)
+    errors = []
+
+    def generate():
+        try:
+            client.chat("qwen3:8b", [{"role": "user", "content": "долгий запрос"}])
+        except Exception as e:
+            errors.append(e)
+
+    worker = threading.Thread(target=generate)
+    worker.start()
+    try:
+        assert started.wait(2), "Ollama did not start streaming"
+        assert client.cancel_active()
+        release.set()
+        worker.join(2)
+        assert not worker.is_alive(), "generation thread did not stop after socket shutdown"
+        assert len(errors) == 1 and isinstance(errors[0], OllamaCancelled)
+    finally:
+        release.set()
+        srv.shutdown()
+        srv.server_close()
 
 
 def test_context_prefix_is_stable_for_cache(env):
