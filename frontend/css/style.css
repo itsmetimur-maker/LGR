@@ -201,6 +201,23 @@ svg text{font-family:var(--font)}
 .chat-context{font-size:0.785714rem;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
 .chat-controls{display:flex;align-items:center;gap:4px;flex:none}
 .chat-collapse{font-size:1.285714rem;line-height:1;min-width:28px;justify-content:center}
+.chat-ai-title{display:flex;align-items:center;gap:7px;min-width:0}
+.chat-ai-bot{width:23px;height:23px;flex:none;overflow:visible}
+.chat-ai-bot .bot-antenna-tip{transform-box:fill-box;transform-origin:center}
+.chat-ai-bot .bot-eye{transform-box:fill-box;transform-origin:center}
+.chat-ai-bot .bot-wave{opacity:.18}
+.chat-ai-status{font-size:.75rem;line-height:1.25;color:var(--accent);white-space:nowrap}
+.chat-ai-status[hidden]{display:none}
+@keyframes chat-ai-blink{0%,44%,48%,100%{transform:scaleY(1)}46%,47%{transform:scaleY(.12)}}
+@keyframes chat-ai-pulse{0%,100%{transform:scale(1);opacity:.7}50%{transform:scale(1.55);opacity:1}}
+@keyframes chat-ai-wave{0%,100%{opacity:.18}50%{opacity:.95}}
+#chat.ai-working .chat-ai-bot .bot-eye{animation:chat-ai-blink 3.2s ease-in-out infinite}
+#chat.ai-working .chat-ai-bot .bot-antenna-tip{fill:var(--accent);animation:chat-ai-pulse 1.15s ease-in-out infinite}
+#chat.ai-working .chat-ai-bot .bot-wave{animation:chat-ai-wave 1.4s ease-in-out infinite}
+#chat.ai-working .chat-ai-bot .bot-wave-right{animation-delay:.7s}
+#chat.ai-working .chat-collapse{position:relative}
+#chat.ai-working .chat-collapse::after{content:"";position:absolute;top:3px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--surface);animation:chat-ai-pulse 1.15s ease-in-out infinite}
+@media(prefers-reduced-motion:reduce){#chat.ai-working .chat-ai-bot .bot-eye,#chat.ai-working .chat-ai-bot .bot-antenna-tip,#chat.ai-working .chat-ai-bot .bot-wave,#chat.ai-working .chat-collapse::after{animation:none!important}}
 #chatLog{display:block;overflow:auto;padding:10px 12px;flex:1;min-height:0;overscroll-behavior:contain}
 #chat .msg .bub{max-width:100%;width:fit-content;overflow-wrap:anywhere}
 #chat .ai-bar{flex:none;padding:8px 10px 4px;border-top:1px solid var(--border);}
