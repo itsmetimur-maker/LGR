@@ -72,6 +72,11 @@ with tempfile.TemporaryDirectory() as work:
             }""")
             assert not page.locator('#chat').evaluate("(el)=>el.classList.contains('ai-working')")
             expect(page.locator('#chatAiStatus')).to_be_hidden()
+            page.evaluate("() => { AI.chatBusy=true; AI.renderBar(); }")
+            expect(page.locator("#chatAiCancel")).to_be_visible()
+            expect(page.locator("#chatAiCancel")).to_have_text("Прервать")
+            page.evaluate("() => { AI.chatBusy=false; AI.renderBar(); }")
+            expect(page.locator("#chatAiCancel")).to_be_hidden()
             expect(page.locator("#navItems .nav-item")).to_have_count(5)
             # The first optional module, independent from the five core navigation entries.
             page.locator('#moduleItems [data-v="finance"]').click()
