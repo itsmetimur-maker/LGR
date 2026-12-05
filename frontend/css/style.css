@@ -200,6 +200,8 @@ svg text{font-family:var(--font)}
 #chat .chat-head b{color:var(--text);font-size:1rem}
 .chat-context{font-size:0.785714rem;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
 .chat-controls{display:flex;align-items:center;gap:4px;flex:none}
+.chat-ai-cancel{font-size:.75rem;padding:4px 8px;white-space:nowrap}
+.chat-ai-cancel[hidden]{display:none!important}
 .chat-collapse{font-size:1.285714rem;line-height:1;min-width:28px;justify-content:center}
 .chat-ai-title{display:flex;align-items:center;gap:7px;min-width:0}
 .chat-ai-bot{width:23px;height:23px;flex:none;overflow:visible}
