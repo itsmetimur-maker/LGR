@@ -13,6 +13,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import threading
+import weakref
 from pathlib import Path
 from typing import Callable
 
@@ -123,6 +125,8 @@ class Assistant:
         self.cfg = cfg
         self._factory = client_factory or (lambda s: Ollama(s["url"], s["timeout"]))
         self._today = today or dt.date.today
+        self._clients = weakref.WeakSet()
+        self._clients_lock = threading.Lock()
 
     # ------------------------------------------------------------ состояние
     def settings(self) -> dict:
@@ -146,7 +150,24 @@ class Assistant:
         return memory.fingerprint(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str))
 
     def client(self) -> Ollama:
-        return self._factory(self.settings())
+        client = self._factory(self.settings())
+        with self._clients_lock:
+            self._clients.add(client)
+        return client
+
+    def cancel(self) -> bool:
+        """Cancel active Ollama requests belonging to the current assistant instance."""
+        with self._clients_lock:
+            clients = list(self._clients)
+        cancelled = False
+        for client in clients:
+            stop = getattr(client, "cancel_active", None)
+            if callable(stop):
+                try:
+                    cancelled = bool(stop()) or cancelled
+                except Exception:
+                    log.exception("Не удалось прервать запрос Ollama")
+        return cancelled
 
     def status(self) -> dict:
         s = self.settings()
