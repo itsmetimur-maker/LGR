@@ -249,6 +249,80 @@ def test_legacy_history_conversion_preserves_files(pair):
     assert old_path.exists()
     assert len(list(folder.glob("*.lgrsync")))==2
 
+def test_immutable_v2_history_migrates_and_older_device_catches_up(pair,tmp_path):
+    import datetime as dt
+    import hashlib
+    import uuid
+    from lifegraph import single_sync
+
+    a,b,folder=pair
+    db.migrate(b)
+    _,_,salt,cipher=sync.scan(folder,PASSWORD)
+
+    def snapshot(cfg, parent, *, fixed_root=False):
+        source=tmp_path/(uuid.uuid4().hex+".db")
+        sync.snapshot(cfg.db_path,source)
+        logical,schema=sync.fingerprint(source)
+        payload=source.read_bytes()
+        meta={
+            "id":uuid.uuid4().hex,
+            "parent":parent,
+            "immutableVersion":2,
+            "hash":logical,
+            "schema":schema,
+            "payload":hashlib.sha256(payload).hexdigest(),
+            "created":dt.datetime.now(dt.timezone.utc).isoformat(),
+            "device":cfg.data_dir.name,
+        }
+        path=folder/(meta["id"]+sync.EXT)
+        sync.atomic_bytes(path,sync._encode(cipher,salt,meta,payload))
+        if fixed_root:
+            fixed=folder/"lifegraph.lgrsync"
+            path.rename(fixed)
+            path=fixed
+        sync.mark(cfg,meta)
+        return meta,path
+
+    put(a,"first")
+    root,root_path=snapshot(a,None,fixed_root=True)
+    sync.snapshot(a.db_path,b.db_path)
+    sync.mark(b,root)
+
+    put(a,"second")
+    middle,_=snapshot(a,root["id"])
+    put(a,"latest")
+    head,_=snapshot(a,middle["id"])
+
+    # Convert the old fixed-name root to its authenticated ID filename.
+    retained=folder/(root["id"]+sync.EXT)
+    root_path.rename(retained)
+    retained_bytes=retained.read_bytes()
+
+    # Main device is already at the verified old head; it creates the new
+    # permanent file without deleting or rewriting any old snapshot.
+    assert "Данные совпадают" in exchange(a,folder)
+    current,_,_,_=single_sync.read_current(folder/"lifegraph.lgrsync",PASSWORD)
+    assert current["meta"]["legacyHead"]==head["id"]
+    assert retained.exists() and retained.read_bytes()==retained_bytes
+    assert len(list(folder.glob("*.lgrsync")))==4
+
+    # A second device whose baseline is two generations behind still proves
+    # ancestry through the retained immutable v2 chain and receives latest data.
+    assert "Облачная версия получена" in exchange(b,folder)
+    assert get(a)[0]==get(b)[0]=="latest"
+    assert sync.status(a)["linked"] and sync.status(b)["linked"]
+
+    # Once both devices have adopted the permanent file, the old chain can
+    # be removed; the permanent file remains independently verifiable.
+    for path in folder.glob("*.lgrsync"):
+        if path.name!="lifegraph.lgrsync":
+            path.unlink()
+    assert "Данные совпадают" in exchange(a,folder)
+    assert "Данные совпадают" in exchange(b,folder)
+    versions,heads,_,_,legacy=single_sync.scan_history(folder,PASSWORD)
+    assert len(versions)==1 and len(heads)==1 and not legacy
+    assert list(folder.glob("*.lgrsync"))==[folder/"lifegraph.lgrsync"]
+
 def test_legacy_fixed_name_root_is_preserved_before_single_file_conversion(pair):
     from lifegraph import single_sync
 
