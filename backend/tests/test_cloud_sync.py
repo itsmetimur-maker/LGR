@@ -1027,6 +1027,18 @@ def test_publish_refuses_to_replace_unexpected_cloud_version(pair,tmp_path):
         single_sync.publish(folder,source,logical,schema,version["meta"],salt,cipher,
                             "test-device",expected="not-the-current-digest",legacy_head=None)
     assert path.read_bytes()==before
+
+    # Simulate another writer creating the permanent file after the initial
+    # absence check. Initial installation must not replace that file.
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(single_sync, "digest", lambda _path: None)
+    try:
+        with pytest.raises(sync.SyncError, match="Не удалось атомарно обновить"):
+            single_sync.publish(folder,source,logical,schema,version["meta"],salt,cipher,
+                                "test-device",expected=None,legacy_head=None)
+    finally:
+        monkeypatch.undo()
+    assert path.read_bytes()==before
     assert not list(folder.glob(".*.tmp"))
 
 def test_dropbox_conflict_copy_with_same_database_is_ignored_and_preserved(pair):
