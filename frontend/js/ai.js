@@ -235,5 +235,13 @@ const AI = {
     if (inp) inp.placeholder = this.mode === 'assistant' ? 'Например: «Добавь цель повысить выносливость» или «Покажи слабые места»   ( / — фокус )'
       : this.mode === 'journal' ? 'Вопрос к дневнику (необязательно), например: «что выбивает меня из колеи?» — и Enter'
       : this.mode === 'audit' ? 'Дополнительный фокус аудита (необязательно) — или оставьте пустым для полного аудита' : 'Вопрос к обзору (необязательно) — и Enter';
+    const chat = $('#chat');
+    const working = this.on && (this.llmBusy || this.dailyBusy || this.suggBusy);
+    if (chat) chat.classList.toggle('ai-working', !!working);
+    const activity = $('#chatAiStatus');
+    if (activity) {
+      activity.hidden = !working;
+      activity.textContent = working ? 'Обрабатываю запрос…' : '';
+    }
   },
 };
