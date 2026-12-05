@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import re
 import threading
 import weakref
@@ -24,6 +25,7 @@ from ..config import Config
 from . import kb, memory, web
 from .ollama import Ollama, OllamaCancelled, OllamaError
 
+log = logging.getLogger(__name__)
 PROMPTS = Path(__file__).parent / "prompts"
 TYPE_RU = {"sphere": "сфера", "goal": "цель", "action": "действие", "habit": "привычка", "skill": "навык",
            "metric": "метрика", "barrier": "барьер", "resource": "ресурс", "element": "элемент"}
@@ -757,7 +759,6 @@ class Assistant:
             k: r.get(k) for k in ("ms", "loadMs", "promptMs", "promptTokens", "evalTokens", "tokensPerSec")
         } | {"model": s["model"]}}
 
-    # ------------------------------------------------------------ главный вход
     # ------------------------------------------------------------ главный вход
     def chat(self, mode: str, text: str, analytics: dict | None = None, focus: str | None = None,
              days: int | None = None, save: bool = True, web_queries: list[str] | None = None,
