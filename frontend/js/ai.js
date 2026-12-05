@@ -59,8 +59,23 @@ const AI = {
   async post(url, body){
     const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    if (!r.ok) { const e = new Error(j.error || ('HTTP ' + r.status)); e.status = r.status; throw e; }
     return j;
+  },
+  async cancel(){
+    if (!this.llmBusy || this.cancelRequested) return false;
+    this.cancelRequested = true; this.renderBar();
+    try {
+      const r = await fetch('api/ai/cancel', {method:'POST'});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { const e = new Error(j.error || ('HTTP ' + r.status)); e.status = r.status; throw e; }
+      if (!j.cancelled) this.cancelRequested = false;
+      this.renderBar();
+      return !!j.cancelled;
+    } catch(e) {
+      this.cancelRequested = false; this.renderBar();
+      throw e;
+    }
   },
   async withLLM(task){
     const previous = this.llmTail;
@@ -69,7 +84,7 @@ const AI = {
     await previous;
     this.llmBusy = true; this.renderBar();
     try { return await task(); }
-    finally { this.llmBusy = false; this.renderBar(); release(); }
+    finally { this.llmBusy = false; this.cancelRequested = false; this.renderBar(); release(); }
   },
   ask(mode, text, webQueries, focus=App.sel?.kind === 'node' ? App.sel.id : null){
     const period = mode === 'assistant' ? 30 : this.days;
@@ -105,7 +120,7 @@ const AI = {
 
   /* ---------- интернет: запросы всегда показываются перед отправкой ---------- */
   async confirmWeb(text){
-    let qs; try { qs = (await this.withLLM(() => this.post('api/ai/web/plan', {text: text || '', analytics: this.snapshot()}))).queries; } catch(e) { toast('Не удалось составить запрос: ' + e.message, 'bad'); return null; }
+    let qs; try { qs = (await this.withLLM(() => this.post('api/ai/web/plan', {text: text || '', analytics: this.snapshot()}))).queries; } catch(e) { if (e.status === 409 && e.message.includes('Запрос отменён')) throw e; toast('Не удалось составить запрос: ' + e.message, 'bad'); return null; }
     if (!qs.length) return null;
     return new Promise(res => {
       UI.open(`<h3>Поиск в интернете</h3>
@@ -242,6 +257,13 @@ const AI = {
     if (activity) {
       activity.hidden = !working;
       activity.textContent = working ? 'Обрабатываю запрос…' : '';
+    }
+    const cancelButton = $('#chatAiCancel');
+    if (cancelButton) {
+      cancelButton.hidden = !this.llmBusy;
+      cancelButton.disabled = !!this.cancelRequested;
+      cancelButton.textContent = this.cancelRequested ? 'Отмена…' : 'Прервать';
+      cancelButton.title = this.cancelRequested ? 'Останавливаю генерацию на сервере' : 'Прервать текущий запрос к ИИ';
     }
   },
 };
