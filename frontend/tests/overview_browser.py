@@ -53,6 +53,24 @@ with tempfile.TemporaryDirectory() as work:
             page.on("pageerror",log_page_error)
             page.goto(URL)
             expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
+            # The assistant robot animates only while an AI request is being processed.
+            page.evaluate("""() => {
+                window.__aiIndicatorSaved = {status:AI.status, llmBusy:AI.llmBusy};
+                AI.status = {...(AI.status || {}), enabled:true, model:'test-model'};
+                AI.llmBusy = true;
+                AI.renderBar();
+            }""")
+            expect(page.locator('#chatAiStatus')).to_have_text('Обрабатываю запрос…')
+            assert page.locator('#chat').evaluate("(el)=>el.classList.contains('ai-working')")
+            assert page.locator('#chatAiBot .bot-antenna-tip').evaluate("(el)=>getComputedStyle(el).animationName") == "chat-ai-pulse"
+            page.evaluate("""() => {
+                AI.llmBusy = false;
+                AI.status = window.__aiIndicatorSaved.status;
+                AI.renderBar();
+                delete window.__aiIndicatorSaved;
+            }""")
+            assert not page.locator('#chat').evaluate("(el)=>el.classList.contains('ai-working')")
+            expect(page.locator('#chatAiStatus')).to_be_hidden()
             expect(page.locator("#navItems .nav-item")).to_have_count(5)
             # The first optional module, independent from the five core navigation entries.
             page.locator('#moduleItems [data-v="finance"]').click()
