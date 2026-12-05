@@ -649,6 +649,69 @@ def test_ollama_chat_can_be_interrupted():
         srv.server_close()
 
 
+def test_assistant_cancel_reaches_active_ollama_client(tmp_path):
+    import threading
+    from lifegraph import db
+    from lifegraph.ai.assistant import Assistant
+    from lifegraph.ai.ollama import OllamaCancelled
+    from lifegraph.config import Config
+
+    cfg = Config(tmp_path / "data")
+    db.migrate(cfg)
+    started = threading.Event()
+    cancelled = threading.Event()
+
+    class BlockingOllama:
+        _cancel_event = None
+
+        def models(self):
+            return [{"name": "qwen3:8b"}]
+
+        def loaded(self):
+            return []
+
+        def embed(self, *args, **kwargs):
+            return []
+
+        def cancel_active(self):
+            cancelled.set()
+            self._cancel_event.set()
+            return True
+
+        def chat(self, *args, **kwargs):
+            started.set()
+            if not self._cancel_event.wait(3):
+                raise AssertionError("request was not interrupted")
+            raise OllamaCancelled("Запрос отменён пользователем")
+
+    client = BlockingOllama()
+    ai = Assistant(cfg, client_factory=lambda settings: client)
+    errors = []
+
+    def run():
+        try:
+            ai.chat("assistant", "долгий запрос", save=False)
+        except Exception as e:
+            errors.append(e)
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert started.wait(2), "assistant did not reach model generation"
+    assert ai.cancel()
+    worker.join(2)
+    assert not worker.is_alive()
+    assert cancelled.is_set()
+    assert len(errors) == 1 and isinstance(errors[0], OllamaCancelled)
+    assert not ai._cancel_event.is_set(), "cancellation signal must be reset after the request exits"
+
+
+def test_ai_cancel_endpoint(env):
+    c, _, _ = env
+    response = c.post("/api/ai/cancel")
+    assert response.status_code == 200
+    assert response.json() == {"cancelled": True}
+
+
 def test_context_prefix_is_stable_for_cache(env):
     c, fake, _ = env
     c.post("/api/ai/chat", json={"text": "свяжи пробежку с выносливостью"})
