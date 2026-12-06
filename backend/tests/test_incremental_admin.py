@@ -243,3 +243,46 @@ def test_compaction_rejects_ack_bound_to_different_file_prefix(tmp_path):
 
     with pytest.raises(admin.AdminError, match="не на ту версию"):
         admin.compact_log(source, log, PASSWORD)
+
+
+def test_adopt_compaction_when_new_remote_events_arrived_after_checkpoint(tmp_path):
+    source = make_db(tmp_path / "source")
+    target = make_db(tmp_path / "target")
+    log = tmp_path / "cloud" / "lifegraph.lgrsync"
+    engine.initialize_log(source, log, PASSWORD, device_id="device-a")
+    receiver.register_device(target, log, PASSWORD)
+    receiver.acknowledge_receive(source, log, PASSWORD)
+    receiver.acknowledge_receive(target, log, PASSWORD)
+
+    with db.session(target) as conn:
+        conn.execute(
+            "INSERT INTO nodes(id,type,title) VALUES('local-after-ack','goal','Local after ACK')"
+        )
+
+    compacted = admin.compact_log(source, log, PASSWORD)
+    with db.session(source) as conn:
+        conn.execute(
+            "INSERT INTO nodes(id,type,title) VALUES('remote-after-compact','goal','Remote after compact')"
+        )
+    engine.publish_pending(source, log, PASSWORD)
+
+    adopted = admin.adopt_compacted_log(target, log, PASSWORD)
+    assert adopted["new_file_id"] == compacted["new_file_id"]
+
+    from lifegraph import incremental_exchange
+    result = incremental_exchange.exchange(target, log, PASSWORD)
+
+    assert result["published_transactions"] == 1
+    assert result["acknowledged"] is True
+    with db.reader(target) as conn:
+        titles = {
+            row["id"]: row["title"]
+            for row in conn.execute(
+                "SELECT id,title FROM nodes WHERE id IN "
+                "('local-after-ack','remote-after-compact')"
+            )
+        }
+    assert titles == {
+        "local-after-ack": "Local after ACK",
+        "remote-after-compact": "Remote after compact",
+    }
