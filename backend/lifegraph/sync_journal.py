@@ -134,6 +134,12 @@ def ensure_tracking(conn: sqlite3.Connection) -> str:
             conn.execute(f"DROP TRIGGER IF EXISTS {_quote(name)}")
             conn.execute(sql)
 
+    # A shared checkpoint carries suppress_events=1 so temporary merges do
+    # not manufacture local changes. Re-enable recording only on a live DB
+    # after its device-local trigger installation is complete.
+    conn.execute(
+        "UPDATE sync_local_meta SET value='0' WHERE key=?", (SUPPRESS_KEY,)
+    )
     return actor
 
 
