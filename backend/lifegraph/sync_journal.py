@@ -67,15 +67,20 @@ def ensure_tracking(conn: sqlite3.Connection) -> str:
             "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
         ).fetchone()[0] or ""
         if not pk:
-            if "WITHOUT ROWID" in create_sql.upper():
-                continue
-            pk = ["__rowid__"]
+            raise RuntimeError(
+                f"Общая таблица «{table}» не имеет первичного ключа; "
+                "инкрементальная синхронизация остановлена."
+            )
         columns = [row[1] for row in info]
         if any("BLOB" in str(row[2]).upper() for row in info):
-            continue
+            raise RuntimeError(
+                f"Общая таблица «{table}» содержит BLOB-поля; "
+                "сначала определите, должны ли эти данные оставаться локальными."
+            )
         if len(columns) > 60:
-            # Stay under SQLite's function-argument limit for json_object().
-            continue
+            raise RuntimeError(
+                f"В общей таблице «{table}» слишком много столбцов для безопасного журнала."
+            )
         digest = hashlib.sha1(table.encode("utf-8")).hexdigest()[:12]
         qtable = _quote(table)
         qcols = ", ".join(_quote(name) for name in columns)
