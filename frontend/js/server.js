@@ -6,7 +6,6 @@
    сервер не используется и данные хранятся в браузере. */
 const Server = {
   enabled: false, last: null, timer: null, busy: false, again: false, status: 'ok', error: '', lastSync: null, retryTimer: null,
-  cloudPublishing:false, cloudIndicator:'idle', cloudMessage:'', cloudRevision:0,
 
   async detect(){
     if (location.protocol === 'file:') return false;
@@ -58,7 +57,7 @@ const Server = {
     return n ? ops : null;
   },
 
-  schedule(){ this.cloudRevision++; this.cloudIndicator='dirty'; this.cloudMessage='Есть изменения после последней проверки обмена.'; clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 350); this.setStatus('pending'); },
+  schedule(){ clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 350); this.setStatus('pending'); },
   async flush(){
     if (!this.enabled || !this.last || Store.memoryOnly) return;
     if (this.busy) { this.again = true; return; }
@@ -91,70 +90,6 @@ const Server = {
   },
   setStatus(st, err=''){ this.status = st; this.error = err; if (typeof App !== 'undefined' && App.renderFoot) App.renderFoot(); },
   async info(){ const r = await fetch('api/info', {cache:'no-store'}); return r.json(); },
-  async cloudStatus(){ const r=await fetch('api/cloud-sync',{cache:'no-store'}); const j=await r.json(); if(!r.ok) throw new Error(j.error || 'HTTP '+r.status); return j; },
-  async refreshCloudIndicator(){
-    if(!this.enabled || Store.memoryOnly || this.cloudPublishing || this.cloudStatusBusy)return;
-    this.cloudStatusBusy=true;
-    const rev=this.cloudRevision;
-    try{
-      const c=await this.cloudStatus();
-      if(this.cloudPublishing || rev!==this.cloudRevision || !c.configured || !c.linked)return;
-      if(c.last?.outcome==='error'){
-        this.cloudIndicator='error';this.cloudMessage=c.last.message||'Ошибка обмена; локальные данные сохранены.';
-      }else if(c.automatic){
-        const dirty=this.busy || this.status!=='ok' || (this.last && this.diff(this.last,this.index(Store.state),Store.state));
-        this.cloudIndicator=c.busy?'busy':(dirty||c.pending)?'dirty':c.last?.outcome==='ok'?'ok':'idle';
-        this.cloudMessage=(c.last?.message||'Автоматическая синхронизация')+' Доставка на другой ПК облачным клиентом не подтверждена.';
-      }
-      App.renderFoot();
-    }catch(e){/* local status remains independent of the cloud connection */}
-    finally{this.cloudStatusBusy=false;}
-  },
-  startCloudIndicator(){
-    if(!this.enabled || Store.memoryOnly || this.cloudStatusTimer)return;
-    this.refreshCloudIndicator();
-    this.cloudStatusTimer=setInterval(()=>this.refreshCloudIndicator(),3000);
-    window.addEventListener('focus',()=>this.refreshCloudIndicator());
-  },
-  async cloudPublish(){
-    if(!this.enabled || !this.last || Store.memoryOnly) throw new Error('Локальное сохранение недоступно.');
-    // Give an already running save a chance to finish, rather than asking for a second click.
-    const original=Store.state, deadline=Date.now()+15000;
-    while(this.busy && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,100));
-    if(this.busy) throw new Error('Локальное сохранение ещё не завершено. Повторите после его окончания.');
-    if(Store.state!==original) throw new Error('Состояние данных изменилось во время сохранения. Проверьте записи перед отправкой.');
-    await this.flush();
-    if(Store.state!==original) throw new Error('Состояние данных изменилось во время сохранения. Проверьте записи перед отправкой.');
-    if(this.busy || this.status !== 'ok' || this.diff(this.last,this.index(Store.state),Store.state)) throw new Error('Сначала дождитесь сохранения изменений на локальном сервере.');
-    const revision=this.cloudRevision;
-    const r=await fetch('api/cloud-sync/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-    const j=await r.json(); if(!r.ok || j.ok!==true) throw new Error(j.error || 'Отправка не подтверждена.');
-    return {...j, current:revision===this.cloudRevision && !this.busy && this.status==='ok' && !this.diff(this.last,this.index(Store.state),Store.state)};
-  },
-  async cloudConfigure(folder){ const r=await fetch('api/cloud-sync/configure',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({folder})}); const j=await r.json(); if(!r.ok) throw new Error(j.error || 'HTTP '+r.status); return j; },
-  async manualStatus(){const r=await fetch('api/manual-snapshot',{cache:'no-store'});if(!r.ok)throw new Error('Состояние ручного обмена недоступно');return r.json();},
-  async manualFlush(){
-    if(!this.enabled||!this.last||Store.memoryOnly)throw new Error('Локальное сохранение недоступно.');
-    const deadline=Date.now()+15000;
-    while(this.busy&&Date.now()<deadline)await new Promise(r=>setTimeout(r,100));
-    if(this.busy)throw new Error('Дождитесь завершения сохранения.');
-    await this.flush();
-    if(this.busy||this.status!=='ok'||this.diff(this.last,this.index(Store.state),Store.state))throw new Error('Не все изменения сохранены.');
-  },
-  async manualExport(password){
-    await this.manualFlush();
-    const r=await fetch('api/manual-snapshot/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});
-    if(!r.ok)throw new Error((await r.json()).error||'Ошибка выгрузки');
-    const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');
-    a.href=url;a.download='lifegraph-'+todayISO()+'.lgrsync';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-  },
-  async manualImport(file,password,detach){
-    await this.manualFlush();
-    const encoded=btoa(String.fromCharCode(...new TextEncoder().encode(password)));
-    const r=await fetch('api/manual-snapshot/import',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Snapshot-Password':encoded,'X-Snapshot-Detach':detach?'yes':'no'},body:file});
-    const j=await r.json();if(!r.ok)throw new Error(j.error||'Ошибка проверки снимка');return j.pending;
-  },
-  async manualCancel(){const r=await fetch('api/manual-snapshot/cancel',{method:'POST'});if(!r.ok)throw new Error('Не удалось отменить импорт');},
   async backup(){ const r = await fetch('api/backup', {method:'POST'}); return r.json(); },
 };
 window.addEventListener('pagehide', () => Server.flushOnExit());

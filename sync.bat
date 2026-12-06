@@ -1,9 +1,5 @@
 @echo off
 chcp 65001 >nul
-cd /d "%~dp0"
-if not exist ".venv\Scripts\python.exe" (
-  echo Не найдено виртуальное окружение .venv.
-  exit /b 1
-)
-".venv\Scripts\python.exe" backend\sync_data.py %*
-exit /b %errorlevel%
+echo Облачная синхронизация отключена в этой рабочей версии LifeGraph.
+echo Локальная база и облачные файлы не изменены.
+exit /b 2

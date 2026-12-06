@@ -34,7 +34,6 @@ const App = {
     const v = location.hash.slice(1); this.setView(VIEW_ORDER.includes(v) && (!Modules.items.has(v)||Modules.enabled(v)) ? v : 'overview');
     if(this.view==='overview') Chat.setSize('collapsed');
     this.renderPanel(); this.renderFoot();
-    if(Store.server)Server.startCloudIndicator();
     if (Store.server && !D.s.nodes.length && !(D.s.inbox||[]).length && !Object.keys(D.s.journal||{}).length && !(D.s.discoveries||[]).length) UI.welcome();
   },
   applyTheme(){
@@ -113,18 +112,7 @@ const App = {
       : Store.server ? ({ok:'<i class="dot"></i><span>Сохранено на сервере</span>', pending:'<i class="dot"></i><span>Изменения…</span>', saving:'<i class="dot"></i><span>Сохраняю…</span>',
           offline:`<i class="dot warn"></i><span title="${esc(Server.error)}">Нет связи с сервером — повторю через 5 с</span>`})[Server.status]
       : Store.persistOk ? '<i class="dot"></i><span>Сохранено в браузере</span>' : '<i class="dot warn"></i><span>Только в памяти — сделайте экспорт</span>';
-    const cloud=$('#cloudQuick');
-    if(cloud){
-      const disabled=Store.memoryOnly||!Store.server;
-      const state=disabled?'idle':Server.cloudPublishing?'busy':Server.cloudIndicator;
-      const labels={idle:'Проверить обмен',dirty:'Есть изменения',busy:'Обмен…',ok:'Снимок отправлен',error:'Ошибка обмена'};
-      cloud.dataset.syncState=state;
-      cloud.textContent=labels[state]||labels.idle;
-      cloud.dataset.lgIcon=({idle:'sync',dirty:'history',busy:'sync',ok:'action',error:'barrier'})[state]||'sync';
-      cloud.title=disabled?'Синхронизация недоступна в этом режиме.':state==='busy'?'Сохранение и отправка снимка…':(Server.cloudMessage||'Отправить зашифрованный снимок в облачную папку.');
-      cloud.setAttribute('aria-label',cloud.textContent+'. '+cloud.title);
-      cloud.disabled=!!(disabled||Server.cloudPublishing);
-    }
+
     $('#undoBtn').disabled = !Store.undoStack.length; $('#redoBtn').disabled = !Store.redoStack.length;
     $('#undoBtn').title = Store.undoStack.length ? 'Отменить: ' + Store.undoStack[Store.undoStack.length-1].label + ' (Ctrl+Z)' : 'Нечего отменять';
   },
@@ -652,60 +640,6 @@ const Act = {
   exportJson: () => IO.json(), exportCsv: () => IO.csvMetrics(), exportJournal: () => IO.csvJournal(), exportGraphml: () => IO.graphml(),
   welcomeDemo: () => { UI.close(); Store.replace(makeDemo(), 'Загружены демо-данные'); Graph.needsLayout = true; Graph.sync(); },
   welcomeBlank: () => { UI.close(); Act.blank(true); },
-  cloudRefresh: () => Views.settings.cloudCard(),
-  cloudPublish: async () => {
-    if(Server.cloudPublishing) return;
-    Server.cloudPublishing=true;
-    try{
-      document.querySelectorAll('[data-act="cloudPublish"]').forEach(b=>b.disabled=true);
-      App.renderFoot();
-      const c=await Server.cloudStatus();
-      if(!c.canPublish){
-        App.setView('settings');
-        Server.cloudIndicator='error';
-        Server.cloudMessage='Для обмена запустите LGR через start-sync.bat после сохранения и остановки текущего сеанса.';
-        toast(Server.cloudMessage,'bad');
-        return;
-      }
-      const r=await Server.cloudPublish();
-      Server.cloudIndicator=r.current?'ok':'dirty';
-      Server.cloudMessage=r.current?r.message+' Доставка на другой ПК облачным клиентом не подтверждена.':'Снимок подготовлен, новые изменения будут отправлены автоматически в режиме обмена.';
-      toast(Server.cloudMessage);
-    }
-    catch(e){Server.cloudIndicator='error';Server.cloudMessage=e.message;toast(e.message,'bad');}
-    finally{
-      Server.cloudPublishing=false;
-      document.querySelectorAll('[data-act="cloudPublish"]').forEach(b=>b.disabled=false);
-      App.renderFoot();Views.settings.cloudCard();
-    }
-  },
-  manualSnapshotExport: () => {
-    UI.open('<h3 data-lg-icon="backup">Выгрузить снимок БД</h3><p class="small muted">Полная база будет зашифрована. Придумайте пароль не менее 12 символов и сохраните его для импорта.</p><label class="fld"><span>Пароль</span><input id="manualPassword" class="inp" type="password" maxlength="1024" autocomplete="new-password"></label><label class="fld"><span>Повторите пароль</span><input id="manualRepeat" class="inp" type="password" maxlength="1024" autocomplete="new-password"></label><div id="manualError" role="alert" class="small" style="color:var(--bad)"></div><div class="actions"><button class="btn" data-close>Отмена</button><button id="manualGo" class="btn primary">Выгрузить</button></div>');
-    const go=$('#manualGo'),err=$('#manualError');
-    go.onclick=async()=>{const p=$('#manualPassword').value;if(p.length<12||p!==$('#manualRepeat').value){err.textContent='Пароли должны совпадать и содержать не менее 12 символов.';return;}go.disabled=true;err.textContent='';try{await Server.manualExport(p);if(go.isConnected){UI.close();toast('Снимок подготовлен к скачиванию');}}catch(e){err.textContent=e.message;}finally{go.disabled=false;}};
-  },
-  manualSnapshotImport: async () => {
-    try{const s=await Server.manualStatus();
-      if(s.sessionEnabled)return toast('Закройте сеанс облачной синхронизации и запустите start.bat.','bad');
-      if(s.pending.created)return toast('Уже подготовлен импорт. Примените или отмените его.','bad');
-      UI.open(`<h3 data-lg-icon="upload">Загрузить снимок БД</h3><p class="small">Импорт заменит всю локальную базу, а не объединит записи. Прежняя база будет сохранена отдельно. Выберите файл и введите пароль, которым он зашифрован.</p><label class="fld"><span>Файл .lgrsync</span><input id="manualFile" class="inp" type="file" accept=".lgrsync"></label><label class="fld"><span>Пароль снимка</span><input id="manualPassword" class="inp" type="password" maxlength="1024" autocomplete="off"></label>${s.linked?'<label class="chk"><input id="manualDetach" type="checkbox"> Отключить общую облачную историю на этом ПК (файлы истории останутся в облаке)</label>':''}<label class="chk"><input id="manualConfirm" type="checkbox"> Подтверждаю замену локальной базы при следующем обычном запуске</label><div id="manualError" class="small" role="alert" style="color:var(--bad)"></div><div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="manualGo">Проверить и подготовить</button></div>`);
-      const go=$('#manualGo'),err=$('#manualError');
-      go.onclick=async()=>{const file=$('#manualFile').files[0],p=$('#manualPassword').value,detach=!!$('#manualDetach')?.checked;if(!file||!file.name.toLowerCase().endsWith('.lgrsync')||p.length<12||!$('#manualConfirm').checked||(s.linked&&!detach)){err.textContent='Выберите снимок, введите пароль и подтвердите замену.';return;}go.disabled=true;err.textContent='';try{const m=await Server.manualImport(file,p,detach);if(go.isConnected){UI.open(`<h3 data-lg-icon="action">Снимок проверен</h3><p>Дата: ${esc(m.created)}. Узлов: ${esc(m.counts.nodes)}, связей: ${esc(m.counts.edges)}.</p><p>Закройте все вкладки LGR, остановите сервер и запустите start.bat. До перезапуска база не изменится.</p><div class="actions"><button class="btn" data-act="manualSnapshotCancel">Отменить импорт</button><button class="btn primary" data-close>Понятно</button></div>`);Views.settings.manualSnapshotCard();}}catch(e){err.textContent=e.message;}finally{go.disabled=false;}};
-    }catch(e){toast(e.message,'bad');}
-  },
-  manualSnapshotCancel: async () => {try{await Server.manualCancel();UI.close();Views.settings.manualSnapshotCard();toast('Импорт отменён. База не изменена.');}catch(e){toast(e.message,'bad');}},
-  cloudConfigure: async () => {
-    try {
-      const c=await Server.cloudStatus();
-      if(c.sessionEnabled||c.linked) return toast('Папка уже связана с общей историей. Изменение запрещено.', 'bad');
-      UI.open(`<h3 data-lg-icon="sync">Облачная папка LifeGraph</h3><p class="small muted">Создайте отдельную папку в Яндекс Диске, Google Диске или Dropbox. Она должна быть доступна на обоих ПК и храниться локально. Укажите полный путь на этом компьютере.</p><label class="fld"><span>Путь к папке</span><input class="inp" id="cloudFolder" data-help="cloudFolder" value="${esc(c.folder)}" placeholder="Например, D:\\YandexDisk\\LifeGraph-Sync" autofocus></label><div class="small muted">Сохраняется только локальная настройка. База не передаётся, пароль здесь не требуется.</div><div id="cloudConfigError" role="alert" class="small" style="color:var(--bad);margin-top:8px"></div><div class="actions"><button class="btn" data-close>Отмена</button><button class="btn primary" id="cloudConfigSave" data-help="cloudConfigure">Сохранить</button></div>`);
-      const save=$('#cloudConfigSave'),input=$('#cloudFolder'),error=$('#cloudConfigError');
-      save.onclick=async()=>{save.disabled=true;error.textContent='';try{await Server.cloudConfigure(input.value);if(!save.isConnected)return;UI.close();toast('Облачная папка настроена');Views.settings.cloudCard();}catch(e){if(error.isConnected)error.textContent=e.message;}finally{save.disabled=false;}};
-    }catch(e){toast(e.message,'bad');}
-  },
-  cloudInstructions: () => {
-    UI.open('<h3 data-lg-icon="sync">Синхронизация между компьютерами</h3><div class="small" style="line-height:1.6"><p><b>Первое подключение.</b> На обоих ПК один раз запустите start-sync.bat, укажите общую папку и пароль, разрешите Windows запомнить пароль.</p><p><b>Обычная работа.</b> Запускайте LGR через start.bat или start-sync.bat. Перед открытием базы выполняется получение и безопасное объединение; сохранённые изменения отправляются автоматически во время работы и при штатном завершении. Кнопка обмена необязательна.</p><p><b>Ошибки.</b> Локальная работа продолжается, отправка повторяется. Если облачная версия требует замены работающей базы, она будет получена при следующем запуске. Конфликтующие правки не перезаписываются. Облачный клиент отвечает за фактическую доставку файла.</p><p>Для осознанной работы без обмена: start.bat --local-only.</p></div><div class="actions"><button class="btn" data-close>Закрыть</button></div>');
-  },
   srvBackup: async () => { try { const r = await Server.backup(); toast('Резервная копия создана: ' + r.file); App.renderView(); } catch(e) { toast('Не удалось: ' + e.message, 'bad'); } },
   demo: async () => { if (await UI.confirm('Заменить текущие данные демо-данными? Можно отменить через Ctrl+Z.', 'Загрузить')) { Store.replace(makeDemo(), 'Загружены демо-данные'); Graph.sync({layout:true}); } },
   blank: async (skip) => { if (skip !== true && !await UI.confirm('Начать с чистого листа? Будут созданы только 4 сферы жизни и базовые метрики. Можно отменить через Ctrl+Z.', 'Начать')) return;

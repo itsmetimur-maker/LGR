@@ -70,6 +70,14 @@ def migrate(cfg: Config) -> list[str]:
     conn = connect(cfg)
     try:
         conn.execute("PRAGMA journal_mode = WAL")
+        # Retire triggers from the removed cloud-sync implementation. The
+        # legacy local journal tables are deliberately preserved.
+        legacy_triggers = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'lgr_sync_%'"
+        ).fetchall()
+        for trigger in legacy_triggers:
+            name = str(trigger[0]).replace('"', '""')
+            conn.execute(f'DROP TRIGGER IF EXISTS "{name}"')
         current = schema_version(conn)
         pending = [(n, p) for n, p in available_migrations() if n > current]
         if pending and existed and current > 0:
