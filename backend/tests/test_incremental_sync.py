@@ -201,6 +201,9 @@ def test_migration_from_legacy_root_preserves_original_snapshot_and_creates_log(
     result = incremental_sync.migrate(cfg, folder, PASSWORD, "home")
     assert "инкрементальный" in result
     assert fixed.read_bytes().startswith(incremental_log.MAGIC)
+    migrated = incremental_log.read_log(fixed, PASSWORD)
+    assert migrated["frames"][0]["meta"]["requiredDeviceCount"] == 2
+    assert not incremental_log.all_devices_acknowledged(incremental_log.log_state(migrated))
     assert (folder / (old["id"] + sync.EXT)).is_file()
     assert any(folder.glob("lifegraph-legacy-*.lgrlegacy"))
     with db.reader(cfg) as conn:
