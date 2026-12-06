@@ -336,3 +336,19 @@ def test_compaction_threshold_ignores_large_checkpoint_without_delta_frames(tmp_
     assert incremental_log.needs_compaction(
         log, state, max_bytes=16 * 1024 * 1024, max_events=1000, max_age_days=365
     )
+
+
+def test_duplicate_device_registration_is_rejected(tmp_path):
+    home, work, folder, path = prepare_pair(tmp_path)
+    log = incremental_log.read_log(path, PASSWORD)
+    state = incremental_log.log_state(log)
+    actor = log["frames"][0]["meta"]["actor"]
+    incremental_log.append_ack(path, log, actor, state["vector"], register=True)
+
+    updated = incremental_log.read_log(path, PASSWORD)
+    try:
+        incremental_log.log_state(updated)
+    except Exception as exc:
+        assert "уже зарегистрировано" in str(exc)
+    else:
+        raise AssertionError("A device cannot register twice in the same cloud history")
