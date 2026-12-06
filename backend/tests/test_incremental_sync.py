@@ -209,6 +209,13 @@ def test_migration_from_legacy_root_preserves_original_snapshot_and_creates_log(
     with db.reader(cfg) as conn:
         assert conn.execute("SELECT title FROM kb_docs").fetchone()[0] == "LOCAL_BOOK_STAYS"
     incremental_sync.exchange(cfg, folder, PASSWORD, "home")
+    try:
+        incremental_sync.cleanup_legacy(cfg, folder, PASSWORD, "home")
+    except Exception as exc:
+        assert "обязательные компьютеры" in str(exc)
+    else:
+        raise AssertionError("Legacy snapshots must remain until the second PC registers")
+    assert (folder / (old["id"] + sync.EXT)).is_file()
 
 
 def test_stale_legacy_device_merges_its_changes_after_incremental_migration(tmp_path):
