@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import datetime as dt
+import sqlite3
 import uuid
 from pathlib import Path
 from typing import Any
 
+from . import incremental_admin as admin
 from . import incremental_engine as engine
+from . import incremental_protocol as protocol
 from . import incremental_receiver as receiver
 from .config import Config
 from .incremental_lock import locked_sync
@@ -41,6 +44,15 @@ def exchange(
     stage = staging_dir / ("receive-" + uuid.uuid4().hex + ".db")
 
     try:
+        cloud = protocol.read_log(log_path, password)
+        with sqlite3.connect(cfg.db_path, timeout=10) as conn:
+            row = conn.execute(
+                "SELECT value FROM sync_v2_receipts WHERE key='file_id'"
+            ).fetchone()
+            local_file_id = str(row[0]) if row else None
+        if local_file_id and local_file_id != cloud.file_id:
+            admin.adopt_compacted_log.__wrapped__(cfg, log_path, password)
+
         registration = receiver.register_device.__wrapped__(cfg, log_path, password)
         published = engine.publish_pending.__wrapped__(cfg, log_path, password)
         plan = receiver.prepare_receive.__wrapped__(cfg, log_path, password, stage)
@@ -59,7 +71,7 @@ def exchange(
             "file_size": log_path.stat().st_size,
             "completed_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
         }
-    except (engine.ExchangeError, receiver.ReceiveError) as exc:
+    except (admin.AdminError, engine.ExchangeError, receiver.ReceiveError, protocol.ProtocolError) as exc:
         raise ExchangeError(str(exc)) from exc
     finally:
         stage.unlink(missing_ok=True)

@@ -603,7 +603,7 @@ def acknowledge_receive(
             # The initial checkpoint itself is a valid acknowledged state.
             expected_hash = checkpoint["shared_fingerprint"]
         if local_hash != expected_hash:
-            raise ReceiveError("Локальная общая база изменилась после последнего применения; ACK запрещён.")
+            raise ReceiveError("Обнаружены неопубликованные изменения локальной общей базы; ACK запрещён.")
 
         if journal.pending_transactions(conn, limit=1):
             raise ReceiveError(
