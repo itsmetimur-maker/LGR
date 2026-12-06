@@ -38,7 +38,7 @@ def test_non_conflict_legacy_file_does_not_match_fixed_path(tmp_path):
 def test_init_refuses_folder_with_legacy_snapshots(tmp_path):
     folder = tmp_path / "cloud"
     folder.mkdir()
-    (folder / "lifegraph-legacy-old.lgrsync").write_bytes(b"old snapshot")
+    (folder / "5bc7f34c2a924e41a2d569ce2fb182bf.lgrsync").write_bytes(b"old snapshot")
 
     with pytest.raises(CliError, match="Команда init работает только с новой пустой папкой"):
         from sync_v2 import _ensure_new_cloud_folder

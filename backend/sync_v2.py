@@ -65,7 +65,7 @@ def _folder(args: argparse.Namespace) -> Path:
 def _log_path(folder: Path) -> Path:
     fixed = folder / FIXED_FILENAME
     conflicts = [
-        item for item in folder.glob("lifegraph*.lgrsync")
+        item for item in folder.glob("*.lgrsync")
         if item.resolve() != fixed.resolve() and CONFLICT_COPY.search(item.name)
     ]
     if conflicts:

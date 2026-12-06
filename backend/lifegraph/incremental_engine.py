@@ -83,7 +83,7 @@ def initialize_log(
     if log_path.exists():
         raise ExchangeError("Файл синхронизации уже существует; инициализация запрещена.")
     existing_snapshots = [
-        item for item in log_path.parent.glob("lifegraph*.lgrsync")
+        item for item in log_path.parent.glob("*.lgrsync")
         if item.resolve() != log_path.resolve()
     ] if log_path.parent.exists() else []
     if existing_snapshots:
