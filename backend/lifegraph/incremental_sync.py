@@ -436,21 +436,19 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
         legacy, heads, legacy_salt, legacy_cipher = sync.scan(
             folder, password, legacy_only=True
         )
-        if legacy_head and legacy:
-            if heads != [legacy_head]:
+        if legacy:
+            if legacy_head and heads != [legacy_head]:
                 raise sync.SyncError(
                     "Старая история не прошла проверку целостности или имеет другую ветвь. Файлы сохранены."
                 )
+            if not legacy_head and len(heads) != 1:
+                raise sync.SyncError(
+                    "Остались несколько независимых старых историй. Автоматическое удаление запрещено."
+                )
             for ident, version in legacy.items():
                 sync.load_payload(version, legacy_cipher, work / (ident + ".db"))
-        elif legacy_head and not legacy:
-            # A previous cleanup attempt may already have removed the old chain
-            # after the checkpoint pointer was cleared.
+        elif legacy_head:
             raise sync.SyncError("Не найдена старая история, указанная в checkpoint. Файлы не удалены.")
-        elif legacy:
-            raise sync.SyncError(
-                "Найдены старые снимки, не связанные с текущей миграцией. Автоматическое удаление запрещено."
-            )
 
         legacy_single = sorted(folder.glob("lifegraph-legacy-*.lgrlegacy"))
         expected_legacy_salt = legacy_salt if legacy else None
