@@ -159,6 +159,8 @@ def checkpoint_bytes(checkpoint: Path, password: str, device: str, actor: str,
         "legacyHead": legacy_head,
         "compression": "zlib",
     }
+    if cleanup_files is not None:
+        metadata["cleanupFiles"] = cleanup_files
     encoded = MAGIC + salt + _pack_frame(cipher, salt, metadata, raw)
     return encoded, metadata
 
@@ -173,16 +175,8 @@ def create_log(path: Path, checkpoint: Path, password: str, device: str,
     actor = actor or device
     encoded, metadata = checkpoint_bytes(
         checkpoint, password, device, actor, legacy_head, vector, devices,
-        ack_vectors, required_device_count
+        ack_vectors, required_device_count, cleanup_files
     )
-    if cleanup_files is not None:
-        metadata["cleanupFiles"] = cleanup_files
-        salt = encoded[len(MAGIC):len(MAGIC) + 16]
-        cipher = sync._key(password, salt)
-        compressed = zlib.compress(checkpoint.read_bytes(), level=6)
-        encoded = MAGIC + salt + _pack_frame(
-            cipher, salt, metadata, compressed
-        )
     if expected is not None and digest(path) != expected:
         raise sync.SyncError("Общий файл изменился перед созданием контрольной копии.")
     sync.atomic_bytes(path, encoded, replace=replace)
