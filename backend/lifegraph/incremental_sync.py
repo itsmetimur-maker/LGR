@@ -288,7 +288,13 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                     "Проверьте резервную копию устройства; автоматическая отправка остановлена."
                 )
             if local_hash == remote_hash:
-                _seed_applied_and_cursor(cfg, state["batches"], local_cursor)
+                # The shared rows may match even when this device has new local
+                # journal entries whose net effect is zero. Advance only through
+                # events already in the cloud; pending sequence numbers must be
+                # appended so the per-device vector remains contiguous.
+                _seed_applied_and_cursor(
+                    cfg, state["batches"], state["vector"].get(actor, 0)
+                )
             elif publish_only:
                 # A live server may publish its own pending events, but it must
                 # never apply another device's unseen rows to the open database.
