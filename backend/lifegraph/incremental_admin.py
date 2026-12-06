@@ -21,6 +21,13 @@ from .config import Config
 from .incremental_lock import locked_sync
 
 
+def _receipt(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute(
+        "SELECT value FROM sync_v2_receipts WHERE key=?", (key,)
+    ).fetchone()
+    return str(row[0]) if row else None
+
+
 class AdminError(ValueError):
     """A device-management operation is not safe or not permitted."""
 
