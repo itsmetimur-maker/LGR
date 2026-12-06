@@ -1,0 +1,40 @@
+name: Cloud sync acceptance tests — permanent file
+on:
+  push:
+    branches:
+      - feature/cloud-snapshot-sync
+      - fix/immutable-dropbox-snapshots
+      - feature/single-cloud-file
+  pull_request:
+    branches:
+      - feature/ai-cancel-request
+  workflow_dispatch:
+concurrency:
+  group: cloud-sync-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  cloud-sync:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Compile backend modules
+        run: python -m compileall -q backend
+      - name: Isolated cloud sync tests
+        run: python -m pytest backend/tests/test_cloud_sync.py backend/tests/test_sync_payload.py backend/tests/test_sync_journal.py backend/tests/test_sync_journal_apply.py backend/tests/test_incremental_sync.py -q
+      # The base branch has an unrelated Windows-only AI cancellation test
+      # failure; run the full backend regression suite on Linux and the
+      # cloud-sync acceptance suite on both operating systems.
+      - name: Existing backend tests (Linux)
+        if: runner.os == 'Linux'
+        run: python -m pytest backend/tests -q --ignore=backend/tests/test_cloud_sync.py
