@@ -41,6 +41,12 @@ def add_local_book(cfg: Config, title: str = "LOCAL_BOOK_SECRET_TITLE") -> str:
             "INSERT INTO ai_embeddings(kind, ref, model, hash, vec) VALUES ('kb', ?, 'test-model', 'test-hash', ?)",
             (str(chunk_id), b"local-vector-secret"),
         )
+        conn.execute(
+            "INSERT INTO ai_suggestions(t, key, title, reason, source, src, commands) "
+            "VALUES (1, 'secret-key', 'Book-derived suggestion', 'LOCAL_SUGGESTION_REASON', "
+            "'library', ?, '[]')",
+            ('{"excerpt":"LOCAL_SOURCE_EXCERPT_123","title":"LOCAL_BOOK_SECRET_TITLE"}',),
+        )
     return title
 
 
@@ -73,6 +79,8 @@ def test_shared_snapshot_excludes_books_chunks_metadata_and_embeddings(tmp_path)
     raw = payload.read_bytes()
     assert b"LOCAL_BOOK_SECRET_TITLE" not in raw
     assert b"LOCAL_BOOK_SECRET_TEXT" not in raw
+    assert b"LOCAL_SOURCE_EXCERPT_123" not in raw
+    assert b"LOCAL_SUGGESTION_REASON" not in raw
     assert shared_fingerprint(cfg.db_path)[0] == shared_hash
 
 
