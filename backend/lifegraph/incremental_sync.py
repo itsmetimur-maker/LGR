@@ -135,7 +135,7 @@ def _register_legacy_client(cfg, folder: Path, password: str, actor: str,
     # The checkpoint's authenticated migration pointer must match the retained
     # immutable chain when that chain is available.
     try:
-        existing_log = log_file.read_log(folder / log_file.sync.NAME, password)
+        existing_log = log_file.read_log(folder / single_sync.NAME, password)
     except Exception:
         existing_log = None
     if existing_log:
@@ -204,7 +204,7 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
     if not cfg.db_path.is_file():
         raise sync.SyncError("Локальная база не найдена.")
     db.migrate(cfg)
-    path = folder / log_file.sync.NAME
+    path = folder / single_sync.NAME
     if not path.is_file() or path.read_bytes()[:len(log_file.MAGIC)] != log_file.MAGIC:
         raise sync.SyncError("Инкрементальный журнал ещё не создан. На основном ПК выполните команду migrate.")
     log = log_file.read_log(path, password)
@@ -282,7 +282,7 @@ def migrate(cfg, folder: Path, password: str, device: str) -> str:
     if not cfg.db_path.is_file():
         raise sync.SyncError("Локальная база не найдена.")
     db.migrate(cfg)
-    path = folder / log_file.sync.NAME
+    path = folder / single_sync.NAME
     if path.exists() and path.read_bytes()[:len(log_file.MAGIC)] == log_file.MAGIC:
         raise sync.SyncError("Инкрементальный журнал уже создан. Используйте обычную синхронизацию.")
 
@@ -333,7 +333,7 @@ def migrate(cfg, folder: Path, password: str, device: str) -> str:
         try:
             log_file.create_log(
                 path, shared, password, device,
-                current["meta"].get("legacyHead") or current["meta"]["id"],
+                current["meta"].get("legacyHead"),
                 actor=actor,
                 vector={actor: cursor},
                 devices=[actor],
