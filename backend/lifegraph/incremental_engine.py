@@ -11,8 +11,9 @@ import hashlib
 import json
 import sqlite3
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from . import incremental_apply
 from . import incremental_journal as journal
@@ -242,6 +243,124 @@ def _mark_batch_published(
         conn.commit()
 
 
+
+@contextmanager
+def _materialized_remote_connection(
+    cfg: Config,
+    log_state: protocol.LogState,
+    checkpoint: dict[str, Any],
+) -> Iterator[sqlite3.Connection]:
+    """Build the cloud's current shared state from checkpoint plus every event.
+
+    The projection is disposable and starts from the encrypted checkpoint, not
+    from this computer's potentially stale shared rows. This prevents a local
+    pending event from being appended if its before-image no longer matches the
+    cloud's current state.
+    """
+    with tempfile.TemporaryDirectory(prefix="lgr-sync-remote-") as temp_dir:
+        checkpoint_path = Path(temp_dir) / "checkpoint.db"
+        remote_path = Path(temp_dir) / "remote.db"
+        checkpoint_info = _decode_checkpoint(checkpoint, checkpoint_path)
+        source = sqlite3.connect(cfg.db_path, timeout=10)
+        remote = sqlite3.connect(remote_path, timeout=10)
+        remote.row_factory = sqlite3.Row
+        checkpoint_conn = sqlite3.connect(checkpoint_path, timeout=10)
+        checkpoint_conn.row_factory = sqlite3.Row
+        try:
+            source.backup(remote)
+            remote.execute("PRAGMA foreign_keys=ON")
+            local_version = int(remote.execute("PRAGMA user_version").fetchone()[0])
+            if (
+                local_version != checkpoint_info.schema_version
+                or snapshot.schema_fingerprint(remote) != checkpoint_info.schema_fingerprint
+            ):
+                raise ExchangeError(
+                    "Структура локальной базы отличается от контрольной точки облака."
+                )
+
+            remote.execute("BEGIN IMMEDIATE")
+            with journal.suppress_events(remote):
+                snapshot.replace_shared_rows(remote, checkpoint_conn)
+            remote.execute("DELETE FROM sync_v2_applied")
+            remote.commit()
+
+            remote.execute("BEGIN IMMEDIATE")
+            try:
+                with journal.suppress_events(remote):
+                    for frame in log_state.frames[1:]:
+                        if frame.get("type") == "EVENT_BATCH":
+                            incremental_apply.apply_batch(remote, frame)
+                remote.commit()
+            except BaseException:
+                if remote.in_transaction:
+                    remote.rollback()
+                raise
+
+            integrity = str(remote.execute("PRAGMA integrity_check").fetchone()[0])
+            if integrity.lower() != "ok":
+                raise ExchangeError("Материализованное облачное состояние не прошло integrity_check.")
+            violations = remote.execute("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                raise ExchangeError("Материализованное облачное состояние содержит нарушения внешних ключей.")
+            yield remote
+        except incremental_apply.ConflictError as exc:
+            raise ExchangeError(
+                "Сам облачный журнал содержит конфликтующие изменения; публикация остановлена."
+            ) from exc
+        except sqlite3.Error as exc:
+            raise ExchangeError("Не удалось восстановить текущее облачное состояние из журнала.") from exc
+        finally:
+            checkpoint_conn.close()
+            remote.close()
+            source.close()
+
+
+def _record_publish_conflicts(
+    cfg: Config,
+    batch: dict[str, Any],
+    conflicts: list[dict[str, Any]],
+) -> int:
+    """Store a blocked local event and the cloud row it conflicts with."""
+    created = dt.datetime.now(dt.timezone.utc).isoformat()
+    device_id = str(batch["device_id"])
+    sequence = int(batch["sequence"])
+    transaction_id = str(batch["transaction_id"])
+    saved = 0
+    with sqlite3.connect(cfg.db_path, timeout=10) as conn:
+        for conflict in conflicts:
+            table = str(conflict.get("table") or "")
+            if table not in snapshot.schema.SHARED_TABLES if hasattr(snapshot, "schema") else False:
+                pass
+            pk_json = json.dumps(conflict.get("pk"), ensure_ascii=False, sort_keys=True)
+            # In this direction, the event's after-image is the local choice and
+            # conflict["local"] is the current cloud row.
+            values = (
+                device_id,
+                sequence,
+                transaction_id,
+                table,
+                pk_json,
+                json.dumps(conflict.get("remote_after"), ensure_ascii=False, sort_keys=True),
+                json.dumps(conflict.get("remote_before"), ensure_ascii=False, sort_keys=True),
+                json.dumps(conflict.get("local"), ensure_ascii=False, sort_keys=True),
+                created,
+            )
+            cursor = conn.execute(
+                "INSERT INTO sync_v2_conflicts("
+                "device_id,sequence,transaction_id,table_name,pk_json,local_json,"
+                "remote_before_json,remote_after_json,detected_utc"
+                ") SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS ("
+                "SELECT 1 FROM sync_v2_conflicts WHERE device_id=? AND sequence=? "
+                "AND table_name=? AND pk_json=? AND resolved_utc IS NULL"
+                ")",
+                values + (device_id, sequence, table, pk_json),
+            )
+            saved += max(0, cursor.rowcount)
+        conn.commit()
+    return saved
+
+
+
 @locked_sync
 def publish_pending(
     cfg: Config,
@@ -287,49 +406,67 @@ def publish_pending(
     appended = 0
     covered_by_checkpoint = 0
     recovered_existing = 0
-    for batch in pending:
-        sequence = int(batch["sequence"])
-        key = (device_id, sequence)
-        digest = incremental_apply.event_hash(batch)
-        checkpoint_sequence = int(checkpoint["vector"].get(device_id, 0))
+    with _materialized_remote_connection(cfg, state, checkpoint) as remote:
+        for batch in pending:
+            sequence = int(batch["sequence"])
+            key = (device_id, sequence)
+            digest = incremental_apply.event_hash(batch)
+            checkpoint_sequence = int(checkpoint["vector"].get(device_id, 0))
 
-        if sequence <= checkpoint_sequence:
-            covered_by_checkpoint += 1
-            with sqlite3.connect(cfg.db_path, timeout=10) as conn:
-                journal.mark_exported(conn, [batch["transaction_id"]])
-            continue
+            if sequence <= checkpoint_sequence:
+                covered_by_checkpoint += 1
+                with sqlite3.connect(cfg.db_path, timeout=10) as conn:
+                    journal.mark_exported(conn, [batch["transaction_id"]])
+                continue
 
-        existing_digest = event_hashes.get(key)
-        if existing_digest is not None:
-            if existing_digest != digest:
+            existing_digest = event_hashes.get(key)
+            if existing_digest is not None:
+                if existing_digest != digest:
+                    raise ExchangeError(
+                        "Номер локального события уже присутствует в облаке с другим содержимым."
+                    )
+                recovered_existing += 1
+                _mark_batch_published(cfg, batch, digest)
+                continue
+
+            expected = last_by_device.get(device_id, checkpoint_sequence) + 1
+            if sequence != expected:
                 raise ExchangeError(
-                    "Номер локального события уже присутствует в облаке с другим содержимым."
+                    f"Локальный журнал имеет разрыв последовательности: ожидалось {expected}, получено {sequence}."
                 )
-            recovered_existing += 1
-            _mark_batch_published(cfg, batch, digest)
-            continue
 
-        expected = last_by_device.get(device_id, checkpoint_sequence) + 1
-        if sequence != expected:
-            raise ExchangeError(
-                f"Локальный журнал имеет разрыв последовательности: ожидалось {expected}, получено {sequence}."
-            )
-        try:
-            state = protocol.append_frame(
-                log_path,
-                password,
-                batch,
-                expected_file_hash=state.file_hash,
-            )
-        except protocol.ProtocolError as exc:
-            raise ExchangeError(str(exc)) from exc
-        # The append has been read back and authenticated before the local
-        # journal is marked. If the process stops here, the next run recognizes
-        # the already-appended event by its stable device/sequence/hash.
-        event_hashes[key] = digest
-        last_by_device[device_id] = sequence
-        appended += 1
-        _mark_batch_published(cfg, batch, digest)
+            remote.execute("BEGIN IMMEDIATE")
+            try:
+                incremental_apply.apply_batch(remote, batch)
+                remote.commit()
+            except incremental_apply.ConflictError as exc:
+                if remote.in_transaction:
+                    remote.rollback()
+                _record_publish_conflicts(cfg, batch, exc.conflicts)
+                raise ExchangeError(
+                    "Локальное изменение конфликтует с актуальной облачной записью. "
+                    "Событие не опубликовано; конфликт сохранён в локальном журнале."
+                ) from exc
+            except BaseException:
+                if remote.in_transaction:
+                    remote.rollback()
+                raise
+
+            try:
+                state = protocol.append_frame(
+                    log_path,
+                    password,
+                    batch,
+                    expected_file_hash=state.file_hash,
+                )
+            except protocol.ProtocolError as exc:
+                raise ExchangeError(str(exc)) from exc
+            # The append has been read back and authenticated before the local
+            # journal is marked. A retry recognizes the same stable event ID.
+            event_hashes[key] = digest
+            last_by_device[device_id] = sequence
+            appended += 1
+            _mark_batch_published(cfg, batch, digest)
 
     with sqlite3.connect(cfg.db_path, timeout=10) as conn:
         conn.row_factory = sqlite3.Row
