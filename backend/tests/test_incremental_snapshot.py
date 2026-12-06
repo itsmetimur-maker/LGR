@@ -125,8 +125,10 @@ def test_replace_shared_rows_copies_shared_autoincrement_sequence_exactly(tmp_pa
         schema.SHARED_TABLES | {"seq_probe"},
     )
     source = sqlite3.connect(cfg.db_path)
+    source.row_factory = sqlite3.Row
     destination_path = tmp_path / "destination.db"
     destination = sqlite3.connect(destination_path)
+    destination.row_factory = sqlite3.Row
     try:
         source.execute(
             "CREATE TABLE seq_probe(id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT)"
@@ -150,9 +152,10 @@ def test_replace_shared_rows_copies_shared_autoincrement_sequence_exactly(tmp_pa
         ).fetchone()[0]
         assert source_seq == 1
         assert destination_seq == source_seq
-        assert destination.execute(
-            "SELECT id,value FROM seq_probe"
-        ).fetchall() == [(1, "checkpoint")]
+        assert [
+            tuple(row)
+            for row in destination.execute("SELECT id,value FROM seq_probe")
+        ] == [(1, "checkpoint")]
     finally:
         destination.close()
         source.close()
