@@ -108,6 +108,12 @@ def test_receiving_shared_snapshot_preserves_receiving_devices_ai_library(tmp_pa
         assert conn.execute("SELECT title FROM kb_docs").fetchone()[0] == "LOCAL_BOOK_SECRET_TITLE"
         assert conn.execute("SELECT text FROM kb_chunks").fetchone()[0].startswith("LOCAL_BOOK_SECRET_TEXT")
         assert conn.execute("SELECT vec FROM ai_embeddings WHERE kind='kb'").fetchone()[0] == b"local-vector-secret"
+        suggestion = conn.execute(
+            "SELECT reason, src FROM ai_suggestions WHERE source='library'"
+        ).fetchone()
+        assert suggestion is not None
+        assert suggestion["reason"] == "LOCAL_SUGGESTION_REASON"
+        assert "LOCAL_SOURCE_EXCERPT_123" in suggestion["src"]
         assert conn.execute("PRAGMA foreign_key_check").fetchone() is None
 
 
