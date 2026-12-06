@@ -214,7 +214,9 @@ def database_equal_connection(left: sqlite3.Connection, right: Path) -> bool:
                 "AND NOT (type='trigger' AND name LIKE 'lgr_sync_%') "
                 "ORDER BY type, name, tbl_name, sql"
             )
-            if left.execute(objects_sql).fetchall() != b.execute(objects_sql).fetchall():
+            objects_left = [tuple(row) for row in left.execute(objects_sql)]
+            objects_right = [tuple(row) for row in b.execute(objects_sql)]
+            if objects_left != objects_right:
                 return False
 
             tables_left, tables_right = _tables(left), _tables(b)
