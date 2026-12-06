@@ -140,7 +140,7 @@ def test_inbound_verification_failure_rolls_back_rows_and_sync_receipts(tmp_path
     try:
         incremental_sync.exchange(work, folder, PASSWORD, "work")
     except Exception as exc:
-        assert "ожидаемому общему состоянию" in str(exc)
+        assert "ожидаемым общим состоянием" in str(exc)
     else:
         raise AssertionError("A failed convergence check must abort inbound sync")
 
