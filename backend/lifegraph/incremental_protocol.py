@@ -75,6 +75,9 @@ class LogState:
     frames: tuple[dict[str, Any], ...]
     last_frame_type: str
     last_frame_hash: str
+    # File hash immediately before each frame is appended; ACK frames bind to
+    # the exact prefix they claim to have received.
+    frame_prefix_file_hashes: tuple[str, ...] = ()
 
 
 def _canonical_json(value: Any) -> bytes:
@@ -226,6 +229,7 @@ def read_log(
     _password_bytes(password)
     file_hasher = hashlib.sha256()
     frames: list[dict[str, Any]] = []
+    frame_prefix_file_hashes: list[str] = []
     last_frame_type: str | None = None
     last_frame_hash: str | None = None
     frame_count = 0
@@ -292,6 +296,7 @@ def read_log(
                     "Последний кадр загружен не полностью.",
                     last_good_offset=last_good_offset,
                 )
+            frame_prefix_file_hashes.append(file_hasher.hexdigest())
             file_hasher.update(raw_frame_len)
             file_hasher.update(body)
             ordinal, frame_previous_hash, nonce = FRAME_PREFIX.unpack(body[:FRAME_PREFIX.size])
@@ -334,6 +339,7 @@ def read_log(
         frames=tuple(frames),
         last_frame_type=last_frame_type,
         last_frame_hash=last_frame_hash,
+        frame_prefix_file_hashes=tuple(frame_prefix_file_hashes),
     )
 
 
