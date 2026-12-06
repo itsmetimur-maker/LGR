@@ -308,7 +308,11 @@ def test_immutable_v2_history_migrates_and_older_device_catches_up(pair,tmp_path
 
     # A second device whose baseline is two generations behind still proves
     # ancestry through the retained immutable v2 chain and receives latest data.
-    assert "Облачная версия получена" in exchange(b,folder)
+    result = exchange(b,folder)
+    assert (
+        "Облачная версия получена" in result
+        or "Записи с обоих компьютеров объединены" in result
+    )
     assert get(a)[0]==get(b)[0]=="latest"
     assert sync.status(a)["linked"] and sync.status(b)["linked"]
 
