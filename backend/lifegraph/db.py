@@ -22,6 +22,7 @@ def connect(cfg: Config) -> sqlite3.Connection:
     conn = sqlite3.connect(cfg.db_path, timeout=10, isolation_level=None)  # транзакции управляем сами
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA recursive_triggers = ON")
     conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
@@ -76,8 +77,13 @@ def migrate(cfg: Config) -> list[str]:
             "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'lgr_sync_%'"
         ).fetchall()
         for trigger in legacy_triggers:
-            name = str(trigger[0]).replace('"', '""')
-            conn.execute(f'DROP TRIGGER IF EXISTS "{name}"')
+            name = str(trigger[0])
+            # Keep current generated triggers; ensure_tracking below validates
+            # their SQL and rebuilds only definitions that actually changed.
+            if re.fullmatch(r"lgr_sync_[0-9a-f]{12}_[iud]", name):
+                continue
+            quoted = name.replace('"', '""')
+            conn.execute(f'DROP TRIGGER IF EXISTS "{quoted}"')
         current = schema_version(conn)
         pending = [(n, p) for n, p in available_migrations() if n > current]
         if pending and existed and current > 0:
@@ -87,6 +93,20 @@ def migrate(cfg: Config) -> list[str]:
             sql = path.read_text(encoding="utf-8")
             conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {num};\nCOMMIT;")
             applied.append(path.name)
+        # Install device-local row triggers only after the incremental-sync
+        # journal schema exists. migrate() is also used to create/upgrade legacy
+        # databases in stages (for example, tests and recovery tooling may apply
+        # only migrations up to v4 or v6); those schemas must remain migratable
+        # without referencing sync_local_meta before migration 016 creates it.
+        journal_tables = {
+            row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name IN ('sync_local_meta', 'sync_events', 'sync_applied')"
+            )
+        }
+        if journal_tables == {"sync_local_meta", "sync_events", "sync_applied"}:
+            from .sync_journal import ensure_tracking
+            ensure_tracking(conn)
         return applied
     finally:
         conn.close()
