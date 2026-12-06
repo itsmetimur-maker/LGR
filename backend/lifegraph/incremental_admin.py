@@ -17,6 +17,7 @@ from . import incremental_protocol as protocol
 from . import incremental_snapshot as snapshot
 from . import incremental_journal as journal
 from . import incremental_identity as identity
+from . import incremental_engine as engine
 from .config import Config
 from .incremental_lock import locked_sync
 
@@ -330,7 +331,7 @@ def adopt_compacted_log(
     """Adopt a compacted checkpoint only if this device had acknowledged it."""
     try:
         log = protocol.read_log(log_path, password, include_frames=True)
-        checkpoint = incremental_engine._checkpoint_from_log(log)
+        checkpoint = engine._checkpoint_from_log(log)
         current = state.reduce_frames(log.frames, file_id=log.file_id)
     except (protocol.ProtocolError, state.StateError, incremental_engine.ExchangeError) as exc:
         raise AdminError(str(exc)) from exc
