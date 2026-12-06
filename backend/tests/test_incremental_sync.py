@@ -376,3 +376,43 @@ def test_duplicate_device_registration_is_rejected(tmp_path):
         assert "уже зарегистрировано" in str(exc)
     else:
         raise AssertionError("A device cannot register twice in the same cloud history")
+
+
+def test_publish_only_does_not_apply_unseen_remote_events_to_open_database(tmp_path):
+    home, work, folder, path = prepare_pair(tmp_path)
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    add_node(home, "home-published", "Remote update")
+
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+    before = titles(work)
+
+    try:
+        incremental_sync.exchange(work, folder, PASSWORD, "work", publish_only=True)
+    except Exception as exc:
+        assert "Получение отложено" in str(exc)
+    else:
+        raise AssertionError("A live publish-only exchange must not receive remote events")
+
+    assert titles(work) == before
+    assert "Remote update" not in titles(work)
+    # The normal closed-server exchange may now receive the event.
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    assert "Remote update" in titles(work)
+
+
+def test_publish_only_can_append_local_changes_when_remote_is_fully_acknowledged(tmp_path):
+    home, work, folder, path = prepare_pair(tmp_path)
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    add_node(work, "work-published", "Local update")
+
+    result = incremental_sync.exchange(
+        work, folder, PASSWORD, "work", publish_only=True
+    )
+    assert "отправлено событий" in result.casefold()
+    log = incremental_log.read_log(path, PASSWORD)
+    remote = tmp_path / "materialized.db"
+    incremental_sync._materialize(log, remote)
+    with sqlite3.connect(remote) as conn:
+        assert conn.execute(
+            "SELECT title FROM nodes WHERE id='work-published'"
+        ).fetchone()[0] == "Local update"
