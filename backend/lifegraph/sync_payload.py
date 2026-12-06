@@ -32,7 +32,7 @@ def _tables(conn: sqlite3.Connection) -> set[str]:
     }
 
 
-def _strip_local_only(conn: sqlite3.Connection) -> None:
+def _strip_local_only(conn: sqlite3.Connection) -> int:
     present = _tables(conn)
     # Child tables first, although the temporary connection has FK enforcement off.
     removed = 0
