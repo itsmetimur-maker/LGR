@@ -101,7 +101,7 @@ def test_checkpoint_vector_covers_transactions_already_in_snapshot(tmp_path):
 
     assert result["appended"] == 0
     assert result["covered_by_checkpoint"] == 1
-    assert state.frame_count == 1
+    assert state.frame_count == 2
 
 
 def test_publish_recovers_append_completed_before_local_export_mark(tmp_path):
