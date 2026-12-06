@@ -178,3 +178,31 @@ def test_truncated_incremental_file_is_rejected(tmp_path):
         assert "загружен не полностью" in str(exc)
     else:
         raise AssertionError("A truncated frame must be rejected")
+
+
+def test_migration_from_legacy_root_preserves_original_snapshot_and_creates_log(tmp_path):
+    from lifegraph import cloud_sync as sync
+
+    cfg = Config(tmp_path / "device")
+    folder = tmp_path / "cloud"
+    folder.mkdir()
+    db.migrate(cfg)
+    add_node(cfg, "legacy-node", "Legacy shared row")
+    add_book(cfg, "LOCAL_BOOK_STAYS")
+
+    raw = tmp_path / "legacy.db"
+    sync.snapshot(cfg.db_path, raw)
+    logical, schema = sync.fingerprint(raw)
+    _, _, salt, cipher = sync.scan(folder, PASSWORD)
+    old = sync.publish(folder, raw, logical, schema, None, cipher, salt, "legacy-device")
+    fixed = folder / "lifegraph.lgrsync"
+    (folder / (old["id"] + sync.EXT)).replace(fixed)
+
+    result = incremental_sync.migrate(cfg, folder, PASSWORD, "home")
+    assert "инкрементальный" in result
+    assert fixed.read_bytes().startswith(incremental_log.MAGIC)
+    assert (folder / (old["id"] + sync.EXT)).is_file()
+    assert any(folder.glob("lifegraph-legacy-*.lgrlegacy"))
+    with db.reader(cfg) as conn:
+        assert conn.execute("SELECT title FROM kb_docs").fetchone()[0] == "LOCAL_BOOK_STAYS"
+    incremental_sync.exchange(cfg, folder, PASSWORD, "home")
