@@ -137,3 +137,35 @@ def test_publish_rejects_same_event_identity_with_different_content(tmp_path):
 
     with pytest.raises(engine.ExchangeError, match="другим содержимым"):
         engine.publish_pending(cfg, log, PASSWORD)
+
+
+
+def test_publisher_records_its_own_event_as_applied_for_ack(tmp_path):
+    cfg = make_db(tmp_path)
+    log = tmp_path / "lifegraph.lgrsync"
+    engine.initialize_log(cfg, log, PASSWORD, device_id="device-a")
+    add_node(cfg, "published", "Published")
+    engine.publish_pending(cfg, log, PASSWORD)
+
+    with db.reader(cfg) as conn:
+        row = conn.execute(
+            "SELECT event_hash FROM sync_v2_applied WHERE device_id='device-a' AND sequence=1"
+        ).fetchone()
+    assert row is not None
+    from lifegraph import incremental_receiver as receiver
+    ack = receiver.acknowledge_receive(cfg, log, PASSWORD)
+    assert ack["appended"] is True
+
+
+def test_limited_publish_does_not_claim_full_local_state_is_acknowledgeable(tmp_path):
+    cfg = make_db(tmp_path)
+    log = tmp_path / "lifegraph.lgrsync"
+    engine.initialize_log(cfg, log, PASSWORD, device_id="device-a")
+    add_node(cfg, "one", "One")
+    add_node(cfg, "two", "Two")
+
+    result = engine.publish_pending(cfg, log, PASSWORD, limit=1)
+    assert result["appended"] == 1
+    from lifegraph import incremental_receiver as receiver
+    with pytest.raises(Exception, match="ACK запрещён"):
+        receiver.acknowledge_receive(cfg, log, PASSWORD)

@@ -211,6 +211,40 @@ def _validated_event_index(
     return event_hashes, last_by_device
 
 
+def _mark_batch_published(
+    cfg: Config,
+    batch: dict[str, Any],
+    digest: str,
+) -> None:
+    """Atomically mark export and local application of an event already in the log."""
+    with sqlite3.connect(cfg.db_path, timeout=10) as conn:
+        conn.row_factory = sqlite3.Row
+        key = (batch["device_id"], batch["sequence"])
+        prior = conn.execute(
+            "SELECT event_hash FROM sync_v2_applied WHERE device_id=? AND sequence=?",
+            key,
+        ).fetchone()
+        if prior is not None and str(prior["event_hash"]) != digest:
+            raise ExchangeError("Локальная квитанция события содержит другое содержимое.")
+        conn.execute(
+            "INSERT OR IGNORE INTO sync_v2_applied"
+            "(device_id,sequence,transaction_id,event_hash,applied_utc) "
+            "VALUES(?,?,?,?,?)",
+            (
+                batch["device_id"],
+                batch["sequence"],
+                batch["transaction_id"],
+                digest,
+                dt.datetime.now(dt.timezone.utc).isoformat(),
+            ),
+        )
+        conn.execute(
+            "UPDATE sync_v2_transactions SET exported=1 WHERE txid=?",
+            (batch["transaction_id"],),
+        )
+        conn.commit()
+
+
 @locked_sync
 def publish_pending(
     cfg: Config,
@@ -278,8 +312,7 @@ def publish_pending(
                     "Номер локального события уже присутствует в облаке с другим содержимым."
                 )
             recovered_existing += 1
-            with sqlite3.connect(cfg.db_path, timeout=10) as conn:
-                journal.mark_exported(conn, [batch["transaction_id"]])
+            _mark_batch_published(cfg, batch, digest)
             continue
 
         expected = last_by_device.get(device_id, checkpoint_sequence) + 1
@@ -302,18 +335,19 @@ def publish_pending(
         event_hashes[key] = digest
         last_by_device[device_id] = sequence
         appended += 1
-        with sqlite3.connect(cfg.db_path, timeout=10) as conn:
-            journal.mark_exported(conn, [batch["transaction_id"]])
+        _mark_batch_published(cfg, batch, digest)
 
     with sqlite3.connect(cfg.db_path, timeout=10) as conn:
         conn.row_factory = sqlite3.Row
-        shared_hash, _ = snapshot.shared_fingerprint(conn)
-        conn.execute(
-            "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
-            "VALUES('last_shared_fingerprint',?)",
-            (shared_hash,),
-        )
-        conn.commit()
+        remaining = journal.pending_transactions(conn, limit=1)
+        if not remaining:
+            shared_hash, _ = snapshot.shared_fingerprint(conn)
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                "VALUES('last_shared_fingerprint',?)",
+                (shared_hash,),
+            )
+            conn.commit()
 
     return {
         "device_id": device_id,
