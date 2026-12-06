@@ -54,14 +54,23 @@ def register_device(
     cfg: Config,
     log_path: Path,
     password: str,
-    *,
-    device_label: str = "Дополнительный компьютер",
 ) -> dict[str, Any]:
-    """Register a device only when its shared data matches the current checkpoint."""
+    """Register or recover this device against the original shared checkpoint."""
     try:
         state = protocol.read_log(log_path, password, include_frames=True)
         checkpoint = incremental_engine._checkpoint_from_log(state)
-        _, current_vector = incremental_engine._validated_event_index(state, checkpoint)
+        try:
+            _, current_vector = incremental_engine._validated_event_index(state, checkpoint)
+            reduced_state = incremental_state.reduce_frames(
+                state.frames, file_id=state.file_id
+            )
+        except incremental_engine.ExchangeError:
+            # Recover the narrow crash window where the checkpoint was written
+            # but the very first DEVICE_REGISTER frame was not.
+            if state.frame_count != 1:
+                raise
+            current_vector = dict(checkpoint["vector"])
+            reduced_state = None
     except (protocol.ProtocolError, incremental_engine.ExchangeError) as exc:
         raise ReceiveError(str(exc)) from exc
 
@@ -73,17 +82,49 @@ def register_device(
         existing_file = _receipt(conn, "file_id")
         existing_checkpoint = _receipt(conn, "checkpoint_shared_fingerprint")
         existing_device = _receipt(conn, "registered_device_id")
-        reduced_state = incremental_state.reduce_frames(state.frames, file_id=state.file_id)
-        device_state = reduced_state.devices.get(device_id)
+        device_state = (
+            reduced_state.devices.get(device_id) if reduced_state is not None else None
+        )
+
         if device_state is not None:
             if device_state.retired:
                 raise ReceiveError("Локальное устройство отключено в облачном журнале.")
-            if (
-                existing_file != state.file_id
-                or existing_checkpoint != checkpoint["shared_fingerprint"]
-                or existing_device != device_id
-            ):
-                raise ReceiveError("Локальная регистрация устройства не завершена.")
+            receipts_match = (
+                existing_file == state.file_id
+                and existing_checkpoint == checkpoint["shared_fingerprint"]
+                and existing_device == device_id
+            )
+            if not receipts_match:
+                if any((existing_file, existing_checkpoint, existing_device)):
+                    raise ReceiveError("Локальные квитанции регистрации противоречат облачному журналу.")
+                local_hash, local_counts = snapshot.shared_fingerprint(conn)
+                if (
+                    local_hash != checkpoint["shared_fingerprint"]
+                    or local_counts != checkpoint["row_counts"]
+                ):
+                    raise ReceiveError(
+                        "Не удалось восстановить регистрацию: локальные данные уже отличаются от исходной контрольной точки."
+                    )
+                conn.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) VALUES('file_id',?)",
+                    (state.file_id,),
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                    "VALUES('checkpoint_shared_fingerprint',?)",
+                    (checkpoint["shared_fingerprint"],),
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                    "VALUES('registered_device_id',?)",
+                    (device_id,),
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                    "VALUES('last_shared_fingerprint',?)",
+                    (checkpoint["shared_fingerprint"],),
+                )
+                conn.commit()
             return {
                 "device_id": device_id,
                 "file_id": state.file_id,
@@ -91,7 +132,8 @@ def register_device(
                 "local_row_counts": None,
                 "already_registered": True,
             }
-        if existing_file and (
+
+        if any((existing_file, existing_checkpoint, existing_device)) and (
             existing_file != state.file_id
             or existing_checkpoint != checkpoint["shared_fingerprint"]
             or existing_device != device_id
