@@ -597,6 +597,55 @@ def test_export_import_roundtrip_includes_complete_finance_ledger(client, cfg):
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
+def test_legacy_graph_import_preserves_finance_records_and_restored_node_links(client, cfg):
+    node_id = "legacy_finance_link_node"
+    synced = client.post("/api/sync", json={
+        "nodes": {"upsert": [{
+            "id": node_id, "type": "sphere", "title": "Сфера для финансовой связи",
+            "created": 1, "updated": 1,
+        }]},
+    })
+    assert synced.status_code == 200, synced.text
+
+    with db.session(cfg) as conn:
+        conn.execute(
+            "INSERT INTO finance_accounts "
+            "(id,name,opening,archived,revision,opening_verified,account_type) "
+            "VALUES (?,?,?,?,?,?,?)",
+            ("legacy_acc", "Счёт для проверки", 50000, 0, "legacy-acc-rev", 1, "bank"),
+        )
+        conn.execute(
+            "INSERT INTO finance_operations "
+            "(id,date,kind,amount,account_id,target_id,category_id,note,node_id,revision,sequence) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            ("legacy_op", "2026-12-01", "income", 10000, "legacy_acc", None,
+             "default_salary", "Сохранить связь", node_id, "legacy-op-rev", 1),
+        )
+
+    # Simulate a graph-only JSON backup created before finance was added to export.
+    legacy_payload = client.get("/api/export").json()
+    legacy_payload.pop("finance")
+    legacy_payload["schemaVersion"] = 1
+
+    restored = client.post("/api/import", json=legacy_payload)
+    assert restored.status_code == 200, restored.text
+
+    with db.reader(cfg) as conn:
+        operation = conn.execute(
+            "SELECT id, account_id, amount, node_id FROM finance_operations WHERE id=?",
+            ("legacy_op",),
+        ).fetchone()
+        assert tuple(operation) == ("legacy_op", "legacy_acc", 10000, node_id)
+        assert conn.execute(
+            "SELECT 1 FROM finance_accounts WHERE id=?", ("legacy_acc",)
+        ).fetchone() is not None
+        assert conn.execute(
+            "SELECT 1 FROM nodes WHERE id=?", (node_id,)
+        ).fetchone() is not None
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert restored.json()["stats"]["financeNodeLinksRestored"] == 1
+
+
 def test_invalid_finance_json_import_rolls_back_graph_replacement(client, cfg):
     original = client.post("/api/nodes", json={"type": "goal", "title": "Сохранить при ошибке"}).json()
     payload = {
