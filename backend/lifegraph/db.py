@@ -28,11 +28,19 @@ def connect(cfg: Config) -> sqlite3.Connection:
 
 @contextmanager
 def session(cfg: Config) -> Iterator[sqlite3.Connection]:
-    """Соединение с транзакцией: всё или ничего."""
+    """Соединение с транзакцией: всё или ничего.
+
+    When the v2 journal has been enabled, its transaction envelope is created
+    and finalized inside the same SQLite transaction as the application write.
+    """
     conn = connect(cfg)
     try:
         conn.execute("BEGIN IMMEDIATE")
+        from . import incremental_journal
+        txid = incremental_journal.begin_transaction(conn)
         yield conn
+        if txid is not None:
+            incremental_journal.finish_transaction(conn, txid)
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")
@@ -64,21 +72,52 @@ def schema_version(conn: sqlite3.Connection) -> int:
 
 
 def migrate(cfg: Config) -> list[str]:
-    """Применяет недостающие миграции. Возвращает список применённых файлов."""
+    """Применяет миграции и безопасно перестраивает локальные sync-триггеры."""
     cfg.ensure()
     existed = cfg.db_path.exists() and cfg.db_path.stat().st_size > 0
     conn = connect(cfg)
+    tracking_was_enabled = False
+    migrations_succeeded = False
     try:
         conn.execute("PRAGMA journal_mode = WAL")
         current = schema_version(conn)
         pending = [(n, p) for n, p in available_migrations() if n > current]
         if pending and existed and current > 0:
             backup(cfg, reason=f"before-migration-{pending[0][0]:03d}")
+
+        # Schema migrations are deterministic application upgrades, not user
+        # edits. Existing row triggers must not journal their data rewrites.
+        has_sync_meta = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_v2_meta'"
+        ).fetchone() is not None
+        if has_sync_meta:
+            row = conn.execute(
+                "SELECT value FROM sync_v2_meta WHERE key='tracking_enabled'"
+            ).fetchone()
+            tracking_was_enabled = bool(row and row[0] == "1")
+            if tracking_was_enabled:
+                conn.execute(
+                    "UPDATE sync_v2_meta SET value='1' WHERE key='suppress_events'"
+                )
+
         applied = []
-        for num, path in pending:
-            sql = path.read_text(encoding="utf-8")
-            conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {num};\nCOMMIT;")
-            applied.append(path.name)
+        try:
+            for num, path in pending:
+                sql = path.read_text(encoding="utf-8")
+                conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {num};\nCOMMIT;")
+                applied.append(path.name)
+            migrations_succeeded = True
+        finally:
+            if conn.in_transaction:
+                conn.rollback()
+            if tracking_was_enabled:
+                conn.execute(
+                    "UPDATE sync_v2_meta SET value='0' WHERE key='suppress_events'"
+                )
+
+        if tracking_was_enabled and migrations_succeeded:
+            from . import incremental_journal
+            incremental_journal.install_tracking(conn)
         return applied
     finally:
         conn.close()
