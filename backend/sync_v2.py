@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
-import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -24,9 +23,6 @@ from lifegraph.incremental_lock import process_lock
 
 
 FIXED_FILENAME = "lifegraph.lgrsync"
-CONFLICT_COPY = re.compile(r"(conflict|conflicted|копи[яи]|конфликт)", re.IGNORECASE)
-
-
 class CliError(RuntimeError):
     """The command cannot safely continue."""
 
