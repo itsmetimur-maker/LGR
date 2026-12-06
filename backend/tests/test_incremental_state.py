@@ -170,3 +170,24 @@ def test_log_state_is_reduced_streamingly(tmp_path):
     assert reduced.vector == {"device-a": 1}
     assert log.frame_count == 3
     assert log.frames == ()
+
+def test_checkpoint_rejects_vector_for_unregistered_device(tmp_path):
+    frame = checkpoint(tmp_path)
+    frame["vector"] = {"unknown-device": 1}
+
+    with pytest.raises(state.StateError, match="незарегистрированное устройство"):
+        state.reduce_frames([frame])
+
+
+def test_last_active_device_cannot_retire_itself_or_others(tmp_path):
+    current = state.reduce_frames([checkpoint(tmp_path)])
+    retire = {
+        "type": "DEVICE_RETIRE",
+        "device_id": "device-a",
+        "retired_by": "device-a",
+        "retired_utc": "2026-12-06T10:12:00Z",
+        "confirmed": True,
+    }
+
+    with pytest.raises(state.StateError, match="Отключение устройства"):
+        state.reduce_frame(current, retire)

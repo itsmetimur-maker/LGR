@@ -51,7 +51,8 @@ def validate_vector(value: Any) -> dict[str, int]:
             raise StateError("Вектор содержит некорректный идентификатор устройства.")
         if type(sequence) is not int or sequence < 0:
             raise StateError("Вектор содержит некорректный номер события.")
-        result[device_id] = sequence
+        if sequence > 0:
+            result[device_id] = sequence
     return result
 
 
@@ -253,6 +254,8 @@ def _state_from_checkpoint(frame: dict[str, Any]) -> SyncState:
     raw_acks = frame["ack_vectors"]
     if not isinstance(raw_acks, dict) or set(raw_acks) != set(devices):
         raise StateError("Подтверждения должны быть заданы для каждого устройства.")
+    if any(device_id not in devices for device_id in vector):
+        raise StateError("Вектор контрольной точки ссылается на незарегистрированное устройство.")
     ack_vectors = {device_id: validate_vector(vector) for device_id, vector in raw_acks.items()}
     for device_id, ack in ack_vectors.items():
         if not dominates(vector, ack):
@@ -285,8 +288,23 @@ def reduce_frame(state: SyncState | None, frame: dict[str, Any]) -> SyncState:
         raise StateError("Повторная контрольная точка допустима только при полной компактации файла.")
 
     if frame_type == "EVENT_BATCH":
+        required = {
+            "type", "device_id", "sequence", "transaction_id", "created_utc", "changes"
+        }
+        if set(frame) != required:
+            raise StateError("Некорректная структура транзакции EVENT_BATCH.")
         device_id = frame.get("device_id")
         sequence = frame.get("sequence")
+        if (
+            not isinstance(device_id, str)
+            or not isinstance(frame.get("transaction_id"), str)
+            or not frame["transaction_id"]
+            or not isinstance(frame.get("created_utc"), str)
+            or not frame["created_utc"]
+            or not isinstance(frame.get("changes"), list)
+            or not frame["changes"]
+        ):
+            raise StateError("В транзакции EVENT_BATCH отсутствуют обязательные поля.")
         if device_id not in state.devices or state.devices[device_id].retired:
             raise StateError("Событие поступило от незарегистрированного или отключённого устройства.")
         if type(sequence) is not int or sequence != state.vector.get(device_id, 0) + 1:
@@ -303,6 +321,7 @@ def reduce_frame(state: SyncState | None, frame: dict[str, Any]) -> SyncState:
             or not device_id
             or len(device_id) > 128
             or device_id in state.devices
+            or len(state.devices) >= 16
             or not isinstance(label, str)
             or not 1 <= len(label.strip()) <= 80
             or not isinstance(registered, str)
@@ -339,8 +358,10 @@ def reduce_frame(state: SyncState | None, frame: dict[str, Any]) -> SyncState:
         if set(frame) != required:
             raise StateError("Некорректная запись отключения устройства.")
         device_id, retired_by = frame["device_id"], frame["retired_by"]
+        active_devices = [item for item in state.devices.values() if not item.retired]
         if (
-            device_id not in state.devices
+            len(active_devices) <= 1
+            or device_id not in state.devices
             or state.devices[device_id].retired
             or retired_by not in state.devices
             or state.devices[retired_by].retired
