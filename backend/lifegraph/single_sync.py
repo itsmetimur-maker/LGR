@@ -741,7 +741,7 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
                 )
 
         remote_hash, remote_schema = s.fingerprint(incoming)
-        if logical == remote_hash:
+        if logical == remote_hash or sync_payload.database_equal(local, incoming):
             if current and m.get("single") == 1 and m.get("hash") == remote_hash:
                 new = m
             else:
