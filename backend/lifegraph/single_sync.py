@@ -715,9 +715,10 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         if current and digest(current_path)!=stamp:
             raise s.SyncError("Облачный файл изменился во время чтения. Повторите обмен.")
 
-        if logical is not None and schema>m["schema"] and logical!=m["hash"]:
-            if not baseline or baseline.get("id")!=m["id"]:
-                raise s.SyncError("Облачная база старее по схеме. Автоматическое понижение версии запрещено.")
+        # The incoming payload has already been migrated in a temporary
+        # workspace to the current schema by shared_snapshot(). Do not reject
+        # a legacy cloud snapshot solely because its authenticated metadata
+        # records the older on-disk schema version.
 
         if baseline:
             bid,bhash=baseline.get("id"),baseline.get("hash")
