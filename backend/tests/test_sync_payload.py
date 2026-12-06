@@ -112,8 +112,8 @@ def test_receiving_shared_snapshot_preserves_receiving_devices_ai_library(tmp_pa
             "SELECT reason, src FROM ai_suggestions WHERE source='library'"
         ).fetchone()
         assert suggestion is not None
-        assert suggestion["reason"] == "LOCAL_SUGGESTION_REASON"
-        assert "LOCAL_SOURCE_EXCERPT_123" in suggestion["src"]
+        assert suggestion[0] == "LOCAL_SUGGESTION_REASON"
+        assert "LOCAL_SOURCE_EXCERPT_123" in suggestion[1]
         assert conn.execute("PRAGMA foreign_key_check").fetchone() is None
 
 
