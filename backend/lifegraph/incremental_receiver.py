@@ -58,6 +58,7 @@ def register_device(
     try:
         state = protocol.read_log(log_path, password, include_frames=True)
         checkpoint = incremental_engine._checkpoint_from_log(state)
+        incremental_engine._validated_event_index(state, checkpoint)
     except (protocol.ProtocolError, incremental_engine.ExchangeError) as exc:
         raise ReceiveError(str(exc)) from exc
 

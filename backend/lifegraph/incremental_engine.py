@@ -180,34 +180,123 @@ def _validated_event_index(
     state: protocol.LogState,
     checkpoint: dict[str, Any],
 ) -> tuple[dict[tuple[str, int], str], dict[str, int]]:
+    checkpoint_vector = checkpoint["vector"]
+    if not isinstance(checkpoint_vector, dict):
+        raise ExchangeError("Вектор контрольной точки имеет неверный формат.")
     last_by_device: dict[str, int] = {}
-    for device, sequence in checkpoint["vector"].items():
-        if not isinstance(device, str) or not device or type(sequence) is not int or sequence < 0:
+    for device, sequence in checkpoint_vector.items():
+        if (
+            not isinstance(device, str) or not device
+            or type(sequence) is not int or sequence < 0
+        ):
             raise ExchangeError("Вектор контрольной точки содержит некорректные значения.")
         last_by_device[device] = sequence
 
+    registered: set[str] = set()
+    retired: set[str] = set()
     event_hashes: dict[tuple[str, int], str] = {}
+    register_keys = {
+        "type", "device_id", "registered_utc", "checkpoint_file_id",
+        "checkpoint_shared_fingerprint", "base_vector",
+    }
+    ack_keys = {
+        "type", "device_id", "vector", "shared_fingerprint", "observed_file_hash",
+    }
+    retire_keys = {"type", "device_id", "retired_by", "retired_utc"}
+
     for frame in state.frames[1:]:
-        if frame.get("type") != "EVENT_BATCH":
+        frame_type = frame.get("type")
+        if frame_type == "DEVICE_REGISTER":
+            if set(frame) != register_keys:
+                raise ExchangeError("Некорректная структура регистрации устройства.")
+            device = frame["device_id"]
+            if not isinstance(device, str) or not device or device in registered:
+                raise ExchangeError("Устройство зарегистрировано повторно или с неверным ID.")
+            if (
+                frame["checkpoint_file_id"] != state.file_id
+                or frame["checkpoint_shared_fingerprint"] != checkpoint["shared_fingerprint"]
+                or frame["base_vector"] != checkpoint_vector
+                or not isinstance(frame["registered_utc"], str)
+            ):
+                raise ExchangeError("Регистрация устройства ссылается на другую контрольную точку.")
+            registered.add(device)
             continue
-        try:
+
+        if frame_type == "EVENT_BATCH":
+            required = {
+                "type", "device_id", "sequence", "transaction_id", "created_utc", "changes"
+            }
+            if set(frame) != required:
+                raise ExchangeError("Некорректная структура транзакции в облачном журнале.")
+            device = frame["device_id"]
+            sequence = frame["sequence"]
+            if (
+                not isinstance(device, str) or not device or device not in registered
+                or device in retired or type(sequence) is not int or sequence < 1
+                or not isinstance(frame["transaction_id"], str)
+                or not frame["transaction_id"]
+                or not isinstance(frame["created_utc"], str)
+                or not isinstance(frame["changes"], list) or not frame["changes"]
+            ):
+                raise ExchangeError("Транзакция ссылается на незарегистрированное устройство или имеет неверные поля.")
             digest = incremental_apply.event_hash(frame)
-        except Exception as exc:
-            raise ExchangeError("Не удалось проверить хеш транзакции в облачном журнале.") from exc
-        device = frame.get("device_id")
-        sequence = frame.get("sequence")
-        if not isinstance(device, str) or not device or type(sequence) is not int or sequence < 1:
-            raise ExchangeError("Облачный журнал содержит событие с некорректным идентификатором.")
-        key = (device, sequence)
-        if key in event_hashes:
-            raise ExchangeError("Облачный журнал содержит повторный номер события устройства.")
-        expected = last_by_device.get(device, 0) + 1
-        if sequence != expected:
-            raise ExchangeError(
-                f"Разрыв последовательности событий устройства {device}: ожидалось {expected}, получено {sequence}."
-            )
-        event_hashes[key] = digest
-        last_by_device[device] = sequence
+            key = (device, sequence)
+            if key in event_hashes:
+                raise ExchangeError("Облачный журнал содержит повторный номер события устройства.")
+            expected = last_by_device.get(device, 0) + 1
+            if sequence != expected:
+                raise ExchangeError(
+                    f"Разрыв последовательности событий устройства {device}: ожидалось {expected}, получено {sequence}."
+                )
+            event_hashes[key] = digest
+            last_by_device[device] = sequence
+            continue
+
+        if frame_type == "ACK":
+            if set(frame) != ack_keys:
+                raise ExchangeError("Некорректная структура подтверждения устройства.")
+            device = frame["device_id"]
+            vector = frame["vector"]
+            if (
+                not isinstance(device, str) or device not in registered or device in retired
+                or not isinstance(vector, dict)
+                or not isinstance(frame["shared_fingerprint"], str)
+                or len(frame["shared_fingerprint"]) != 64
+                or not isinstance(frame["observed_file_hash"], str)
+                or len(frame["observed_file_hash"]) != 64
+            ):
+                raise ExchangeError("Подтверждение устройства содержит неверные поля.")
+            for actor, sequence in vector.items():
+                if (
+                    not isinstance(actor, str) or actor not in last_by_device
+                    or type(sequence) is not int or sequence < 0
+                    or sequence > last_by_device[actor]
+                ):
+                    raise ExchangeError("Подтверждение содержит вектор событий, которых ещё нет в журнале.")
+            continue
+
+        if frame_type == "DEVICE_RETIRE":
+            if set(frame) != retire_keys:
+                raise ExchangeError("Некорректная структура исключения устройства.")
+            device = frame["device_id"]
+            retired_by = frame["retired_by"]
+            if (
+                not isinstance(device, str) or device not in registered or device in retired
+                or not isinstance(retired_by, str) or retired_by not in registered
+                or not isinstance(frame["retired_utc"], str)
+            ):
+                raise ExchangeError("Некорректная операция исключения устройства.")
+            retired.add(device)
+            continue
+
+        raise ExchangeError("Тип кадра пока не поддерживается механизмом обмена.")
+
+    missing_registrations = set(checkpoint_vector) - registered
+    if missing_registrations:
+        raise ExchangeError(
+            "В облачном журнале отсутствует регистрация устройств контрольной точки: "
+            + ", ".join(sorted(missing_registrations))
+        )
     return event_hashes, last_by_device
 
 

@@ -169,3 +169,43 @@ def test_limited_publish_does_not_claim_full_local_state_is_acknowledgeable(tmp_
     from lifegraph import incremental_receiver as receiver
     with pytest.raises(Exception, match="ACK запрещён"):
         receiver.acknowledge_receive(cfg, log, PASSWORD)
+
+
+
+def test_event_from_unregistered_device_is_rejected(tmp_path):
+    cfg = make_db(tmp_path)
+    log = tmp_path / "lifegraph.lgrsync"
+    engine.initialize_log(cfg, log, PASSWORD, device_id="device-a")
+    from lifegraph import incremental_protocol as protocol
+    state = protocol.read_log(log, PASSWORD)
+    fake = {
+        "type": "EVENT_BATCH",
+        "device_id": "not-registered",
+        "sequence": 1,
+        "transaction_id": "foreign-tx",
+        "created_utc": "2026-12-06T00:00:00+00:00",
+        "changes": [{"ordinal": 0}],
+    }
+    protocol.append_frame(log, PASSWORD, fake, expected_file_hash=state.file_hash)
+
+    with pytest.raises(engine.ExchangeError, match="незарегистрированное устройство"):
+        engine.publish_pending(cfg, log, PASSWORD)
+
+
+def test_ack_cannot_claim_events_not_yet_present_in_log(tmp_path):
+    cfg = make_db(tmp_path)
+    log = tmp_path / "lifegraph.lgrsync"
+    engine.initialize_log(cfg, log, PASSWORD, device_id="device-a")
+    from lifegraph import incremental_protocol as protocol
+    state = protocol.read_log(log, PASSWORD)
+    fake_ack = {
+        "type": "ACK",
+        "device_id": "device-a",
+        "vector": {"device-a": 999},
+        "shared_fingerprint": "a" * 64,
+        "observed_file_hash": "b" * 64,
+    }
+    protocol.append_frame(log, PASSWORD, fake_ack, expected_file_hash=state.file_hash)
+
+    with pytest.raises(engine.ExchangeError, match="которых ещё нет"):
+        engine.publish_pending(cfg, log, PASSWORD)
