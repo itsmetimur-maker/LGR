@@ -170,3 +170,39 @@ def test_compaction_preserves_retired_device_state(tmp_path):
     )
     assert retired["retired"] is True
     assert status["can_compact"] is True
+
+
+
+def test_other_device_can_adopt_compaction_while_preserving_new_unpublished_local_change(tmp_path):
+    source = make_db(tmp_path / "source")
+    target = make_db(tmp_path / "target")
+    log = tmp_path / "cloud" / "lifegraph.lgrsync"
+    engine.initialize_log(source, log, PASSWORD, device_id="device-a")
+    receiver.register_device(target, log, PASSWORD)
+
+    receiver.acknowledge_receive(source, log, PASSWORD)
+    receiver.acknowledge_receive(target, log, PASSWORD)
+
+    with db.session(target) as conn:
+        conn.execute(
+            "INSERT INTO nodes(id,type,title) VALUES('local-after-ack','goal','Local after ACK')"
+        )
+
+    compacted = admin.compact_log(source, log, PASSWORD)
+    adopted = admin.adopt_compacted_log(target, log, PASSWORD)
+
+    assert adopted["adopted"] is True
+    assert adopted["new_file_id"] == compacted["new_file_id"]
+    with db.reader(target) as conn:
+        assert conn.execute(
+            "SELECT title FROM nodes WHERE id='local-after-ack'"
+        ).fetchone()[0] == "Local after ACK"
+        pending = conn.execute(
+            "SELECT sequence,exported FROM sync_v2_transactions ORDER BY sequence"
+        ).fetchall()
+    assert any(int(row["exported"]) == 0 for row in pending)
+
+    from lifegraph import incremental_exchange
+    result = incremental_exchange.exchange(target, log, PASSWORD)
+    assert result["published_transactions"] == 1
+    assert result["acknowledged"] is True
