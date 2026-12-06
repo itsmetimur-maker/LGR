@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lifegraph import db
 from lifegraph.config import Config
 from lifegraph.sync_journal import (
-    apply_batch, mark_published, pending_batch, prune_compacted,
+    apply_batch, mark_published, pending_batch, prune_compacted, event_cursor,
 )
 
 
@@ -126,3 +126,12 @@ def test_compaction_prunes_only_acknowledged_local_and_remote_receipts(tmp_path)
         assert conn.execute(
             "SELECT value FROM sync_local_meta WHERE key='last_exported_seq'"
         ).fetchone()[0] == "1"
+
+        deleted_events, deleted_applied = prune_compacted(
+            conn, {actor: 2, "remote": 2}
+        )
+        assert deleted_events == 1
+        assert deleted_applied == 1
+        assert conn.execute("SELECT COUNT(*) FROM sync_events").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM sync_applied").fetchone()[0] == 0
+        assert event_cursor(conn) == 2
