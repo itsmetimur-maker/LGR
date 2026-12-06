@@ -8,7 +8,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from lifegraph import cloud_secret, cloud_sync as sync
+from lifegraph import cloud_secret, cloud_sync as sync, db
 from lifegraph.config import Config, default_data_dir
 
 
@@ -32,6 +32,9 @@ def main():
                 sync.configure(cfg, Path(folder))
                 print("Папка настроена. Пароль будет запрашиваться при обмене.")
                 return 0
+            if cfg.db_path.is_file():
+                db.migrate(cfg)
+
             settings = sync.read_json(sync.folder_config(cfg))
             if not settings.get("folder"):
                 raise sync.SyncError("Сначала выполните sync.bat setup.")
