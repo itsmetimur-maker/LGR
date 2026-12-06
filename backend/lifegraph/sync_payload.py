@@ -164,7 +164,7 @@ def restore_preserving_local_tables(shared_source: Path, local_source: Path, des
             # previous compaction. In particular, sync_events.seq must remain
             # above last_exported_seq or new changes could be skipped forever.
             sequence_tables = [
-                name for name in ("kb_docs", "kb_chunks", "ai_suggestions", "ai_messages", "ai_queue", "sync_events")
+                name for name in ("change_log", "kb_docs", "kb_chunks", "ai_suggestions", "ai_messages", "ai_queue", "sync_events")
                 if name in local_tables and name in target_tables
             ]
             if sequence_tables:
