@@ -146,3 +146,46 @@ def test_legacy_schema_is_upgraded_before_shared_projection_without_touching_sou
     with sqlite3.connect(legacy) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 15
         assert conn.execute("SELECT title FROM kb_docs").fetchone()[0] == "LEGACY_PRIVATE_BOOK"
+
+
+def test_restore_preserves_local_sync_event_autoincrement_cursor(tmp_path):
+    local = Config(tmp_path / "home")
+    remote = Config(tmp_path / "work")
+    db.migrate(local)
+    db.migrate(remote)
+
+    # Model a device whose acknowledged journal rows were compacted locally.
+    with db.session(local) as conn:
+        conn.execute(
+            "UPDATE sync_local_meta SET value='90' WHERE key='last_exported_seq'"
+        )
+        conn.execute("DELETE FROM sqlite_sequence WHERE name='sync_events'")
+        conn.execute(
+            "INSERT INTO sqlite_sequence(name, seq) VALUES ('sync_events', 90)"
+        )
+
+    payload = tmp_path / "remote-shared.db"
+    shared_snapshot(remote.db_path, payload)
+    restored = tmp_path / "restored.db"
+    restore_preserving_local_tables(payload, local.db_path, restored)
+
+    with sqlite3.connect(restored) as conn:
+        sequence = conn.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name='sync_events'"
+        ).fetchone()[0]
+        cursor = conn.execute(
+            "SELECT value FROM sync_local_meta WHERE key='last_exported_seq'"
+        ).fetchone()[0]
+        assert sequence == 90
+        assert cursor == "90"
+
+        conn.execute(
+            "INSERT INTO nodes(id, type, title) VALUES ('after-compaction', 'goal', 'New row')"
+        )
+        conn.commit()
+
+        new_event = conn.execute(
+            "SELECT seq FROM sync_events ORDER BY seq DESC LIMIT 1"
+        ).fetchone()[0]
+        assert new_event == 91
+        assert new_event > int(cursor)
