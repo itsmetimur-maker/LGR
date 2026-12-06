@@ -471,8 +471,11 @@ const UI = {
 
 /* ================= Экспорт / импорт ================= */
 const IO = {
-  json(){ download(JSON.stringify({format:'lifegraph', schemaVersion: 1, exported: new Date().toISOString(), ...D.s}, null, 2), `lifegraph-${todayISO()}.json`, 'application/json'); },
-  csvMetrics(){ const ms = D.nodes('metric'); const dates = new Set(); ms.forEach(m => Object.keys(D.s.metricValues[m.id]||{}).forEach(d => dates.add(d)));
+  json(){
+    if (Store.server) { window.location.href = 'api/export'; return; }
+    download(JSON.stringify({format:'lifegraph', schemaVersion: 1, exported: new Date().toISOString(), ...D.s}, null, 2), 'lifegraph-' + todayISO() + '.json', 'application/json');
+  },
+    csvMetrics(){ const ms = D.nodes('metric'); const dates = new Set(); ms.forEach(m => Object.keys(D.s.metricValues[m.id]||{}).forEach(d => dates.add(d)));
     const rows = [['дата', ...ms.map(m => `${m.title} (${m.unit})`)]]; [...dates].sort().forEach(d => rows.push([d, ...ms.map(m => D.metricVal(m.id, d) ?? '')]));
     download('﻿' + rows.map(r => r.map(c => /[;"\n]/.test(String(c)) ? `"${String(c).replace(/"/g,'""')}"` : c).join(';')).join('\n'), `lifegraph-metrics-${todayISO()}.csv`, 'text/csv'); },
   csvJournal(){ const rows = [['дата','запись','отметки','категория']]; const dates = new Set([...Object.keys(D.s.journal), ...Object.keys(D.s.checks).map(k => k.split('|')[0])]);
@@ -484,12 +487,39 @@ const IO = {
     D.nodes().forEach(n => g += `<node id="${n.id}"><data key="label">${x(n.title)}</data><data key="type">${n.type}</data></node>\n`);
     D.edges().forEach(e => g += `<edge source="${e.source}" target="${e.target}"><data key="etype">${e.type}</data><data key="w">${e.weight}</data></edge>\n`);
     download(g + '</graph></graphml>', `lifegraph-${todayISO()}.graphml`, 'application/xml'); },
-  importJson(file){ const r = new FileReader(); r.onload = () => { try { const d = JSON.parse(r.result); if (!Array.isArray(d.nodes) || !Array.isArray(d.edges)) throw new Error('нет nodes/edges');
-      const ids = new Set(d.nodes.map(n => n.id)); const bad = d.edges.filter(e => !ids.has(e.source) || !ids.has(e.target)).length;
-      UI.confirm(`Импортировать ${d.nodes.length} узлов и ${d.edges.length} связей? Текущие данные будут заменены (можно отменить Ctrl+Z).${bad ? ` Связей с отсутствующими узлами: ${bad} — будут пропущены.` : ''}`, 'Импортировать').then(ok => { if (!ok) return;
-        d.edges = d.edges.filter(e => ids.has(e.source) && ids.has(e.target)); delete d.format; delete d.exported; Store.replace(d, 'Импорт из JSON'); Graph.sync({layout: !d.nodes.every(n => n.pos)}); toast('Импорт выполнен', null, true); });
+  importJson(file){ const r = new FileReader(); r.onload = () => { try {
+      const d = JSON.parse(r.result);
+      if (!Array.isArray(d.nodes) || !Array.isArray(d.edges)) throw new Error('нет nodes/edges');
+      if (d.finance && !Store.server) throw new Error('Финансовые данные можно восстановить только при запуске LifeGraph через локальный сервер');
+      const ids = new Set(d.nodes.map(n => n.id));
+      const bad = d.edges.filter(e => !ids.has(e.source) || !ids.has(e.target)).length;
+      const financeCount = d.finance && d.finance.tables && d.finance.tables.finance_operations
+        ? d.finance.tables.finance_operations.length : null;
+      const summary = 'Импортировать ' + d.nodes.length + ' узлов и ' + d.edges.length + ' связей'
+        + (d.finance ? ', финансовых операций: ' + (financeCount === null ? '—' : financeCount) : '')
+        + '? Текущие данные будут заменены.'
+        + (bad ? ' Связей с отсутствующими узлами: ' + bad + ' — будут пропущены.' : '');
+      UI.confirm(summary, 'Импортировать').then(async ok => { if (!ok) return;
+        if (Store.server) {
+          try {
+            const response = await fetch('api/import', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(d)});
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.error || 'Сервер отклонил импорт');
+            const restored = migrate(await Server.loadState());
+            Server.last = Server.index(restored);
+            Store.replace(restored, 'Импорт из JSON');
+            toast(d.finance ? 'Импорт графа и финансов выполнен' : 'Импорт графа выполнен', null, true);
+          } catch(e) { toast('Импорт не выполнен: ' + e.message, 'bad'); }
+          return;
+        }
+        d.edges = d.edges.filter(e => ids.has(e.source) && ids.has(e.target));
+        delete d.format; delete d.exported;
+        Store.replace(d, 'Импорт из JSON');
+        Graph.sync({layout: !d.nodes.every(n => n.pos)});
+        toast('Импорт выполнен', null, true);
+      });
     } catch(e) { toast('Не удалось прочитать файл: ' + e.message, 'bad'); } }; r.readAsText(file); },
-  importMd(file){ const r = new FileReader(); r.onload = () => {
+    importMd(file){ const r = new FileReader(); r.onload = () => {
       const lines = r.result.split(/\r?\n/).filter(l => /^\s*[-*+]\s+|^\s*\d+[.)]\s+|^#+\s/.test(l)); if (!lines.length) return toast('В файле нет списков или заголовков', 'bad');
       Store.change(`Импорт целей из Markdown (${lines.length} строк)`, s => { const stack = []; for (const l of lines) {
         const h = l.match(/^(#+)\s+(.+)/); const ind = h ? (h[1].length - 1) * 2 : l.match(/^\s*/)[0].replace(/\t/g,'  ').length + 20; const title = (h ? h[2] : l.replace(/^\s*([-*+]|\d+[.)])\s+/, '')).replace(/\[[ x]\]\s*/i, '').trim();
