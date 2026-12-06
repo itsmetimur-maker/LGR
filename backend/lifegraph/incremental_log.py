@@ -284,6 +284,9 @@ def log_state(log: dict) -> dict:
     }
     if not devices or any(not isinstance(x, str) or not x for x in devices):
         raise sync.SyncError("В контрольной копии нет корректного списка устройств.")
+    cleanup_files = checkpoint.get("cleanupFiles")
+    if cleanup_files is not None and not isinstance(cleanup_files, list):
+        raise sync.SyncError("Повреждён манифест очистки старых снимков.")
     checkpoint_actor = checkpoint.get("actor", checkpoint.get("device"))
     if checkpoint_actor not in devices:
         raise sync.SyncError("Устройство контрольной копии отсутствует в реестре.")
@@ -400,5 +403,6 @@ def compact_log(path: Path, log: dict, state: dict, checkpoint: Path,
         actor=actor, vector=state["vector"], devices=state["devices"],
         ack_vectors={device: dict(state["vector"]) for device in state["devices"]},
         required_device_count=state.get("requiredDeviceCount", 1),
+        cleanup_files=log["frames"][0]["meta"].get("cleanupFiles"),
         replace=True, expected=log["stamp"],
     )
