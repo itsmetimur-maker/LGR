@@ -39,7 +39,9 @@ def _strip_local_only(conn: sqlite3.Connection) -> None:
     for table in ("kb_chunks", "kb_source_metadata", "kb_docs", "ai_embeddings"):
         if table in present:
             removed += conn.execute('DELETE FROM "' + table + '"').rowcount
-    if "sqlite_sequence" in _tables(conn):
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
+    ).fetchone():
         conn.execute(
             "DELETE FROM sqlite_sequence WHERE name IN ('kb_docs', 'kb_chunks')"
         )
