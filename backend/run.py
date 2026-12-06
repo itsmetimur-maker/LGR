@@ -177,8 +177,7 @@ def main() -> None:
         # The same lock is used by sync.bat. A manual exchange cannot run while
         # this server is open, including an ordinary local-only session.
         with cloud_sync.local_lock(cfg):
-            if cfg.db_path.is_file():
-                db.migrate(cfg)
+            db.migrate(cfg)
             if args.cloud_sync:
                 exchange = prepare_cloud_session(
                     cfg,
