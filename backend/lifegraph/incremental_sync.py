@@ -383,6 +383,7 @@ def migrate(cfg, folder: Path, password: str, device: str) -> str:
             vector={actor: cursor},
             devices=[actor],
             ack_vectors={actor: {actor: cursor}},
+            required_device_count=2,
             replace=True,
             expected=stamp,
         )
