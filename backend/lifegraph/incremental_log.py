@@ -278,6 +278,14 @@ def log_state(log: dict) -> dict:
     checkpoint_actor = checkpoint.get("actor", checkpoint.get("device"))
     if checkpoint_actor not in devices:
         raise sync.SyncError("Устройство контрольной копии отсутствует в реестре.")
+    if any(actor not in devices or sequence < 0 for actor, sequence in vector.items()):
+        raise sync.SyncError("Вектор версий содержит неизвестное устройство или отрицательный номер.")
+    if any(item not in devices for item in acks):
+        raise sync.SyncError("Квитанция относится к неизвестному устройству.")
+    for item, ack in acks.items():
+        if any(actor not in devices or sequence < 0 or sequence > vector.get(actor, 0)
+               for actor, sequence in ack.items()):
+            raise sync.SyncError("Начальная квитанция содержит неподтверждённую версию.")
     if checkpoint_actor not in acks:
         acks[checkpoint_actor] = dict(vector)
 
@@ -320,8 +328,11 @@ def log_state(log: dict) -> dict:
             previous = acks.get(device, {})
             if any(normalized.get(actor, 0) < seq for actor, seq in previous.items()):
                 raise sync.SyncError("Вектор подтверждения устройства уменьшился.")
-            if any(actor not in devices or seq < 0 for actor, seq in normalized.items()):
-                raise sync.SyncError("Вектор подтверждения содержит неизвестное устройство или номер.")
+            for actor, sequence in normalized.items():
+                if actor not in devices or sequence < 0:
+                    raise sync.SyncError("Вектор подтверждения содержит неизвестное устройство или номер.")
+                if sequence > vector.get(actor, 0) and not (registering and actor == device):
+                    raise sync.SyncError("Устройство подтвердило данные, которых ещё нет в облачном журнале.")
             acks[device] = normalized
             if registering:
                 # The registering device was verified against the complete state
