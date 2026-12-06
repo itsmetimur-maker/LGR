@@ -1,0 +1,106 @@
+"""Shared cloud payload projection.
+
+The AI knowledge library and locally generated embeddings are device-local. The
+cloud payload keeps their schema but strips their rows, and receiving a shared
+snapshot restores the receiving device's own local-only rows.
+"""
+from __future__ import annotations
+
+import contextlib
+import sqlite3
+import tempfile
+from pathlib import Path
+
+from . import cloud_sync as sync
+
+# Extracted book/document text, source metadata, and derived vector indexes can
+# be large and are intentionally not exchanged between computers.
+LOCAL_ONLY_TABLES = (
+    "kb_docs",
+    "kb_source_metadata",
+    "kb_chunks",
+    "ai_embeddings",
+)
+
+
+def _tables(conn: sqlite3.Connection) -> set[str]:
+    return {
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        )
+    }
+
+
+def _strip_local_only(conn: sqlite3.Connection) -> None:
+    present = _tables(conn)
+    # Child tables first, although the temporary connection has FK enforcement off.
+    for table in ("kb_chunks", "kb_source_metadata", "kb_docs", "ai_embeddings"):
+        if table in present:
+            conn.execute('DELETE FROM "' + table + '"')
+
+
+def shared_snapshot(source: Path, dest: Path) -> tuple[str, int]:
+    """Create and verify a SQLite snapshot containing only shared records."""
+    sync.snapshot(source, dest)
+    try:
+        with contextlib.closing(sqlite3.connect(dest)) as conn:
+            _strip_local_only(conn)
+            conn.commit()
+        return sync.fingerprint(dest)
+    except (OSError, sqlite3.Error, sync.SyncError) as exc:
+        dest.unlink(missing_ok=True)
+        raise sync.SyncError("Не удалось сформировать компактную общую копию базы.") from exc
+
+
+def shared_fingerprint(source: Path) -> tuple[str, int]:
+    """Fingerprint a full local DB after projecting it to the shared data set."""
+    with tempfile.TemporaryDirectory(prefix="lgr-shared-fingerprint-") as tmp:
+        projected = Path(tmp) / "shared.db"
+        return shared_snapshot(source, projected)
+
+
+def restore_preserving_local_tables(shared_source: Path, local_source: Path, dest: Path) -> tuple[str, int]:
+    """Restore shared records while retaining the receiving PC's local AI library."""
+    sync.snapshot(shared_source, dest)
+    try:
+        with contextlib.ExitStack() as stack:
+            target = stack.enter_context(contextlib.closing(sqlite3.connect(dest)))
+            local = stack.enter_context(
+                contextlib.closing(sqlite3.connect(local_source.resolve().as_uri() + "?mode=ro", uri=True))
+            )
+            target.execute("PRAGMA foreign_keys=OFF")
+            target.execute("BEGIN")
+            target_tables = _tables(target)
+            local_tables = _tables(local)
+            for table in LOCAL_ONLY_TABLES:
+                if table not in local_tables:
+                    continue
+                if table not in target_tables:
+                    raise sync.SyncError(
+                        f"Нельзя сохранить локальную таблицу «{table}»: различается версия схемы."
+                    )
+                target_columns = [row[1] for row in target.execute('PRAGMA table_info("' + table + '")')]
+                local_columns = [row[1] for row in local.execute('PRAGMA table_info("' + table + '")')]
+                if target_columns != local_columns:
+                    raise sync.SyncError(
+                        f"Нельзя сохранить локальную таблицу «{table}»: различается структура."
+                    )
+                target.execute('DELETE FROM "' + table + '"')
+                if target_columns:
+                    columns = ", ".join('"' + name.replace('"', '""') + '"' for name in target_columns)
+                    placeholders = ", ".join("?" for _ in target_columns)
+                    rows = local.execute('SELECT ' + columns + ' FROM "' + table + '"')
+                    target.executemany(
+                        'INSERT INTO "' + table + '" (' + columns + ') VALUES (' + placeholders + ')',
+                        rows,
+                    )
+            target.commit()
+            if target.execute("PRAGMA foreign_key_check").fetchone():
+                raise sync.SyncError("Сохранение локальной библиотеки нарушило связи SQLite.")
+        return shared_fingerprint(dest)
+    except (OSError, sqlite3.Error, sync.SyncError) as exc:
+        dest.unlink(missing_ok=True)
+        if isinstance(exc, sync.SyncError):
+            raise
+        raise sync.SyncError("Не удалось восстановить общие данные с сохранением локальной библиотеки ИИ.") from exc
