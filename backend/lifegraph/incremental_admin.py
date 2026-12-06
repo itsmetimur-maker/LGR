@@ -179,9 +179,19 @@ def compact_log(
     ]
     if current.vector != current.checkpoint_vector:
         latest_acks: dict[str, dict[str, Any]] = {}
-        for frame in log.frames[1:]:
-            if frame.get("type") == "ACK":
-                latest_acks[str(frame["device_id"])] = frame
+        for index, frame in enumerate(log.frames[1:], start=1):
+            if frame.get("type") != "ACK":
+                continue
+            if index >= len(log.frame_prefix_file_hashes):
+                raise AdminError(
+                    "Нельзя проверить контрольную сумму префикса для подтверждения устройства."
+                )
+            expected_prefix_hash = log.frame_prefix_file_hashes[index]
+            if frame.get("observed_file_hash") != expected_prefix_hash:
+                raise AdminError(
+                    "Подтверждение устройства ссылается не на ту версию облачного журнала."
+                )
+            latest_acks[str(frame["device_id"])] = frame
         for device_id in active_ids:
             ack = latest_acks.get(device_id)
             if (
