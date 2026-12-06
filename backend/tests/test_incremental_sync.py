@@ -40,8 +40,6 @@ def prepare_pair(tmp_path):
     work = Config(tmp_path / "work")
     folder = tmp_path / "cloud"
     folder.mkdir()
-    unrelated = folder / "LGR-finance-import.json"
-    unrelated.write_text('{"keep": true}', encoding="utf-8")
     for cfg in (home, work):
         db.migrate(cfg)
         add_node(cfg, "base", "Shared baseline")
@@ -229,6 +227,8 @@ def test_stale_legacy_device_merges_its_changes_after_incremental_migration(tmp_
     work = Config(tmp_path / "work")
     folder = tmp_path / "cloud"
     folder.mkdir()
+    unrelated = folder / "LGR-finance-import.json"
+    unrelated.write_text('{"keep": true}', encoding="utf-8")
     for cfg in (home, work):
         db.migrate(cfg)
         add_node(cfg, "base", "Shared baseline")
