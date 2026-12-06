@@ -395,3 +395,104 @@ def commit_receive(
         }
     finally:
         stage.close()
+
+
+
+@locked_sync
+def acknowledge_receive(
+    cfg: Config,
+    log_path: Path,
+    password: str,
+) -> dict[str, Any]:
+    """Append a durable ACK only after the local shared state is fully applied."""
+    try:
+        state = protocol.read_log(log_path, password, include_frames=True)
+        checkpoint = incremental_engine._checkpoint_from_log(state)
+        event_hashes, vector = incremental_engine._validated_event_index(state, checkpoint)
+    except (protocol.ProtocolError, incremental_engine.ExchangeError) as exc:
+        raise ReceiveError(str(exc)) from exc
+
+    with db.reader(cfg) as conn:
+        device_row = conn.execute(
+            "SELECT value FROM sync_v2_meta WHERE key='device_id'"
+        ).fetchone()
+        if device_row is None or not device_row["value"]:
+            raise ReceiveError("Локальное устройство не зарегистрировано.")
+        device_id = str(device_row["value"])
+        if (
+            _receipt(conn, "file_id") != state.file_id
+            or _receipt(conn, "checkpoint_shared_fingerprint")
+            != checkpoint["shared_fingerprint"]
+        ):
+            raise ReceiveError("Локальное устройство зарегистрировано в другом журнале.")
+        local_hash, _ = snapshot.shared_fingerprint(conn)
+        expected_hash = _receipt(conn, "last_shared_fingerprint")
+        if expected_hash is None:
+            # The initial checkpoint itself is a valid acknowledged state.
+            expected_hash = checkpoint["shared_fingerprint"]
+        if local_hash != expected_hash:
+            raise ReceiveError("Локальная общая база изменилась после последнего применения; ACK запрещён.")
+
+        for (remote_device, sequence), digest in event_hashes.items():
+            receipt = conn.execute(
+                "SELECT event_hash FROM sync_v2_applied WHERE device_id=? AND sequence=?",
+                (remote_device, sequence),
+            ).fetchone()
+            if receipt is None or str(receipt["event_hash"]) != digest:
+                raise ReceiveError(
+                    "Нельзя подтвердить журнал: не все удалённые транзакции применены."
+                )
+
+    vector_payload = {key: int(value) for key, value in sorted(vector.items())}
+    for frame in state.frames[1:]:
+        if frame.get("type") == "ACK" and (
+            frame.get("device_id") == device_id
+            and frame.get("vector") == vector_payload
+            and frame.get("shared_fingerprint") == local_hash
+        ):
+            with sqlite3.connect(cfg.db_path, timeout=10) as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                    "VALUES('last_ack_file_hash',?)",
+                    (state.file_hash,),
+                )
+                conn.commit()
+            return {
+                "appended": False,
+                "device_id": device_id,
+                "vector": vector_payload,
+                "file_hash": state.file_hash,
+            }
+
+    ack = {
+        "type": "ACK",
+        "device_id": device_id,
+        "vector": vector_payload,
+        "shared_fingerprint": local_hash,
+        "observed_file_hash": state.file_hash,
+    }
+    try:
+        updated = protocol.append_frame(
+            log_path,
+            password,
+            ack,
+            expected_file_hash=state.file_hash,
+        )
+    except protocol.ProtocolError as exc:
+        raise ReceiveError(str(exc)) from exc
+
+    with sqlite3.connect(cfg.db_path, timeout=10) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+            "VALUES('last_ack_file_hash',?)",
+            (updated.file_hash,),
+        )
+        conn.commit()
+
+    return {
+        "appended": True,
+        "device_id": device_id,
+        "vector": vector_payload,
+        "file_hash": updated.file_hash,
+        "frame_count": updated.frame_count,
+    }

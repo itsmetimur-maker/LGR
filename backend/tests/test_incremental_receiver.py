@@ -194,3 +194,43 @@ def test_commit_receive_does_not_replace_local_autoincrement_high_watermark(tmp_
         assert conn.execute(
             "SELECT COUNT(*) FROM ai_messages"
         ).fetchone()[0] == 2
+
+
+
+def test_ack_is_appended_only_after_commit_and_is_idempotent(tmp_path):
+    source = make_db(tmp_path, "source")
+    target = make_db(tmp_path, "target")
+    log = tmp_path / "cloud" / "lifegraph.lgrsync"
+    engine.initialize_log(source, log, PASSWORD, device_id="device-a")
+    receiver.register_device(target, log, PASSWORD)
+    add_node(source, "remote", "Remote row")
+    engine.publish_pending(source, log, PASSWORD)
+
+    plan = receiver.prepare_receive(
+        target, log, PASSWORD, tmp_path / "staging" / "target.db"
+    )
+    receiver.commit_receive(target, plan, log, PASSWORD)
+    first = receiver.acknowledge_receive(target, log, PASSWORD)
+    second = receiver.acknowledge_receive(target, log, PASSWORD)
+    state = protocol.read_log(log, PASSWORD, include_frames=True)
+
+    assert first["appended"] is True
+    assert second["appended"] is False
+    assert state.frame_count == 3
+    assert state.last_frame["type"] == "ACK"
+    assert state.last_frame["vector"] == {"device-a": 1}
+
+
+def test_ack_is_refused_when_local_shared_state_has_unapplied_changes(tmp_path):
+    source = make_db(tmp_path, "source")
+    target = make_db(tmp_path, "target")
+    log = tmp_path / "lifegraph.lgrsync"
+    engine.initialize_log(source, log, PASSWORD, device_id="device-a")
+    receiver.register_device(target, log, PASSWORD)
+    add_node(source, "remote", "Remote row")
+    engine.publish_pending(source, log, PASSWORD)
+
+    with pytest.raises(receiver.ReceiveError, match="не все удалённые транзакции применены"):
+        receiver.acknowledge_receive(target, log, PASSWORD)
+
+    assert protocol.read_log(log, PASSWORD).frame_count == 2
