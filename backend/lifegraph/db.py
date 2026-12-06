@@ -77,8 +77,13 @@ def migrate(cfg: Config) -> list[str]:
             "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'lgr_sync_%'"
         ).fetchall()
         for trigger in legacy_triggers:
-            name = str(trigger[0]).replace('"', '""')
-            conn.execute(f'DROP TRIGGER IF EXISTS "{name}"')
+            name = str(trigger[0])
+            # Keep current generated triggers; ensure_tracking below validates
+            # their SQL and rebuilds only definitions that actually changed.
+            if re.fullmatch(r"lgr_sync_[0-9a-f]{12}_[iud]", name):
+                continue
+            quoted = name.replace('"', '""')
+            conn.execute(f'DROP TRIGGER IF EXISTS "{quoted}"')
         current = schema_version(conn)
         pending = [(n, p) for n, p in available_migrations() if n > current]
         if pending and existed and current > 0:
