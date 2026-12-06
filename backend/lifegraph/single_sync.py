@@ -27,7 +27,7 @@ RECORDS = {"inbox": ("id", "inbox_nodes", "inbox_id"),
            "journal": ("date", "journal_nodes", "date")}
 SPECIAL = set(RECORDS) | {v[1] for v in RECORDS.values()} | {
     "checks", "change_log", "sqlite_sequence",
-    "sync_local_meta", "sync_events", "sync_applied",
+    "sync_local_meta", "sync_events", "sync_applied", "ai_suggestions",
 }
 MISSING = object()
 
