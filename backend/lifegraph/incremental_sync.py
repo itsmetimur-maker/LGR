@@ -13,6 +13,14 @@ from . import cloud_sync as sync
 from . import db, incremental_log as log_file, single_sync, sync_journal, sync_payload
 
 
+def _assert_trackable(cfg) -> None:
+    try:
+        with db.reader(cfg) as conn:
+            sync_journal.assert_trackable(conn)
+    except RuntimeError as exc:
+        raise sync.SyncError(str(exc)) from exc
+
+
 def _identity(cfg) -> tuple[str, int, int]:
     with db.reader(cfg) as conn:
         actor = sync_journal.actor_id(conn)
@@ -238,6 +246,7 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
     if not cfg.db_path.is_file():
         raise sync.SyncError("Локальная база не найдена.")
     db.migrate(cfg)
+    _assert_trackable(cfg)
     path = folder / single_sync.NAME
     with path.open("rb") if path.is_file() else contextlib.nullcontext(None) as current_file:
         magic = current_file.read(len(log_file.MAGIC)) if current_file else b""
@@ -356,6 +365,7 @@ def migrate(cfg, folder: Path, password: str, device: str) -> str:
     if not cfg.db_path.is_file():
         raise sync.SyncError("Локальная база не найдена.")
     db.migrate(cfg)
+    _assert_trackable(cfg)
     path = folder / single_sync.NAME
     with path.open("rb") if path.is_file() else contextlib.nullcontext(None) as current_file:
         magic = current_file.read(len(log_file.MAGIC)) if current_file else b""
@@ -571,6 +581,7 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
         raise sync.SyncError("Общая папка Dropbox недоступна.")
     _reject_conflict_copies(folder)
     db.migrate(cfg)
+    _assert_trackable(cfg)
     path = folder / single_sync.NAME
     with path.open("rb") if path.is_file() else contextlib.nullcontext(None) as current_file:
         magic = current_file.read(len(log_file.MAGIC)) if current_file else b""
