@@ -38,6 +38,14 @@ def _tables(conn: sqlite3.Connection) -> set[str]:
 
 def _strip_local_only(conn: sqlite3.Connection) -> int:
     present = _tables(conn)
+    # Device-local triggers are an implementation detail, not shared schema.
+    # Older databases do not have them; including them in a logical fingerprint
+    # would make equivalent shared data appear different after upgrade.
+    local_triggers = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'lgr_sync_%'"
+    ).fetchall()
+    for (name,) in local_triggers:
+        conn.execute('DROP TRIGGER IF EXISTS "' + name.replace('"', '""') + '"')
     # Child tables first, although the temporary connection has FK enforcement off.
     removed = 0
     for table in (
