@@ -240,6 +240,7 @@ def test_stale_legacy_device_merges_its_changes_after_incremental_migration(tmp_
     # The disconnected work PC retains its own verified filtered baseline.
     sync.mark(work, root)
     work_base = single_sync.base_file(work, root["id"])
+    work_base.parent.mkdir(parents=True, exist_ok=True)
     sync_payload.shared_snapshot(work.db_path, work_base)
 
     # Each computer makes an independent journal entry.
