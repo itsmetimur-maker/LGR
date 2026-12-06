@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
-from . import cloud_sync as sync
+from . import cloud_sync as sync, db
 
 # Extracted book/document text, source metadata, and derived vector indexes can
 # be large and are intentionally not exchanged between computers.
@@ -63,11 +63,31 @@ def _strip_local_only(conn: sqlite3.Connection) -> int:
     return removed
 
 
+def _upgrade_schema(conn: sqlite3.Connection) -> None:
+    """Bring a temporary payload to the current application schema."""
+    current = int(conn.execute("PRAGMA user_version").fetchone()[0])
+    migrations = db.available_migrations()
+    latest = max((number for number, _ in migrations), default=current)
+    if current > latest:
+        raise sync.SyncError(
+            f"Схема базы версии {current} новее поддерживаемой версии {latest}."
+        )
+    for number, migration in migrations:
+        if number <= current:
+            continue
+        sql = migration.read_text(encoding="utf-8")
+        conn.executescript(
+            f"BEGIN;\\n{sql}\\nPRAGMA user_version = {number};\\nCOMMIT;"
+        )
+        current = number
+
+
 def shared_snapshot(source: Path, dest: Path) -> tuple[str, int]:
-    """Create and verify a SQLite snapshot containing only shared records."""
+    """Create a schema-normalized SQLite snapshot containing only shared records."""
     sync.snapshot(source, dest)
     try:
         with contextlib.closing(sqlite3.connect(dest)) as conn:
+            _upgrade_schema(conn)
             removed = _strip_local_only(conn)
             conn.commit()
             free_pages = conn.execute("PRAGMA freelist_count").fetchone()[0]
