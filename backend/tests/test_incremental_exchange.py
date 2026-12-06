@@ -4,6 +4,7 @@ import pytest
 
 from lifegraph import db
 from lifegraph.config import Config
+from lifegraph import incremental_admin as admin
 from lifegraph import incremental_engine as engine
 from lifegraph import incremental_exchange as exchange
 from lifegraph import incremental_protocol as protocol
@@ -110,3 +111,27 @@ def test_ack_is_not_written_when_new_local_change_arrives_during_exchange(tmp_pa
     with pytest.raises(receiver.ReceiveError, match="неопубликованные изменения"):
         receiver.acknowledge_receive(target, cloud, PASSWORD)
     assert protocol.read_log(cloud, PASSWORD).last_frame_type == "EVENT_BATCH"
+
+
+
+def test_full_exchange_automatically_adopts_compacted_checkpoint(tmp_path):
+    pc1 = make_db(tmp_path / "pc1")
+    pc2 = make_db(tmp_path / "pc2")
+    cloud = tmp_path / "cloud" / "lifegraph.lgrsync"
+    engine.initialize_log(pc1, cloud, PASSWORD, device_id="pc1")
+    exchange.exchange(pc2, cloud, PASSWORD)
+
+    add_node(pc1, "shared", "Shared")
+    exchange.exchange(pc1, cloud, PASSWORD)
+    exchange.exchange(pc2, cloud, PASSWORD)
+
+    compacted = admin.compact_log(pc1, cloud, PASSWORD)
+    result = exchange.exchange(pc2, cloud, PASSWORD)
+
+    assert result["registered_now"] is False
+    assert title(pc2, "shared") == "Shared"
+    with db.reader(pc2) as conn:
+        row = conn.execute(
+            "SELECT value FROM sync_v2_receipts WHERE key='file_id'"
+        ).fetchone()
+    assert row[0] == compacted["new_file_id"]
