@@ -481,9 +481,26 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
         final_hash, _ = _materialize(log, final_remote_state)
         local_final_hash, _ = sync_payload.shared_fingerprint(cfg.db_path)
         if local_final_hash != final_hash:
+            differences = single_sync.database_difference_summary(
+                final_remote_state, cfg.db_path
+            )
+            with contextlib.closing(sqlite3.connect(final_remote_state)) as remote_db, \
+                 contextlib.closing(sqlite3.connect(cfg.db_path)) as local_db:
+                remote_sequence = remote_db.execute(
+                    "SELECT name, seq FROM sqlite_sequence ORDER BY name"
+                ).fetchall()
+                local_sequence = local_db.execute(
+                    "SELECT name, seq FROM sqlite_sequence ORDER BY name"
+                ).fetchall()
+            if remote_sequence != local_sequence:
+                differences.append("sqlite_sequence: различаются счётчики AUTOINCREMENT")
+            detail = "; ".join(differences) if differences else (
+                "расхождение внутренних счётчиков или структуры SQLite"
+            )
             raise sync.SyncError(
                 "После обмена локальная база не совпала с итоговым облачным состоянием. "
-                "Локальная версия сохранена; статус связи не обновлён."
+                "Локальная версия сохранена; статус связи не обновлён. "
+                "Диагностика: " + detail
             )
         if log_file.digest(path) != log["stamp"]:
             raise sync.SyncError(
