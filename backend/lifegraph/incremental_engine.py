@@ -235,13 +235,10 @@ def publish_pending(
         if device_row is None or not device_row["value"]:
             raise ExchangeError("Локальное устройство ещё не зарегистрировано в журнале.")
         device_id = str(device_row["value"])
-        registrations = [
-            frame for frame in state.frames[1:]
-            if frame.get("type") == "DEVICE_REGISTER"
-            and frame.get("device_id") == device_id
-        ]
-        if len(registrations) != 1:
-            raise ExchangeError("В облачном журнале отсутствует однозначная регистрация устройства.")
+        reduced_state = incremental_state.reduce_frames(state.frames)
+        device_state = reduced_state.devices.get(device_id)
+        if device_state is None or device_state.retired:
+            raise ExchangeError("Локальное устройство не зарегистрировано или отключено в облачном журнале.")
         local_file_id = conn.execute(
             "SELECT value FROM sync_v2_receipts WHERE key='file_id'"
         ).fetchone()

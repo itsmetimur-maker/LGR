@@ -70,13 +70,24 @@ def register_device(
         conn.execute("PRAGMA foreign_keys=ON")
         device_id = journal.ensure_metadata(conn)
         journal.install_tracking(conn)
-        registrations = [
-            frame for frame in state.frames[1:]
-            if frame.get("type") == "DEVICE_REGISTER"
-            and frame.get("device_id") == device_id
-        ]
-        if len(registrations) > 1:
-            raise ReceiveError("В облачном журнале обнаружены повторные регистрации устройства.")
+        reduced_state = incremental_state.reduce_frames(state.frames)
+        device_state = reduced_state.devices.get(device_id)
+        if device_state is not None:
+            if device_state.retired:
+                raise ReceiveError("Локальное устройство отключено в облачном журнале.")
+            if (
+                existing_file != state.file_id
+                or existing_checkpoint != checkpoint["shared_fingerprint"]
+                or existing_device != device_id
+            ):
+                raise ReceiveError("Локальная регистрация устройства не завершена.")
+            return {
+                "device_id": device_id,
+                "file_id": state.file_id,
+                "checkpoint_shared_fingerprint": checkpoint["shared_fingerprint"],
+                "local_row_counts": None,
+                "already_registered": True,
+            }
 
         existing_file = _receipt(conn, "file_id")
         existing_checkpoint = _receipt(conn, "checkpoint_shared_fingerprint")
@@ -87,32 +98,6 @@ def register_device(
             or existing_device != device_id
         ):
             raise ReceiveError("Устройство уже связано с другим облачным журналом.")
-
-        if registrations:
-            # The canonical state reducer has already validated this frame and
-            # its original base vector against the log at registration time.
-            conn.execute(
-                "INSERT OR REPLACE INTO sync_v2_receipts(key,value) VALUES('file_id',?)",
-                (state.file_id,),
-            )
-            conn.execute(
-                "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
-                "VALUES('checkpoint_shared_fingerprint',?)",
-                (checkpoint["shared_fingerprint"],),
-            )
-            conn.execute(
-                "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
-                "VALUES('registered_device_id',?)",
-                (device_id,),
-            )
-            conn.commit()
-            return {
-                "device_id": device_id,
-                "file_id": state.file_id,
-                "checkpoint_shared_fingerprint": checkpoint["shared_fingerprint"],
-                "local_row_counts": None,
-                "already_registered": True,
-            }
 
         if current_vector != checkpoint["vector"]:
             raise ReceiveError(
@@ -516,6 +501,9 @@ def acknowledge_receive(
 
     ack_vector = {key: int(value) for key, value in sorted(vector.items())}
     reduced = incremental_state.reduce_frames(state.frames)
+    device_state = reduced.devices.get(device_id)
+    if device_state is None or device_state.retired:
+        raise ReceiveError("Локальное устройство не зарегистрировано или отключено.")
     if reduced.ack_vectors.get(device_id, {}) == ack_vector:
         with sqlite3.connect(cfg.db_path, timeout=10) as conn:
             conn.execute(
