@@ -322,7 +322,11 @@ def test_compaction_threshold_ignores_large_checkpoint_without_delta_frames(tmp_
     state = incremental_log.log_state(log)
 
     # Model a large base checkpoint; there is no appended change history yet.
-    log["size"] = len(incremental_log.MAGIC) + 16 + 8 + len(log["frames"][0]["raw"]) + 40 * 1024 * 1024
+    log["frames"][0]["raw"] = log["frames"][0]["raw"] + b"x" * (40 * 1024 * 1024)
+    log["size"] = (
+        len(incremental_log.MAGIC) + 16 + incremental_log.FRAME_LENGTH_SIZE
+        + len(log["frames"][0]["raw"])
+    )
     assert not incremental_log.needs_compaction(
         log, state, max_bytes=16 * 1024 * 1024, max_events=1000, max_age_days=365
     )
