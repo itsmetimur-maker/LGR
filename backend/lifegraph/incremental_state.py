@@ -430,6 +430,7 @@ def can_compact(state: SyncState) -> bool:
 
 def can_cleanup_legacy(state: SyncState) -> bool:
     return (
-        len(state.devices) >= state.required_device_count
+        state.legacy_cleanup_manifest is not None
+        and len(state.devices) >= state.required_device_count
         and all_devices_acknowledged(state)
     )
