@@ -7,6 +7,7 @@ from lifegraph import db, cloud_sync as sync
 from lifegraph.config import Config
 from lifegraph.sync_payload import (
     LOCAL_ONLY_TABLES,
+    database_equal,
     restore_preserving_local_tables,
     shared_fingerprint,
     shared_snapshot,
@@ -220,3 +221,28 @@ def test_restore_preserves_local_sync_event_autoincrement_cursor(tmp_path):
         ).fetchone()[0]
         assert new_event == 91
         assert new_event > int(cursor)
+
+
+def test_database_equal_ignores_row_insertion_order(tmp_path):
+    devices = [Config(tmp_path / "first"), Config(tmp_path / "second")]
+    for cfg in devices:
+        db.migrate(cfg)
+
+    rows = [
+        [("2026-12-01", "First entry", 1), ("2026-12-02", "Second entry", 2)],
+        [("2026-12-02", "Second entry", 2), ("2026-12-01", "First entry", 1)],
+    ]
+    for cfg, entries in zip(devices, rows):
+        with db.session(cfg) as conn:
+            conn.executemany(
+                "INSERT INTO journal(date, text, t) VALUES (?, ?, ?)",
+                entries,
+            )
+
+    first, second = tmp_path / "first-shared.db", tmp_path / "second-shared.db"
+    shared_snapshot(devices[0].db_path, first)
+    shared_snapshot(devices[1].db_path, second)
+
+    # The legacy dump hash can vary with SQLite's physical row traversal order.
+    # The semantic comparison must still recognize the identical shared data.
+    assert database_equal(first, second)
