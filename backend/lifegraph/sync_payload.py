@@ -16,6 +16,9 @@ from . import cloud_sync as sync, db
 # Extracted book/document text, source metadata, and derived vector indexes can
 # be large and are intentionally not exchanged between computers.
 LOCAL_ONLY_TABLES = (
+    # Audit rows use a device-local AUTOINCREMENT key. Syncing those IDs
+    # independently would create false conflicts between computers.
+    "change_log",
     "kb_docs",
     "kb_source_metadata",
     "kb_chunks",
