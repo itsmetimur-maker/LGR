@@ -170,7 +170,7 @@ def append_frame(path: Path, log: dict, kind: str, payload: bytes, metadata: dic
     if hashlib.sha256(old).hexdigest() != log["stamp"]:
         raise sync.SyncError("Общий файл изменился во время добавления. Повторите синхронизацию.")
     sync.atomic_bytes(path, old + encoded, replace=True)
-    return {"id": meta["id"], "hash": hashlib.sha256(encoded).hexdigest(),
+    return {"id": meta["id"], "hash": hashlib.sha256(encoded[FRAME_LENGTH_SIZE:]).hexdigest(),
             "size": path.stat().st_size, "metadata": meta}
 
 
@@ -196,7 +196,7 @@ def checkpoint_to_db(log: dict, dest: Path) -> tuple[str, int]:
     meta = frame["meta"]
     if meta.get("kind") != "checkpoint":
         raise sync.SyncError("Первый кадр не является контрольной копией.")
-    dest.write_bytes(zlib.decompress(frame["payload"]))
+    dest.write_bytes(frame["payload"])
     logical, schema = sync.fingerprint(dest)
     if logical != meta.get("logicalHash") or schema != meta.get("schema"):
         dest.unlink(missing_ok=True)
