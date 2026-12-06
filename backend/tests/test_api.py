@@ -524,7 +524,8 @@ def test_categorized_records_with_node_links(client):
 
 # ------------------------------------------------------------- полный JSON-бэкап финансов
 def test_export_import_roundtrip_includes_complete_finance_ledger(client, cfg):
-    graph = make_graph(3)
+    # make_graph always creates eight spheres; use enough nodes to also create goals.
+    graph = make_graph(20)
     client.post("/api/sync", json={
         "nodes": {"upsert": graph["nodes"]},
         "edges": {"upsert": graph["edges"]},
