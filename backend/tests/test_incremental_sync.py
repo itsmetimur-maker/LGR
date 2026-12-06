@@ -469,3 +469,64 @@ def test_checkpoint_serializes_cleanup_manifest_and_roundtrips_it(tmp_path):
     )
     loaded = incremental_log.read_log(path, PASSWORD)
     assert loaded["frames"][0]["meta"]["cleanupFiles"] == manifest
+
+
+def _compact_current_history(home, folder, password, tmp_path):
+    log = incremental_log.read_log(folder / "lifegraph.lgrsync", password)
+    state = incremental_log.log_state(log)
+    assert incremental_log.all_devices_acknowledged(state)
+    source = tmp_path / "compact-source.db"
+    shared = tmp_path / "compact-shared.db"
+    incremental_sync._materialize(log, source)
+    sync_payload.shared_snapshot(source, shared)
+    actor = incremental_sync._identity(home)[0]
+    incremental_log.compact_log(
+        folder / "lifegraph.lgrsync", log, state, shared,
+        password, "home", actor,
+    )
+
+
+def test_registered_device_can_publish_local_events_after_checkpoint_compaction(tmp_path):
+    home, work, folder, path = prepare_pair(tmp_path)
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+    _compact_current_history(home, folder, PASSWORD, tmp_path)
+
+    add_node(work, "after-compact", "Local edit after compaction")
+    result = incremental_sync.exchange(work, folder, PASSWORD, "work")
+    assert "отправлено событий" in result.casefold()
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+    assert "after-compact" in {
+        row[0] for row in db.reader(home).__enter__().execute("SELECT id FROM nodes")
+    }
+
+
+def test_registered_device_refuses_stale_backup_after_compaction(tmp_path):
+    from lifegraph import cloud_sync as sync
+
+    home, work, folder, path = prepare_pair(tmp_path)
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+
+    stale_backup = tmp_path / "home-before-remote-update.db"
+    sync.snapshot(home.db_path, stale_backup)
+
+    add_node(home, "remote-checkpoint-edit", "Remote checkpoint edit")
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+    _compact_current_history(home, folder, PASSWORD, tmp_path)
+
+    # Simulate restoring an older full SQLite backup after the cloud has safely
+    # compacted the event history. It must not be silently treated as up to date.
+    sync.snapshot(stale_backup, home.db_path)
+    try:
+        incremental_sync.exchange(home, folder, PASSWORD, "home")
+    except Exception as exc:
+        assert "Откат" in str(exc) or "checkpoint" in str(exc).casefold()
+    else:
+        raise AssertionError("A stale local database must be rejected after compaction")
+    with db.reader(home) as conn:
+        assert conn.execute(
+            "SELECT 1 FROM nodes WHERE id='remote-checkpoint-edit'"
+        ).fetchone() is None
