@@ -70,6 +70,8 @@ def ensure_tracking(conn: sqlite3.Connection) -> str:
                 continue
             pk = ["__rowid__"]
         columns = [row[1] for row in info]
+        if any("BLOB" in str(row[2]).upper() for row in info):
+            continue
         if len(columns) > 60:
             # Stay under SQLite's function-argument limit for json_object().
             continue
