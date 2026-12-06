@@ -157,3 +157,32 @@ def test_verified_frames_can_be_streamed_without_collecting_them(tmp_path):
     assert state.last_frame_type == "EVENT_BATCH"
     assert state.last_frame_hash == protocol.hash_payload(event_batch())
     assert observed == [checkpoint(), event_batch()]
+
+
+def test_read_log_exposes_exact_hash_before_each_frame(tmp_path):
+    path = tmp_path / "lifegraph.lgrsync"
+    first = protocol.create_log(path, PASSWORD, checkpoint())
+    second = protocol.append_frame(
+        path, PASSWORD, event_batch(), expected_file_hash=first.file_hash
+    )
+    third = protocol.append_frame(
+        path,
+        PASSWORD,
+        {
+            "type": "ACK",
+            "device_id": "device-a",
+            "vector": {"device-a": 1},
+            "shared_fingerprint": "a" * 64,
+            "observed_file_hash": second.file_hash,
+        },
+        expected_file_hash=second.file_hash,
+    )
+
+    loaded = protocol.read_log(path, PASSWORD, include_frames=True)
+
+    assert loaded.frame_prefix_file_hashes == (
+        first.file_hash,
+        first.file_hash,
+        second.file_hash,
+    )
+    assert loaded.file_hash == third.file_hash
