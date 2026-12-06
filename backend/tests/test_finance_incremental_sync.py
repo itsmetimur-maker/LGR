@@ -55,7 +55,9 @@ def _prepare_pair(tmp_path: Path):
     folder.mkdir()
     for cfg in (home, work):
         db.migrate(cfg)
-    _insert_finance_baseline(home)
+        # Both devices begin from the same verified shared checkpoint. The
+        # test then exercises finance-only row deltas after the second device joins.
+        _insert_finance_baseline(cfg)
 
     actor, cursor, _ = incremental_sync._identity(home)
     checkpoint = tmp_path / "finance-checkpoint.db"
