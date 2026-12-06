@@ -297,6 +297,15 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
             log = log_file.read_log(path, password)
             state = log_file.log_state(log)
 
+        # Once the cloud file is a single verified checkpoint and all
+        # registered devices acknowledge its vector, this PC may also discard
+        # old local receipts even when another device performed the compaction.
+        if (len(log["frames"]) == 1
+                and log_file.all_devices_acknowledged(state)
+                and sync_payload.shared_fingerprint(cfg.db_path)[0] == remote_hash):
+            with db.session(cfg) as conn:
+                sync_journal.prune_compacted(conn, state["vector"])
+
         compacted = False
         if log_file.needs_compaction(log, state) and log_file.all_devices_acknowledged(state):
             compact_source = work / "compact-source.db"
