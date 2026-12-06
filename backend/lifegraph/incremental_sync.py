@@ -72,6 +72,54 @@ def _replay_local(cfg, batches: list[dict]) -> int:
     return applied
 
 
+def _expected_state_with_local_pending(cfg, remote_state: Path, actor: str,
+                                       remote_sequence: int, work: Path) -> tuple[str, int]:
+    """Compute remote checkpoint + only this device's not-yet-published events.
+
+    This proves that every local difference is represented by the durable row
+    journal. It also detects a database restored from an old backup after the
+    cloud history has already been compacted.
+    """
+    with db.reader(cfg) as conn:
+        batch = sync_journal.pending_batch(conn)
+    pending = [
+        event for event in batch["events"]
+        if int(event["seq"]) > int(remote_sequence)
+    ]
+    expected_sequence = int(remote_sequence) + 1
+    for event in pending:
+        if int(event["seq"]) != expected_sequence:
+            raise sync.SyncError(
+                "В локальном журнале обнаружен пропуск номера события. "
+                "Автоматическое слияние остановлено; исходные данные сохранены."
+            )
+        expected_sequence += 1
+
+    candidate = work / "remote-plus-local-pending.db"
+    sync.snapshot(remote_state, candidate)
+    try:
+        with contextlib.closing(sqlite3.connect(candidate)) as conn:
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA recursive_triggers=ON")
+            conn.execute("BEGIN")
+            if pending:
+                sync_journal.apply_batch(conn, actor, pending)
+            if conn.execute("PRAGMA foreign_key_check").fetchone():
+                raise sync.SyncError(
+                    "Локальные неопубликованные изменения нарушают связи SQLite."
+                )
+            conn.commit()
+        fingerprint, _ = sync_payload.shared_fingerprint(candidate)
+        return fingerprint, len(pending)
+    except (sqlite3.Error, ValueError, RuntimeError) as exc:
+        candidate.unlink(missing_ok=True)
+        if isinstance(exc, sync.SyncError):
+            raise
+        raise sync.SyncError(
+            f"Не удалось проверить локальные изменения относительно облачного checkpoint: {exc}"
+        ) from exc
+
+
 def _seed_applied_and_cursor(cfg, batches: list[dict], cursor: int) -> None:
     try:
         with db.session(cfg) as conn:
@@ -287,17 +335,17 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                     "Локальная отметка отправки опережает облачную историю. "
                     "Проверьте резервную копию устройства; автоматическая отправка остановлена."
                 )
+            covered = state["vector"].get(actor, 0)
             if local_hash == remote_hash:
                 # The shared rows may match even when this device has new local
                 # journal entries whose net effect is zero. Advance only through
-                # events already in the cloud; pending sequence numbers must be
-                # appended so the per-device vector remains contiguous.
-                _seed_applied_and_cursor(
-                    cfg, state["batches"], state["vector"].get(actor, 0)
-                )
+                # events already represented by the cloud state.
+                _seed_applied_and_cursor(cfg, state["batches"], covered)
             elif publish_only:
-                # A live server may publish its own pending events, but it must
-                # never apply another device's unseen rows to the open database.
+                # A live server may publish its own pending events, but must
+                # never apply remote rows to the open database. Prove that its
+                # complete local state is explained by the remote state plus its
+                # own pending event journal before appending anything.
                 acknowledged = state["acks"].get(actor, {})
                 unseen_remote = [
                     remote_actor for remote_actor, sequence in state["vector"].items()
@@ -308,23 +356,30 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                         "В облаке есть изменения с другого компьютера. "
                         "Получение отложено до следующего запуска LGR; текущая база не изменена."
                     )
-                covered = state["vector"].get(actor, 0)
-                if covered > last_exported:
-                    _seed_applied_and_cursor(cfg, state["batches"], covered)
-                with db.reader(cfg) as conn:
-                    pending = sync_journal.pending_batch(conn)
-                if not pending["events"]:
+                expected_hash, pending_count = _expected_state_with_local_pending(
+                    cfg, remote_state, actor, covered, work
+                )
+                if expected_hash != local_hash or pending_count == 0:
                     raise sync.SyncError(
-                        "Локальная база отличается от облака, но новых событий журнала нет. "
+                        "Состояние открытой базы не соответствует облаку и локальному журналу. "
                         "Фоновая отправка остановлена; выполните обычную синхронизацию при закрытом LGR."
                     )
+                if covered > last_exported:
+                    _seed_applied_and_cursor(cfg, state["batches"], covered)
             else:
                 received = _replay_local(cfg, state["batches"])
-                # Repair a local receipt if a previous run appended its own frame
-                # but stopped before advancing last_exported_seq.
-                covered = state["vector"].get(actor, 0)
-                if covered > last_exported:
-                    _set_export_cursor(cfg, covered)
+                local_after_remote, _ = sync_payload.shared_fingerprint(cfg.db_path)
+                expected_hash, _ = _expected_state_with_local_pending(
+                    cfg, remote_state, actor, covered, work
+                )
+                if local_after_remote != expected_hash:
+                    raise sync.SyncError(
+                        "Локальная база не совпадает с облачным checkpoint и собственными "
+                        "неопубликованными изменениями. Возможен откат из старой резервной копии "
+                        "или изменение вне журнала. Обмен остановлен без перезаписи данных."
+                    )
+                # Only after proving convergence do we advance the local receipt.
+                _seed_applied_and_cursor(cfg, state["batches"], covered)
             register_cursor = None
 
         # A first-time device registers only after its shared data has been
