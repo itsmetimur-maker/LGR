@@ -571,3 +571,24 @@ def test_lost_append_readback_does_not_advance_local_event_cursor(tmp_path, monk
         ).fetchone()[0]
     assert pending >= 1
     assert last_exported == exported_before
+
+
+def test_incremental_exchange_updates_local_linked_version_receipt(tmp_path):
+    from lifegraph import cloud_sync as sync
+
+    home, work, folder, path = prepare_pair(tmp_path)
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+    add_node(home, "receipt-update", "Update displayed linked version")
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+
+    log = incremental_log.read_log(path, PASSWORD)
+    state = incremental_log.log_state(log)
+    materialized = tmp_path / "receipt-state.db"
+    logical_hash, _ = incremental_sync._materialize(log, materialized)
+    receipt = sync.read_json(sync.baseline_path(home))
+    assert receipt["incremental"] is True
+    assert receipt["single"] is True
+    assert receipt["id"] == log["frames"][-1]["meta"]["id"]
+    assert receipt["hash"] == logical_hash
+    assert receipt["vector"] == state["vector"]
