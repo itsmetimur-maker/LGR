@@ -18,6 +18,7 @@ from . import incremental_apply
 from . import incremental_journal as journal
 from . import incremental_protocol as protocol
 from . import incremental_snapshot as snapshot
+from . import incremental_state
 from .config import Config
 from .incremental_lock import locked_sync
 
@@ -30,17 +31,10 @@ def _checkpoint_from_log(state: protocol.LogState) -> dict[str, Any]:
     if not state.frames:
         raise ExchangeError("Для обмена требуется полностью проверенная контрольная точка.")
     checkpoint = state.frames[0]
-    required = {
-        "type", "created_utc", "schema_version", "schema_fingerprint",
-        "shared_fingerprint", "row_counts", "snapshot_sha256", "snapshot_b64",
-        "vector",
-    }
-    if not isinstance(checkpoint, dict) or set(checkpoint) != required:
-        raise ExchangeError("Структура облачной контрольной точки не соответствует протоколу.")
-    if checkpoint.get("type") != "CHECKPOINT":
-        raise ExchangeError("Первый кадр файла не является контрольной точкой.")
-    if not isinstance(checkpoint.get("vector"), dict):
-        raise ExchangeError("В контрольной точке отсутствует вектор событий.")
+    try:
+        incremental_state.reduce_frames([checkpoint])
+    except incremental_state.StateError as exc:
+        raise ExchangeError(str(exc)) from exc
     return checkpoint
 
 
@@ -82,6 +76,7 @@ def initialize_log(
     password: str,
     *,
     device_id: str | None = None,
+    device_label: str = "Основной компьютер",
 ) -> protocol.LogState:
     """Create the first encrypted log from the current shared DB; never overwrite."""
     log_path = Path(log_path)
@@ -123,33 +118,20 @@ def initialize_log(
         checkpoint_path = Path(temp_dir) / "shared.db"
         info = snapshot.build_shared_snapshot(cfg.db_path, checkpoint_path)
         raw = checkpoint_path.read_bytes()
-        checkpoint = {
-            "type": "CHECKPOINT",
-            "created_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "schema_version": info.schema_version,
-            "schema_fingerprint": info.schema_fingerprint,
-            "shared_fingerprint": info.shared_fingerprint,
-            "row_counts": info.row_counts,
-            "snapshot_sha256": hashlib.sha256(raw).hexdigest(),
-            "snapshot_b64": base64.b64encode(raw).decode("ascii"),
-            "vector": {local_device: max_sequence},
-        }
+        checkpoint = incremental_state.checkpoint_payload(
+            checkpoint_path,
+            schema_version=info.schema_version,
+            schema_fingerprint=info.schema_fingerprint,
+            shared_fingerprint=info.shared_fingerprint,
+            row_counts=info.row_counts,
+            device_id=local_device,
+            device_label=device_label,
+            registered_utc=dt.datetime.now(dt.timezone.utc).isoformat(),
+            required_device_count=2,
+            vector={local_device: max_sequence} if max_sequence else {},
+        )
         try:
             state = protocol.create_log(log_path, password, checkpoint)
-            registration = {
-                "type": "DEVICE_REGISTER",
-                "device_id": local_device,
-                "registered_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
-                "checkpoint_file_id": state.file_id,
-                "checkpoint_shared_fingerprint": info.shared_fingerprint,
-                "base_vector": checkpoint["vector"],
-            }
-            state = protocol.append_frame(
-                log_path,
-                password,
-                registration,
-                expected_file_hash=state.file_hash,
-            )
             with sqlite3.connect(cfg.db_path, timeout=10) as local:
                 local.execute(
                     "INSERT OR REPLACE INTO sync_v2_receipts(key,value) VALUES('file_id',?)",
@@ -172,135 +154,26 @@ def initialize_log(
                 )
                 local.commit()
             return state
-        except protocol.ProtocolError as exc:
+        except (protocol.ProtocolError, incremental_state.StateError) as exc:
             raise ExchangeError(str(exc)) from exc
 
 
 def _validated_event_index(
     state: protocol.LogState,
     checkpoint: dict[str, Any],
-    *,
-    allow_missing_registrations: set[str] | None = None,
 ) -> tuple[dict[tuple[str, int], str], dict[str, int]]:
-    checkpoint_vector = checkpoint["vector"]
-    if not isinstance(checkpoint_vector, dict):
-        raise ExchangeError("Вектор контрольной точки имеет неверный формат.")
-    last_by_device: dict[str, int] = {}
-    for device, sequence in checkpoint_vector.items():
-        if (
-            not isinstance(device, str) or not device
-            or type(sequence) is not int or sequence < 0
-        ):
-            raise ExchangeError("Вектор контрольной точки содержит некорректные значения.")
-        last_by_device[device] = sequence
-
-    registered: set[str] = set()
-    retired: set[str] = set()
+    try:
+        reduced = incremental_state.reduce_frames(state.frames)
+    except incremental_state.StateError as exc:
+        raise ExchangeError(str(exc)) from exc
     event_hashes: dict[tuple[str, int], str] = {}
-    register_keys = {
-        "type", "device_id", "registered_utc", "checkpoint_file_id",
-        "checkpoint_shared_fingerprint", "base_vector",
-    }
-    ack_keys = {
-        "type", "device_id", "vector", "shared_fingerprint", "observed_file_hash",
-    }
-    retire_keys = {"type", "device_id", "retired_by", "retired_utc"}
-
     for frame in state.frames[1:]:
-        frame_type = frame.get("type")
-        if frame_type == "DEVICE_REGISTER":
-            if set(frame) != register_keys:
-                raise ExchangeError("Некорректная структура регистрации устройства.")
-            device = frame["device_id"]
-            if not isinstance(device, str) or not device or device in registered:
-                raise ExchangeError("Устройство зарегистрировано повторно или с неверным ID.")
-            if (
-                frame["checkpoint_file_id"] != state.file_id
-                or frame["checkpoint_shared_fingerprint"] != checkpoint["shared_fingerprint"]
-                or frame["base_vector"] != checkpoint_vector
-                or not isinstance(frame["registered_utc"], str)
-            ):
-                raise ExchangeError("Регистрация устройства ссылается на другую контрольную точку.")
-            registered.add(device)
-            continue
-
-        if frame_type == "EVENT_BATCH":
-            required = {
-                "type", "device_id", "sequence", "transaction_id", "created_utc", "changes"
-            }
-            if set(frame) != required:
-                raise ExchangeError("Некорректная структура транзакции в облачном журнале.")
-            device = frame["device_id"]
-            sequence = frame["sequence"]
-            if (
-                not isinstance(device, str) or not device or device not in registered
-                or device in retired or type(sequence) is not int or sequence < 1
-                or not isinstance(frame["transaction_id"], str)
-                or not frame["transaction_id"]
-                or not isinstance(frame["created_utc"], str)
-                or not isinstance(frame["changes"], list) or not frame["changes"]
-            ):
-                raise ExchangeError("Транзакция ссылается на незарегистрированное устройство или имеет неверные поля.")
-            digest = incremental_apply.event_hash(frame)
-            key = (device, sequence)
+        if frame.get("type") == "EVENT_BATCH":
+            key = (str(frame["device_id"]), int(frame["sequence"]))
             if key in event_hashes:
                 raise ExchangeError("Облачный журнал содержит повторный номер события устройства.")
-            expected = last_by_device.get(device, 0) + 1
-            if sequence != expected:
-                raise ExchangeError(
-                    f"Разрыв последовательности событий устройства {device}: ожидалось {expected}, получено {sequence}."
-                )
-            event_hashes[key] = digest
-            last_by_device[device] = sequence
-            continue
-
-        if frame_type == "ACK":
-            if set(frame) != ack_keys:
-                raise ExchangeError("Некорректная структура подтверждения устройства.")
-            device = frame["device_id"]
-            vector = frame["vector"]
-            if (
-                not isinstance(device, str) or device not in registered or device in retired
-                or not isinstance(vector, dict)
-                or not isinstance(frame["shared_fingerprint"], str)
-                or len(frame["shared_fingerprint"]) != 64
-                or not isinstance(frame["observed_file_hash"], str)
-                or len(frame["observed_file_hash"]) != 64
-            ):
-                raise ExchangeError("Подтверждение устройства содержит неверные поля.")
-            for actor, sequence in vector.items():
-                if (
-                    not isinstance(actor, str) or actor not in last_by_device
-                    or type(sequence) is not int or sequence < 0
-                    or sequence > last_by_device[actor]
-                ):
-                    raise ExchangeError("Подтверждение содержит вектор событий, которых ещё нет в журнале.")
-            continue
-
-        if frame_type == "DEVICE_RETIRE":
-            if set(frame) != retire_keys:
-                raise ExchangeError("Некорректная структура исключения устройства.")
-            device = frame["device_id"]
-            retired_by = frame["retired_by"]
-            if (
-                not isinstance(device, str) or device not in registered or device in retired
-                or not isinstance(retired_by, str) or retired_by not in registered
-                or not isinstance(frame["retired_utc"], str)
-            ):
-                raise ExchangeError("Некорректная операция исключения устройства.")
-            retired.add(device)
-            continue
-
-        raise ExchangeError("Тип кадра пока не поддерживается механизмом обмена.")
-
-    allowed_missing = allow_missing_registrations or set()
-    missing_registrations = set(checkpoint_vector) - registered - allowed_missing
-    if missing_registrations:
-        raise ExchangeError(
-            "В облачном журнале отсутствует регистрация устройств контрольной точки: "
-            + ", ".join(sorted(missing_registrations))
-        )
-    return event_hashes, last_by_device
+            event_hashes[key] = incremental_apply.event_hash(frame)
+    return event_hashes, dict(reduced.vector)
 
 
 def _mark_batch_published(

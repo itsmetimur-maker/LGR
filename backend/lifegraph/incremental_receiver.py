@@ -20,6 +20,7 @@ from . import incremental_engine
 from . import incremental_journal as journal
 from . import incremental_protocol as protocol
 from . import incremental_snapshot as snapshot
+from . import incremental_state
 from . import incremental_schema as schema
 from .config import Config
 from .incremental_lock import locked_sync
@@ -53,8 +54,10 @@ def register_device(
     cfg: Config,
     log_path: Path,
     password: str,
+    *,
+    device_label: str = "Дополнительный компьютер",
 ) -> dict[str, Any]:
-    """Register an existing local DB only when it exactly matches the checkpoint."""
+    """Register an existing local DB only when it matches the current log state."""
     try:
         state = protocol.read_log(log_path, password, include_frames=True)
         checkpoint = incremental_engine._checkpoint_from_log(state)
@@ -66,9 +69,12 @@ def register_device(
         conn.execute("PRAGMA foreign_keys=ON")
         device_id = journal.ensure_metadata(conn)
         journal.install_tracking(conn)
-        incremental_engine._validated_event_index(
-            state, checkpoint, allow_missing_registrations={device_id}
-        )
+        _, current_vector = incremental_engine._validated_event_index(state, checkpoint)
+        if current_vector != checkpoint["vector"]:
+            raise ReceiveError(
+                "В журнале уже есть изменения после контрольной точки. "
+                "Сначала требуется применить их на этом компьютере; регистрация пока остановлена."
+            )
         local_hash, local_counts = snapshot.shared_fingerprint(conn)
         if (
             local_hash != checkpoint["shared_fingerprint"]
@@ -119,10 +125,9 @@ def register_device(
         registration = {
             "type": "DEVICE_REGISTER",
             "device_id": device_id,
+            "label": device_label.strip(),
             "registered_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "checkpoint_file_id": state.file_id,
-            "checkpoint_shared_fingerprint": checkpoint["shared_fingerprint"],
-            "base_vector": checkpoint["vector"],
+            "base_vector": current_vector,
         }
         try:
             state = protocol.append_frame(
@@ -482,32 +487,28 @@ def acknowledge_receive(
                 )
 
     vector_payload = {key: int(value) for key, value in sorted(vector.items())}
-    for frame in state.frames[1:]:
-        if frame.get("type") == "ACK" and (
-            frame.get("device_id") == device_id
-            and frame.get("vector") == vector_payload
-            and frame.get("shared_fingerprint") == local_hash
-        ):
-            with sqlite3.connect(cfg.db_path, timeout=10) as conn:
-                conn.execute(
-                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
-                    "VALUES('last_ack_file_hash',?)",
-                    (state.file_hash,),
-                )
-                conn.commit()
-            return {
-                "appended": False,
-                "device_id": device_id,
-                "vector": vector_payload,
-                "file_hash": state.file_hash,
-            }
+    ack_vector = {key: int(value) for key, value in sorted(vector.items())}
+    reduced = incremental_state.reduce_frames(state.frames)
+    if reduced.ack_vectors.get(device_id, {}) == ack_vector:
+        with sqlite3.connect(cfg.db_path, timeout=10) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                "VALUES('last_ack_file_hash',?)",
+                (state.file_hash,),
+            )
+            conn.commit()
+        return {
+            "appended": False,
+            "device_id": device_id,
+            "vector": ack_vector,
+            "file_hash": state.file_hash,
+        }
 
     ack = {
         "type": "ACK",
         "device_id": device_id,
-        "vector": vector_payload,
-        "shared_fingerprint": local_hash,
-        "observed_file_hash": state.file_hash,
+        "ack_vector": ack_vector,
+        "ack_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
     try:
         updated = protocol.append_frame(
@@ -526,6 +527,7 @@ def acknowledge_receive(
             (updated.file_hash,),
         )
         conn.commit()
+
 
     return {
         "appended": True,

@@ -113,6 +113,7 @@ def checkpoint_payload(
     registered_utc: str,
     required_device_count: int = 2,
     legacy_cleanup_files: list[dict[str, str]] | None = None,
+    vector: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Build the first CHECKPOINT frame from an already verified shared snapshot."""
     snapshot_path = Path(snapshot_path)
@@ -142,6 +143,9 @@ def checkpoint_payload(
     manifest = None
     if legacy_cleanup_files is not None:
         manifest = _validate_manifest({"files": legacy_cleanup_files}, required_device_count)
+    checkpoint_vector = validate_vector(vector or {})
+    if any(source not in {device_id} for source in checkpoint_vector):
+        raise StateError("Начальная контрольная точка может содержать только вектор первого устройства.")
 
     return {
         "type": "CHECKPOINT",
@@ -149,7 +153,7 @@ def checkpoint_payload(
         "schema_fingerprint": schema_fingerprint,
         "shared_fingerprint": shared_fingerprint,
         "row_counts": dict(sorted(row_counts.items())),
-        "vector": {},
+        "vector": checkpoint_vector,
         "snapshot_sha256": snapshot_hash,
         "snapshot_b64": base64.b64encode(raw_snapshot).decode("ascii"),
         "devices": [{
@@ -158,7 +162,7 @@ def checkpoint_payload(
             "registered_utc": registered_utc,
             "retired": False,
         }],
-        "ack_vectors": {device_id: {}},
+        "ack_vectors": {device_id: dict(checkpoint_vector)},
         "required_device_count": required_device_count,
         "legacy_cleanup_manifest": manifest,
     }
