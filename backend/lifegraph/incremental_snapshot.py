@@ -139,6 +139,12 @@ def inspect_shared_snapshot(path: Path) -> SnapshotInfo:
             raise SnapshotError(
                 "Контрольная точка содержит локальные таблицы: " + ", ".join(sorted(forbidden))
             )
+        triggers = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND (name LIKE 'lgr_sync_%' OR name LIKE 'sync_v2_%')"
+        ).fetchall()
+        if triggers:
+            raise SnapshotError("Контрольная точка содержит локальные триггеры синхронизации.")
         schema_hash, counts, shared_hash = _verify_connection(conn)
         version = int(conn.execute("PRAGMA user_version").fetchone()[0])
     except sqlite3.Error as exc:
@@ -188,7 +194,7 @@ def build_shared_snapshot(source_path: Path, destination_path: Path) -> Snapshot
             raise SnapshotError("Файл назначения появился во время создания; замена запрещена.")
         os.rename(temporary, destination_path)
         return inspect_shared_snapshot(destination_path)
-    except SnapshotError:
+    except (SnapshotError, schema.SchemaClassificationError):
         raise
     except (OSError, sqlite3.Error, ValueError) as exc:
         raise SnapshotError("Не удалось создать общую контрольную точку.") from exc

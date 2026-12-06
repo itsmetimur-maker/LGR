@@ -46,7 +46,9 @@ def test_checkpoint_contains_shared_rows_but_no_personal_or_sync_data(tmp_path):
         tables = schema.user_tables(conn)
         assert tables == set(schema.SHARED_TABLES)
         assert conn.execute("SELECT title FROM nodes WHERE id='shared-node'").fetchone()[0] == "Shared"
-        assert conn.execute("SELECT COUNT(*) FROM ai_messages").fetchone() if "ai_messages" in tables else True
+        assert "ai_messages" not in tables
+        assert "kb_docs" not in tables
+        assert "sync_v2_meta" not in tables
     finally:
         conn.close()
 
