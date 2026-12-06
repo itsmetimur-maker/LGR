@@ -25,7 +25,10 @@ MAX_ANCESTORS = 256
 RECORDS = {"inbox": ("id", "inbox_nodes", "inbox_id"),
            "discoveries": ("id", "discovery_nodes", "discovery_id"),
            "journal": ("date", "journal_nodes", "date")}
-SPECIAL = set(RECORDS) | {v[1] for v in RECORDS.values()} | {"checks", "change_log", "sqlite_sequence"}
+SPECIAL = set(RECORDS) | {v[1] for v in RECORDS.values()} | {
+    "checks", "change_log", "sqlite_sequence",
+    "sync_local_meta", "sync_events", "sync_applied",
+}
 MISSING = object()
 
 
