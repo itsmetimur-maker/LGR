@@ -20,6 +20,9 @@ LOCAL_ONLY_TABLES = (
     "kb_source_metadata",
     "kb_chunks",
     "ai_embeddings",
+    "sync_local_meta",
+    "sync_events",
+    "sync_applied",
 )
 
 
