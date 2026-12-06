@@ -144,3 +144,170 @@ def actor_id(conn: sqlite3.Connection) -> str:
     if not row:
         return ensure_tracking(conn)
     return row[0]
+
+
+def _event_hash(event: dict) -> str:
+    import json
+    encoded = json.dumps(event, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def pending_batch(conn: sqlite3.Connection) -> dict:
+    """Return local row changes not yet included in a cloud frame."""
+    import json
+    actor = actor_id(conn)
+    last = int(conn.execute(
+        "SELECT value FROM sync_local_meta WHERE key=?", (LAST_EXPORTED_KEY,)
+    ).fetchone()[0])
+    rows = conn.execute(
+        "SELECT seq, table_name, pk_json, before_json, after_json, created "
+        "FROM sync_events WHERE seq>? ORDER BY seq", (last,)
+    )
+    events = []
+    for row in rows:
+        event = {
+            "seq": row[0],
+            "table": row[1],
+            "key": json.loads(row[2]),
+            "before": json.loads(row[3]) if row[3] is not None else None,
+            "after": json.loads(row[4]) if row[4] is not None else None,
+            "created": row[5],
+        }
+        event["hash"] = _event_hash(event)
+        events.append(event)
+    return {"actor": actor, "from": last + 1, "to": events[-1]["seq"] if events else last, "events": events}
+
+
+def mark_published(conn: sqlite3.Connection, batch: dict) -> None:
+    """Mark a successfully appended local event batch as present in the cloud log."""
+    actor = batch["actor"]
+    if actor != actor_id(conn):
+        raise RuntimeError("The event batch belongs to another device.")
+    for event in batch.get("events", []):
+        digest = event.get("hash") or _event_hash({k: v for k, v in event.items() if k != "hash"})
+        existing = conn.execute(
+            "SELECT event_hash FROM sync_applied WHERE actor=? AND seq=?",
+            (actor, int(event["seq"])),
+        ).fetchone()
+        if existing and existing[0] != digest:
+            raise RuntimeError("A local event sequence was reused with different contents.")
+        conn.execute(
+            "INSERT OR IGNORE INTO sync_applied(actor,seq,event_hash) VALUES (?,?,?)",
+            (actor, int(event["seq"]), digest),
+        )
+    conn.execute(
+        "UPDATE sync_local_meta SET value=? WHERE key=?",
+        (str(int(batch.get("to", 0))), LAST_EXPORTED_KEY),
+    )
+
+
+def apply_batch(conn: sqlite3.Connection, actor: str, events: list[dict]) -> int:
+    """Apply one remote event batch transactionally inside the caller's DB transaction.
+
+    A row is changed only when its current image matches the event's before-image.
+    Repeated delivery is idempotent; a divergent row blocks the whole transaction.
+    """
+    import json
+
+    if not isinstance(actor, str) or not actor or len(actor) > 128:
+        raise ValueError("Invalid event actor.")
+    previous_suppression = conn.execute(
+        "SELECT value FROM sync_local_meta WHERE key=?", (SUPPRESS_KEY,)
+    ).fetchone()
+    if previous_suppression is None:
+        ensure_tracking(conn)
+        previous_suppression = ("0",)
+    conn.execute(
+        "UPDATE sync_local_meta SET value='1' WHERE key=?", (SUPPRESS_KEY,)
+    )
+    applied = 0
+    try:
+        for event in events:
+            seq = int(event["seq"])
+            if seq < 1:
+                raise ValueError("Invalid event sequence.")
+            digest = event.get("hash") or _event_hash({k: v for k, v in event.items() if k != "hash"})
+            prior = conn.execute(
+                "SELECT event_hash FROM sync_applied WHERE actor=? AND seq=?", (actor, seq)
+            ).fetchone()
+            if prior:
+                if prior[0] != digest:
+                    raise RuntimeError("A cloud event ID was reused with different contents.")
+                continue
+
+            table = event.get("table")
+            if not isinstance(table, str) or table in LOCAL_TABLES:
+                raise ValueError("Invalid synchronized table.")
+            table_row = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone()
+            if not table_row:
+                raise RuntimeError(f"Unknown synchronized table: {table}")
+            info = list(conn.execute(f"PRAGMA table_info({_quote(table)})"))
+            columns = [row[1] for row in info]
+            if any("BLOB" in str(row[2]).upper() for row in info):
+                raise RuntimeError(f"Unsupported BLOB table: {table}")
+            pk = [row[1] for row in sorted((x for x in info if x[5]), key=lambda x: x[5])]
+            key = event.get("key")
+            if not isinstance(key, dict):
+                raise ValueError("Invalid event key.")
+            if not pk:
+                if set(key) != {"__rowid__"}:
+                    raise ValueError("Invalid rowid event key.")
+                where = "rowid=?"
+                params = (key["__rowid__"],)
+            else:
+                if set(key) != set(pk):
+                    raise ValueError("Event primary key does not match the table.")
+                where = " AND ".join(_quote(name) + " IS ?" for name in pk)
+                params = tuple(key[name] for name in pk)
+
+            row = conn.execute(
+                "SELECT " + ", ".join(_quote(name) for name in columns) +
+                " FROM " + _quote(table) + " WHERE " + where, params
+            ).fetchone()
+            current = dict(zip(columns, row)) if row is not None else None
+            before, after = event.get("before"), event.get("after")
+            if before is not None and (not isinstance(before, dict) or set(before) != set(columns)):
+                raise ValueError("Invalid event before-image.")
+            if after is not None and (not isinstance(after, dict) or set(after) != set(columns)):
+                raise ValueError("Invalid event after-image.")
+
+            if current != before and current != after:
+                raise RuntimeError(f"Row conflict: {table} ({', '.join(pk) or 'rowid'}).")
+            if current != after:
+                if after is None:
+                    if current is not None:
+                        conn.execute(
+                            "DELETE FROM " + _quote(table) + " WHERE " + where, params
+                        )
+                elif current is None:
+                    insert_columns = list(columns)
+                    insert_values = [after[name] for name in columns]
+                    if not pk:
+                        insert_columns.insert(0, "rowid")
+                        insert_values.insert(0, key["__rowid__"])
+                    conn.execute(
+                        "INSERT INTO " + _quote(table) + " (" +
+                        ", ".join(_quote(name) for name in insert_columns) + ") VALUES (" +
+                        ", ".join("?" for _ in insert_columns) + ")",
+                        insert_values,
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE " + _quote(table) + " SET " +
+                        ", ".join(_quote(name) + "=?" for name in columns) +
+                        " WHERE " + where,
+                        tuple(after[name] for name in columns) + params,
+                    )
+            conn.execute(
+                "INSERT INTO sync_applied(actor,seq,event_hash) VALUES (?,?,?)",
+                (actor, seq, digest),
+            )
+            applied += 1
+    finally:
+        conn.execute(
+            "UPDATE sync_local_meta SET value=? WHERE key=?",
+            (previous_suppression[0], SUPPRESS_KEY),
+        )
+    return applied
