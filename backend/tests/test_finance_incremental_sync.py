@@ -39,7 +39,7 @@ def _insert_finance_baseline(cfg: Config) -> None:
         )
         conn.execute(
             "INSERT INTO finance_reconciliations(id,date,amount,included_ids,revision) "
-            "VALUES ('account-main','2026-12-01',98750,'[""operation-base""]','r1')"
+            "VALUES ('account-main','2026-12-01',98750,'[]','r1')"
         )
         conn.execute(
             "INSERT INTO finance_budgets(id,period,category_id,amount,revision) "
@@ -118,7 +118,7 @@ def test_finance_tables_sync_incrementally_in_both_directions(tmp_path):
         )
         conn.execute(
             "INSERT INTO finance_import_rows(id,source,row_number,raw,operation_id,reason) "
-            "VALUES ('import-new','bank.csv',3,'{""amount"":3500}','operation-new','')"
+            "VALUES ('import-new','bank.csv',3,'amount=3500','operation-new','')"
         )
         conn.execute(
             "UPDATE finance_budgets SET amount=?, revision=? WHERE id='budget-base'",
