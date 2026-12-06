@@ -206,3 +206,40 @@ def test_other_device_can_adopt_compaction_while_preserving_new_unpublished_loca
     result = incremental_exchange.exchange(target, log, PASSWORD)
     assert result["published_transactions"] == 1
     assert result["acknowledged"] is True
+
+
+def test_compaction_rejects_ack_bound_to_different_file_prefix(tmp_path):
+    source = make_db(tmp_path / "source")
+    target = make_db(tmp_path / "target")
+    log = tmp_path / "cloud" / "lifegraph.lgrsync"
+    engine.initialize_log(source, log, PASSWORD, device_id="device-a")
+    receiver.register_device(target, log, PASSWORD)
+
+    with db.session(source) as conn:
+        conn.execute(
+            "INSERT INTO nodes(id,type,title) VALUES('remote','goal','Remote')"
+        )
+    engine.publish_pending(source, log, PASSWORD)
+    plan = receiver.prepare_receive(
+        target, log, PASSWORD, tmp_path / "staging" / "target.db"
+    )
+    receiver.commit_receive(target, plan, log, PASSWORD)
+    receiver.acknowledge_receive(target, log, PASSWORD)
+    receiver.acknowledge_receive(source, log, PASSWORD)
+
+    current = protocol.read_log(log, PASSWORD)
+    protocol.append_frame(
+        log,
+        PASSWORD,
+        {
+            "type": "ACK",
+            "device_id": "device-a",
+            "vector": {"device-a": 1},
+            "shared_fingerprint": plan.shared_fingerprint,
+            "observed_file_hash": "0" * 64,
+        },
+        expected_file_hash=current.file_hash,
+    )
+
+    with pytest.raises(admin.AdminError, match="не на ту версию"):
+        admin.compact_log(source, log, PASSWORD)
