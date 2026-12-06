@@ -531,3 +531,43 @@ def test_registered_device_refuses_stale_backup_after_compaction(tmp_path):
         assert conn.execute(
             "SELECT 1 FROM nodes WHERE id='remote-checkpoint-edit'"
         ).fetchone() is None
+
+
+def test_lost_append_readback_does_not_advance_local_event_cursor(tmp_path, monkeypatch):
+    from lifegraph import cloud_sync as sync
+
+    home, work, folder, path = prepare_pair(tmp_path)
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    add_node(home, "pending-before-loss", "Keep pending until verified")
+    actor, cursor_before, exported_before = incremental_sync._identity(home)
+    log = incremental_log.read_log(path, PASSWORD)
+    state = incremental_log.log_state(log)
+
+    original_read = incremental_log.read_log
+    first = {"value": True}
+
+    def read_without_just_appended_frame(file_path, password):
+        current = original_read(file_path, password)
+        if first["value"]:
+            first["value"] = False
+            current["frames"] = current["frames"][:-1]
+        return current
+
+    monkeypatch.setattr(incremental_log, "read_log", read_without_just_appended_frame)
+    try:
+        incremental_sync._append_pending(home, path, PASSWORD, actor, log, state)
+    except sync.SyncError as exc:
+        assert "Отправка не подтверждена" in str(exc)
+    else:
+        raise AssertionError("The local receipt must not advance when the appended frame is absent on read-back")
+
+    monkeypatch.setattr(incremental_log, "read_log", original_read)
+    with db.reader(home) as conn:
+        last_exported = int(conn.execute(
+            "SELECT value FROM sync_local_meta WHERE key='last_exported_seq'"
+        ).fetchone()[0])
+        pending = sync_journal_pending = conn.execute(
+            "SELECT COUNT(*) FROM sync_events WHERE seq>?", (exported_before,)
+        ).fetchone()[0]
+    assert pending >= 1
+    assert last_exported == exported_before
