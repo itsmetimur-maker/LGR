@@ -13,7 +13,7 @@ def test_parser_requires_explicit_folder():
 def test_log_path_uses_one_fixed_filename(tmp_path):
     folder = tmp_path / "cloud"
     folder.mkdir()
-    with pytest.raises(CliError, match="дополнительный файл синхронизации"):\n        _log_path(folder)
+    assert _log_path(folder) == folder / "lifegraph.lgrsync"
 
 
 def test_conflicting_dropbox_copy_stops_sync(tmp_path):
@@ -29,10 +29,11 @@ def test_conflicting_dropbox_copy_stops_sync(tmp_path):
 def test_any_second_lgrsync_file_blocks_exchange_even_without_conflict_keyword(tmp_path):
     folder = tmp_path / "cloud"
     folder.mkdir()
-    (folder / "lifegraph-legacy-old.lgrsync").write_bytes(b"legacy")
+    (folder / "lifegraph.lgrsync").write_bytes(b"main")
+    (folder / "lifegraph (1).lgrsync").write_bytes(b"copy")
 
-    assert _log_path(folder) == folder / "lifegraph.lgrsync"
-
+    with pytest.raises(CliError, match="дополнительный файл синхронизации"):
+        _log_path(folder)
 
 
 def test_init_refuses_folder_with_legacy_snapshots(tmp_path):
