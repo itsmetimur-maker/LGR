@@ -1,0 +1,34 @@
+from __future__ import annotations
+
+import pytest
+
+from sync_v2 import _log_path, build_parser, CliError
+
+
+def test_parser_requires_explicit_folder():
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["exchange"])
+
+
+def test_log_path_uses_one_fixed_filename(tmp_path):
+    folder = tmp_path / "cloud"
+    folder.mkdir()
+    assert _log_path(folder) == folder / "lifegraph.lgrsync"
+
+
+def test_conflicting_dropbox_copy_stops_sync(tmp_path):
+    folder = tmp_path / "cloud"
+    folder.mkdir()
+    (folder / "lifegraph.lgrsync").write_bytes(b"main")
+    (folder / "lifegraph (conflicted copy).lgrsync").write_bytes(b"copy")
+
+    with pytest.raises(CliError, match="конфликтующую копию"):
+        _log_path(folder)
+
+
+def test_non_conflict_legacy_file_does_not_match_fixed_path(tmp_path):
+    folder = tmp_path / "cloud"
+    folder.mkdir()
+    (folder / "lifegraph-legacy-old.lgrsync").write_bytes(b"legacy")
+
+    assert _log_path(folder) == folder / "lifegraph.lgrsync"
