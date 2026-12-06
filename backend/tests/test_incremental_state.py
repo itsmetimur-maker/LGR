@@ -189,7 +189,7 @@ def test_checkpoint_rejects_vector_for_unknown_device_after_registration(tmp_pat
 
 def test_retired_device_acknowledgement_is_required_only_through_retirement(tmp_path):
     current = state.reduce_frames([checkpoint(tmp_path)])
-    current = state.reduce_frame(current, register_second())
+    current = state.reduce_frame(current, register("device-b"))
     current = state.reduce_frame(current, event(sequence=1))
     current = state.reduce_frame(current, ack("device-a", {"device-a": 1}))
     current = state.reduce_frame(current, ack("device-b", {"device-a": 1}))
