@@ -103,7 +103,29 @@ def migrate(cfg: Config) -> list[str]:
             row = conn.execute(
                 "SELECT value FROM sync_v2_meta WHERE key='tracking_enabled'"
             ).fetchone()
-            tracking_was_enabled = bool(row and row[0] == "1")
+            if row is None or row[0] not in {"0", "1"}:
+                raise RuntimeError("Повреждён флаг локального журнала синхронизации; запуск остановлен.")
+            tracking_was_enabled = row[0] == "1"
+            history_exists = False
+            for table in (
+                "sync_v2_transactions",
+                "sync_v2_applied",
+                "sync_v2_conflicts",
+                "sync_v2_receipts",
+            ):
+                exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                    (table,),
+                ).fetchone()
+                if exists and conn.execute(
+                    f'SELECT 1 FROM "{table}" LIMIT 1'
+                ).fetchone() is not None:
+                    history_exists = True
+                    break
+            if history_exists and not tracking_was_enabled:
+                raise RuntimeError(
+                    "Журнал содержит историю, но отслеживание выключено; запуск остановлен."
+                )
             if tracking_was_enabled:
                 conn.execute(
                     "UPDATE sync_v2_meta SET value='1' WHERE key='suppress_events'"

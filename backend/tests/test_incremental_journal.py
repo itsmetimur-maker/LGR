@@ -207,3 +207,22 @@ def test_rewound_sequence_counter_is_rejected(tmp_path):
             journal.install_tracking(conn)
     finally:
         conn.close()
+
+def test_migrate_fails_closed_if_tracking_flag_is_missing_with_history(tmp_path):
+    cfg = ready_db(tmp_path)
+    with db.session(cfg) as conn:
+        insert_node(conn)
+        conn.execute("DELETE FROM sync_v2_meta WHERE key='tracking_enabled'")
+
+    with pytest.raises(RuntimeError, match="Повреждён флаг"):
+        db.migrate(cfg)
+
+
+def test_migrate_fails_closed_if_tracking_is_disabled_after_history_exists(tmp_path):
+    cfg = ready_db(tmp_path)
+    with db.session(cfg) as conn:
+        insert_node(conn)
+        conn.execute("UPDATE sync_v2_meta SET value='0' WHERE key='tracking_enabled'")
+
+    with pytest.raises(RuntimeError, match="историю"):
+        db.migrate(cfg)
