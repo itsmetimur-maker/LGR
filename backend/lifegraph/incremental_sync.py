@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import shutil
 from pathlib import Path
 
 from . import cloud_sync as sync
@@ -98,6 +99,19 @@ def _legacy_base(cfg, folder: Path, password: str, baseline: dict | None,
         sync.load_payload(version, cipher, raw)
         if sync.fingerprint(raw)[0] != baseline.get("hash"):
             raise sync.SyncError("Локальная исходная версия не совпадает с историей Dropbox.")
+        base = work / "legacy-base.db"
+        sync_payload.shared_snapshot(raw, base)
+        return base
+    # The current pre-incremental fixed file is retained as .lgrlegacy for
+    # recovery and may itself be the device's last common baseline.
+    for retained in folder.glob(f"lifegraph-legacy-{ident}.lgrlegacy"):
+        legacy, _, legacy_cipher, _ = single_sync.read_current(retained, password)
+        if legacy["meta"].get("id") != ident:
+            continue
+        raw = work / "legacy-current-raw.db"
+        sync.load_payload(legacy, legacy_cipher, raw)
+        if sync.fingerprint(raw)[0] != baseline.get("hash"):
+            raise sync.SyncError("Сохранённая исходная копия не совпадает с локальной точкой.")
         base = work / "legacy-base.db"
         sync_payload.shared_snapshot(raw, base)
         return base
@@ -205,7 +219,9 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
         raise sync.SyncError("Локальная база не найдена.")
     db.migrate(cfg)
     path = folder / single_sync.NAME
-    if not path.is_file() or path.read_bytes()[:len(log_file.MAGIC)] != log_file.MAGIC:
+    with path.open("rb") if path.is_file() else contextlib.nullcontext(None) as current_file:
+        magic = current_file.read(len(log_file.MAGIC)) if current_file else b""
+    if not path.is_file() or magic != log_file.MAGIC:
         raise sync.SyncError("Инкрементальный журнал ещё не создан. На основном ПК выполните команду migrate.")
     log = log_file.read_log(path, password)
     state = log_file.log_state(log)
@@ -236,6 +252,11 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                 _seed_applied_and_cursor(cfg, state["batches"], local_cursor)
             else:
                 received = _replay_local(cfg, state["batches"])
+                # Repair a local receipt if a previous run appended its own frame
+                # but stopped before advancing last_exported_seq.
+                covered = state["vector"].get(actor, 0)
+                if covered > last_exported:
+                    _set_export_cursor(cfg, covered)
             register_cursor = None
 
         # A first-time device registers only after its shared data has been
@@ -283,7 +304,9 @@ def migrate(cfg, folder: Path, password: str, device: str) -> str:
         raise sync.SyncError("Локальная база не найдена.")
     db.migrate(cfg)
     path = folder / single_sync.NAME
-    if path.exists() and path.read_bytes()[:len(log_file.MAGIC)] == log_file.MAGIC:
+    with path.open("rb") if path.is_file() else contextlib.nullcontext(None) as current_file:
+        magic = current_file.read(len(log_file.MAGIC)) if current_file else b""
+    if path.exists() and magic == log_file.MAGIC:
         raise sync.SyncError("Инкрементальный журнал уже создан. Используйте обычную синхронизацию.")
 
     # The original immutable root may still have the fixed name. Rename it to its
@@ -329,21 +352,19 @@ def migrate(cfg, folder: Path, password: str, device: str) -> str:
         backup_name = folder / (f"lifegraph-legacy-{current['meta']['id']}.lgrlegacy")
         if backup_name.exists():
             raise sync.SyncError("Резервная копия исходного постоянного файла уже существует.")
-        os.replace(path, backup_name)
-        try:
-            log_file.create_log(
-                path, shared, password, device,
-                current["meta"].get("legacyHead"),
-                actor=actor,
-                vector={actor: cursor},
-                devices=[actor],
-                ack_vectors={actor: {actor: cursor}},
-                replace=False,
-            )
-        except Exception:
-            if not path.exists() and backup_name.exists():
-                os.replace(backup_name, path)
-            raise
+        shutil.copy2(path, backup_name)
+        if log_file.digest(backup_name) != stamp:
+            raise sync.SyncError("Резервная копия прежнего постоянного файла не прошла проверку.")
+        log_file.create_log(
+            path, shared, password, device,
+            current["meta"].get("legacyHead"),
+            actor=actor,
+            vector={actor: cursor},
+            devices=[actor],
+            ack_vectors={actor: {actor: cursor}},
+            replace=True,
+            expected=stamp,
+        )
         return (
             "Создан постоянный инкрементальный файл lifegraph.lgrsync. "
             "Старые снимки сохранены. Подключите второй компьютер обычной командой sync; "
