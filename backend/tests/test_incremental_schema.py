@@ -20,6 +20,7 @@ def test_current_schema_is_fully_classified_and_shared_tables_have_keys(tmp_path
 
     assert set(shared) == schema.SHARED_TABLES
     assert "ai_embeddings" in schema.LOCAL_ONLY_TABLES
+    assert "change_log" in schema.LOCAL_ONLY_TABLES
     assert "finance_operations" in shared
     assert "kb_docs" not in shared
 

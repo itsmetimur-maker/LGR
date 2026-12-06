@@ -98,6 +98,7 @@ def _drop_local_content(conn: sqlite3.Connection) -> None:
         "ai_messages",
         "ai_summaries",
         "ai_queue",
+        "change_log",
         "sync_v2_changes",
         "sync_v2_applied",
         "sync_v2_conflicts",

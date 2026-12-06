@@ -21,7 +21,6 @@ SHARED_TABLES = frozenset({
     "metric_values",
     "journal",
     "reviews",
-    "change_log",
     "settings",
     "journal_nodes",
     "discoveries",
@@ -45,6 +44,7 @@ LOCAL_ONLY_TABLES = frozenset({
     "kb_docs",
     "kb_chunks",
     "kb_source_metadata",
+    "change_log",
     # Local-only remnants from the retired incremental-sync prototype.
     "sync_local_meta",
     "sync_events",
