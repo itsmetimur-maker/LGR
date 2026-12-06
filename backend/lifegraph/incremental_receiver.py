@@ -58,7 +58,6 @@ def register_device(
     try:
         state = protocol.read_log(log_path, password, include_frames=True)
         checkpoint = incremental_engine._checkpoint_from_log(state)
-        incremental_engine._validated_event_index(state, checkpoint)
     except (protocol.ProtocolError, incremental_engine.ExchangeError) as exc:
         raise ReceiveError(str(exc)) from exc
 
@@ -67,6 +66,9 @@ def register_device(
         conn.execute("PRAGMA foreign_keys=ON")
         device_id = journal.ensure_metadata(conn)
         journal.install_tracking(conn)
+        incremental_engine._validated_event_index(
+            state, checkpoint, allow_missing_registrations={device_id}
+        )
         local_hash, local_counts = snapshot.shared_fingerprint(conn)
         if (
             local_hash != checkpoint["shared_fingerprint"]

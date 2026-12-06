@@ -179,6 +179,8 @@ def initialize_log(
 def _validated_event_index(
     state: protocol.LogState,
     checkpoint: dict[str, Any],
+    *,
+    allow_missing_registrations: set[str] | None = None,
 ) -> tuple[dict[tuple[str, int], str], dict[str, int]]:
     checkpoint_vector = checkpoint["vector"]
     if not isinstance(checkpoint_vector, dict):
@@ -291,7 +293,8 @@ def _validated_event_index(
 
         raise ExchangeError("Тип кадра пока не поддерживается механизмом обмена.")
 
-    missing_registrations = set(checkpoint_vector) - registered
+    allowed_missing = allow_missing_registrations or set()
+    missing_registrations = set(checkpoint_vector) - registered - allowed_missing
     if missing_registrations:
         raise ExchangeError(
             "В облачном журнале отсутствует регистрация устройств контрольной точки: "
