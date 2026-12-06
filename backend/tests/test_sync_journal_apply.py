@@ -117,10 +117,12 @@ def test_compaction_prunes_only_acknowledged_local_and_remote_receipts(tmp_path)
         )
         assert deleted_events == 1
         assert deleted_applied == 2
-        assert conn.execute("SELECT seq FROM sync_events ORDER BY seq").fetchall() == [(2,)]
-        assert conn.execute(
+        assert [row[0] for row in conn.execute(
+            "SELECT seq FROM sync_events ORDER BY seq"
+        ).fetchall()] == [2]
+        assert [tuple(row) for row in conn.execute(
             "SELECT actor,seq FROM sync_applied ORDER BY actor,seq"
-        ).fetchall() == [("remote", 2)]
+        ).fetchall()] == [("remote", 2)]
         assert conn.execute(
             "SELECT value FROM sync_local_meta WHERE key='last_exported_seq'"
         ).fetchone()[0] == "1"
