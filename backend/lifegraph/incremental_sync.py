@@ -487,13 +487,9 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
             folder, password, legacy_only=True
         )
         if legacy:
-            if legacy_head and heads != [legacy_head]:
+            if not legacy_head or heads != [legacy_head]:
                 raise sync.SyncError(
-                    "Старая история не прошла проверку целостности или имеет другую ветвь. Файлы сохранены."
-                )
-            if not legacy_head and len(heads) != 1:
-                raise sync.SyncError(
-                    "Остались несколько независимых старых историй. Автоматическое удаление запрещено."
+                    "Старая история не связана с checkpoint или имеет другую ветвь. Файлы сохранены."
                 )
             for ident, version in legacy.items():
                 sync.load_payload(version, legacy_cipher, work / (ident + ".db"))
@@ -504,6 +500,16 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
         expected_legacy_salt = legacy_salt if legacy else None
         for index, old_path in enumerate(legacy_single):
             old, old_salt, old_cipher, _ = single_sync.read_current(old_path, password)
+            if old_path.name != f"lifegraph-legacy-{old['meta']['id']}.lgrlegacy":
+                raise sync.SyncError(f"Имя резервной копии «{old_path.name}» не соответствует её ID.")
+            if old["meta"].get("hash") != log["frames"][0]["meta"].get("logicalHash"):
+                raise sync.SyncError(
+                    f"Резервная копия «{old_path.name}» не совпадает с текущим checkpoint."
+                )
+            if old["meta"].get("legacyHead") != legacy_head:
+                raise sync.SyncError(
+                    f"Резервная копия «{old_path.name}» указывает на другую старую историю."
+                )
             if expected_legacy_salt is None:
                 expected_legacy_salt = old_salt
             elif old_salt != expected_legacy_salt:
