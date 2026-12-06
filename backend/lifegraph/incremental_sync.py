@@ -124,8 +124,9 @@ def _expected_state_with_local_pending(cfg, remote_state: Path, actor: str,
                     "Локальные неопубликованные изменения нарушают связи SQLite."
                 )
             conn.commit()
-        fingerprint, _ = sync_payload.shared_fingerprint(candidate)
-        return fingerprint, len(pending), candidate
+        projected = work / "remote-plus-local-pending-shared.db"
+        fingerprint, _ = sync_payload.shared_snapshot(candidate, projected)
+        return fingerprint, len(pending), projected
     except (sqlite3.Error, ValueError, RuntimeError) as exc:
         candidate.unlink(missing_ok=True)
         if isinstance(exc, sync.SyncError):
@@ -194,11 +195,12 @@ def _legacy_base(cfg, folder: Path, password: str, baseline: dict | None,
 
 
 def _register_legacy_client(cfg, folder: Path, password: str, actor: str,
-                             batches: list[dict], remote_state: Path, local_state: Path,
-                             checkpoint_state: Path, remote_hash: str, checkpoint_hash: str,
+                             batches: list[dict], remote_state: Path, remote_shared_state: Path,
+                             local_state: Path, checkpoint_state: Path,
+                             remote_hash: str, checkpoint_hash: str,
                              work: Path, local_hash: str, local_cursor: int) -> tuple[int, int]:
     """Safely reconcile a first-time device against the retained old snapshot chain."""
-    if local_hash == remote_hash or sync_payload.database_equal(local_state, remote_state):
+    if local_hash == remote_hash or sync_payload.database_equal(local_state, remote_shared_state):
         _seed_applied_and_cursor(cfg, batches, local_cursor)
         return 0, local_cursor
     if local_hash == checkpoint_hash or sync_payload.database_equal(local_state, checkpoint_state):
@@ -208,7 +210,7 @@ def _register_legacy_client(cfg, folder: Path, password: str, actor: str,
         received = _replay_local(cfg, batches)
         verified_local = work / "legacy-catch-up-shared.db"
         sync_payload.shared_snapshot(cfg.db_path, verified_local)
-        if not sync_payload.database_equal(verified_local, remote_state):
+        if not sync_payload.database_equal(verified_local, remote_shared_state):
             raise sync.SyncError("Компьютер не пришёл к актуальному состоянию после применения журнала.")
         return received, local_cursor
 
@@ -349,6 +351,8 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
         checkpoint_state = work / "checkpoint.db"
         checkpoint_hash, _ = log_file.checkpoint_to_db(log, checkpoint_state)
         remote_hash, _ = _materialize(log, remote_state)
+        remote_shared_state = work / "remote-shared-state.db"
+        sync_payload.shared_snapshot(remote_state, remote_shared_state)
         local_state = work / "local-shared-state.db"
         local_hash, _ = sync_payload.shared_snapshot(cfg.db_path, local_state)
         registered = actor in state["devices"]
@@ -361,8 +365,8 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                     "Первое подключение выполняется при закрытом LGR."
                 )
             received, covered_cursor = _register_legacy_client(
-                cfg, folder, password, actor, state["batches"], remote_state, local_state,
-                checkpoint_state, remote_hash, checkpoint_hash, work, local_hash, local_cursor,
+                cfg, folder, password, actor, state["batches"], remote_state, remote_shared_state,
+                local_state, checkpoint_state, remote_hash, checkpoint_hash, work, local_hash, local_cursor,
             )
             register_cursor = covered_cursor
         else:
@@ -372,7 +376,7 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                     "Проверьте резервную копию устройства; автоматическая отправка остановлена."
                 )
             covered = state["vector"].get(actor, 0)
-            if local_hash == remote_hash or sync_payload.database_equal(local_state, remote_state):
+            if local_hash == remote_hash or sync_payload.database_equal(local_state, remote_shared_state):
                 # The shared rows may match even when this device has new local
                 # journal entries whose net effect is zero. Advance only through
                 # events already represented by the cloud state.
@@ -825,9 +829,11 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
         work = Path(tmp)
         remote = work / "remote.db"
         remote_hash, _ = _materialize(log, remote)
+        remote_projection = work / "remote-shared.db"
+        sync_payload.shared_snapshot(remote, remote_projection)
         local_projection = work / "local-shared.db"
         local_hash, _ = sync_payload.shared_snapshot(cfg.db_path, local_projection)
-        if local_hash != remote_hash and not sync_payload.database_equal(local_projection, remote):
+        if local_hash != remote_hash and not sync_payload.database_equal(local_projection, remote_projection):
             raise sync.SyncError(
                 "Этот компьютер не совпадает с актуальным общим состоянием. "
                 "Сначала выполните обычную синхронизацию."
