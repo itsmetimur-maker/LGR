@@ -521,3 +521,88 @@ def test_categorized_records_with_node_links(client):
     assert client.get("/api/export").json()["inbox"]==[b,c]
     for invalid in ({**b,"type":"wrong"},{**b,"date":"2026-02-31"},{**b,"nodeIds":["missing"]}):
         assert client.post("/api/sync",json={"inbox":{"upsert":[invalid]}}).status_code==400
+
+# ------------------------------------------------------------- полный JSON-бэкап финансов
+def test_export_import_roundtrip_includes_complete_finance_ledger(client, cfg):
+    graph = make_graph(3)
+    client.post("/api/sync", json={
+        "nodes": {"upsert": graph["nodes"]},
+        "edges": {"upsert": graph["edges"]},
+    })
+    node_id = graph["nodes"][0]["id"]
+
+    with db.session(cfg) as conn:
+        conn.execute(
+            "INSERT INTO finance_accounts "
+            "(id,name,opening,archived,revision,opening_verified,account_type) "
+            "VALUES (?,?,?,?,?,?,?)",
+            ("acc_backup", "Тестовый счёт", 125000, 0, "acc-rev", 1, "bank"),
+        )
+        conn.execute(
+            "INSERT INTO finance_operations "
+            "(id,date,kind,amount,account_id,target_id,category_id,note,node_id,revision,sequence) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            ("op_backup", "2026-12-01", "income", 25000, "acc_backup", None,
+             "default_salary", "Проверка JSON", node_id, "op-rev", 1),
+        )
+        conn.execute(
+            "INSERT INTO finance_import_rows (id,source,row_number,raw,operation_id,reason) "
+            "VALUES (?,?,?,?,?,?)",
+            ("imp_backup", "statement.csv", 1, '{"amount":25000}', "op_backup", ""),
+        )
+        conn.execute(
+            "INSERT INTO finance_reconciliations (id,date,amount,included_ids,revision) "
+            "VALUES (?,?,?,?,?)",
+            ("acc_backup", "2026-12-01", 150000, '["op_backup"]', "rec-rev"),
+        )
+        conn.execute(
+            "INSERT INTO finance_budgets (id,period,category_id,amount,revision) "
+            "VALUES (?,?,?,?,?)",
+            ("budget_backup", "2026-12", "default_salary", 300000, "budget-rev"),
+        )
+
+    exported = client.get("/api/export")
+    assert exported.status_code == 200
+    payload = exported.json()
+    assert payload["schemaVersion"] == 2
+    assert payload["finance"]["format"] == "lifegraph-finance"
+    tables = payload["finance"]["tables"]
+    assert {name: len(rows) for name, rows in tables.items()} == {
+        "finance_accounts": 1,
+        "finance_categories": len(tables["finance_categories"]),
+        "finance_operations": 1,
+        "finance_import_rows": 1,
+        "finance_reconciliations": 1,
+        "finance_budgets": 1,
+    }
+    assert tables["finance_operations"][0]["node_id"] == node_id
+
+    # Import the exported document over itself; every finance table must
+    # retain its exact persisted rows and graph references.
+    restored = client.post("/api/import", json=payload)
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["stats"]["finance"] == {
+        name: len(rows) for name, rows in tables.items()
+    }
+
+    with db.reader(cfg) as conn:
+        for table, rows in tables.items():
+            actual = [dict(row) for row in conn.execute(
+                "SELECT * FROM " + table + " ORDER BY id"
+            )]
+            assert actual == rows
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_invalid_finance_json_import_rolls_back_graph_replacement(client, cfg):
+    original = client.post("/api/nodes", json={"type": "goal", "title": "Сохранить при ошибке"}).json()
+    payload = {
+        "nodes": [{"id": "replacement", "type": "goal", "title": "Не должно сохраниться"}],
+        "edges": [],
+        "finance": {"format": "lifegraph-finance", "version": 999, "tables": {}},
+    }
+    response = client.post("/api/import", json=payload)
+    assert response.status_code == 400
+    state = client.get("/api/state").json()
+    assert any(node["id"] == original["id"] for node in state["nodes"])
+    assert not any(node["id"] == "replacement" for node in state["nodes"])
