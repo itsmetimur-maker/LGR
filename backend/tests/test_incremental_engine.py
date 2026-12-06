@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from lifegraph import db
+from lifegraph.config import Config
+from lifegraph import incremental_engine as engine
+from lifegraph import incremental_journal as journal
+from lifegraph import incremental_protocol as protocol
+
+
+PASSWORD = "test-password-for-incremental-engine"
+
+
+def make_db(tmp_path):
+    cfg = Config(tmp_path / "data")
+    db.migrate(cfg)
+    with db.session(cfg) as conn:
+        conn.execute(
+            "INSERT INTO nodes(id,type,title) VALUES('base','goal','Base row')"
+        )
+        conn.execute(
+            "INSERT INTO ai_messages(t,conv,role,mode,content) "
+            "VALUES(1,'local','user','assistant','private')"
+        )
+    return cfg
+
+
+def add_node(cfg, node_id, title):
+    with db.session(cfg) as conn:
+        conn.execute(
+            "INSERT INTO nodes(id,type,title) VALUES(?,?,?)",
+            (node_id, "goal", title),
+        )
+
+
+def test_initialize_creates_encrypted_checkpoint_without_personal_tables(tmp_path):
+    cfg = make_db(tmp_path)
+    log = tmp_path / "cloud" / "lifegraph.lgrsync"
+
+    state = engine.initialize_log(cfg, log, PASSWORD, device_id="device-a")
+    restored = tmp_path / "restored.db"
+    info = engine.inspect_checkpoint(log, PASSWORD, restored)
+
+    assert state.frame_count == 1
+    assert info.shared_fingerprint
+    conn = sqlite3.connect(restored)
+    try:
+        names = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )}
+        assert "nodes" in names
+        assert "ai_messages" not in names
+        assert conn.execute("SELECT title FROM nodes WHERE id='base'").fetchone()[0] == "Base row"
+    finally:
+        conn.close()
+
+
+def test_initialize_never_overwrites_existing_cloud_file(tmp_path):
+    cfg = make_db(tmp_path)
+    log = tmp_path / "lifegraph.lgrsync"
+    first = engine.initialize_log(cfg, log, PASSWORD, device_id="device-a")
+    before = log.read_bytes()
+
+    with pytest.raises(engine.ExchangeError, match="уже существует"):
+        engine.initialize_log(cfg, log, PASSWORD, device_id="device-a")
+
+    assert log.read_bytes() == before
+    assert first.file_hash == protocol.read_log(log, PASSWORD).file_hash
+
+
+def test_publish_appends_only_new_local_transactions(tmp_path):
+    cfg = make_db(tmp_path)
+    log = tmp_path / "lifegraph.lgrsync"
+    engine.initialize_log(cfg, log, PASSWORD, device_id="device-a")
+    add_node(cfg, "new-one", "New one")
+    add_node(cfg, "new-two", "New two")
+
+    result = engine.publish_pending(cfg, log, PASSWORD)
+    again = engine.publish_pending(cfg, log, PASSWORD)
+    state = protocol.read_log(log, PASSWORD, include_frames=True)
+
+    assert result["appended"] == 2
+    assert again["appended"] == 0
+    assert state.frame_count == 3
+    assert [frame["sequence"] for frame in state.frames[1:]] == [1, 2]
+
+
+def test_checkpoint_vector_covers_transactions_already_in_snapshot(tmp_path):
+    cfg = make_db(tmp_path)
+    with db.session(cfg) as conn:
+        journal.install_tracking(conn)
+    add_node(cfg, "before-cloud", "Already in checkpoint")
+    log = tmp_path / "lifegraph.lgrsync"
+
+    engine.initialize_log(cfg, log, PASSWORD, device_id="device-a")
+    result = engine.publish_pending(cfg, log, PASSWORD)
+    state = protocol.read_log(log, PASSWORD, include_frames=True)
+
+    assert result["appended"] == 0
+    assert result["covered_by_checkpoint"] == 1
+    assert state.frame_count == 1
+
+
+def test_publish_recovers_append_completed_before_local_export_mark(tmp_path):
+    cfg = make_db(tmp_path)
+    log = tmp_path / "lifegraph.lgrsync"
+    engine.initialize_log(cfg, log, PASSWORD, device_id="device-a")
+    add_node(cfg, "crash-window", "Crash window")
+
+    with sqlite3.connect(cfg.db_path) as conn:
+        batch = journal.pending_transactions(conn)[0]
+    state = protocol.read_log(log, PASSWORD)
+    protocol.append_frame(log, PASSWORD, batch, expected_file_hash=state.file_hash)
+
+    result = engine.publish_pending(cfg, log, PASSWORD)
+    verified = protocol.read_log(log, PASSWORD, include_frames=True)
+
+    assert result["appended"] == 0
+    assert result["recovered_existing"] == 1
+    assert verified.frame_count == 2
+
+
+def test_publish_rejects_same_event_identity_with_different_content(tmp_path):
+    cfg = make_db(tmp_path)
+    log = tmp_path / "lifegraph.lgrsync"
+    engine.initialize_log(cfg, log, PASSWORD, device_id="device-a")
+    add_node(cfg, "tamper", "Original")
+    with sqlite3.connect(cfg.db_path) as conn:
+        batch = journal.pending_transactions(conn)[0]
+    altered = dict(batch)
+    altered["created_utc"] = "altered"
+    state = protocol.read_log(log, PASSWORD)
+    protocol.append_frame(log, PASSWORD, altered, expected_file_hash=state.file_hash)
+
+    with pytest.raises(engine.ExchangeError, match="другим содержимым"):
+        engine.publish_pending(cfg, log, PASSWORD)
