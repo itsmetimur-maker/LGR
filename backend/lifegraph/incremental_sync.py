@@ -437,7 +437,7 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
             folder, password, legacy_only=True
         )
         if legacy_head and legacy:
-            if legacy_salt != log["salt"] or heads != [legacy_head]:
+            if heads != [legacy_head]:
                 raise sync.SyncError(
                     "Старая история не прошла проверку целостности или имеет другую ветвь. Файлы сохранены."
                 )
@@ -453,9 +453,12 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
             )
 
         legacy_single = sorted(folder.glob("lifegraph-legacy-*.lgrlegacy"))
+        expected_legacy_salt = legacy_salt if legacy else None
         for index, old_path in enumerate(legacy_single):
             old, old_salt, old_cipher, _ = single_sync.read_current(old_path, password)
-            if old_salt != log["salt"]:
+            if expected_legacy_salt is None:
+                expected_legacy_salt = old_salt
+            elif old_salt != expected_legacy_salt:
                 raise sync.SyncError(f"Резервная копия «{old_path.name}» использует другую историю шифрования.")
             sync.load_payload(old, old_cipher, work / f"legacy-single-{index}.db")
 
