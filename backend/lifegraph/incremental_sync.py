@@ -139,6 +139,7 @@ def _apply_batches_and_verify(conn: sqlite3.Connection, batches: list[dict],
     if not sync_payload.database_equal_connection(conn, expected_shared_state):
         raise sync.SyncError(
             "Локальная база не совпадает с ожидаемым общим состоянием. "
+            "Возможен откат из устаревшей резервной копии или изменение общих данных вне журнала. "
             "Полученные изменения и отметки синхронизации отменены."
         )
     # apply_batch records newly applied rows. mark_batches_applied also repairs
