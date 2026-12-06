@@ -858,6 +858,7 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
                 )
             with db.session(cfg) as conn:
                 sync_journal.prune_compacted(conn, state["vector"])
+            _save_incremental_receipt(cfg, verified, log_file.log_state(verified), remote_hash)
             return "Старая история снимков очищена. Постоянный файл lifegraph.lgrsync сохранён; остальные файлы общей папки не затрагивались."
 
         removed_count, removed_bytes, failure_count, failures = _apply_cleanup_manifest(
@@ -867,6 +868,7 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
         if failure_count:
             with db.session(cfg) as conn:
                 sync_journal.prune_compacted(conn, state["vector"])
+            _save_incremental_receipt(cfg, verified, log_file.log_state(verified), remote_hash)
             detail = (
                 f"Удалено старых файлов: {removed_count}; освобождаемый объём: "
                 f"{removed_bytes / (1024 * 1024):.2f} МБ. "
@@ -891,6 +893,7 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
             )
         with db.session(cfg) as conn:
             sync_journal.prune_compacted(conn, state["vector"])
+        _save_incremental_receipt(cfg, final_log, log_file.log_state(final_log), remote_hash)
 
     return (
         f"Удалено старых файлов: {removed_count}; освобождаемый объём: "
