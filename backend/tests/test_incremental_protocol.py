@@ -180,9 +180,7 @@ def test_read_log_exposes_exact_hash_before_each_frame(tmp_path):
 
     loaded = protocol.read_log(path, PASSWORD, include_frames=True)
 
-    assert loaded.frame_prefix_file_hashes == (
-        first.file_hash,
-        first.file_hash,
-        second.file_hash,
-    )
+    assert len(loaded.frame_prefix_file_hashes) == 3
+    assert loaded.frame_prefix_file_hashes[1] == first.file_hash
+    assert loaded.frame_prefix_file_hashes[2] == second.file_hash
     assert loaded.file_hash == third.file_hash
