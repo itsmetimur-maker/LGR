@@ -186,9 +186,12 @@ def test_missing_device_identity_with_history_is_not_regenerated(tmp_path):
     with db.session(cfg) as conn:
         conn.execute("DELETE FROM sync_v2_meta WHERE key='device_id'")
 
-    with db.session(cfg) as conn:
+    conn = db.connect(cfg)
+    try:
         with pytest.raises(journal.JournalError, match="идентичность"):
             journal.install_tracking(conn)
+    finally:
+        conn.close()
 
 
 def test_rewound_sequence_counter_is_rejected(tmp_path):
@@ -198,6 +201,9 @@ def test_rewound_sequence_counter_is_rejected(tmp_path):
     with db.session(cfg) as conn:
         conn.execute("UPDATE sync_v2_meta SET value='1' WHERE key='next_sequence'")
 
-    with db.session(cfg) as conn:
+    conn = db.connect(cfg)
+    try:
         with pytest.raises(journal.JournalError, match="отстал"):
             journal.install_tracking(conn)
+    finally:
+        conn.close()
