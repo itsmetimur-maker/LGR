@@ -411,6 +411,14 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
             )
             register_cursor = covered_cursor
         else:
+            checkpoint_vector = log["frames"][0]["meta"].get("vector") or {}
+            checkpoint_cursor = int(checkpoint_vector.get(actor, 0))
+            if local_cursor < checkpoint_cursor:
+                raise sync.SyncError(
+                    "Обнаружен откат локальной базы: её последовательность устройства "
+                    "отстаёт от облачного checkpoint, содержащего уже уплотнённые события. "
+                    "Устаревшая резервная копия не может быть автоматически синхронизирована."
+                )
             if last_exported > state["vector"].get(actor, 0):
                 raise sync.SyncError(
                     "Локальная отметка отправки опережает облачную историю. "
