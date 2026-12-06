@@ -178,3 +178,26 @@ def test_primary_key_update_is_journaled_using_the_old_lookup_key(tmp_path):
     assert change["pk"] == {"id": "old-id"}
     assert change["before"]["id"] == "old-id"
     assert change["after"]["id"] == "new-id"
+
+def test_missing_device_identity_with_history_is_not_regenerated(tmp_path):
+    cfg = ready_db(tmp_path)
+    with db.session(cfg) as conn:
+        insert_node(conn)
+    with db.session(cfg) as conn:
+        conn.execute("DELETE FROM sync_v2_meta WHERE key='device_id'")
+
+    with db.session(cfg) as conn:
+        with pytest.raises(journal.JournalError, match="идентичность"):
+            journal.install_tracking(conn)
+
+
+def test_rewound_sequence_counter_is_rejected(tmp_path):
+    cfg = ready_db(tmp_path)
+    with db.session(cfg) as conn:
+        insert_node(conn)
+    with db.session(cfg) as conn:
+        conn.execute("UPDATE sync_v2_meta SET value='1' WHERE key='next_sequence'")
+
+    with db.session(cfg) as conn:
+        with pytest.raises(journal.JournalError, match="отстал"):
+            journal.install_tracking(conn)

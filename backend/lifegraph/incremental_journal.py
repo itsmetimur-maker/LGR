@@ -38,6 +38,27 @@ def ensure_metadata(conn: sqlite3.Connection, device_id: str | None = None) -> s
         raise JournalError("Локальная миграция журнала синхронизации не применена.")
     if device_id is not None and (not isinstance(device_id, str) or not device_id.strip()):
         raise JournalError("Некорректный идентификатор устройства.")
+
+    history_exists = False
+    for table in (
+        "sync_v2_transactions",
+        "sync_v2_applied",
+        "sync_v2_conflicts",
+        "sync_v2_receipts",
+    ):
+        if _table_exists(conn, table) and conn.execute(
+            f"SELECT 1 FROM {schema.quote_identifier(table)} LIMIT 1"
+        ).fetchone() is not None:
+            history_exists = True
+            break
+
+    existing_device = _meta(conn, "device_id")
+    existing_sequence = _meta(conn, "next_sequence")
+    if history_exists and (not existing_device or not existing_sequence):
+        raise JournalError(
+            "Локальная идентичность или счётчик журнала отсутствует при наличии истории; требуется восстановление."
+        )
+
     values = {
         "device_id": device_id or uuid.uuid4().hex,
         "next_sequence": "1",
@@ -52,6 +73,29 @@ def ensure_metadata(conn: sqlite3.Connection, device_id: str | None = None) -> s
     existing = _meta(conn, "device_id")
     if device_id and existing != device_id:
         raise JournalError("Идентификатор устройства уже создан и не может быть заменён автоматически.")
+    if not existing:
+        raise JournalError("Не удалось создать локальный идентификатор устройства.")
+
+    active = _meta(conn, "active_txid", "")
+    if active:
+        raise JournalError("В журнале осталась незавершённая локальная транзакция.")
+    if _meta(conn, "suppress_events", "0") != "0":
+        raise JournalError("В журнале остался включённый режим подавления событий.")
+    if _meta(conn, "tracking_enabled", "0") not in {"0", "1"}:
+        raise JournalError("Повреждён флаг отслеживания журнала.")
+
+    try:
+        next_sequence = int(_meta(conn, "next_sequence", "1") or "1")
+    except ValueError as exc:
+        raise JournalError("Повреждён локальный счётчик событий.") from exc
+    if next_sequence < 1:
+        raise JournalError("Локальный счётчик событий должен быть положительным.")
+    maximum = conn.execute(
+        "SELECT MAX(sequence) FROM sync_v2_transactions WHERE device_id=?",
+        (existing,),
+    ).fetchone()[0]
+    if maximum is not None and next_sequence <= int(maximum):
+        raise JournalError("Локальный счётчик событий отстал от уже записанного журнала.")
     return str(existing)
 
 
