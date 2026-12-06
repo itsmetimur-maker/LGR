@@ -22,6 +22,8 @@ from . import incremental_protocol as protocol
 from . import incremental_snapshot as snapshot
 from . import incremental_state
 from . import incremental_schema as schema
+from . import db
+from . import incremental_identity as identity
 from .config import Config
 from .incremental_lock import locked_sync
 
@@ -77,7 +79,7 @@ def register_device(
     with sqlite3.connect(cfg.db_path, timeout=10) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
-        device_id = journal.ensure_metadata(conn)
+        device_id = identity.ensure_identity(cfg, conn)
         journal.install_tracking(conn)
         existing_file = _receipt(conn, "file_id")
         existing_checkpoint = _receipt(conn, "checkpoint_shared_fingerprint")

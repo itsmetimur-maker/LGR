@@ -16,6 +16,7 @@ from typing import Any
 
 from . import incremental_apply
 from . import incremental_journal as journal
+from . import incremental_identity as identity
 from . import incremental_protocol as protocol
 from . import incremental_snapshot as snapshot
 from . import incremental_state
@@ -89,7 +90,7 @@ def initialize_log(
     try:
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("BEGIN IMMEDIATE")
-        local_device = journal.ensure_metadata(conn, device_id)
+        local_device = identity.ensure_identity(cfg, conn, device_id)
         journal.install_tracking(conn)
         if conn.in_transaction:
             conn.commit()
@@ -254,7 +255,7 @@ def publish_pending(
         ).fetchone()
         if device_row is None or not device_row["value"]:
             raise ExchangeError("Локальное устройство ещё не зарегистрировано в журнале.")
-        device_id = str(device_row["value"])
+        device_id = identity.ensure_identity(cfg, conn)
         reduced_state = incremental_state.reduce_frames(state.frames)
         device_state = reduced_state.devices.get(device_id)
         if device_state is None or device_state.retired:

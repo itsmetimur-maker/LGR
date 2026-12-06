@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import shutil
+import tempfile
 import sqlite3
 import tempfile
 import uuid
@@ -16,6 +17,7 @@ from . import incremental_state as state
 from . import incremental_protocol as protocol
 from . import incremental_snapshot as snapshot
 from . import incremental_journal as journal
+from . import incremental_identity as identity
 from .config import Config
 from .incremental_lock import locked_sync
 
