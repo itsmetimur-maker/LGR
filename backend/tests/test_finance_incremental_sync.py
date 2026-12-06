@@ -208,11 +208,11 @@ def test_finance_tables_are_tracked_and_not_classified_as_local_or_untracked(tmp
         sync_journal.assert_trackable(conn)
         local_tables = sync_payload.LOCAL_ONLY_TABLES
         assert not any(table.startswith("finance_") for table in local_tables)
-        tracked = {
+        tracked_sql = [
             row[0] for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'lgr_sync_%'"
+                "SELECT sql FROM sqlite_master WHERE type='trigger' AND name LIKE 'lgr_sync_%'"
             )
-        }
+        ]
         for table in (
             "finance_accounts",
             "finance_categories",
@@ -221,4 +221,4 @@ def test_finance_tables_are_tracked_and_not_classified_as_local_or_untracked(tmp
             "finance_reconciliations",
             "finance_budgets",
         ):
-            assert any(table in trigger for trigger in tracked), table
+            assert any(f'ON "{table}"' in sql for sql in tracked_sql), table
