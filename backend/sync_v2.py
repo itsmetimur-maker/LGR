@@ -64,16 +64,19 @@ def _folder(args: argparse.Namespace) -> Path:
 
 def _log_path(folder: Path) -> Path:
     fixed = folder / FIXED_FILENAME
-    conflicts = [
+    # Any second sync-log file is ambiguous. Dropbox conflict copies do not
+    # have one stable naming convention across clients and locales, so do not
+    # rely only on words such as "conflicted copy" in the filename.
+    extra_logs = [
         item for item in folder.glob("*.lgrsync")
-        if item.resolve() != fixed.resolve() and CONFLICT_COPY.search(item.name)
+        if item.resolve() != fixed.resolve()
     ]
-    if conflicts:
-        names = ", ".join(sorted(item.name for item in conflicts))
+    if extra_logs:
+        names = ", ".join(sorted(item.name for item in extra_logs))
         raise CliError(
-            "В общей папке обнаружена конфликтующая копия файла синхронизации: "
+            "В общей папке обнаружен дополнительный файл синхронизации: "
             + names
-            + ". Автоматический обмен остановлен; сначала разберите конфликт копий."
+            + ". Автоматический обмен остановлен; проверьте копии вручную."
         )
     return fixed
 
