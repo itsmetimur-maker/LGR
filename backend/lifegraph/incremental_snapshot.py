@@ -133,18 +133,18 @@ def replace_shared_rows(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
     ).fetchone()
     if has_sequence:
+        # Shared AUTOINCREMENT state is part of the shared fingerprint. It must
+        # match the source checkpoint exactly; retaining a higher destination
+        # watermark would make an otherwise successful receive diverge from
+        # the checkpoint and could cause later ACK/compaction failures.
         for table in schema.SHARED_TABLES:
-            candidates = [
-                value for value in (before_sequences.get(table), source_sequences.get(table))
-                if value is not None
-            ]
-            if not candidates:
-                continue
             destination.execute("DELETE FROM sqlite_sequence WHERE name=?", (table,))
-            destination.execute(
-                "INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)",
-                (table, max(candidates)),
-            )
+            source_sequence = source_sequences.get(table)
+            if source_sequence is not None:
+                destination.execute(
+                    "INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)",
+                    (table, source_sequence),
+                )
 
 
 def _drop_local_content(conn: sqlite3.Connection) -> None:
