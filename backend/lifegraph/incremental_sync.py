@@ -200,6 +200,7 @@ def _append_pending(cfg, path: Path, password: str, actor: str,
             "Отправка остановлена для сохранения обеих версий."
         )
     result = log_file.append_events(path, log, batch)
+    _reject_conflict_copies(path.parent)
     try:
         with db.session(cfg) as conn:
             sync_journal.mark_published(conn, batch)
@@ -210,11 +211,26 @@ def _append_pending(cfg, path: Path, password: str, actor: str,
     return log_file.read_log(path, password), len(events)
 
 
+def _reject_conflict_copies(folder: Path) -> None:
+    conflicts = sorted(
+        p.name for p in folder.glob("*.lgrsync")
+        if "конфликт" in p.name.casefold() or "conflict" in p.name.casefold()
+    )
+    if conflicts:
+        raise sync.SyncError(
+            "Обнаружена конфликтующая копия Dropbox: " + ", ".join(conflicts[:4]) +
+            ". Автоматический обмен остановлен; обе версии сохранены."
+        )
+
+
 def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
              adopt=False, publish_only=False) -> str:
     """Exchange row deltas through one authenticated append-only file."""
     if len(password) < 12:
         raise sync.SyncError("Пароль должен содержать не менее 12 символов.")
+    if not folder.is_dir():
+        raise sync.SyncError("Общая папка Dropbox недоступна.")
+    _reject_conflict_copies(folder)
     if not cfg.db_path.is_file():
         raise sync.SyncError("Локальная база не найдена.")
     db.migrate(cfg)
@@ -300,6 +316,9 @@ def migrate(cfg, folder: Path, password: str, device: str) -> str:
     """Convert the verified current single snapshot into a delta log checkpoint."""
     if len(password) < 12:
         raise sync.SyncError("Пароль должен содержать не менее 12 символов.")
+    if not folder.is_dir():
+        raise sync.SyncError("Общая папка Dropbox недоступна.")
+    _reject_conflict_copies(folder)
     if not cfg.db_path.is_file():
         raise sync.SyncError("Локальная база не найдена.")
     db.migrate(cfg)
