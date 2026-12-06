@@ -43,7 +43,8 @@ def session(cfg: Config) -> Iterator[sqlite3.Connection]:
             incremental_journal.finish_transaction(conn, txid)
         conn.execute("COMMIT")
     except BaseException:
-        conn.execute("ROLLBACK")
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
         raise
     finally:
         conn.close()
