@@ -422,3 +422,25 @@ def mark_batches_applied(conn: sqlite3.Connection, batches: list[dict]) -> int:
             )
             count += 1
     return count
+
+
+def prune_compacted(conn: sqlite3.Connection, vector: dict[str, int]) -> tuple[int, int]:
+    """Discard local journal rows only after the compacted checkpoint covers them."""
+    local_actor = actor_id(conn)
+    local_cursor = int(vector.get(local_actor, 0))
+    if local_cursor:
+        deleted_events = conn.execute(
+            "DELETE FROM sync_events WHERE seq<=?", (local_cursor,)
+        ).rowcount
+        set_exported_cursor(conn, local_cursor)
+    else:
+        deleted_events = 0
+
+    deleted_applied = 0
+    for actor, sequence in vector.items():
+        if sequence > 0:
+            deleted_applied += conn.execute(
+                "DELETE FROM sync_applied WHERE actor=? AND seq<=?",
+                (actor, int(sequence)),
+            ).rowcount
+    return deleted_events, deleted_applied
