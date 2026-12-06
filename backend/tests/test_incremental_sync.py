@@ -221,49 +221,55 @@ def test_stale_legacy_device_merges_its_changes_after_incremental_migration(tmp_
     add_book(home, "HOME_PRIVATE_BOOK")
     add_book(work, "WORK_PRIVATE_BOOK")
 
-    # Publish the original immutable shared root.
-    root_raw = tmp_path / "root.db"
-    sync.snapshot(home.db_path, root_raw)
-    root_hash, root_schema = sync.fingerprint(root_raw)
+    def add_journal(cfg, date, text):
+        with db.session(cfg) as conn:
+            conn.execute(
+                "INSERT INTO journal(date, text, t) VALUES (?, ?, ?)",
+                (date, text, 1),
+            )
+
+    # Create a filtered single-snapshot baseline, as used before delta migration.
+    base_filtered = tmp_path / "base-filtered.db"
+    base_hash, base_schema = sync_payload.shared_snapshot(home.db_path, base_filtered)
     _, _, salt, cipher = sync.scan(folder, PASSWORD)
-    root = sync.publish(folder, root_raw, root_hash, root_schema, None, cipher, salt, "legacy-home")
-
-    # The work PC records the old common version before going offline.
-    sync.mark(work, root)
-    single_sync.remember(work, root, work.db_path)
-
-    # Home changes data and prepares the previous single-snapshot format.
-    add_node(home, "home-only", "Home independent change")
-    head_raw = tmp_path / "head.db"
-    sync.snapshot(home.db_path, head_raw)
-    head_hash, head_schema = sync.fingerprint(head_raw)
-    head = sync.publish(folder, head_raw, head_hash, head_schema, root["id"], cipher, salt, "legacy-home")
-    head_filtered = tmp_path / "head-filtered.db"
-    filtered_hash, filtered_schema = sync_payload.shared_snapshot(home.db_path, head_filtered)
-    single_sync.publish(
-        folder, head_filtered, filtered_hash, filtered_schema, head,
-        salt, cipher, "home", expected=None, legacy_head=head["id"],
+    root = single_sync.publish(
+        folder, base_filtered, base_hash, base_schema, None,
+        salt, cipher, "home", expected=None, legacy_head=None,
     )
 
-    # The old work device changes another row while disconnected.
-    add_node(work, "work-only", "Work independent change")
+    # The disconnected work PC retains its own verified filtered baseline.
+    sync.mark(work, root)
+    work_base = single_sync.base_file(work, root["id"])
+    sync_payload.shared_snapshot(work.db_path, work_base)
 
-    # Home converts the current shared snapshot to the incremental log.
+    # Each computer makes an independent journal entry.
+    add_journal(home, "2026-12-02", "Home independent journal entry")
+    add_journal(work, "2026-12-03", "Work independent journal entry")
+
+    head_filtered = tmp_path / "head-filtered.db"
+    head_hash, head_schema = sync_payload.shared_snapshot(home.db_path, head_filtered)
+    fixed = folder / "lifegraph.lgrsync"
+    single_sync.publish(
+        folder, head_filtered, head_hash, head_schema, root,
+        salt, cipher, "home", expected=single_sync.digest(fixed), legacy_head=None,
+    )
+
+    # Home converts its verified shared snapshot to the incremental file.
     result = incremental_sync.migrate(home, folder, PASSWORD, "home")
     assert "инкрементальный" in result
-    assert (folder / "lifegraph.lgrsync").read_bytes().startswith(incremental_log.MAGIC)
-    assert (folder / (root["id"] + sync.EXT)).is_file()
-    assert (folder / (head["id"] + sync.EXT)).is_file()
+    assert fixed.read_bytes().startswith(incremental_log.MAGIC)
+    assert any(folder.glob("lifegraph-legacy-*.lgrlegacy"))
 
-    # Work catches up from its verified legacy baseline and contributes its own
-    # row delta; both personal AI libraries must survive unchanged.
+    # Work catches up from its baseline and contributes the independent entry.
     catch_up = incremental_sync.exchange(work, folder, PASSWORD, "work")
     assert "отправлено событий" in catch_up
     incremental_sync.exchange(home, folder, PASSWORD, "home")
 
-    expected = {"base", "home-only", "work-only"}
-    assert expected <= {ident for ident in ("base", "home-only", "work-only")
-                        if ident in titles(home) and ident in titles(work)}
+    for cfg in (home, work):
+        with db.reader(cfg) as conn:
+            rows = {row[0] for row in conn.execute("SELECT text FROM journal")}
+            assert "Home independent journal entry" in rows
+            assert "Work independent journal entry" in rows
     with db.reader(home) as conn:
         assert conn.execute("SELECT title FROM kb_docs").fetchone()[0] == "HOME_PRIVATE_BOOK"
     with db.reader(work) as conn:
