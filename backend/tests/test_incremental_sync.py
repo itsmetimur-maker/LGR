@@ -285,3 +285,14 @@ def test_stale_legacy_device_merges_its_changes_after_incremental_migration(tmp_
         assert conn.execute("SELECT title FROM kb_docs").fetchone()[0] == "HOME_PRIVATE_BOOK"
     with db.reader(work) as conn:
         assert conn.execute("SELECT title FROM kb_docs").fetchone()[0] == "WORK_PRIVATE_BOOK"
+
+
+    log = incremental_log.read_log(folder / "lifegraph.lgrsync", PASSWORD)
+    assert incremental_log.all_devices_acknowledged(incremental_log.log_state(log))
+    cleaned = incremental_sync.cleanup_legacy(home, folder, PASSWORD, "home")
+    assert "Оставлен только постоянный файл" in cleaned
+    assert len(list(folder.glob("*.lgrsync"))) == 1
+    assert not list(folder.glob("lifegraph-legacy-*.lgrlegacy"))
+    compacted = incremental_log.read_log(folder / "lifegraph.lgrsync", PASSWORD)
+    assert len(compacted["frames"]) == 1
+    assert compacted["frames"][0]["meta"].get("legacyHead") is None
