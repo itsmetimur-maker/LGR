@@ -416,3 +416,35 @@ def test_publish_only_can_append_local_changes_when_remote_is_fully_acknowledged
         assert conn.execute(
             "SELECT title FROM nodes WHERE id='work-published'"
         ).fetchone()[0] == "Local update"
+
+
+def test_net_zero_local_edits_are_still_published_without_sequence_gaps(tmp_path):
+    home, work, folder, path = prepare_pair(tmp_path)
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    actor = incremental_sync._identity(home)[0]
+    before = incremental_log.log_state(incremental_log.read_log(path, PASSWORD))
+    before_seq = before["vector"].get(actor, 0)
+
+    add_node(home, "temporary", "Temporary row")
+    with db.session(home) as conn:
+        conn.execute("DELETE FROM nodes WHERE id='temporary'")
+
+    # The shared row state is unchanged, but two journal events must still be
+    # published so future event sequence numbers remain contiguous.
+    log_before_sync = incremental_log.read_log(path, PASSWORD)
+    assert sync_payload.shared_fingerprint(home.db_path)[0] == _shared_hash_from_log(
+        log_before_sync, tmp_path
+    )
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+
+    updated = incremental_log.log_state(incremental_log.read_log(path, PASSWORD))
+    assert updated["vector"][actor] == before_seq + 2
+    assert sum(len(batch["events"]) for batch in updated["batches"]) >= 2
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    assert "temporary" not in titles(work)
+
+
+def _shared_hash_from_log(log, tmp_path):
+    path = tmp_path / "logged-state.db"
+    incremental_sync._materialize(log, path)
+    return sync_payload.shared_fingerprint(path)[0]
