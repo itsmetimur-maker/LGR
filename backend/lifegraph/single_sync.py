@@ -633,6 +633,9 @@ def receive(cfg, incoming, expected_hash, local, logical):
             else:
                 s.snapshot(incoming, restored)
             s.snapshot(restored, cfg.db_path)
+        # Reinstall local-only event triggers if the accepted legacy snapshot
+        # was upgraded from a schema that predates the incremental journal.
+        db.migrate(cfg)
         with tempfile.TemporaryDirectory(prefix="lgr-receive-check-", dir=cfg.data_dir) as check_dir:
             projected = Path(check_dir) / "shared.db"
             actual_hash, _ = sync_payload.shared_snapshot(cfg.db_path, projected)
