@@ -315,6 +315,20 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
             compact_shared = work / "compact-shared.db"
             sync_payload.shared_snapshot(compact_source, compact_shared)
             log_file.compact_log(path, log, state, compact_shared, password, device, actor)
+            _reject_conflict_copies(path.parent)
+            verified_compact = log_file.read_log(path, password)
+            checked_hash, checked_schema = log_file.checkpoint_to_db(
+                verified_compact, work / "verified-compact.db"
+            )
+            expected_hash, expected_schema = sync.fingerprint(compact_shared)
+            if (log_file.digest(path) != verified_compact["stamp"]
+                    or len(verified_compact["frames"]) != 1
+                    or checked_hash != expected_hash
+                    or checked_schema != expected_schema
+                    or not log_file.all_devices_acknowledged(log_file.log_state(verified_compact))):
+                raise sync.SyncError(
+                    "Новый checkpoint не прошёл контроль. Локальный журнал сохранён."
+                )
             # The replacement checkpoint now authenticates every sequence in
             # the vector and every device has acknowledged it. Local journals
             # can be pruned without removing any unacknowledged operation.
@@ -527,6 +541,13 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
             )
         with db.session(cfg) as conn:
             sync_journal.prune_compacted(conn, state["vector"])
+
+    # Recheck the permanent file immediately before removing any predecessor.
+    _reject_conflict_copies(folder)
+    if log_file.digest(path) != verified["stamp"]:
+        raise sync.SyncError(
+            "Постоянный файл изменился после проверки checkpoint. Старые снимки сохранены."
+        )
 
     # Only the explicit CLI cleanup command reaches this point. The current
     # permanent incremental file is retained; all validated predecessor files
