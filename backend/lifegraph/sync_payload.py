@@ -55,7 +55,7 @@ def _strip_local_only(conn: sqlite3.Connection) -> int:
     # Child tables first, although the temporary connection has FK enforcement off.
     removed = 0
     for table in (
-        "kb_chunks", "kb_source_metadata", "kb_docs", "ai_embeddings",
+        "change_log", "kb_chunks", "kb_source_metadata", "kb_docs", "ai_embeddings",
         "ai_suggestions", "ai_messages", "ai_summaries", "ai_queue",
         "sync_events", "sync_applied",
     ):
