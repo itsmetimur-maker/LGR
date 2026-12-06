@@ -9,7 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lifegraph import db
 from lifegraph.config import Config
-from lifegraph.sync_journal import apply_batch, mark_published, pending_batch
+from lifegraph.sync_journal import (
+    apply_batch, mark_published, pending_batch, prune_compacted,
+)
 
 
 def export_batch(cfg: Config) -> dict:
@@ -83,3 +85,42 @@ def test_divergent_edit_is_rejected_without_overwriting_local_value(tmp_path):
         assert conn.execute(
             "SELECT COUNT(*) FROM sync_applied WHERE actor=?", (batch["actor"],)
         ).fetchone()[0] == 0
+
+
+def test_compaction_prunes_only_acknowledged_local_and_remote_receipts(tmp_path):
+    cfg = Config(tmp_path / "device")
+    db.migrate(cfg)
+    with db.session(cfg) as conn:
+        actor = conn.execute(
+            "SELECT value FROM sync_local_meta WHERE key='device_id'"
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO sync_events(table_name,pk_json,before_json,after_json,created) "
+            "VALUES ('nodes','{}',NULL,'{}',1)"
+        )
+        conn.execute(
+            "INSERT INTO sync_events(table_name,pk_json,before_json,after_json,created) "
+            "VALUES ('nodes','{}',NULL,'{}',2)"
+        )
+        conn.execute(
+            "INSERT INTO sync_applied(actor,seq,event_hash) VALUES ('remote',1,'h1')"
+        )
+        conn.execute(
+            "INSERT INTO sync_applied(actor,seq,event_hash) VALUES ('remote',2,'h2')"
+        )
+        conn.execute(
+            "INSERT INTO sync_applied(actor,seq,event_hash) VALUES (?,1,'local-h1')",
+            (actor,),
+        )
+        deleted_events, deleted_applied = prune_compacted(
+            conn, {actor: 1, "remote": 1}
+        )
+        assert deleted_events == 1
+        assert deleted_applied == 2
+        assert conn.execute("SELECT seq FROM sync_events ORDER BY seq").fetchall() == [(2,)]
+        assert conn.execute(
+            "SELECT actor,seq FROM sync_applied ORDER BY actor,seq"
+        ).fetchall() == [("remote", 2)]
+        assert conn.execute(
+            "SELECT value FROM sync_local_meta WHERE key='last_exported_seq'"
+        ).fetchone()[0] == "1"
