@@ -133,11 +133,9 @@ def test_replace_shared_rows_copies_shared_autoincrement_sequence_exactly(tmp_pa
         source.execute(
             "CREATE TABLE seq_probe(id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT)"
         )
-        destination.execute(
-            "CREATE TABLE seq_probe(id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT)"
-        )
         source.execute("INSERT INTO seq_probe(value) VALUES('checkpoint')")
         source.commit()
+        source.backup(destination)
         destination.execute("INSERT INTO seq_probe(id,value) VALUES(99,'stale')")
         destination.execute("DELETE FROM seq_probe")
         destination.commit()
