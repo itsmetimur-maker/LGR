@@ -180,6 +180,7 @@ def build_shared_snapshot(source_path: Path, destination_path: Path) -> Snapshot
     try:
         source = sqlite3.connect(source_path, timeout=10)
         target = sqlite3.connect(temporary, timeout=10, isolation_level=None)
+        target.row_factory = sqlite3.Row
         source.backup(target)
         target.execute("PRAGMA foreign_keys=OFF")
         _drop_local_content(target)

@@ -339,7 +339,12 @@ def reduce_frame(state: SyncState | None, frame: dict[str, Any]) -> SyncState:
         if set(frame) != required:
             raise StateError("Некорректная запись подтверждения.")
         device_id = frame["device_id"]
-        if device_id not in state.devices or state.devices[device_id].retired:
+        if (
+            not isinstance(device_id, str)
+            or not device_id
+            or device_id not in state.devices
+            or state.devices[device_id].retired
+        ):
             raise StateError("Подтверждение поступило от незарегистрированного устройства.")
         if not isinstance(frame["ack_utc"], str) or not frame["ack_utc"]:
             raise StateError("В подтверждении отсутствует время.")
@@ -360,7 +365,9 @@ def reduce_frame(state: SyncState | None, frame: dict[str, Any]) -> SyncState:
         device_id, retired_by = frame["device_id"], frame["retired_by"]
         active_devices = [item for item in state.devices.values() if not item.retired]
         if (
-            len(active_devices) <= 1
+            not isinstance(device_id, str)
+            or not isinstance(retired_by, str)
+            or len(active_devices) <= 1
             or device_id not in state.devices
             or state.devices[device_id].retired
             or retired_by not in state.devices
