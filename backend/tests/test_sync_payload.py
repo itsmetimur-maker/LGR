@@ -244,5 +244,12 @@ def test_database_equal_ignores_row_insertion_order(tmp_path):
     shared_snapshot(devices[1].db_path, second)
 
     # The legacy dump hash can vary with SQLite's physical row traversal order.
+    assert sync.fingerprint(first)[0] != sync.fingerprint(second)[0]
     # The semantic comparison must still recognize the identical shared data.
     assert database_equal(first, second)
+
+    with sqlite3.connect(second) as conn:
+        conn.execute(
+            "UPDATE journal SET text='Actually changed' WHERE date='2026-12-01'"
+        )
+    assert not database_equal(first, second)
