@@ -46,6 +46,35 @@ class SyncState:
     file_id: str | None = None
 
 
+def _validate_legacy_cleanup_manifest(
+    files: Any,
+    required_device_count: Any,
+) -> tuple[dict[str, Any], int]:
+    if type(required_device_count) is not int or not 1 <= required_device_count <= 16:
+        raise StateError("Некорректное число обязательных устройств.")
+    if not isinstance(files, list) or not files or len(files) > 1000:
+        raise StateError("Манифест старых файлов пуст или содержит слишком много записей.")
+    names: set[str] = set()
+    normalized: list[dict[str, str]] = []
+    for item in files:
+        if not isinstance(item, dict) or set(item) != {"name", "sha256"}:
+            raise StateError("Некорректная запись в манифесте старых файлов.")
+        name, digest = item["name"], item["sha256"]
+        if (
+            not isinstance(name, str) or not name or len(name) > 255
+            or name in {".", ".."} or "/" in name or "\\" in name
+            or ".." in Path(name).parts
+        ):
+            raise StateError("Манифест должен содержать только имена файлов без путей.")
+        if name in names:
+            raise StateError("Манифест содержит повторное имя файла.")
+        if not isinstance(digest, str) or not _HEX_256.fullmatch(digest):
+            raise StateError("Манифест содержит некорректную контрольную сумму.")
+        names.add(name)
+        normalized.append({"name": name, "sha256": digest})
+    return {"files": sorted(normalized, key=lambda item: item["name"])}, required_device_count
+
+
 def validate_vector(value: Any) -> dict[str, int]:
     if not isinstance(value, dict) or len(value) > 128:
         raise StateError("Некорректный вектор устройств.")
@@ -290,6 +319,20 @@ def reduce_frame(
         if not dominates(ack, previous):
             raise StateError("Подтверждение устройства не может откатывать прежний вектор.")
         state.ack_vectors[device_id] = ack
+
+    elif frame_type == "LEGACY_CLEANUP_MANIFEST":
+        required = {"type", "files", "required_device_count", "created_utc"}
+        if set(frame) != required:
+            raise StateError("Некорректная структура манифеста старых файлов.")
+        if state.legacy_cleanup_manifest is not None:
+            raise StateError("Манифест старых файлов уже зафиксирован и не может быть заменён.")
+        if not isinstance(frame["created_utc"], str) or not frame["created_utc"]:
+            raise StateError("В манифесте отсутствует время создания.")
+        manifest, required_count = _validate_legacy_cleanup_manifest(
+            frame["files"], frame["required_device_count"]
+        )
+        state.legacy_cleanup_manifest = manifest
+        state.required_device_count = required_count
 
     elif frame_type == "DEVICE_RETIRE":
         required = {"type", "device_id", "retired_by", "retired_utc"}
