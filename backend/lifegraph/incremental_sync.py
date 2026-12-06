@@ -74,29 +74,11 @@ def _materialize(log: dict, destination: Path) -> tuple[str, int]:
         raise sync.SyncError(f"Не удалось собрать состояние из инкрементального журнала: {exc}") from exc
 
 
-def _replay_local(cfg, batches: list[dict]) -> int:
-    applied = 0
-    try:
-        with db.session(cfg) as conn:
-            for batch in batches:
-                applied += sync_journal.apply_batch(conn, batch["actor"], batch["events"])
-    except (sqlite3.Error, ValueError, RuntimeError) as exc:
-        raise sync.SyncError(
-            f"Полученные изменения не применены. Возможен конфликт одной записи: {exc}"
-        ) from exc
-    return applied
 
-
-def _expected_state_with_local_pending(cfg, remote_state: Path, actor: str,
-                                       remote_sequence: int, work: Path) -> tuple[str, int, Path]:
-    """Compute remote checkpoint + only this device's not-yet-published events.
-
-    This proves that every local difference is represented by the durable row
-    journal. It also detects a database restored from an old backup after the
-    cloud history has already been compacted.
-    """
-    with db.reader(cfg) as conn:
-        batch = sync_journal.pending_batch(conn)
+def _expected_state_with_pending_batch(remote_state: Path, actor: str,
+                                       remote_sequence: int, batch: dict,
+                                       work: Path) -> tuple[str, int, Path]:
+    """Build the expected shared state from cloud data plus local pending rows."""
     pending = [
         event for event in batch["events"]
         if int(event["seq"]) > int(remote_sequence)
@@ -135,6 +117,68 @@ def _expected_state_with_local_pending(cfg, remote_state: Path, actor: str,
             f"Не удалось проверить локальные изменения относительно облачного checkpoint: {exc}"
         ) from exc
 
+
+def _expected_state_with_local_pending(cfg, remote_state: Path, actor: str,
+                                       remote_sequence: int, work: Path) -> tuple[str, int, Path]:
+    """Read the current pending batch and project the expected shared state."""
+    with db.reader(cfg) as conn:
+        batch = sync_journal.pending_batch(conn)
+    return _expected_state_with_pending_batch(
+        remote_state, actor, remote_sequence, batch, work
+    )
+
+
+def _apply_batches_and_verify(conn: sqlite3.Connection, batches: list[dict],
+                              expected_shared_state: Path, cursor: int) -> int:
+    """Apply remote batches, verify convergence, and advance receipts atomically."""
+    applied = 0
+    for batch in batches:
+        applied += sync_journal.apply_batch(conn, batch["actor"], batch["events"])
+    if conn.execute("PRAGMA foreign_key_check").fetchone():
+        raise sync.SyncError("Полученные изменения нарушают связи SQLite; транзакция отменена.")
+    if not sync_payload.database_equal_connection(conn, expected_shared_state):
+        raise sync.SyncError(
+            "Локальная база не совпадает с ожидаемым общим состоянием. "
+            "Полученные изменения и отметки синхронизации отменены."
+        )
+    # apply_batch records newly applied rows. mark_batches_applied also repairs
+    # receipts for events already represented by the local image.
+    sync_journal.mark_batches_applied(conn, batches)
+    sync_journal.set_exported_cursor(conn, cursor)
+    return applied
+
+
+def _replay_local_verified(cfg, batches: list[dict], expected_shared_state: Path,
+                           cursor: int) -> int:
+    """Apply and verify against a known shared state in one DB transaction."""
+    try:
+        with db.session(cfg) as conn:
+            return _apply_batches_and_verify(conn, batches, expected_shared_state, cursor)
+    except (sqlite3.Error, ValueError, RuntimeError) as exc:
+        if isinstance(exc, sync.SyncError):
+            raise
+        raise sync.SyncError(
+            f"Полученные изменения не применены. Возможен конфликт одной записи: {exc}"
+        ) from exc
+
+
+def _replay_local_with_pending_expected(cfg, batches: list[dict], remote_state: Path,
+                                        actor: str, remote_sequence: int, cursor: int,
+                                        work: Path) -> int:
+    """Build the expected image and verify incoming batches under one write lock."""
+    try:
+        with db.session(cfg) as conn:
+            local_pending = sync_journal.pending_batch(conn)
+            _, _, expected_shared_state = _expected_state_with_pending_batch(
+                remote_state, actor, remote_sequence, local_pending, work
+            )
+            return _apply_batches_and_verify(conn, batches, expected_shared_state, cursor)
+    except (sqlite3.Error, ValueError, RuntimeError) as exc:
+        if isinstance(exc, sync.SyncError):
+            raise
+        raise sync.SyncError(
+            f"Полученные изменения не применены. Возможен конфликт одной записи: {exc}"
+        ) from exc
 
 def _seed_applied_and_cursor(cfg, batches: list[dict], cursor: int) -> None:
     try:
@@ -206,12 +250,9 @@ def _register_legacy_client(cfg, folder: Path, password: str, actor: str,
     if local_hash == checkpoint_hash or sync_payload.database_equal(local_state, checkpoint_state):
         # The device is at the original checkpoint and only needs the post-checkpoint
         # event frames. Pre-existing local no-op events are already reflected in it.
-        _set_export_cursor(cfg, local_cursor)
-        received = _replay_local(cfg, batches)
-        verified_local = work / "legacy-catch-up-shared.db"
-        sync_payload.shared_snapshot(cfg.db_path, verified_local)
-        if not sync_payload.database_equal(verified_local, remote_shared_state):
-            raise sync.SyncError("Компьютер не пришёл к актуальному состоянию после применения журнала.")
+        received = _replay_local_verified(
+            cfg, batches, remote_shared_state, local_cursor
+        )
         return received, local_cursor
 
     baseline = sync.read_json(sync.baseline_path(cfg))
@@ -411,20 +452,9 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                 if covered > last_exported:
                     _seed_applied_and_cursor(cfg, state["batches"], covered)
             else:
-                received = _replay_local(cfg, state["batches"])
-                local_after_state = work / "local-after-remote-shared.db"
-                sync_payload.shared_snapshot(cfg.db_path, local_after_state)
-                expected_hash, _, expected_state = _expected_state_with_local_pending(
-                    cfg, remote_state, actor, covered, work
+                received = _replay_local_with_pending_expected(
+                    cfg, state["batches"], remote_state, actor, covered, covered, work
                 )
-                if not sync_payload.database_equal(local_after_state, expected_state):
-                    raise sync.SyncError(
-                        "Локальная база не совпадает с облачным checkpoint и собственными "
-                        "неопубликованными изменениями. Возможен откат из старой резервной копии "
-                        "или изменение вне журнала. Обмен остановлен без перезаписи данных."
-                    )
-                # Only after proving convergence do we advance the local receipt.
-                _seed_applied_and_cursor(cfg, state["batches"], covered)
             register_cursor = None
 
         # A first-time device registers only after its shared data has been
