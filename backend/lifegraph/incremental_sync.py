@@ -240,6 +240,11 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
     """Exchange row deltas through one authenticated append-only file."""
     if len(password) < 12:
         raise sync.SyncError("Пароль должен содержать не менее 12 символов.")
+    if initialize or adopt:
+        raise sync.SyncError(
+            "Для уже созданного инкрементального файла команды init/adopt запрещены. "
+            "Используйте обычную команду sync."
+        )
     if not folder.is_dir():
         raise sync.SyncError("Общая папка Dropbox недоступна.")
     _reject_conflict_copies(folder)
@@ -266,6 +271,11 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
         received = 0
 
         if not registered:
+            if publish_only:
+                raise sync.SyncError(
+                    "Компьютер ещё не подключён к инкрементальной истории. "
+                    "Первое подключение выполняется при закрытом LGR."
+                )
             received, covered_cursor = _register_legacy_client(
                 cfg, folder, password, actor, state["batches"], remote_state,
                 remote_hash, checkpoint_hash, work, local_hash, local_cursor,
@@ -279,6 +289,29 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                 )
             if local_hash == remote_hash:
                 _seed_applied_and_cursor(cfg, state["batches"], local_cursor)
+            elif publish_only:
+                # A live server may publish its own pending events, but it must
+                # never apply another device's unseen rows to the open database.
+                acknowledged = state["acks"].get(actor, {})
+                unseen_remote = [
+                    remote_actor for remote_actor, sequence in state["vector"].items()
+                    if remote_actor != actor and acknowledged.get(remote_actor, 0) < sequence
+                ]
+                if unseen_remote:
+                    raise sync.SyncError(
+                        "В облаке есть изменения с другого компьютера. "
+                        "Получение отложено до следующего запуска LGR; текущая база не изменена."
+                    )
+                covered = state["vector"].get(actor, 0)
+                if covered > last_exported:
+                    _seed_applied_and_cursor(cfg, state["batches"], covered)
+                with db.reader(cfg) as conn:
+                    pending = sync_journal.pending_batch(conn)
+                if not pending["events"]:
+                    raise sync.SyncError(
+                        "Локальная база отличается от облака, но новых событий журнала нет. "
+                        "Фоновая отправка остановлена; выполните обычную синхронизацию при закрытом LGR."
+                    )
             else:
                 received = _replay_local(cfg, state["batches"])
                 # Repair a local receipt if a previous run appended its own frame
