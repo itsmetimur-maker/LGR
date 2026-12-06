@@ -478,19 +478,34 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
         # Do not advertise a new linked version unless the reread log and this
         # device's shared database represent exactly the same state.
         final_remote_state = work / "final-remote-state.db"
-        final_hash, _ = _materialize(log, final_remote_state)
-        local_final_hash, _ = sync_payload.shared_fingerprint(cfg.db_path)
-        if local_final_hash != final_hash:
+        final_hash, final_schema = _materialize(log, final_remote_state)
+        local_projection = work / "final-local-shared.db"
+        local_final_hash, local_schema = sync_payload.shared_snapshot(
+            cfg.db_path, local_projection
+        )
+        if local_final_hash != final_hash or local_schema != final_schema:
+            # Compare like with like: the full local DB intentionally contains
+            # private AI tables and the device journal. Comparing it directly
+            # with the cloud checkpoint reports expected local-only rows and
+            # hides the actual shared-state discrepancy.
             differences = single_sync.database_difference_summary(
-                final_remote_state, cfg.db_path
+                final_remote_state, local_projection
             )
             with contextlib.closing(sqlite3.connect(final_remote_state)) as remote_db, \
-                 contextlib.closing(sqlite3.connect(cfg.db_path)) as local_db:
+                 contextlib.closing(sqlite3.connect(local_projection)) as local_db:
                 remote_sequence = remote_db.execute(
                     "SELECT name, seq FROM sqlite_sequence ORDER BY name"
                 ).fetchall()
                 local_sequence = local_db.execute(
                     "SELECT name, seq FROM sqlite_sequence ORDER BY name"
+                ).fetchall()
+                remote_schema_objects = remote_db.execute(
+                    "SELECT type, name, tbl_name, sql FROM sqlite_master "
+                    "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+                ).fetchall()
+                local_schema_objects = local_db.execute(
+                    "SELECT type, name, tbl_name, sql FROM sqlite_master "
+                    "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
                 ).fetchall()
             if remote_sequence != local_sequence:
                 remote_counters = dict(remote_sequence)
@@ -502,13 +517,19 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                     if remote_counters.get(name) != local_counters.get(name)
                 ]
                 differences.append("sqlite_sequence (" + "; ".join(counter_details) + ")")
+            if remote_schema_objects != local_schema_objects:
+                differences.append("различаются определения таблиц, индексов или триггеров")
+            if local_schema != final_schema:
+                differences.append(
+                    f"версия схемы: облако={final_schema}, локально={local_schema}"
+                )
             detail = "; ".join(differences) if differences else (
-                "расхождение внутренних счётчиков или структуры SQLite"
+                f"отпечатки общей проекции: облако={final_hash}, локально={local_final_hash}"
             )
             raise sync.SyncError(
                 "После обмена локальная база не совпала с итоговым облачным состоянием. "
                 "Локальная версия сохранена; статус связи не обновлён. "
-                "Диагностика: " + detail
+                "Диагностика общей проекции: " + detail
             )
         if log_file.digest(path) != log["stamp"]:
             raise sync.SyncError(
