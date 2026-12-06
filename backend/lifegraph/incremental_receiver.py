@@ -24,6 +24,8 @@ from . import incremental_state
 from . import incremental_schema as schema
 from . import db
 from . import incremental_identity as identity
+from . import db
+from . import incremental_identity as identity
 from .config import Config
 from .incremental_lock import locked_sync
 
@@ -275,6 +277,7 @@ def prepare_receive(
     target = sqlite3.connect(staging_path, timeout=10)
     target.row_factory = sqlite3.Row
     applied = 0
+    active_batch: dict[str, Any] | None = None
     try:
         source.backup(target)
         target.execute("PRAGMA foreign_keys=ON")
@@ -282,6 +285,7 @@ def prepare_receive(
         for frame in state.frames[1:]:
             if frame.get("type") != "EVENT_BATCH":
                 continue
+            active_batch = frame
             # Verify each event's canonical hash again at the application boundary.
             key = (str(frame["device_id"]), int(frame["sequence"]))
             if key not in event_hashes:
@@ -307,6 +311,15 @@ def prepare_receive(
             shared_fingerprint=final_hash,
             row_counts=counts,
         )
+    except incremental_apply.ConflictError as exc:
+        if target.in_transaction:
+            target.rollback()
+        target.close()
+        source.close()
+        staging_path.unlink(missing_ok=True)
+        if active_batch is not None:
+            _record_conflicts(cfg, active_batch, exc.conflicts)
+        raise ReceiveError(str(exc)) from exc
     except BaseException:
         if target.in_transaction:
             target.rollback()
@@ -320,6 +333,47 @@ def prepare_receive(
         except sqlite3.Error:
             pass
         source.close()
+
+
+
+
+def _record_conflicts(
+    cfg: Config,
+    batch: dict[str, Any],
+    conflicts: list[dict[str, Any]],
+) -> int:
+    """Persist conflict evidence locally without changing shared application rows."""
+    created = dt.datetime.now(dt.timezone.utc).isoformat()
+    device_id = str(batch["device_id"])
+    sequence = int(batch["sequence"])
+    transaction_id = str(batch["transaction_id"])
+    saved = 0
+    with sqlite3.connect(cfg.db_path, timeout=10) as conn:
+        for conflict in conflicts:
+            table = conflict.get("table")
+            if not isinstance(table, str) or table not in schema.SHARED_TABLES:
+                table = ""
+            pk_json = json.dumps(conflict.get("pk"), ensure_ascii=False, sort_keys=True)
+            values = (
+                device_id, sequence, transaction_id, table, pk_json,
+                json.dumps(conflict.get("local"), ensure_ascii=False, sort_keys=True),
+                json.dumps(conflict.get("remote_before"), ensure_ascii=False, sort_keys=True),
+                json.dumps(conflict.get("remote_after"), ensure_ascii=False, sort_keys=True),
+                created,
+            )
+            cursor = conn.execute(
+                "INSERT INTO sync_v2_conflicts("
+                "device_id,sequence,transaction_id,table_name,pk_json,local_json,"
+                "remote_before_json,remote_after_json,detected_utc"
+                ") SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS ("
+                "SELECT 1 FROM sync_v2_conflicts WHERE device_id=? AND sequence=? "
+                "AND table_name=? AND pk_json=? AND resolved_utc IS NULL"
+                ")",
+                values + (device_id, sequence, table, pk_json),
+            )
+            saved += max(0, cursor.rowcount)
+        conn.commit()
+    return saved
 
 
 
@@ -553,6 +607,11 @@ def acknowledge_receive(
         if local_hash != expected_hash:
             raise ReceiveError("Локальная общая база изменилась после последнего применения; ACK запрещён.")
 
+        if journal.pending_transactions(conn, limit=1):
+            raise ReceiveError(
+                "ACK запрещён: в локальной базе появились неопубликованные изменения. "
+                "Сначала отправьте их и повторите обмен."
+            )
         for (remote_device, sequence), digest in event_hashes.items():
             receipt = conn.execute(
                 "SELECT event_hash FROM sync_v2_applied WHERE device_id=? AND sequence=?",
