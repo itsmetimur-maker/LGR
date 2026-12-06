@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lifegraph import db
 from lifegraph.config import Config
-from lifegraph.sync_journal import actor_id, ensure_tracking
+from lifegraph.sync_journal import actor_id, ensure_tracking, assert_trackable
 
 
 def test_row_insert_update_delete_are_journaled_with_before_after_images(tmp_path):
@@ -89,11 +89,24 @@ def test_device_actor_is_stable_across_startup_migrations(tmp_path):
         ("CREATE TABLE shared_keyless(value TEXT)", "первичного ключа"),
     ],
 )
-def test_untrackable_shared_table_fails_closed(tmp_path, ddl, message):
+def test_untrackable_shared_table_blocks_sync_but_not_local_startup(tmp_path, ddl, message):
     cfg = Config(tmp_path / "device")
     db.migrate(cfg)
 
-    with pytest.raises(RuntimeError, match=message):
-        with db.session(cfg) as conn:
-            conn.execute(ddl)
-            ensure_tracking(conn)
+    with db.session(cfg) as conn:
+        conn.execute(ddl)
+        ensure_tracking(conn)
+
+    # Existing local work remains available even though the new table cannot
+    # safely be serialized into row-change events.
+    db.migrate(cfg)
+    with db.reader(cfg) as conn:
+        untracked = json.loads(
+            conn.execute(
+                "SELECT value FROM sync_local_meta WHERE key='untracked_shared_tables'"
+            ).fetchone()[0]
+        )
+        assert any(item[0] == ("shared_binary" if "BLOB" in message else "shared_keyless")
+                   for item in untracked)
+        with pytest.raises(RuntimeError, match=message):
+            assert_trackable(conn)
