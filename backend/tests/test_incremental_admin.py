@@ -147,3 +147,26 @@ def test_compaction_refuses_until_every_active_device_acknowledges(tmp_path):
 
     with pytest.raises(admin.AdminError, match="не все активные"):
         admin.compact_log(source, log, PASSWORD)
+
+
+
+def test_compaction_preserves_retired_device_state(tmp_path):
+    source = make_db(tmp_path / "source")
+    target = make_db(tmp_path / "target")
+    log = tmp_path / "cloud" / "lifegraph.lgrsync"
+    engine.initialize_log(source, log, PASSWORD, device_id="device-a")
+    registration = receiver.register_device(target, log, PASSWORD)
+    admin.retire_device(
+        source, log, PASSWORD, registration["device_id"], confirmation="ДА"
+    )
+
+    result = admin.compact_log(source, log, PASSWORD)
+    status = admin.inspect_sync_state(log, PASSWORD)
+
+    assert result["new_file_id"] != result["old_file_id"]
+    retired = next(
+        item for item in status["devices"]
+        if item["device_id"] == registration["device_id"]
+    )
+    assert retired["retired"] is True
+    assert status["can_compact"] is True

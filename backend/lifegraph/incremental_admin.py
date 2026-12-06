@@ -229,19 +229,24 @@ def compact_log(
                     registration,
                     expected_file_hash=new_log.file_hash,
                 )
-                if device.retired:
-                    retired_frame = {
-                        "type": "DEVICE_RETIRE",
-                        "device_id": device_id,
-                        "retired_by": active_actor,
-                        "retired_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
-                    }
-                    new_log = protocol.append_frame(
-                        temporary_log,
-                        password,
-                        retired_frame,
-                        expected_file_hash=new_log.file_hash,
-                    )
+
+            # All devices must be registered before any retirement frame can
+            # refer to the active actor which performs the retirement.
+            for device_id, device in sorted(current.devices.items()):
+                if not device.retired:
+                    continue
+                retired_frame = {
+                    "type": "DEVICE_RETIRE",
+                    "device_id": device_id,
+                    "retired_by": active_actor,
+                    "retired_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+                }
+                new_log = protocol.append_frame(
+                    temporary_log,
+                    password,
+                    retired_frame,
+                    expected_file_hash=new_log.file_hash,
+                )
 
             verified_log = protocol.read_log(
                 temporary_log, password, include_frames=True
