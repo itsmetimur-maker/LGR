@@ -35,9 +35,15 @@ def _tables(conn: sqlite3.Connection) -> set[str]:
 def _strip_local_only(conn: sqlite3.Connection) -> None:
     present = _tables(conn)
     # Child tables first, although the temporary connection has FK enforcement off.
+    removed = 0
     for table in ("kb_chunks", "kb_source_metadata", "kb_docs", "ai_embeddings"):
         if table in present:
-            conn.execute('DELETE FROM "' + table + '"')
+            removed += conn.execute('DELETE FROM "' + table + '"').rowcount
+    if "sqlite_sequence" in _tables(conn):
+        conn.execute(
+            "DELETE FROM sqlite_sequence WHERE name IN ('kb_docs', 'kb_chunks')"
+        )
+    return removed
 
 
 def shared_snapshot(source: Path, dest: Path) -> tuple[str, int]:
@@ -45,8 +51,11 @@ def shared_snapshot(source: Path, dest: Path) -> tuple[str, int]:
     sync.snapshot(source, dest)
     try:
         with contextlib.closing(sqlite3.connect(dest)) as conn:
-            _strip_local_only(conn)
+            removed = _strip_local_only(conn)
             conn.commit()
+            if removed:
+                # Reclaim pages occupied by full-text book chunks before encryption.
+                conn.execute("VACUUM")
         return sync.fingerprint(dest)
     except (OSError, sqlite3.Error, sync.SyncError) as exc:
         dest.unlink(missing_ok=True)
