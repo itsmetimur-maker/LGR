@@ -109,3 +109,19 @@ def test_export_receipt_marks_only_selected_transactions(tmp_path):
         remaining = journal.pending_transactions(conn)
     assert len(remaining) == 1
     assert remaining[0]["sequence"] == 2
+
+def test_migrate_reinstalls_tracking_triggers_without_creating_sync_events(tmp_path):
+    cfg = ready_db(tmp_path)
+    with db.session(cfg) as conn:
+        insert_node(conn, "before-migrate", "Before")
+
+    applied = db.migrate(cfg)
+
+    with db.session(cfg) as conn:
+        insert_node(conn, "after-migrate", "After")
+    with db.reader(cfg) as conn:
+        pending = journal.pending_transactions(conn)
+
+    assert applied == []
+    assert [batch["sequence"] for batch in pending] == [1, 2]
+    assert all(len(batch["changes"]) == 1 for batch in pending)
