@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from lifegraph import db
+from lifegraph.config import Config
+from lifegraph.sync_journal import apply_batch, mark_published, pending_batch
+
+
+def export_batch(cfg: Config) -> dict:
+    with db.session(cfg) as conn:
+        batch = pending_batch(conn)
+        mark_published(conn, batch)
+        return batch
+
+
+def test_row_events_replay_idempotently_and_preserve_delete(tmp_path):
+    home = Config(tmp_path / "home")
+    work = Config(tmp_path / "work")
+    db.migrate(home)
+    db.migrate(work)
+
+    with db.session(home) as conn:
+        conn.execute(
+            "INSERT INTO nodes(id, type, title) VALUES ('n1', 'goal', 'First')"
+        )
+        conn.execute("UPDATE nodes SET title='Second' WHERE id='n1'")
+
+    batch = export_batch(home)
+    assert len(batch["events"]) == 2
+
+    with db.session(work) as conn:
+        assert apply_batch(conn, batch["actor"], batch["events"]) == 2
+    with db.reader(work) as conn:
+        assert conn.execute("SELECT title FROM nodes WHERE id='n1'").fetchone()[0] == "Second"
+        assert conn.execute("SELECT COUNT(*) FROM sync_events").fetchone()[0] == 0
+
+    with db.session(work) as conn:
+        assert apply_batch(conn, batch["actor"], batch["events"]) == 0
+
+    with db.session(home) as conn:
+        conn.execute("DELETE FROM nodes WHERE id='n1'")
+    deletion = export_batch(home)
+    assert len(deletion["events"]) == 1
+    assert deletion["events"][0]["after"] is None
+
+    with db.session(work) as conn:
+        assert apply_batch(conn, deletion["actor"], deletion["events"]) == 1
+    with db.reader(work) as conn:
+        assert conn.execute("SELECT 1 FROM nodes WHERE id='n1'").fetchone() is None
+
+
+def test_divergent_edit_is_rejected_without_overwriting_local_value(tmp_path):
+    home = Config(tmp_path / "home")
+    work = Config(tmp_path / "work")
+    db.migrate(home)
+    db.migrate(work)
+
+    for cfg in (home, work):
+        with db.session(cfg) as conn:
+            conn.execute(
+                "INSERT INTO nodes(id, type, title) VALUES ('n1', 'goal', 'Base')"
+            )
+
+    with db.session(home) as conn:
+        conn.execute("UPDATE nodes SET title='Home edit' WHERE id='n1'")
+    batch = export_batch(home)
+
+    with db.session(work) as conn:
+        conn.execute("UPDATE nodes SET title='Work edit' WHERE id='n1'")
+
+    with pytest.raises(RuntimeError, match="Row conflict"):
+        with db.session(work) as conn:
+            apply_batch(conn, batch["actor"], batch["events"])
+
+    with db.reader(work) as conn:
+        assert conn.execute("SELECT title FROM nodes WHERE id='n1'").fetchone()[0] == "Work edit"
+        assert conn.execute(
+            "SELECT COUNT(*) FROM sync_applied WHERE actor=?", (batch["actor"],)
+        ).fetchone()[0] == 0
