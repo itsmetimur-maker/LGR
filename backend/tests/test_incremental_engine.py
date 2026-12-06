@@ -209,3 +209,19 @@ def test_ack_cannot_claim_events_not_yet_present_in_log(tmp_path):
 
     with pytest.raises(engine.ExchangeError, match="ещё не опубликованные"):
         engine.publish_pending(cfg, log, PASSWORD)
+
+
+
+def test_initialize_refuses_existing_legacy_snapshot_folder(tmp_path):
+    cfg = make_db(tmp_path / "data")
+    folder = tmp_path / "cloud"
+    folder.mkdir()
+    old_snapshot = folder / "lifegraph-old.lgrsync"
+    old_snapshot.write_bytes(b"preserve old file")
+    log = folder / "lifegraph.lgrsync"
+
+    with pytest.raises(engine.ExchangeError, match="файлы прежней синхронизации"):
+        engine.initialize_log(cfg, log, PASSWORD, device_id="device-a")
+
+    assert old_snapshot.read_bytes() == b"preserve old file"
+    assert not log.exists()
