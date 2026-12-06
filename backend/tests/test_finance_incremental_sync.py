@@ -224,3 +224,30 @@ def test_finance_tables_are_tracked_and_not_classified_as_local_or_untracked(tmp
             "finance_budgets",
         ):
             assert any(f'ON "{table}"' in sql for sql in tracked_sql), table
+
+
+def test_device_local_audit_ids_do_not_conflict_between_computers(tmp_path):
+    home, work, folder, _ = _prepare_pair(tmp_path)
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+
+    # The AUTOINCREMENT IDs may legitimately match because audit history is
+    # local to each device and is not part of the shared row journal.
+    with db.session(home) as conn:
+        conn.execute(
+            "INSERT INTO change_log(t,label,ids,origin) VALUES (1,'Home local audit','[]','user')"
+        )
+    with db.session(work) as conn:
+        conn.execute(
+            "INSERT INTO change_log(t,label,ids,origin) VALUES (1,'Work local audit','[]','user')"
+        )
+
+    home_id = _rows(home, "change_log")[0]["id"]
+    work_id = _rows(work, "change_log")[0]["id"]
+    assert home_id == work_id
+
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+
+    assert _rows(home, "change_log")[0]["label"] == "Home local audit"
+    assert _rows(work, "change_log")[0]["label"] == "Work local audit"
+    assert _finance_state(home) == _finance_state(work)
