@@ -220,7 +220,7 @@ def test_migration_from_legacy_root_preserves_original_snapshot_and_creates_log(
     assert (folder / (old["id"] + sync.EXT)).is_file()
 
 
-def test_stale_legacy_device_merges_its_changes_after_incremental_migration(tmp_path):
+def test_stale_legacy_device_merges_its_changes_after_incremental_migration(tmp_path, monkeypatch):
     from lifegraph import cloud_sync as sync, single_sync
 
     home = Config(tmp_path / "home")
@@ -291,6 +291,26 @@ def test_stale_legacy_device_merges_its_changes_after_incremental_migration(tmp_
 
     log = incremental_log.read_log(folder / "lifegraph.lgrsync", PASSWORD)
     assert incremental_log.all_devices_acknowledged(incremental_log.log_state(log))
+
+    # Simulate Dropbox/file-lock interference after the checkpoint has been
+    # safely installed and only part of the old history has been removed.
+    blocked = next(folder.glob("lifegraph-legacy-*.lgrlegacy"))
+    original_unlink = Path.unlink
+    failed_once = {"value": False}
+    def fail_one_old_file(path, *args, **kwargs):
+        if path == blocked and not failed_once["value"]:
+            failed_once["value"] = True
+            raise PermissionError("simulated cloud client lock")
+        return original_unlink(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "unlink", fail_one_old_file)
+
+    partial = incremental_sync.cleanup_legacy(home, folder, PASSWORD, "home")
+    assert "может быть продолжена" in partial
+    assert blocked.is_file()
+    resumable = incremental_log.read_log(folder / "lifegraph.lgrsync", PASSWORD)
+    assert resumable["frames"][0]["meta"]["cleanupFiles"]
+
+    monkeypatch.setattr(Path, "unlink", original_unlink)
     cleaned = incremental_sync.cleanup_legacy(home, folder, PASSWORD, "home")
     assert "Оставлен только постоянный файл" in cleaned
     assert len(list(folder.glob("*.lgrsync"))) == 1
@@ -298,6 +318,7 @@ def test_stale_legacy_device_merges_its_changes_after_incremental_migration(tmp_
     compacted = incremental_log.read_log(folder / "lifegraph.lgrsync", PASSWORD)
     assert len(compacted["frames"]) == 1
     assert compacted["frames"][0]["meta"].get("legacyHead") is None
+    assert compacted["frames"][0]["meta"].get("cleanupFiles") == []
 
 def test_dropbox_conflict_copy_stops_sync_and_preserves_both_files(tmp_path):
     home, work, folder, path = prepare_pair(tmp_path)
