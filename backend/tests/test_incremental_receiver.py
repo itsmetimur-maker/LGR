@@ -216,9 +216,9 @@ def test_ack_is_appended_only_after_commit_and_is_idempotent(tmp_path):
 
     assert first["appended"] is True
     assert second["appended"] is False
-    assert state.frame_count == 4
+    assert state.frame_count == 5
     assert state.last_frame["type"] == "ACK"
-    assert state.last_frame["ack_vector"] == {"device-a": 1}
+    assert state.last_frame["vector"] == {"device-a": 1}
 
 
 def test_ack_is_refused_when_local_shared_state_has_unapplied_changes(tmp_path):
@@ -233,4 +233,25 @@ def test_ack_is_refused_when_local_shared_state_has_unapplied_changes(tmp_path):
     with pytest.raises(receiver.ReceiveError, match="не все удалённые транзакции применены"):
         receiver.acknowledge_receive(target, log, PASSWORD)
 
-    assert protocol.read_log(log, PASSWORD).frame_count == 3
+    assert protocol.read_log(log, PASSWORD).frame_count == 4
+
+
+
+def test_new_device_can_register_at_checkpoint_and_catch_up_after_events_exist(tmp_path):
+    source = make_db(tmp_path, "source")
+    target = make_db(tmp_path, "target")
+    log = tmp_path / "cloud" / "lifegraph.lgrsync"
+    engine.initialize_log(source, log, PASSWORD, device_id="device-a")
+    add_node(source, "already-published", "Published before registration")
+    engine.publish_pending(source, log, PASSWORD)
+
+    registration = receiver.register_device(target, log, PASSWORD)
+    assert registration["already_registered"] is False
+    plan = receiver.prepare_receive(
+        target, log, PASSWORD, tmp_path / "staging" / "late-device.db"
+    )
+    receiver.commit_receive(target, plan, log, PASSWORD)
+    ack = receiver.acknowledge_receive(target, log, PASSWORD)
+
+    assert node_title(target.db_path, "already-published") == "Published before registration"
+    assert ack["appended"] is True

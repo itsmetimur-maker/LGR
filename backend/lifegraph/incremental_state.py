@@ -342,6 +342,8 @@ def reduce_frames(
         )
     if state is None:
         raise StateError("Журнал не содержит контрольной точки.")
+    if not state.devices:
+        raise StateError("В журнале отсутствует регистрация первого устройства.")
     missing = set(state.checkpoint_vector) - set(state.devices)
     if missing:
         raise StateError(
@@ -379,6 +381,8 @@ def read_state(
 
     log_state = protocol.read_log(path, password, on_frame=consume)
     current = holder["state"]
+    if not current.devices:
+        raise StateError("В журнале отсутствует регистрация первого устройства.")
     missing = set(current.checkpoint_vector) - set(current.devices)
     if missing:
         raise StateError(
