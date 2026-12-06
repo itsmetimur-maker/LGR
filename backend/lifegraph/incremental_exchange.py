@@ -59,6 +59,12 @@ def exchange(
         plan = receiver.prepare_receive.__wrapped__(cfg, log_path, password, stage)
         committed = receiver.commit_receive.__wrapped__(cfg, plan, log_path, password)
         acknowledged = receiver.acknowledge_receive.__wrapped__(cfg, log_path, password)
+        final_log = protocol.read_log(log_path, password)
+        if final_log.file_hash != acknowledged["file_hash"]:
+            raise ExchangeError(
+                "Облачный файл изменился сразу после подтверждения. "
+                "Обмен не считается завершённым; повторите его после завершения Dropbox."
+            )
         return {
             "device_id": registration["device_id"],
             "registered_now": not registration.get("already_registered", False),
@@ -69,7 +75,8 @@ def exchange(
             "acknowledged": acknowledged["appended"],
             "vector": acknowledged["vector"],
             "file_hash": acknowledged["file_hash"],
-            "file_size": log_path.stat().st_size,
+            "file_size": final_log.file_size,
+            "frame_count": final_log.frame_count,
             "completed_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
         }
     except (admin.AdminError, engine.ExchangeError, receiver.ReceiveError, protocol.ProtocolError, identity.IdentityError) as exc:
