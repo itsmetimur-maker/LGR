@@ -13,9 +13,11 @@ from pathlib import Path
 from typing import Any
 
 from . import incremental_state as state
+from . import incremental_apply as apply
 from . import incremental_protocol as protocol
 from . import incremental_snapshot as snapshot
 from . import incremental_journal as journal
+from . import incremental_schema as schema
 from . import incremental_identity as identity
 from . import incremental_engine as engine
 from .config import Config
@@ -327,6 +329,95 @@ def compact_log(
             temporary_log.unlink(missing_ok=True)
 
 
+
+def _checkpoint_fingerprint_after_reverting_pending(
+    cfg: Config,
+    pending: list[dict[str, Any]],
+    device_id: str,
+    checkpoint_sequence: int,
+    checkpoint_path: Path,
+) -> tuple[str, dict[str, int], list[str]]:
+    """Undo only local events newer than the new checkpoint in a disposable DB."""
+    covered = [item for item in pending if int(item["sequence"]) <= checkpoint_sequence]
+    newer = [item for item in pending if int(item["sequence"]) > checkpoint_sequence]
+    expected = checkpoint_sequence + 1
+    for batch in newer:
+        if str(batch["device_id"]) != device_id or int(batch["sequence"]) != expected:
+            raise AdminError(
+                "Локальный журнал не продолжает вектор новой контрольной точки без пропусков."
+            )
+        expected += 1
+
+    source = sqlite3.connect(cfg.db_path, timeout=10)
+    target = sqlite3.connect(checkpoint_path, timeout=10)
+    target.row_factory = sqlite3.Row
+    try:
+        source.backup(target)
+        target.execute("PRAGMA foreign_keys=ON")
+        target.execute("BEGIN IMMEDIATE")
+        with journal.suppress_events(target):
+            undo_device = "undo-" + uuid.uuid4().hex
+            undo_sequence = 0
+            for batch in reversed(newer):
+                undo_sequence += 1
+                inverse_changes = []
+                for change in reversed(batch["changes"]):
+                    operation = change["operation"]
+                    before = change["before"]
+                    after = change["after"]
+                    pk = dict(change["pk"])
+                    if operation == "insert":
+                        inverse_operation = "delete"
+                        inverse_before, inverse_after = after, None
+                    elif operation == "delete":
+                        inverse_operation = "insert"
+                        inverse_before, inverse_after = None, before
+                    elif operation == "update":
+                        inverse_operation = "update"
+                        inverse_before, inverse_after = after, before
+                        pk_columns = schema.primary_key_columns(target, change["table"])
+                        if any(before[name] != after[name] for name in pk_columns):
+                            pk = {name: after[name] for name in pk_columns}
+                    else:
+                        raise AdminError("Локальный журнал содержит неизвестную операцию.")
+                    inverse_changes.append({
+                        "ordinal": len(inverse_changes),
+                        "table": change["table"],
+                        "pk": pk,
+                        "operation": inverse_operation,
+                        "before": inverse_before,
+                        "after": inverse_after,
+                    })
+                inverse = {
+                    "type": "EVENT_BATCH",
+                    "device_id": undo_device,
+                    "sequence": undo_sequence,
+                    "transaction_id": "undo-" + str(batch["transaction_id"]),
+                    "created_utc": str(batch["created_utc"]),
+                    "changes": inverse_changes,
+                }
+                apply.apply_batch(target, inverse)
+        target.commit()
+        integrity = str(target.execute("PRAGMA integrity_check").fetchone()[0])
+        if integrity.lower() != "ok":
+            raise AdminError("Временная проверка локальных изменений не прошла integrity_check.")
+        violations = target.execute("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            raise AdminError("Откат локальных событий нарушил внешние ключи.")
+        fingerprint, counts = snapshot.shared_fingerprint(target)
+        return fingerprint, counts, [str(item["transaction_id"]) for item in covered]
+    except apply.ConflictError as exc:
+        if target.in_transaction:
+            target.rollback()
+        raise AdminError(
+            "Локальные неопубликованные события нельзя безопасно сопоставить с новой контрольной точкой."
+        ) from exc
+    finally:
+        target.close()
+        source.close()
+
+
+
 @locked_sync
 def adopt_compacted_log(
     cfg: Config,
@@ -356,17 +447,39 @@ def adopt_compacted_log(
         except (TypeError, ValueError, state.StateError) as exc:
             raise AdminError("Локальная квитанция подтверждения повреждена.") from exc
         local_hash, counts = snapshot.shared_fingerprint(conn)
+        pending = journal.pending_transactions(conn)
+        checkpoint_sequence = int(checkpoint["vector"].get(device_id, 0))
         if (
             not state.dominates(ack_vector, checkpoint["vector"])
             or _receipt(conn, "last_ack_shared_fingerprint")
             != checkpoint["shared_fingerprint"]
-            or local_hash != checkpoint["shared_fingerprint"]
-            or counts != checkpoint["row_counts"]
+            or int(conn.execute("PRAGMA user_version").fetchone()[0])
+            != checkpoint["schema_version"]
+            or schema.schema_fingerprint(conn) != checkpoint["schema_fingerprint"]
         ):
             raise AdminError(
                 "Этот компьютер не подтвердил данные новой контрольной точки. "
                 "Автоматическое принятие запрещено."
             )
+        if local_hash != checkpoint["shared_fingerprint"] or counts != checkpoint["row_counts"]:
+            with tempfile.TemporaryDirectory(prefix="lgr-sync-adopt-") as temp_dir:
+                check_path = Path(temp_dir) / "reverted.db"
+                base_hash, base_counts, covered_txids = (
+                    _checkpoint_fingerprint_after_reverting_pending(
+                        cfg, pending, device_id, checkpoint_sequence, check_path
+                    )
+                )
+            if base_hash != checkpoint["shared_fingerprint"] or base_counts != checkpoint["row_counts"]:
+                raise AdminError(
+                    "Локальная база содержит изменения, не подтверждённые в новой контрольной точке. "
+                    "Автоматическое принятие запрещено."
+                )
+        else:
+            covered_txids = [
+                str(item["transaction_id"])
+                for item in pending
+                if int(item["sequence"]) <= checkpoint_sequence
+            ]
         values = {
             "file_id": log.file_id,
             "checkpoint_shared_fingerprint": checkpoint["shared_fingerprint"],
@@ -381,6 +494,7 @@ def adopt_compacted_log(
             "INSERT OR REPLACE INTO sync_v2_receipts(key,value) VALUES(?,?)",
             list(values.items()),
         )
+        journal.mark_exported(conn, covered_txids)
         conn.commit()
 
     return {
