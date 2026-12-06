@@ -496,9 +496,10 @@ def test_registered_device_can_publish_local_events_after_checkpoint_compaction(
     result = incremental_sync.exchange(work, folder, PASSWORD, "work")
     assert "отправлено событий" in result.casefold()
     incremental_sync.exchange(home, folder, PASSWORD, "home")
-    assert "after-compact" in {
-        row[0] for row in db.reader(home).__enter__().execute("SELECT id FROM nodes")
-    }
+    with db.reader(home) as conn:
+        assert conn.execute(
+            "SELECT 1 FROM nodes WHERE id='after-compact'"
+        ).fetchone() is not None
 
 
 def test_registered_device_refuses_stale_backup_after_compaction(tmp_path):
