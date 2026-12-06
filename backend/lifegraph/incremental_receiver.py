@@ -57,10 +57,11 @@ def register_device(
     *,
     device_label: str = "Дополнительный компьютер",
 ) -> dict[str, Any]:
-    """Register an existing local DB only when it matches the current log state."""
+    """Register a device only when its shared data matches the current checkpoint."""
     try:
         state = protocol.read_log(log_path, password, include_frames=True)
         checkpoint = incremental_engine._checkpoint_from_log(state)
+        _, current_vector = incremental_engine._validated_event_index(state, checkpoint)
     except (protocol.ProtocolError, incremental_engine.ExchangeError) as exc:
         raise ReceiveError(str(exc)) from exc
 
@@ -69,7 +70,50 @@ def register_device(
         conn.execute("PRAGMA foreign_keys=ON")
         device_id = journal.ensure_metadata(conn)
         journal.install_tracking(conn)
-        _, current_vector = incremental_engine._validated_event_index(state, checkpoint)
+        registrations = [
+            frame for frame in state.frames[1:]
+            if frame.get("type") == "DEVICE_REGISTER"
+            and frame.get("device_id") == device_id
+        ]
+        if len(registrations) > 1:
+            raise ReceiveError("В облачном журнале обнаружены повторные регистрации устройства.")
+
+        existing_file = _receipt(conn, "file_id")
+        existing_checkpoint = _receipt(conn, "checkpoint_shared_fingerprint")
+        existing_device = _receipt(conn, "registered_device_id")
+        if existing_file and (
+            existing_file != state.file_id
+            or existing_checkpoint != checkpoint["shared_fingerprint"]
+            or existing_device != device_id
+        ):
+            raise ReceiveError("Устройство уже связано с другим облачным журналом.")
+
+        if registrations:
+            # The canonical state reducer has already validated this frame and
+            # its original base vector against the log at registration time.
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_v2_receipts(key,value) VALUES('file_id',?)",
+                (state.file_id,),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                "VALUES('checkpoint_shared_fingerprint',?)",
+                (checkpoint["shared_fingerprint"],),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                "VALUES('registered_device_id',?)",
+                (device_id,),
+            )
+            conn.commit()
+            return {
+                "device_id": device_id,
+                "file_id": state.file_id,
+                "checkpoint_shared_fingerprint": checkpoint["shared_fingerprint"],
+                "local_row_counts": None,
+                "already_registered": True,
+            }
+
         if current_vector != checkpoint["vector"]:
             raise ReceiveError(
                 "В журнале уже есть изменения после контрольной точки. "
@@ -84,13 +128,7 @@ def register_device(
                 "Локальная общая база не совпадает с контрольной точкой. "
                 "Автоматическая регистрация без сопоставления данных запрещена."
             )
-        existing_file = _receipt(conn, "file_id")
-        existing_checkpoint = _receipt(conn, "checkpoint_shared_fingerprint")
-        if existing_file and (
-            existing_file != state.file_id
-            or existing_checkpoint != checkpoint["shared_fingerprint"]
-        ):
-            raise ReceiveError("Устройство уже зарегистрировано в другом облачном журнале.")
+
         conn.execute(
             "INSERT OR REPLACE INTO sync_v2_receipts(key,value) VALUES('file_id',?)",
             (state.file_id,),
@@ -104,46 +142,36 @@ def register_device(
             "INSERT OR REPLACE INTO sync_v2_receipts(key,value) VALUES('registered_device_id',?)",
             (device_id,),
         )
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+            "VALUES('last_shared_fingerprint',?)",
+            (checkpoint["shared_fingerprint"],),
+        )
         conn.commit()
 
-    registrations = [
-        frame for frame in state.frames[1:]
-        if frame.get("type") == "DEVICE_REGISTER"
-        and frame.get("device_id") == device_id
-    ]
-    if registrations:
-        for registration in registrations:
-            if (
-                registration.get("checkpoint_file_id") != state.file_id
-                or registration.get("checkpoint_shared_fingerprint")
-                != checkpoint["shared_fingerprint"]
-            ):
-                raise ReceiveError("Идентификатор устройства уже зарегистрирован с другой базовой точкой.")
-        if len(registrations) != 1:
-            raise ReceiveError("В облачном журнале обнаружены повторные регистрации устройства.")
-    else:
-        registration = {
-            "type": "DEVICE_REGISTER",
-            "device_id": device_id,
-            "label": device_label.strip(),
-            "registered_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "base_vector": current_vector,
-        }
-        try:
-            state = protocol.append_frame(
-                log_path,
-                password,
-                registration,
-                expected_file_hash=state.file_hash,
-            )
-        except protocol.ProtocolError as exc:
-            raise ReceiveError(str(exc)) from exc
+    registration = {
+        "type": "DEVICE_REGISTER",
+        "device_id": device_id,
+        "label": device_label.strip(),
+        "registered_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "base_vector": current_vector,
+    }
+    try:
+        state = protocol.append_frame(
+            log_path,
+            password,
+            registration,
+            expected_file_hash=state.file_hash,
+        )
+    except protocol.ProtocolError as exc:
+        raise ReceiveError(str(exc)) from exc
 
     return {
         "device_id": device_id,
         "file_id": state.file_id,
         "checkpoint_shared_fingerprint": checkpoint["shared_fingerprint"],
         "local_row_counts": local_counts,
+        "already_registered": False,
     }
 
 
@@ -486,7 +514,6 @@ def acknowledge_receive(
                     "Нельзя подтвердить журнал: не все удалённые транзакции применены."
                 )
 
-    vector_payload = {key: int(value) for key, value in sorted(vector.items())}
     ack_vector = {key: int(value) for key, value in sorted(vector.items())}
     reduced = incremental_state.reduce_frames(state.frames)
     if reduced.ack_vectors.get(device_id, {}) == ack_vector:
@@ -532,7 +559,7 @@ def acknowledge_receive(
     return {
         "appended": True,
         "device_id": device_id,
-        "vector": vector_payload,
+        "vector": ack_vector,
         "file_hash": updated.file_hash,
         "frame_count": updated.frame_count,
     }
