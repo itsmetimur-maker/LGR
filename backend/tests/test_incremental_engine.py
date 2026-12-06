@@ -44,7 +44,7 @@ def test_initialize_creates_encrypted_checkpoint_without_personal_tables(tmp_pat
     restored = tmp_path / "restored.db"
     info = engine.inspect_checkpoint(log, PASSWORD, restored)
 
-    assert state.frame_count == 1
+    assert state.frame_count == 2
     assert info.shared_fingerprint
     conn = sqlite3.connect(restored)
     try:
@@ -84,8 +84,8 @@ def test_publish_appends_only_new_local_transactions(tmp_path):
 
     assert result["appended"] == 2
     assert again["appended"] == 0
-    assert state.frame_count == 3
-    assert [frame["sequence"] for frame in state.frames[1:]] == [1, 2]
+    assert state.frame_count == 4
+    assert [frame["sequence"] for frame in state.frames if frame["type"] == "EVENT_BATCH"] == [1, 2]
 
 
 def test_checkpoint_vector_covers_transactions_already_in_snapshot(tmp_path):
@@ -120,7 +120,7 @@ def test_publish_recovers_append_completed_before_local_export_mark(tmp_path):
 
     assert result["appended"] == 0
     assert result["recovered_existing"] == 1
-    assert verified.frame_count == 2
+    assert verified.frame_count == 3
 
 
 def test_publish_rejects_same_event_identity_with_different_content(tmp_path):

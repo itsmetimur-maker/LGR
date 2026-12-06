@@ -135,7 +135,21 @@ def initialize_log(
             "vector": {local_device: max_sequence},
         }
         try:
-            return protocol.create_log(log_path, password, checkpoint)
+            state = protocol.create_log(log_path, password, checkpoint)
+            registration = {
+                "type": "DEVICE_REGISTER",
+                "device_id": local_device,
+                "registered_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+                "checkpoint_file_id": state.file_id,
+                "checkpoint_shared_fingerprint": info.shared_fingerprint,
+                "base_vector": checkpoint["vector"],
+            }
+            return protocol.append_frame(
+                log_path,
+                password,
+                registration,
+                expected_file_hash=state.file_hash,
+            )
         except protocol.ProtocolError as exc:
             raise ExchangeError(str(exc)) from exc
 

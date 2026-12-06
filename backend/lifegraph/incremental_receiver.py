@@ -5,6 +5,7 @@ explicit commit step will be added after staging behavior is fully tested.
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import os
@@ -95,6 +96,40 @@ def register_device(
             (device_id,),
         )
         conn.commit()
+
+    registrations = [
+        frame for frame in state.frames[1:]
+        if frame.get("type") == "DEVICE_REGISTER"
+        and frame.get("device_id") == device_id
+    ]
+    if registrations:
+        for registration in registrations:
+            if (
+                registration.get("checkpoint_file_id") != state.file_id
+                or registration.get("checkpoint_shared_fingerprint")
+                != checkpoint["shared_fingerprint"]
+            ):
+                raise ReceiveError("Идентификатор устройства уже зарегистрирован с другой базовой точкой.")
+        if len(registrations) != 1:
+            raise ReceiveError("В облачном журнале обнаружены повторные регистрации устройства.")
+    else:
+        registration = {
+            "type": "DEVICE_REGISTER",
+            "device_id": device_id,
+            "registered_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "checkpoint_file_id": state.file_id,
+            "checkpoint_shared_fingerprint": checkpoint["shared_fingerprint"],
+            "base_vector": checkpoint["vector"],
+        }
+        try:
+            state = protocol.append_frame(
+                log_path,
+                password,
+                registration,
+                expected_file_hash=state.file_hash,
+            )
+        except protocol.ProtocolError as exc:
+            raise ReceiveError(str(exc)) from exc
 
     return {
         "device_id": device_id,

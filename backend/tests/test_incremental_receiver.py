@@ -216,7 +216,7 @@ def test_ack_is_appended_only_after_commit_and_is_idempotent(tmp_path):
 
     assert first["appended"] is True
     assert second["appended"] is False
-    assert state.frame_count == 3
+    assert state.frame_count == 4
     assert state.last_frame["type"] == "ACK"
     assert state.last_frame["vector"] == {"device-a": 1}
 
@@ -233,4 +233,4 @@ def test_ack_is_refused_when_local_shared_state_has_unapplied_changes(tmp_path):
     with pytest.raises(receiver.ReceiveError, match="не все удалённые транзакции применены"):
         receiver.acknowledge_receive(target, log, PASSWORD)
 
-    assert protocol.read_log(log, PASSWORD).frame_count == 2
+    assert protocol.read_log(log, PASSWORD).frame_count == 3
