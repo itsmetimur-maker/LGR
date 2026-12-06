@@ -206,3 +206,65 @@ def test_migration_from_legacy_root_preserves_original_snapshot_and_creates_log(
     with db.reader(cfg) as conn:
         assert conn.execute("SELECT title FROM kb_docs").fetchone()[0] == "LOCAL_BOOK_STAYS"
     incremental_sync.exchange(cfg, folder, PASSWORD, "home")
+
+
+def test_stale_legacy_device_merges_its_changes_after_incremental_migration(tmp_path):
+    from lifegraph import cloud_sync as sync, single_sync
+
+    home = Config(tmp_path / "home")
+    work = Config(tmp_path / "work")
+    folder = tmp_path / "cloud"
+    folder.mkdir()
+    for cfg in (home, work):
+        db.migrate(cfg)
+        add_node(cfg, "base", "Shared baseline")
+    add_book(home, "HOME_PRIVATE_BOOK")
+    add_book(work, "WORK_PRIVATE_BOOK")
+
+    # Publish the original immutable shared root.
+    root_raw = tmp_path / "root.db"
+    sync.snapshot(home.db_path, root_raw)
+    root_hash, root_schema = sync.fingerprint(root_raw)
+    _, _, salt, cipher = sync.scan(folder, PASSWORD)
+    root = sync.publish(folder, root_raw, root_hash, root_schema, None, cipher, salt, "legacy-home")
+
+    # The work PC records the old common version before going offline.
+    sync.mark(work, root)
+    single_sync.remember(work, root, work.db_path)
+
+    # Home changes data and prepares the previous single-snapshot format.
+    add_node(home, "home-only", "Home independent change")
+    head_raw = tmp_path / "head.db"
+    sync.snapshot(home.db_path, head_raw)
+    head_hash, head_schema = sync.fingerprint(head_raw)
+    head = sync.publish(folder, head_raw, head_hash, head_schema, root["id"], cipher, salt, "legacy-home")
+    head_filtered = tmp_path / "head-filtered.db"
+    filtered_hash, filtered_schema = sync_payload.shared_snapshot(home.db_path, head_filtered)
+    single_sync.publish(
+        folder, head_filtered, filtered_hash, filtered_schema, head,
+        salt, cipher, "home", expected=None, legacy_head=head["id"],
+    )
+
+    # The old work device changes another row while disconnected.
+    add_node(work, "work-only", "Work independent change")
+
+    # Home converts the current shared snapshot to the incremental log.
+    result = incremental_sync.migrate(home, folder, PASSWORD, "home")
+    assert "инкрементальный" in result
+    assert (folder / "lifegraph.lgrsync").read_bytes().startswith(incremental_log.MAGIC)
+    assert (folder / (root["id"] + sync.EXT)).is_file()
+    assert (folder / (head["id"] + sync.EXT)).is_file()
+
+    # Work catches up from its verified legacy baseline and contributes its own
+    # row delta; both personal AI libraries must survive unchanged.
+    catch_up = incremental_sync.exchange(work, folder, PASSWORD, "work")
+    assert "отправлено событий" in catch_up
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+
+    expected = {"base", "home-only", "work-only"}
+    assert expected <= {ident for ident in ("base", "home-only", "work-only")
+                        if ident in titles(home) and ident in titles(work)}
+    with db.reader(home) as conn:
+        assert conn.execute("SELECT title FROM kb_docs").fetchone()[0] == "HOME_PRIVATE_BOOK"
+    with db.reader(work) as conn:
+        assert conn.execute("SELECT title FROM kb_docs").fetchone()[0] == "WORK_PRIVATE_BOOK"
