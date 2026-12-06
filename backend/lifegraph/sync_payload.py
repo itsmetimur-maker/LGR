@@ -41,10 +41,18 @@ def _strip_local_only(conn: sqlite3.Connection) -> int:
     removed = 0
     for table in (
         "kb_chunks", "kb_source_metadata", "kb_docs", "ai_embeddings",
-        "sync_events", "sync_applied", "sync_local_meta",
+        "sync_events", "sync_applied",
     ):
         if table in present:
             removed += conn.execute('DELETE FROM "' + table + '"').rowcount
+    if "sync_local_meta" in present:
+        removed += conn.execute("DELETE FROM sync_local_meta").rowcount
+        # Keep only the sentinel that disables local change triggers in cloud
+        # workspaces and merge outputs. Local device metadata is reattached
+        # when the snapshot is received.
+        conn.execute(
+            "INSERT INTO sync_local_meta(key, value) VALUES ('suppress_events', '1')"
+        )
     if conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
     ).fetchone():
