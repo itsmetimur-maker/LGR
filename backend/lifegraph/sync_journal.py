@@ -232,7 +232,10 @@ def apply_batch(conn: sqlite3.Connection, actor: str, events: list[dict]) -> int
             seq = int(event["seq"])
             if seq < 1:
                 raise ValueError("Invalid event sequence.")
-            digest = event.get("hash") or _event_hash({k: v for k, v in event.items() if k != "hash"})
+            expected_digest = _event_hash({k: v for k, v in event.items() if k != "hash"})
+            if event.get("hash") and event["hash"] != expected_digest:
+                raise ValueError("Cloud event hash does not match its contents.")
+            digest = expected_digest
             prior = conn.execute(
                 "SELECT event_hash FROM sync_applied WHERE actor=? AND seq=?", (actor, seq)
             ).fetchone()
@@ -317,3 +320,102 @@ def apply_batch(conn: sqlite3.Connection, actor: str, events: list[dict]) -> int
             (previous_suppression[0], SUPPRESS_KEY),
         )
     return applied
+
+
+def record_diff(conn: sqlite3.Connection, before_path, after_path) -> int:
+    """Record a verified shared-data reconciliation as ordinary row events."""
+    import json
+    from contextlib import closing
+    from pathlib import Path
+
+    before_path, after_path = Path(before_path), Path(after_path)
+    with closing(sqlite3.connect(before_path.resolve().as_uri() + "?mode=ro", uri=True)) as before, \
+         closing(sqlite3.connect(after_path.resolve().as_uri() + "?mode=ro", uri=True)) as after:
+        before_tables = {
+            row[0] for row in before.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        after_tables = {
+            row[0] for row in after.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        if before_tables != after_tables:
+            raise RuntimeError("Cannot journal a reconciliation with different table sets.")
+        events = []
+        for table in sorted(before_tables - LOCAL_TABLES):
+            info_before = list(before.execute(f"PRAGMA table_info({_quote(table)})"))
+            info_after = list(after.execute(f"PRAGMA table_info({_quote(table)})"))
+            if info_before != info_after:
+                raise RuntimeError(f"Cannot journal a reconciliation across schema changes: {table}")
+            if any("BLOB" in str(row[2]).upper() for row in info_before):
+                continue
+            columns = [row[1] for row in info_before]
+            pk = [row[1] for row in sorted((x for x in info_before if x[5]), key=lambda x: x[5])]
+            if not pk:
+                continue
+            select = "SELECT " + ", ".join(_quote(name) for name in columns) + " FROM " + _quote(table)
+            left = {tuple(row[columns.index(name)] for name in pk): dict(zip(columns, row))
+                    for row in before.execute(select)}
+            right = {tuple(row[columns.index(name)] for name in pk): dict(zip(columns, row))
+                     for row in after.execute(select)}
+            for key in sorted(set(left) | set(right), key=lambda x: tuple(str(v) for v in x)):
+                old, new = left.get(key), right.get(key)
+                if old == new:
+                    continue
+                key_obj = dict(zip(pk, key))
+                events.append((table, key_obj, old, new))
+        for table, key_obj, old, new in events:
+            conn.execute(
+                "INSERT INTO sync_events(table_name,pk_json,before_json,after_json,created) "
+                "VALUES (?,?,?,?,CAST(strftime('%s','now') AS INTEGER)*1000)",
+                (
+                    table,
+                    json.dumps(key_obj, ensure_ascii=False, sort_keys=True),
+                    json.dumps(old, ensure_ascii=False, sort_keys=True) if old is not None else None,
+                    json.dumps(new, ensure_ascii=False, sort_keys=True) if new is not None else None,
+                ),
+            )
+    return len(events)
+
+
+def event_cursor(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT COALESCE(MAX(seq),0) FROM sync_events").fetchone()
+    return int(row[0])
+
+
+def set_exported_cursor(conn: sqlite3.Connection, sequence: int) -> None:
+    current = conn.execute(
+        "SELECT value FROM sync_local_meta WHERE key=?", (LAST_EXPORTED_KEY,)
+    ).fetchone()
+    value = max(int(current[0]) if current else 0, int(sequence))
+    conn.execute(
+        "INSERT INTO sync_local_meta(key,value) VALUES (?,?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (LAST_EXPORTED_KEY, str(value)),
+    )
+
+
+def mark_batches_applied(conn: sqlite3.Connection, batches: list[dict]) -> int:
+    """Record events already represented by a verified current database image."""
+    count = 0
+    for batch in batches:
+        actor = batch["actor"]
+        for event in batch.get("events", []):
+            body = {k: v for k, v in event.items() if k != "hash"}
+            digest = _event_hash(body)
+            if event.get("hash") and event["hash"] != digest:
+                raise RuntimeError("A cloud event hash does not match its contents.")
+            existing = conn.execute(
+                "SELECT event_hash FROM sync_applied WHERE actor=? AND seq=?",
+                (actor, int(event["seq"])),
+            ).fetchone()
+            if existing and existing[0] != digest:
+                raise RuntimeError("An event sequence was reused with different contents.")
+            conn.execute(
+                "INSERT OR IGNORE INTO sync_applied(actor,seq,event_hash) VALUES (?,?,?)",
+                (actor, int(event["seq"]), digest),
+            )
+            count += 1
+    return count
