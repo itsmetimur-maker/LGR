@@ -78,6 +78,17 @@ def _log_path(folder: Path) -> Path:
     return fixed
 
 
+def _ensure_new_cloud_folder(folder: Path) -> None:
+    existing = sorted(folder.glob("lifegraph*.lgrsync"))
+    if existing:
+        names = ", ".join(item.name for item in existing[:8])
+        raise CliError(
+            "В папке уже есть файлы прежней или другой синхронизации: "
+            + names
+            + ". Команда init работает только с новой пустой папкой; существующие файлы сохранены."
+        )
+
+
 def _password(confirm: bool = False) -> str:
     value = getpass.getpass("Пароль шифрования LifeGraph: ")
     if confirm:
@@ -129,6 +140,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         folder = _folder(args)
         log_path = _log_path(folder)
+        if args.command == "init":
+            _ensure_new_cloud_folder(folder)
         password = _password(confirm=args.command == "init")
 
         if args.command == "status":
