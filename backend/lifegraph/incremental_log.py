@@ -122,12 +122,20 @@ def read_log(path: Path, password: str) -> dict:
     }
 
 
-def create_log(path: Path, checkpoint: Path, password: str, device: str,
-               legacy_head: str | None = None) -> dict:
-    """Create the initial file with one filtered SQLite checkpoint."""
+def checkpoint_bytes(checkpoint: Path, password: str, device: str, actor: str,
+                     legacy_head: str | None = None, vector: dict | None = None,
+                     devices: list[str] | None = None,
+                     ack_vectors: dict | None = None) -> tuple[bytes, dict]:
+    """Encode a filtered checkpoint and preserve device acknowledgement state."""
     if len(password) < 12:
         raise sync.SyncError("Пароль должен содержать не менее 12 символов.")
     logical, schema = sync.fingerprint(checkpoint)
+    vector = {str(k): int(v) for k, v in (vector or {actor: 0}).items()}
+    devices = sorted(set(devices or [actor]))
+    if actor not in devices:
+        devices.append(actor)
+        devices.sort()
+    ack_vectors = ack_vectors or {actor: dict(vector)}
     salt = os.urandom(16)
     cipher = sync._key(password, salt)
     raw = zlib.compress(checkpoint.read_bytes(), level=6)
@@ -140,12 +148,32 @@ def create_log(path: Path, checkpoint: Path, password: str, device: str,
         "schema": schema,
         "created": dt.datetime.now(dt.timezone.utc).isoformat(),
         "device": device,
+        "actor": actor,
+        "devices": devices,
+        "vector": vector,
+        "ackVectors": ack_vectors,
         "legacyHead": legacy_head,
         "compression": "zlib",
     }
     encoded = MAGIC + salt + _pack_frame(cipher, salt, metadata, raw)
-    sync.atomic_bytes(path, encoded, replace=False)
-    return {"id": metadata["id"], "hash": logical, "schema": schema, "size": len(encoded)}
+    return encoded, metadata
+
+
+def create_log(path: Path, checkpoint: Path, password: str, device: str,
+               legacy_head: str | None = None, *, actor: str | None = None,
+               vector: dict | None = None, devices: list[str] | None = None,
+               ack_vectors: dict | None = None, replace: bool = False,
+               expected: str | None = None) -> dict:
+    """Create or safely replace the file with a filtered checkpoint."""
+    actor = actor or device
+    encoded, metadata = checkpoint_bytes(
+        checkpoint, password, device, actor, legacy_head, vector, devices, ack_vectors
+    )
+    if expected is not None and digest(path) != expected:
+        raise sync.SyncError("Общий файл изменился перед созданием контрольной копии.")
+    sync.atomic_bytes(path, encoded, replace=replace)
+    return {"id": metadata["id"], "hash": metadata["logicalHash"],
+            "schema": metadata["schema"], "size": len(encoded), "metadata": metadata}
 
 
 def append_frame(path: Path, log: dict, kind: str, payload: bytes, metadata: dict) -> dict:
@@ -225,3 +253,109 @@ def event_batches(log: dict) -> list[dict]:
                 raise sync.SyncError("Диапазон событий пакета не совпадает.")
         batches.append(batch)
     return batches
+
+
+def log_state(log: dict) -> dict:
+    """Validate device vectors and derive event/acknowledgement state."""
+    frames = log["frames"]
+    checkpoint = frames[0]["meta"]
+    devices = set(checkpoint.get("devices") or [checkpoint.get("actor", checkpoint.get("device"))])
+    vector = {str(k): int(v) for k, v in (checkpoint.get("vector") or {}).items()}
+    acks = {
+        str(device): {str(k): int(v) for k, v in values.items()}
+        for device, values in (checkpoint.get("ackVectors") or {}).items()
+    }
+    if not devices or any(not isinstance(x, str) or not x for x in devices):
+        raise sync.SyncError("В контрольной копии нет корректного списка устройств.")
+    checkpoint_actor = checkpoint.get("actor", checkpoint.get("device"))
+    if checkpoint_actor not in devices:
+        raise sync.SyncError("Устройство контрольной копии отсутствует в реестре.")
+    if checkpoint_actor not in acks:
+        acks[checkpoint_actor] = dict(vector)
+
+    batches = []
+    for frame in frames[1:]:
+        meta = frame["meta"]
+        if meta["kind"] == "events":
+            batch = json.loads(frame["payload"])
+            actor = batch.get("actor")
+            events = batch.get("events")
+            if actor not in devices or not isinstance(events, list) or not events:
+                raise sync.SyncError("Пакет изменений ссылается на неизвестное устройство или пуст.")
+            expected = vector.get(actor, 0) + 1
+            for event in events:
+                if int(event.get("seq", -1)) != expected:
+                    raise sync.SyncError("В журнале пропущен номер события устройства.")
+                expected += 1
+            if (meta.get("actor") != actor or int(meta.get("firstSeq", -1)) != int(events[0]["seq"])
+                    or int(meta.get("lastSeq", -1)) != int(events[-1]["seq"])):
+                raise sync.SyncError("Заголовок пакета изменений не соответствует его содержимому.")
+            vector[actor] = int(events[-1]["seq"])
+            batches.append(batch)
+        elif meta["kind"] == "ack":
+            try:
+                ack = json.loads(frame["payload"])
+            except (UnicodeDecodeError, ValueError) as exc:
+                raise sync.SyncError("Повреждён пакет подтверждения устройства.") from exc
+            device = ack.get("device")
+            ack_vector = ack.get("vector")
+            registering = bool(ack.get("register"))
+            if not isinstance(device, str) or not device or not isinstance(ack_vector, dict):
+                raise sync.SyncError("Некорректный пакет подтверждения устройства.")
+            if meta.get("actor") != device:
+                raise sync.SyncError("Идентификатор устройства в заголовке подтверждения не совпадает.")
+            if registering:
+                devices.add(device)
+            if device not in devices:
+                raise sync.SyncError("Подтверждение получено от незарегистрированного устройства.")
+            normalized = {str(k): int(v) for k, v in ack_vector.items()}
+            previous = acks.get(device, {})
+            if any(normalized.get(actor, 0) < seq for actor, seq in previous.items()):
+                raise sync.SyncError("Вектор подтверждения устройства уменьшился.")
+            if any(actor not in devices or seq < 0 for actor, seq in normalized.items()):
+                raise sync.SyncError("Вектор подтверждения содержит неизвестное устройство или номер.")
+            acks[device] = normalized
+            if registering:
+                # The registering device was verified against the complete state
+                # represented by this checkpoint + event stream.
+                vector[device] = max(vector.get(device, 0), normalized.get(device, 0))
+    return {"devices": sorted(devices), "vector": vector, "acks": acks, "batches": batches}
+
+
+def append_ack(path: Path, log: dict, device: str, vector: dict, *, register: bool = False) -> dict:
+    payload = json.dumps(
+        {"device": device, "vector": vector, "register": register},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return append_frame(path, log, "ack", payload, {"actor": device, "register": register})
+
+
+def needs_compaction(log: dict, state: dict, *, max_bytes: int = 16 * 1024 * 1024,
+                     max_events: int = 1000, max_age_days: int = 30) -> bool:
+    event_count = sum(len(batch["events"]) for batch in state["batches"])
+    checkpoint_time = dt.datetime.fromisoformat(log["frames"][0]["meta"]["created"])
+    old = (dt.datetime.now(dt.timezone.utc) - checkpoint_time).days >= max_age_days
+    return log["size"] >= max_bytes or event_count >= max_events or old
+
+
+def all_devices_acknowledged(state: dict) -> bool:
+    for device in state["devices"]:
+        ack = state["acks"].get(device, {})
+        for actor, sequence in state["vector"].items():
+            if ack.get(actor, 0) < sequence:
+                return False
+    return True
+
+
+def compact_log(path: Path, log: dict, state: dict, checkpoint: Path,
+                password: str, device_name: str, actor: str) -> dict:
+    """Replace the append-only history only after all registered devices caught up."""
+    if not all_devices_acknowledged(state):
+        raise sync.SyncError("Компактизация запрещена: не все зарегистрированные компьютеры подтвердили получение данных.")
+    return create_log(
+        path, checkpoint, password, device_name,
+        log["frames"][0]["meta"].get("legacyHead"),
+        actor=actor, vector=state["vector"], devices=state["devices"],
+        ack_vectors={device: dict(state["vector"]) for device in state["devices"]},
+        replace=True, expected=log["stamp"],
+    )
