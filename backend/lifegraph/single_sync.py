@@ -755,9 +755,6 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         else:
             bp=base_file(cfg,baseline["id"])
             if bp.exists() and s.fingerprint(bp)[0]==baseline["hash"]:
-                s.snapshot(bp,base)
-            elif baseline["id"] in versions:
-                s.snapshot(bp,base)
                 sync_payload.shared_snapshot(bp, base)
             elif baseline["id"] in versions:
                 s.load_payload(versions[baseline["id"]],cipher,base_raw)
