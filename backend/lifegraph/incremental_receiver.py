@@ -73,7 +73,7 @@ def register_device(
         existing_file = _receipt(conn, "file_id")
         existing_checkpoint = _receipt(conn, "checkpoint_shared_fingerprint")
         existing_device = _receipt(conn, "registered_device_id")
-        reduced_state = incremental_state.reduce_frames(state.frames)
+        reduced_state = incremental_state.reduce_frames(state.frames, file_id=state.file_id)
         device_state = reduced_state.devices.get(device_id)
         if device_state is not None:
             if device_state.retired:
@@ -98,11 +98,6 @@ def register_device(
         ):
             raise ReceiveError("Устройство уже связано с другим облачным журналом.")
 
-        if current_vector != checkpoint["vector"]:
-            raise ReceiveError(
-                "В журнале уже есть изменения после контрольной точки. "
-                "Сначала требуется применить их на этом компьютере; регистрация пока остановлена."
-            )
         local_hash, local_counts = snapshot.shared_fingerprint(conn)
         if (
             local_hash != checkpoint["shared_fingerprint"]
@@ -136,9 +131,10 @@ def register_device(
     registration = {
         "type": "DEVICE_REGISTER",
         "device_id": device_id,
-        "label": device_label.strip(),
         "registered_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "base_vector": current_vector,
+        "checkpoint_file_id": state.file_id,
+        "checkpoint_shared_fingerprint": checkpoint["shared_fingerprint"],
+        "base_vector": checkpoint["vector"],
     }
     try:
         state = protocol.append_frame(
@@ -499,7 +495,7 @@ def acknowledge_receive(
                 )
 
     ack_vector = {key: int(value) for key, value in sorted(vector.items())}
-    reduced = incremental_state.reduce_frames(state.frames)
+    reduced = incremental_state.reduce_frames(state.frames, file_id=state.file_id)
     device_state = reduced.devices.get(device_id)
     if device_state is None or device_state.retired:
         raise ReceiveError("Локальное устройство не зарегистрировано или отключено.")
@@ -542,7 +538,6 @@ def acknowledge_receive(
             (updated.file_hash,),
         )
         conn.commit()
-
 
     return {
         "appended": True,

@@ -76,7 +76,6 @@ def initialize_log(
     password: str,
     *,
     device_id: str | None = None,
-    device_label: str = "Основной компьютер",
 ) -> protocol.LogState:
     """Create the first encrypted log from the current shared DB; never overwrite."""
     log_path = Path(log_path)
@@ -124,14 +123,25 @@ def initialize_log(
             schema_fingerprint=info.schema_fingerprint,
             shared_fingerprint=info.shared_fingerprint,
             row_counts=info.row_counts,
-            device_id=local_device,
-            device_label=device_label,
-            registered_utc=dt.datetime.now(dt.timezone.utc).isoformat(),
-            required_device_count=2,
             vector={local_device: max_sequence} if max_sequence else {},
+            created_utc=dt.datetime.now(dt.timezone.utc).isoformat(),
         )
         try:
             state = protocol.create_log(log_path, password, checkpoint)
+            registration = {
+                "type": "DEVICE_REGISTER",
+                "device_id": local_device,
+                "registered_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+                "checkpoint_file_id": state.file_id,
+                "checkpoint_shared_fingerprint": info.shared_fingerprint,
+                "base_vector": checkpoint["vector"],
+            }
+            state = protocol.append_frame(
+                log_path,
+                password,
+                registration,
+                expected_file_hash=state.file_hash,
+            )
             with sqlite3.connect(cfg.db_path, timeout=10) as local:
                 local.execute(
                     "INSERT OR REPLACE INTO sync_v2_receipts(key,value) VALUES('file_id',?)",
@@ -163,7 +173,7 @@ def _validated_event_index(
     checkpoint: dict[str, Any],
 ) -> tuple[dict[tuple[str, int], str], dict[str, int]]:
     try:
-        reduced = incremental_state.reduce_frames(state.frames)
+        reduced = incremental_state.reduce_frames(state.frames, file_id=state.file_id)
     except incremental_state.StateError as exc:
         raise ExchangeError(str(exc)) from exc
     event_hashes: dict[tuple[str, int], str] = {}
