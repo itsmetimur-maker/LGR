@@ -448,3 +448,24 @@ def _shared_hash_from_log(log, tmp_path):
     path = tmp_path / "logged-state.db"
     incremental_sync._materialize(log, path)
     return sync_payload.shared_fingerprint(path)[0]
+
+
+def test_checkpoint_serializes_cleanup_manifest_and_roundtrips_it(tmp_path):
+    checkpoint = tmp_path / "checkpoint.db"
+    db_cfg = Config(tmp_path / "device")
+    db.migrate(db_cfg)
+    sync_payload.shared_snapshot(db_cfg.db_path, checkpoint)
+
+    path = tmp_path / "lifegraph.lgrsync"
+    manifest = [{
+        "name": "legacy-id.lgrsync",
+        "size": 1234,
+        "sha256": "a" * 64,
+    }]
+    incremental_log.create_log(
+        path, checkpoint, PASSWORD, "device",
+        actor=incremental_sync._identity(db_cfg)[0],
+        cleanup_files=manifest,
+    )
+    loaded = incremental_log.read_log(path, PASSWORD)
+    assert loaded["frames"][0]["meta"]["cleanupFiles"] == manifest
