@@ -27,6 +27,7 @@ from .ai.assistant import AIUnavailable, Assistant
 from .ai.ollama import OllamaCancelled, OllamaError
 from .catalog import EDGE_TYPES, NODE_TYPES
 from .config import Config, default_data_dir, frontend_dir
+from .incremental_lock import process_lock
 
 log = logging.getLogger("lifegraph")
 
@@ -45,16 +46,19 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
 
     @asynccontextmanager
     async def lifespan(app):
-        applied = db.migrate(cfg)
-        if applied:
-            log.info("Применены миграции: %s", ", ".join(applied))
-        b = db.daily_backup(cfg)
-        if b:
-            log.info("Резервная копия: %s", b.name)
-        try:
-            yield
-        finally:
-            app.state.graceful_shutdown = True
+        # The server holds the same OS lock used by sync commands. A manual
+        # exchange cannot run while the app may still be writing to SQLite.
+        with process_lock(cfg):
+            applied = db.migrate(cfg)
+            if applied:
+                log.info("Применены миграции: %s", ", ".join(applied))
+            b = db.daily_backup(cfg)
+            if b:
+                log.info("Резервная копия: %s", b.name)
+            try:
+                yield
+            finally:
+                app.state.graceful_shutdown = True
 
     # ------------------------------------------------------------ помощники
     async def body(request: Request):

@@ -28,7 +28,7 @@ def process_lock(cfg: Config) -> Iterator[None]:
     with _registry_guard:
         if canonical in _held_paths:
             raise SyncLockError(
-                "Другой процесс LifeGraph уже выполняет синхронизацию."
+                "Другой процесс LifeGraph (приложение или синхронизация) уже использует локальную базу."
             )
         _held_paths.add(canonical)
 
