@@ -110,7 +110,7 @@ def replace_shared_rows(
         destination.execute(f"DELETE FROM {schema.quote_identifier(table)}")
 
     for table in sorted(schema.SHARED_TABLES):
-        columns = tuple(str(row["name"]) for row in table_info(source, table))
+        columns = tuple(str(row["name"]) for row in schema.table_info(source, table))
         names = ",".join(schema.quote_identifier(name) for name in columns)
         placeholders = ",".join("?" for _ in columns)
         cursor = source.execute(
