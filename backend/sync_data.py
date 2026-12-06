@@ -32,8 +32,7 @@ def main():
                 sync.configure(cfg, Path(folder))
                 print("Папка настроена. Пароль будет запрашиваться при обмене.")
                 return 0
-            if cfg.db_path.is_file():
-                db.migrate(cfg)
+            db.migrate(cfg)
 
             settings = sync.read_json(sync.folder_config(cfg))
             if not settings.get("folder"):
