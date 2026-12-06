@@ -304,6 +304,11 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
             compact_shared = work / "compact-shared.db"
             sync_payload.shared_snapshot(compact_source, compact_shared)
             log_file.compact_log(path, log, state, compact_shared, password, device, actor)
+            # The replacement checkpoint now authenticates every sequence in
+            # the vector and every device has acknowledged it. Local journals
+            # can be pruned without removing any unacknowledged operation.
+            with db.session(cfg) as conn:
+                sync_journal.prune_compacted(conn, state["vector"])
             compacted = True
 
     if sent == 0 and received == 0:
@@ -509,6 +514,8 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
             raise sync.SyncError(
                 "Новый checkpoint не прошёл контроль. Старые снимки не удалены."
             )
+        with db.session(cfg) as conn:
+            sync_journal.prune_compacted(conn, state["vector"])
 
     # Only the explicit CLI cleanup command reaches this point. The current
     # permanent incremental file is retained; all validated predecessor files
