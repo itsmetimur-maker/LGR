@@ -112,7 +112,9 @@ def _legacy_base(cfg, folder: Path, password: str, baseline: dict | None,
             continue
         raw = work / "legacy-current-raw.db"
         sync.load_payload(legacy, legacy_cipher, raw)
-        if sync.fingerprint(raw)[0] != baseline.get("hash"):
+        full_hash = sync.fingerprint(raw)[0]
+        shared_hash, _ = sync_payload.shared_fingerprint(raw)
+        if baseline.get("hash") not in (full_hash, shared_hash):
             raise sync.SyncError("Сохранённая исходная копия не совпадает с локальной точкой.")
         base = work / "legacy-base.db"
         sync_payload.shared_snapshot(raw, base)
@@ -444,6 +446,7 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
         raise sync.SyncError("Ожидается инкрементальный файл lifegraph.lgrsync.")
     log = log_file.read_log(path, password)
     state = log_file.log_state(log)
+    actor, _, _ = _identity(cfg)
     if len(state["devices"]) < state["requiredDeviceCount"]:
         raise sync.SyncError(
             "Очистка запрещена: не все обязательные компьютеры подключили инкрементальную синхронизацию."
@@ -454,7 +457,6 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
         raise sync.SyncError(
             "Очистка запрещена: один из компьютеров ещё не подтвердил получение последних изменений."
         )
-    actor, _, _ = _identity(cfg)
     with tempfile.TemporaryDirectory(prefix="lgr-legacy-cleanup-", dir=cfg.data_dir) as tmp:
         work = Path(tmp)
         remote = work / "remote.db"
