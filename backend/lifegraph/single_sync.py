@@ -496,13 +496,20 @@ def find_initial_base(cfg, meta, legacy, cipher, dest, schema, versions=None):
             candidates.extend(folder.glob("*.db"))
     for path in sorted(candidates, key=lambda p:p.stat().st_mtime, reverse=True):
         try:
-            fingerprint, ver = s.fingerprint(path)
-            if fingerprint in hashes:
-                sync_payload.shared_snapshot(path, dest)
-                if s.fingerprint(dest)[1] == schema:
-                    return True
-                dest.unlink(missing_ok=True)
+            # Backups made by newer clients contain per-device AI tables and
+            # journal triggers. Their full fingerprint is therefore different
+            # from an authenticated shared cloud version. Compare both the
+            # original database and its normalized shared projection.
+            fingerprint, _ = s.fingerprint(path)
+            sync_payload.shared_snapshot(path, dest)
+            shared_hash, shared_schema = s.fingerprint(dest)
+            if shared_schema == schema and (
+                fingerprint in hashes or shared_hash in hashes
+            ):
+                return True
+            dest.unlink(missing_ok=True)
         except (OSError, sqlite3.Error, s.SyncError):
+            dest.unlink(missing_ok=True)
             continue
     return False
 
