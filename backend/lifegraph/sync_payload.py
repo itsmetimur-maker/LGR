@@ -74,7 +74,7 @@ def _strip_local_only(conn: sqlite3.Connection) -> int:
     ).fetchone():
         conn.execute(
             "DELETE FROM sqlite_sequence WHERE name IN "
-            "('kb_docs', 'kb_chunks', 'sync_events', 'ai_suggestions', 'ai_messages', 'ai_queue')"
+            "('change_log', 'kb_docs', 'kb_chunks', 'sync_events', 'ai_suggestions', 'ai_messages', 'ai_queue')"
         )
     return removed
 
