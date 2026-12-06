@@ -69,6 +69,44 @@ def test_retired_device_is_removed_from_active_compaction_barrier(tmp_path):
     assert any(item["device_id"] == registration["device_id"] and item["retired"] for item in status["devices"])
 
 
+def test_retirement_rejects_ack_with_wrong_shared_fingerprint(tmp_path):
+    source = make_db(tmp_path / "source")
+    target = make_db(tmp_path / "target")
+    log = tmp_path / "lifegraph.lgrsync"
+    engine.initialize_log(source, log, PASSWORD, device_id="device-a")
+    registration = receiver.register_device(target, log, PASSWORD)
+
+    with db.session(source) as conn:
+        conn.execute(
+            "INSERT INTO nodes(id,type,title) VALUES('new','goal','New shared state')"
+        )
+    engine.publish_pending(source, log, PASSWORD)
+    plan = receiver.prepare_receive(
+        target, log, PASSWORD, tmp_path / "staging" / "target.db"
+    )
+    receiver.commit_receive(target, plan, log, PASSWORD)
+    receiver.acknowledge_receive(target, log, PASSWORD)
+
+    current_log = protocol.read_log(log, PASSWORD)
+    protocol.append_frame(
+        log,
+        PASSWORD,
+        {
+            "type": "ACK",
+            "device_id": registration["device_id"],
+            "vector": {"device-a": 1},
+            "shared_fingerprint": "0" * 64,
+            "observed_file_hash": current_log.file_hash,
+        },
+        expected_file_hash=current_log.file_hash,
+    )
+
+    with pytest.raises(admin.AdminError, match="подтверждения получения"):
+        admin.retire_device(
+            source, log, PASSWORD, registration["device_id"], confirmation="ДА"
+        )
+
+
 def test_last_active_device_cannot_be_retired(tmp_path):
     source = make_db(tmp_path / "source")
     target = make_db(tmp_path / "target")
