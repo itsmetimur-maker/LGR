@@ -575,35 +575,6 @@ def test_registered_device_refuses_stale_backup_after_compaction(tmp_path):
         assert conn.execute(
             "SELECT 1 FROM nodes WHERE id='remote-checkpoint-edit'"
         ).fetchone() is None
-def test_registered_device_refuses_stale_backup_after_compaction(tmp_path):
-    from lifegraph import cloud_sync as sync
-
-    home, work, folder, path = prepare_pair(tmp_path)
-    incremental_sync.exchange(work, folder, PASSWORD, "work")
-    incremental_sync.exchange(home, folder, PASSWORD, "home")
-
-    stale_backup = tmp_path / "home-before-remote-update.db"
-    sync.snapshot(home.db_path, stale_backup)
-
-    add_node(home, "remote-checkpoint-edit", "Remote checkpoint edit")
-    incremental_sync.exchange(home, folder, PASSWORD, "home")
-    incremental_sync.exchange(work, folder, PASSWORD, "work")
-    incremental_sync.exchange(home, folder, PASSWORD, "home")
-    _compact_current_history(home, folder, PASSWORD, tmp_path)
-
-    # Simulate restoring an older full SQLite backup after the cloud has safely
-    # compacted the event history. It must not be silently treated as up to date.
-    sync.snapshot(stale_backup, home.db_path)
-    try:
-        incremental_sync.exchange(home, folder, PASSWORD, "home")
-    except Exception as exc:
-        assert "Откат" in str(exc) or "checkpoint" in str(exc).casefold()
-    else:
-        raise AssertionError("A stale local database must be rejected after compaction")
-    with db.reader(home) as conn:
-        assert conn.execute(
-            "SELECT 1 FROM nodes WHERE id='remote-checkpoint-edit'"
-        ).fetchone() is None
 
 
 def test_registered_device_reports_stale_backup_after_other_device_changes_and_compacts(tmp_path):
