@@ -51,8 +51,8 @@ def _validate_row(
     if set(row) != set(columns):
         raise ApplyError(f"Набор столбцов строки {table} не совпадает со схемой.")
     for value in row.values():
-        if isinstance(value, bytes):
-            raise ApplyError(f"Таблица {table} содержит бинарные данные, которые нельзя синхронизировать.")
+        if value is not None and type(value) not in (str, int, float):
+            raise ApplyError(f"Таблица {table} содержит неподдерживаемый тип значения.")
         if isinstance(value, float) and not math.isfinite(value):
             raise ApplyError(f"Таблица {table} содержит некорректное числовое значение.")
     return row
@@ -74,6 +74,11 @@ def _prepare_schema(
 def _where_key(key: dict[str, Any], columns: tuple[str, ...]) -> tuple[str, tuple[Any, ...]]:
     if not isinstance(key, dict) or set(key) != set(columns):
         raise ApplyError("Первичный ключ события не совпадает со схемой таблицы.")
+    for value in key.values():
+        if value is not None and type(value) not in (str, int, float):
+            raise ApplyError("Первичный ключ содержит неподдерживаемое значение.")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ApplyError("Первичный ключ содержит некорректное число.")
     where = " AND ".join(f"{schema.quote_identifier(col)} IS ?" for col in columns)
     return where, tuple(key[col] for col in columns)
 
@@ -233,23 +238,26 @@ def apply_batch(conn: sqlite3.Connection, batch: dict[str, Any]) -> bool:
     Returns False for an already-applied identical event. Any conflict or
     constraint failure raises and causes the caller's transaction to roll back.
     """
-    if not isinstance(batch, dict) or batch.get("type") != "EVENT_BATCH":
-        raise ApplyError("Ожидалась транзакция EVENT_BATCH.")
+    required_batch_keys = {
+        "type", "device_id", "sequence", "transaction_id", "created_utc", "changes"
+    }
+    if not isinstance(batch, dict) or set(batch) != required_batch_keys or batch.get("type") != "EVENT_BATCH":
+        raise ApplyError("Ожидалась корректная транзакция EVENT_BATCH.")
     device_id = batch.get("device_id")
     sequence = batch.get("sequence")
     transaction_id = batch.get("transaction_id")
     created = batch.get("created_utc")
     changes = batch.get("changes")
-    if not isinstance(device_id, str) or not device_id.strip():
-        raise ApplyError("В событии отсутствует идентификатор устройства.")
+    if not isinstance(device_id, str) or not device_id.strip() or len(device_id) > 128:
+        raise ApplyError("В событии отсутствует корректный идентификатор устройства.")
     if type(sequence) is not int or sequence < 1:
         raise ApplyError("Некорректный номер события.")
-    if not isinstance(transaction_id, str) or not transaction_id:
-        raise ApplyError("В событии отсутствует идентификатор транзакции.")
+    if not isinstance(transaction_id, str) or not transaction_id or len(transaction_id) > 128:
+        raise ApplyError("В событии отсутствует корректный идентификатор транзакции.")
     if not isinstance(created, str) or not created:
         raise ApplyError("В событии отсутствует время создания.")
-    if not isinstance(changes, list) or not changes:
-        raise ApplyError("Пустые транзакции не должны передаваться.")
+    if not isinstance(changes, list) or not changes or len(changes) > 100_000:
+        raise ApplyError("Число изменений в транзакции недопустимо.")
     digest = event_hash(batch)
 
     prior = conn.execute(

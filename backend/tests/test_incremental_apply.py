@@ -152,3 +152,13 @@ def test_update_and_delete_apply_with_before_image_checks(tmp_path):
     batch_delete = pending(source)[-1]
     apply_one(target, batch_delete)
     assert get_node(target, "shared") is None
+
+def test_event_batch_rejects_unexpected_top_level_fields(tmp_path):
+    source = ready_db(tmp_path, "source")
+    target = ready_db(tmp_path, "target")
+    add_node(source, "shared", "Shared")
+    batch = pending(source)[0]
+    batch["untrusted_extra"] = "not part of the protocol"
+
+    with pytest.raises(apply.ApplyError, match="корректная транзакция"):
+        apply_one(target, batch)
