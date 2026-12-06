@@ -39,14 +39,18 @@ def _strip_local_only(conn: sqlite3.Connection) -> int:
     present = _tables(conn)
     # Child tables first, although the temporary connection has FK enforcement off.
     removed = 0
-    for table in ("kb_chunks", "kb_source_metadata", "kb_docs", "ai_embeddings"):
+    for table in (
+        "kb_chunks", "kb_source_metadata", "kb_docs", "ai_embeddings",
+        "sync_events", "sync_applied", "sync_local_meta",
+    ):
         if table in present:
             removed += conn.execute('DELETE FROM "' + table + '"').rowcount
     if conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
     ).fetchone():
         conn.execute(
-            "DELETE FROM sqlite_sequence WHERE name IN ('kb_docs', 'kb_chunks')"
+            "DELETE FROM sqlite_sequence WHERE name IN "
+            "('kb_docs', 'kb_chunks', 'sync_events')"
         )
     return removed
 
