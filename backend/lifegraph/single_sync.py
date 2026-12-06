@@ -496,9 +496,9 @@ def find_initial_base(cfg, meta, legacy, cipher, dest, schema, versions=None):
     for path in sorted(candidates, key=lambda p:p.stat().st_mtime, reverse=True):
         try:
             fingerprint, ver = s.fingerprint(path)
-            if fingerprint in hashes and ver == schema:
+            if fingerprint in hashes:
                 sync_payload.shared_snapshot(path, dest)
-                if s.fingerprint(dest)[1] == ver:
+                if s.fingerprint(dest)[1] == schema:
                     return True
                 dest.unlink(missing_ok=True)
         except (OSError, sqlite3.Error, s.SyncError):
