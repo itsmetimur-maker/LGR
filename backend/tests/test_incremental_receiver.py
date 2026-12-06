@@ -218,7 +218,7 @@ def test_ack_is_appended_only_after_commit_and_is_idempotent(tmp_path):
     assert second["appended"] is False
     assert state.frame_count == 4
     assert state.last_frame["type"] == "ACK"
-    assert state.last_frame["vector"] == {"device-a": 1}
+    assert state.last_frame["ack_vector"] == {"device-a": 1}
 
 
 def test_ack_is_refused_when_local_shared_state_has_unapplied_changes(tmp_path):
