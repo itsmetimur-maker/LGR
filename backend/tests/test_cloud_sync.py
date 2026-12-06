@@ -376,7 +376,7 @@ def test_restore_failure_rolls_back_previous_database(pair, monkeypatch):
 
     def fail_after_copy(source, dest):
         real_snapshot(source, dest)
-        if source.name == "incoming.db" and dest == b.db_path:
+        if source.name == "restored.db" and dest == b.db_path:
             raise OSError("simulated failure after copy")
 
     monkeypatch.setattr(sync, "snapshot", fail_after_copy)
