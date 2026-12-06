@@ -124,6 +124,16 @@ def register_device(
                     "VALUES('last_shared_fingerprint',?)",
                     (checkpoint["shared_fingerprint"],),
                 )
+                conn.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                    "VALUES('last_ack_vector',?)",
+                    (json.dumps(checkpoint["vector"], sort_keys=True),),
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                    "VALUES('last_ack_shared_fingerprint',?)",
+                    (checkpoint["shared_fingerprint"],),
+                )
                 conn.commit()
             return {
                 "device_id": device_id,

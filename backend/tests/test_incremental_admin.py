@@ -81,3 +81,60 @@ def test_last_active_device_cannot_be_retired(tmp_path):
         admin.retire_device(
             source, log, PASSWORD, registration["device_id"], confirmation="ДА"
         )
+
+
+
+def test_compaction_waits_for_both_devices_and_other_device_can_adopt(tmp_path):
+    source = make_db(tmp_path / "source")
+    target = make_db(tmp_path / "target")
+    log = tmp_path / "cloud" / "lifegraph.lgrsync"
+    engine.initialize_log(source, log, PASSWORD, device_id="device-a")
+    receiver.register_device(target, log, PASSWORD)
+
+    with db.session(source) as conn:
+        conn.execute(
+            "INSERT INTO nodes(id,type,title) VALUES('remote','goal','Remote')"
+        )
+    engine.publish_pending(source, log, PASSWORD)
+
+    plan = receiver.prepare_receive(
+        target, log, PASSWORD, tmp_path / "staging" / "target.db"
+    )
+    receiver.commit_receive(target, plan, log, PASSWORD)
+    receiver.acknowledge_receive(target, log, PASSWORD)
+    receiver.acknowledge_receive(source, log, PASSWORD)
+
+    before = admin.inspect_sync_state(log, PASSWORD)
+    assert before["can_compact"] is True
+
+    compacted = admin.compact_log(source, log, PASSWORD)
+    after = admin.inspect_sync_state(log, PASSWORD)
+
+    assert compacted["new_file_id"] != compacted["old_file_id"]
+    assert after["frame_count"] == 3  # checkpoint plus two device registrations
+    assert after["can_compact"] is True
+    assert Path(compacted["backup_path"]).is_file()
+
+    adopted = admin.adopt_compacted_log(target, log, PASSWORD)
+    assert adopted["adopted"] is True
+    with db.reader(target) as conn:
+        assert conn.execute(
+            "SELECT value FROM sync_v2_receipts WHERE key='file_id'"
+        ).fetchone()[0] == compacted["new_file_id"]
+
+
+def test_compaction_refuses_until_every_active_device_acknowledges(tmp_path):
+    source = make_db(tmp_path / "source")
+    target = make_db(tmp_path / "target")
+    log = tmp_path / "cloud" / "lifegraph.lgrsync"
+    engine.initialize_log(source, log, PASSWORD, device_id="device-a")
+    receiver.register_device(target, log, PASSWORD)
+    with db.session(source) as conn:
+        conn.execute(
+            "INSERT INTO nodes(id,type,title) VALUES('remote','goal','Remote')"
+        )
+    engine.publish_pending(source, log, PASSWORD)
+    receiver.acknowledge_receive(source, log, PASSWORD)
+
+    with pytest.raises(admin.AdminError, match="не все активные"):
+        admin.compact_log(source, log, PASSWORD)

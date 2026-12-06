@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sqlite3
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
@@ -161,11 +162,12 @@ def compact_log(
         raise AdminError("Уплотнение может выполнять только активное зарегистрированное устройство.")
     if pending:
         raise AdminError("Есть неопубликованные локальные изменения; сначала выполните обмен.")
-    if (
-        local_hash != (last_shared[0] if last_shared else None)
-        or row_counts != current.row_counts
-    ):
+    if local_hash != (last_shared[0] if last_shared else None):
         raise AdminError("Локальная база не совпадает с последним подтверждённым состоянием.")
+    if current.vector == current.checkpoint_vector and (
+        local_hash != current.shared_fingerprint or row_counts != current.row_counts
+    ):
+        raise AdminError("Локальная база не совпадает с исходной контрольной точкой.")
 
     active_ids = [
         device_id for device_id, device in current.devices.items() if not device.retired
@@ -347,7 +349,8 @@ def adopt_compacted_log(
             return {"adopted": False, "file_id": log.file_id}
         try:
             ack_vector = json.loads(_receipt(conn, "last_ack_vector") or "{}")
-        except (TypeError, ValueError) as exc:
+            ack_vector = state.validate_vector(ack_vector)
+        except (TypeError, ValueError, state.StateError) as exc:
             raise AdminError("Локальная квитанция подтверждения повреждена.") from exc
         local_hash, counts = snapshot.shared_fingerprint(conn)
         if (
