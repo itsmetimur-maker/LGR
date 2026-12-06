@@ -283,6 +283,7 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
             vector = dict(state["vector"])
             vector[actor] = max(vector.get(actor, 0), int(register_cursor or 0))
             log_file.append_ack(path, log, actor, vector, register=True)
+            _reject_conflict_copies(folder)
             log = log_file.read_log(path, password)
             state = log_file.log_state(log)
 
@@ -292,6 +293,7 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
         prior_ack = state["acks"].get(actor, {})
         if any(prior_ack.get(key, 0) < value for key, value in state["vector"].items()):
             log_file.append_ack(path, log, actor, dict(state["vector"]), register=False)
+            _reject_conflict_copies(folder)
             log = log_file.read_log(path, password)
             state = log_file.log_state(log)
 
@@ -474,7 +476,10 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
             expected=log["stamp"],
         )
         verified = log_file.read_log(path, password)
+        _reject_conflict_copies(folder)
         verified_state = log_file.log_state(verified)
+        if log_file.digest(path) != verified["stamp"]:
+            raise sync.SyncError("Общий файл изменился во время проверки нового checkpoint. Старые снимки не удалены.")
         if (len(verified["frames"]) != 1
                 or verified["frames"][0]["meta"].get("legacyHead") is not None
                 or not log_file.all_devices_acknowledged(verified_state)):
