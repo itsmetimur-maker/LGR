@@ -18,6 +18,7 @@ LOCAL_TABLES = frozenset({
     "kb_source_metadata",
     "kb_chunks",
     "ai_embeddings",
+    "ai_suggestions",
 })
 
 SUPPRESS_KEY = "suppress_events"
