@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -123,3 +124,57 @@ def test_compaction_waits_for_every_registered_device_acknowledgement(tmp_path):
     log = incremental_log.read_log(path, PASSWORD)
     state = incremental_log.log_state(log)
     assert incremental_log.all_devices_acknowledged(state)
+
+
+def test_compaction_keeps_device_registry_and_acknowledged_vector(tmp_path):
+    home, work, folder, path = prepare_pair(tmp_path)
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    before = incremental_log.read_log(path, PASSWORD)
+    before_state = incremental_log.log_state(before)
+    assert not incremental_log.all_devices_acknowledged(before_state)
+
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+    before = incremental_log.read_log(path, PASSWORD)
+    before_state = incremental_log.log_state(before)
+    assert incremental_log.all_devices_acknowledged(before_state)
+
+    add_node(home, "compact-me", "Checkpoint candidate")
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+    pending = incremental_log.read_log(path, PASSWORD)
+    pending_state = incremental_log.log_state(pending)
+    assert not incremental_log.all_devices_acknowledged(pending_state)
+
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    ready = incremental_log.read_log(path, PASSWORD)
+    ready_state = incremental_log.log_state(ready)
+    assert incremental_log.all_devices_acknowledged(ready_state)
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        state_db = Path(temp_dir) / "state.db"
+        filtered_db = Path(temp_dir) / "filtered.db"
+        incremental_sync._materialize(ready, state_db)
+        sync_payload.shared_snapshot(state_db, filtered_db)
+        old_vector = dict(ready_state["vector"])
+        old_devices = set(ready_state["devices"])
+        incremental_log.compact_log(
+            path, ready, ready_state, filtered_db, PASSWORD, "home",
+            incremental_sync._identity(home)[0],
+        )
+
+    compacted = incremental_log.read_log(path, PASSWORD)
+    compacted_state = incremental_log.log_state(compacted)
+    assert len(compacted["frames"]) == 1
+    assert compacted_state["vector"] == old_vector
+    assert set(compacted_state["devices"]) == old_devices
+    assert incremental_log.all_devices_acknowledged(compacted_state)
+
+
+def test_truncated_incremental_file_is_rejected(tmp_path):
+    home, work, folder, path = prepare_pair(tmp_path)
+    path.write_bytes(path.read_bytes()[:-3])
+    try:
+        incremental_log.read_log(path, PASSWORD)
+    except Exception as exc:
+        assert "загружен не полностью" in str(exc)
+    else:
+        raise AssertionError("A truncated frame must be rejected")
