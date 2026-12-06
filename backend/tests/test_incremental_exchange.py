@@ -47,6 +47,8 @@ def test_full_exchange_merges_independent_local_changes_both_directions(tmp_path
     add_node(pc1, "from-pc1", "PC1")
     add_node(pc2, "from-pc2", "PC2")
 
+    result1 = exchange.exchange(pc1, cloud, PASSWORD)
+    assert result1["published_transactions"] == 1
     result2 = exchange.exchange(pc2, cloud, PASSWORD)
     assert result2["published_transactions"] == 1
     assert result2["received_transactions"] == 1
