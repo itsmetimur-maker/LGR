@@ -22,6 +22,7 @@ def connect(cfg: Config) -> sqlite3.Connection:
     conn = sqlite3.connect(cfg.db_path, timeout=10, isolation_level=None)  # транзакции управляем сами
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA recursive_triggers = ON")
     conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
@@ -79,6 +80,8 @@ def migrate(cfg: Config) -> list[str]:
             sql = path.read_text(encoding="utf-8")
             conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {num};\nCOMMIT;")
             applied.append(path.name)
+        from .sync_journal import ensure_tracking
+        ensure_tracking(conn)
         return applied
     finally:
         conn.close()
