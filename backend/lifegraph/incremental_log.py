@@ -126,7 +126,8 @@ def checkpoint_bytes(checkpoint: Path, password: str, device: str, actor: str,
                      legacy_head: str | None = None, vector: dict | None = None,
                      devices: list[str] | None = None,
                      ack_vectors: dict | None = None,
-                     required_device_count: int = 1) -> tuple[bytes, dict]:
+                     required_device_count: int = 1,
+                     cleanup_files: list[dict] | None = None) -> tuple[bytes, dict]:
     """Encode a filtered checkpoint and preserve device acknowledgement state."""
     if len(password) < 12:
         raise sync.SyncError("Пароль должен содержать не менее 12 символов.")
@@ -160,6 +161,10 @@ def checkpoint_bytes(checkpoint: Path, password: str, device: str, actor: str,
         "compression": "zlib",
     }
     if cleanup_files is not None:
+        if not isinstance(cleanup_files, list) or any(
+            not isinstance(item, dict) for item in cleanup_files
+        ):
+            raise sync.SyncError("Некорректный манифест очистки старых снимков.")
         metadata["cleanupFiles"] = cleanup_files
     encoded = MAGIC + salt + _pack_frame(cipher, salt, metadata, raw)
     return encoded, metadata
