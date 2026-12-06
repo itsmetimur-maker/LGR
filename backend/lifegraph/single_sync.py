@@ -402,10 +402,10 @@ def same_payload(table, left, right, info):
 
 
 def merge(base, local, incoming, output):
-    # Versions 9-15 only add finance tables/metadata. Upgrade verified temporary
-    # copies, never originals or the live database.
+    # Versions 9-16 add finance metadata and the local sync journal schema.
+    # Upgrade verified temporary copies, never originals or the live database.
     versions={s.fingerprint(p)[1] for p in (base,local,incoming)}
-    if len(versions)>1 and versions <= {8,9,10,11,12,13,14,15}:
+    if len(versions)>1 and versions <= set(range(8,17)):
         target=max(versions)
         migrations=db.available_migrations()
         with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
