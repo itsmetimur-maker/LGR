@@ -70,9 +70,6 @@ def test_incremental_roundtrip_sends_only_row_changes_and_keeps_each_book_local(
     incremental_sync.exchange(home, folder, PASSWORD, "home")
 
     size_after_delta = path.stat().st_size
-    with sqlite3.connect(path) as raw:
-        assert raw.execute("SELECT 1").fetchone()[0] == 1
-
     result = incremental_sync.exchange(work, folder, PASSWORD, "work")
     assert "получено" in result
     assert "Home changed row" in titles(work)
@@ -121,4 +118,8 @@ def test_compaction_waits_for_every_registered_device_acknowledgement(tmp_path):
     log = incremental_log.read_log(path, PASSWORD)
     state = incremental_log.log_state(log)
     assert set(state["devices"]) == {incremental_sync._identity(home)[0], incremental_sync._identity(work)[0]}
-    assert not incremental_log.all_devices_acknowledged(state) is False or incremental_log.all_devices_acknowledged(state)
+    assert not incremental_log.all_devices_acknowledged(state)
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+    log = incremental_log.read_log(path, PASSWORD)
+    state = incremental_log.log_state(log)
+    assert incremental_log.all_devices_acknowledged(state)
