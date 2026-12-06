@@ -207,5 +207,5 @@ def test_ack_cannot_claim_events_not_yet_present_in_log(tmp_path):
     }
     protocol.append_frame(log, PASSWORD, fake_ack, expected_file_hash=state.file_hash)
 
-    with pytest.raises(engine.ExchangeError, match="которых ещё нет"):
+    with pytest.raises(engine.ExchangeError, match="ещё не опубликованные"):
         engine.publish_pending(cfg, log, PASSWORD)
