@@ -592,3 +592,36 @@ def test_incremental_exchange_updates_local_linked_version_receipt(tmp_path):
     assert receipt["id"] == log["frames"][-1]["meta"]["id"]
     assert receipt["hash"] == logical_hash
     assert receipt["vector"] == state["vector"]
+
+
+def test_streaming_append_preserves_file_changed_during_copy(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from lifegraph import cloud_sync as sync
+
+    home, work, folder, path = prepare_pair(tmp_path)
+    log = incremental_log.read_log(path, PASSWORD)
+    original = path.read_bytes()
+    competing = original + b"provider-side-change"
+    original_digest = incremental_log.digest
+    first = {"value": True}
+
+    def change_after_initial_digest(candidate):
+        if candidate == path and first["value"]:
+            first["value"] = False
+            path.write_bytes(competing)
+            return sha256(original).hexdigest()
+        return original_digest(candidate)
+
+    monkeypatch.setattr(incremental_log, "digest", change_after_initial_digest)
+    try:
+        incremental_log.append_frame(
+            path, log, "ack", b'{"device":"other","vector":{},"register":false}',
+            {"actor": "other", "register": False},
+        )
+    except sync.SyncError as exc:
+        assert "изменился во время копирования" in str(exc)
+    else:
+        raise AssertionError("A concurrent file change must prevent replacement")
+
+    assert path.read_bytes() == competing
+    assert not list(folder.glob(".lifegraph.lgrsync.*.tmp"))
