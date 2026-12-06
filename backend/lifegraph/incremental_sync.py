@@ -246,6 +246,21 @@ def _register_legacy_client(cfg, folder: Path, password: str, actor: str,
     return 0, local_cursor
 
 
+def _verify_appended_frame(log: dict, receipt: dict, kind: str) -> None:
+    """Do not advance local receipts unless our exact frame is in the reread log."""
+    frame_id = receipt.get("id")
+    expected_hash = receipt.get("hash")
+    matched = next(
+        (frame for frame in log["frames"] if frame["meta"].get("id") == frame_id),
+        None,
+    )
+    if matched is None or matched["meta"].get("kind") != kind or matched["hash"] != expected_hash:
+        raise sync.SyncError(
+            "Общий файл изменился сразу после записи. Отправка не подтверждена; "
+            "локальные события сохранены и будут проверены при следующем обмене."
+        )
+
+
 def _append_pending(cfg, path: Path, password: str, actor: str,
                     log: dict, state: dict) -> tuple[dict, int]:
     with db.reader(cfg) as conn:
@@ -259,8 +274,10 @@ def _append_pending(cfg, path: Path, password: str, actor: str,
             "Локальный журнал изменений не продолжает облачную последовательность. "
             "Отправка остановлена для сохранения обеих версий."
         )
-    result = log_file.append_events(path, log, batch)
+    receipt = log_file.append_events(path, log, batch)
     _reject_conflict_copies(path.parent)
+    updated_log = log_file.read_log(path, password)
+    _verify_appended_frame(updated_log, receipt, "events")
     try:
         with db.session(cfg) as conn:
             sync_journal.mark_published(conn, batch)
@@ -268,7 +285,7 @@ def _append_pending(cfg, path: Path, password: str, actor: str,
         # The frame is already safely present. Re-reading on the next run will
         # allow the local applied marker to be repaired without re-sending it.
         raise sync.SyncError(f"Пакет записан, но локальная квитанция не обновлена: {exc}") from exc
-    return log_file.read_log(path, password), len(events)
+    return updated_log, len(events)
 
 
 def _reject_conflict_copies(folder: Path) -> None:
@@ -387,9 +404,10 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
         if not registered:
             vector = dict(state["vector"])
             vector[actor] = max(vector.get(actor, 0), int(register_cursor or 0))
-            log_file.append_ack(path, log, actor, vector, register=True)
+            ack_receipt = log_file.append_ack(path, log, actor, vector, register=True)
             _reject_conflict_copies(folder)
             log = log_file.read_log(path, password)
+            _verify_appended_frame(log, ack_receipt, "ack")
             state = log_file.log_state(log)
 
         log, sent = _append_pending(cfg, path, password, actor, log, state)
@@ -397,9 +415,10 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
 
         prior_ack = state["acks"].get(actor, {})
         if any(prior_ack.get(key, 0) < value for key, value in state["vector"].items()):
-            log_file.append_ack(path, log, actor, dict(state["vector"]), register=False)
+            ack_receipt = log_file.append_ack(path, log, actor, dict(state["vector"]), register=False)
             _reject_conflict_copies(folder)
             log = log_file.read_log(path, password)
+            _verify_appended_frame(log, ack_receipt, "ack")
             state = log_file.log_state(log)
 
         # Once the cloud file is a single verified checkpoint and all
