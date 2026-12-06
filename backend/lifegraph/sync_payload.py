@@ -7,6 +7,7 @@ receiving a shared snapshot restores the receiving device's own local-only rows.
 from __future__ import annotations
 
 import contextlib
+from collections import Counter
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -122,6 +123,68 @@ def shared_fingerprint(source: Path) -> tuple[str, int]:
     with tempfile.TemporaryDirectory(prefix="lgr-shared-fingerprint-") as tmp:
         projected = Path(tmp) / "shared.db"
         return shared_snapshot(source, projected)
+
+
+def database_equal(left: Path, right: Path) -> bool:
+    """Compare logical SQLite contents without depending on physical row order.
+
+    cloud_sync.fingerprint() remains the authenticated on-disk hash for existing
+    snapshot formats. Equality decisions, however, must not treat a different
+    insertion order as a data change.
+    """
+    try:
+        with contextlib.ExitStack() as stack:
+            a = stack.enter_context(contextlib.closing(
+                sqlite3.connect(Path(left).resolve().as_uri() + "?mode=ro", uri=True)
+            ))
+            b = stack.enter_context(contextlib.closing(
+                sqlite3.connect(Path(right).resolve().as_uri() + "?mode=ro", uri=True)
+            ))
+            if a.execute("PRAGMA user_version").fetchone()[0] != b.execute(
+                "PRAGMA user_version"
+            ).fetchone()[0]:
+                return False
+            if a.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                return False
+            if b.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                return False
+
+            objects_sql = (
+                "SELECT type, name, tbl_name, sql FROM sqlite_master "
+                "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name, tbl_name, sql"
+            )
+            if a.execute(objects_sql).fetchall() != b.execute(objects_sql).fetchall():
+                return False
+
+            tables_a, tables_b = _tables(a), _tables(b)
+            if tables_a != tables_b:
+                return False
+            for table in sorted(tables_a):
+                quoted = '"' + table.replace('"', '""') + '"'
+                rows_a = Counter(tuple(row) for row in a.execute("SELECT * FROM " + quoted))
+                rows_b = Counter(tuple(row) for row in b.execute("SELECT * FROM " + quoted))
+                if rows_a != rows_b:
+                    return False
+
+            def sequences(conn):
+                exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
+                ).fetchone()
+                if not exists:
+                    return []
+                return sorted(tuple(row) for row in conn.execute(
+                    "SELECT name, seq FROM sqlite_sequence"
+                ))
+
+            if sequences(a) != sequences(b):
+                return False
+            if a.execute("PRAGMA foreign_key_check").fetchall():
+                return False
+            if b.execute("PRAGMA foreign_key_check").fetchall():
+                return False
+            return True
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        return False
 
 
 def restore_preserving_local_tables(shared_source: Path, local_source: Path, dest: Path) -> tuple[str, int]:
