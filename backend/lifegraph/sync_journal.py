@@ -385,8 +385,19 @@ def record_diff(conn: sqlite3.Connection, before_path, after_path) -> int:
 
 
 def event_cursor(conn: sqlite3.Connection) -> int:
+    """Return the last allocated local sequence, including rows pruned by compaction."""
     row = conn.execute("SELECT COALESCE(MAX(seq),0) FROM sync_events").fetchone()
-    return int(row[0])
+    sequence_row = conn.execute(
+        "SELECT seq FROM sqlite_sequence WHERE name='sync_events'"
+    ).fetchone()
+    exported_row = conn.execute(
+        "SELECT value FROM sync_local_meta WHERE key=?", (LAST_EXPORTED_KEY,)
+    ).fetchone()
+    return max(
+        int(row[0] or 0),
+        int(sequence_row[0]) if sequence_row else 0,
+        int(exported_row[0]) if exported_row else 0,
+    )
 
 
 def set_exported_cursor(conn: sqlite3.Connection, sequence: int) -> None:
