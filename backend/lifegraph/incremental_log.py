@@ -207,10 +207,38 @@ def append_frame(path: Path, log: dict, kind: str, payload: bytes, metadata: dic
     }
     compressed = zlib.compress(payload, level=6)
     encoded = _pack_frame(log["cipher"], log["salt"], meta, compressed)
-    old = path.read_bytes()
-    if hashlib.sha256(old).hexdigest() != log["stamp"]:
-        raise sync.SyncError("Общий файл изменился во время добавления. Повторите синхронизацию.")
-    sync.atomic_bytes(path, old + encoded, replace=True)
+
+    # Copy the existing log in bounded chunks instead of holding both the full
+    # file and the appended copy in memory. The digest accumulated during the
+    # copy detects provider-side replacement that happened after the initial
+    # read; the second check narrows the replacement race further.
+    tmp = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".tmp")
+    copied_hash = hashlib.sha256()
+    try:
+        with path.open("rb") as source, tmp.open("xb") as target:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                copied_hash.update(chunk)
+                target.write(chunk)
+            if copied_hash.hexdigest() != log["stamp"]:
+                raise sync.SyncError(
+                    "Общий файл изменился во время копирования. Пакет не добавлен."
+                )
+            target.write(encoded)
+            target.flush()
+            os.fsync(target.fileno())
+        if digest(path) != log["stamp"]:
+            raise sync.SyncError(
+                "Общий файл изменился во время добавления. Повторите синхронизацию."
+            )
+        os.replace(tmp, path)
+    except OSError as exc:
+        raise sync.SyncError(
+            "Не удалось атомарно добавить пакет в lifegraph.lgrsync. "
+            "Прежний файл сохранён."
+        ) from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+
     return {"id": meta["id"], "hash": hashlib.sha256(encoded[FRAME_LENGTH_SIZE:]).hexdigest(),
             "size": path.stat().st_size, "metadata": meta}
 
