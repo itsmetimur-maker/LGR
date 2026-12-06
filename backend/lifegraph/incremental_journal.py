@@ -78,7 +78,7 @@ def _trigger_sql(table: str, operation: str, columns: list[str], pk: tuple[str, 
     trigger_name = schema.quote_identifier(f"sync_v2_{table}_{operation}")
     active = "(SELECT value FROM sync_v2_meta WHERE key='active_txid')"
     suppress = "COALESCE((SELECT value FROM sync_v2_meta WHERE key='suppress_events'),'0')"
-    row_alias = "NEW" if operation in ("insert", "update") else "OLD"
+    row_alias = "OLD" if operation in ("update", "delete") else "NEW"
     key_json = _pk_object(row_alias, pk)
     if operation == "insert":
         before_sql, after_sql = "NULL", _json_object("NEW", columns)

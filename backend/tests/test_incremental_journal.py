@@ -162,3 +162,19 @@ def test_upgrade_removes_legacy_sync_triggers_but_preserves_legacy_tables(tmp_pa
     assert {"sync_local_meta", "sync_events", "sync_applied"} <= names
     assert trigger is None
     assert version == 17
+
+def test_primary_key_update_is_journaled_using_the_old_lookup_key(tmp_path):
+    cfg = ready_db(tmp_path)
+    with db.session(cfg) as conn:
+        insert_node(conn, "old-id", "Original")
+    with db.session(cfg) as conn:
+        conn.execute("UPDATE nodes SET id='new-id' WHERE id='old-id'")
+
+    with db.reader(cfg) as conn:
+        pending = journal.pending_transactions(conn)
+
+    change = pending[1]["changes"][0]
+    assert change["operation"] == "update"
+    assert change["pk"] == {"id": "old-id"}
+    assert change["before"]["id"] == "old-id"
+    assert change["after"]["id"] == "new-id"

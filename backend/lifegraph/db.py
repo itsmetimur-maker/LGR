@@ -84,7 +84,7 @@ def migrate(cfg: Config) -> list[str]:
         # tables are preserved and classified as local-only; only stale triggers
         # are removed so they cannot write to an obsolete journal.
         legacy_triggers = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'lgr_sync_%'"
+            "SELECT name FROM sqlite_master WHERE type='trigger' AND (name LIKE 'lgr_sync_%' OR name LIKE 'sync_v2_%')"
         ).fetchall()
         for trigger in legacy_triggers:
             name = str(trigger[0]).replace('"', '""')
