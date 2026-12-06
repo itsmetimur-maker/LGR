@@ -321,6 +321,8 @@ def log_state(log: dict) -> dict:
             if meta.get("actor") != device:
                 raise sync.SyncError("Идентификатор устройства в заголовке подтверждения не совпадает.")
             if registering:
+                if device in devices:
+                    raise sync.SyncError("Устройство уже зарегистрировано в журнале.")
                 devices.add(device)
             if device not in devices:
                 raise sync.SyncError("Подтверждение получено от незарегистрированного устройства.")
