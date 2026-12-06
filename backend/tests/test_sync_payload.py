@@ -59,6 +59,10 @@ def add_local_book(cfg: Config, title: str = "LOCAL_BOOK_SECRET_TITLE") -> str:
         conn.execute(
             "INSERT INTO ai_queue(t, mode, text, params, status, result) VALUES "
             "(1, 'assistant', 'LOCAL_AI_QUEUE_SOURCE_789', '{}', 'pending', '')"
+        ) 
+        conn.execute(
+            "INSERT INTO change_log(t,label,ids,origin) VALUES "
+            "(1, 'LOCAL_DEVICE_AUDIT_ENTRY', '[]', 'user')"
         )
     return title
 
@@ -97,6 +101,7 @@ def test_shared_snapshot_excludes_books_chunks_metadata_and_embeddings(tmp_path)
     assert b"LOCAL_AI_CHAT_EXCERPT_456" not in raw
     assert b"LOCAL_AI_SUMMARY_678" not in raw
     assert b"LOCAL_AI_QUEUE_SOURCE_789" not in raw
+    assert b"LOCAL_DEVICE_AUDIT_ENTRY" not in raw
     assert shared_fingerprint(cfg.db_path)[0] == shared_hash
 
 
@@ -133,6 +138,7 @@ def test_receiving_shared_snapshot_preserves_receiving_devices_ai_library(tmp_pa
         assert conn.execute("SELECT content FROM ai_messages").fetchone()[0] == "LOCAL_AI_CHAT_EXCERPT_456"
         assert conn.execute("SELECT text FROM ai_summaries").fetchone()[0] == "LOCAL_AI_SUMMARY_678"
         assert conn.execute("SELECT text FROM ai_queue").fetchone()[0] == "LOCAL_AI_QUEUE_SOURCE_789"
+        assert conn.execute("SELECT label FROM change_log").fetchone()[0] == "LOCAL_DEVICE_AUDIT_ENTRY"
         assert conn.execute("PRAGMA foreign_key_check").fetchone() is None
 
 
