@@ -630,8 +630,13 @@ def receive(cfg, incoming, expected_hash, local, logical):
             else:
                 s.snapshot(incoming, restored)
             s.snapshot(restored, cfg.db_path)
-        if sync_payload.shared_fingerprint(cfg.db_path)[0] != expected_hash:
-            raise s.SyncError("Проверка восстановленной общей базы не пройдена.")
+        with tempfile.TemporaryDirectory(prefix="lgr-receive-check-", dir=cfg.data_dir) as check_dir:
+            projected = Path(check_dir) / "shared.db"
+            actual_hash, _ = sync_payload.shared_snapshot(cfg.db_path, projected)
+            if actual_hash != expected_hash:
+                differences = database_difference_summary(incoming, projected)
+                detail = "; ".join(differences) if differences else "не совпадает логический отпечаток"
+                raise s.SyncError("Проверка восстановленной общей базы не пройдена: " + detail)
     except (s.SyncError, OSError, sqlite3.Error) as exc:
         if backup is not None:
             try:
