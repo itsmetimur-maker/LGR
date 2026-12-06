@@ -168,6 +168,16 @@ def register_device(
             "VALUES('last_shared_fingerprint',?)",
             (checkpoint["shared_fingerprint"],),
         )
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+            "VALUES('last_ack_vector',?)",
+            (json.dumps(checkpoint["vector"], sort_keys=True),),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+            "VALUES('last_ack_shared_fingerprint',?)",
+            (checkpoint["shared_fingerprint"],),
+        )
         conn.commit()
 
     registration = {
@@ -548,6 +558,16 @@ def acknowledge_receive(
                 "VALUES('last_ack_file_hash',?)",
                 (state.file_hash,),
             )
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                "VALUES('last_ack_vector',?)",
+                (json.dumps(ack_vector, sort_keys=True),),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                "VALUES('last_ack_shared_fingerprint',?)",
+                (local_hash,),
+            )
             conn.commit()
         return {
             "appended": False,
@@ -578,6 +598,16 @@ def acknowledge_receive(
             "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
             "VALUES('last_ack_file_hash',?)",
             (updated.file_hash,),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+            "VALUES('last_ack_vector',?)",
+            (json.dumps(ack_vector, sort_keys=True),),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+            "VALUES('last_ack_shared_fingerprint',?)",
+            (local_hash,),
         )
         conn.commit()
 

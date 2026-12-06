@@ -162,6 +162,16 @@ def initialize_log(
                     "VALUES('last_shared_fingerprint',?)",
                     (info.shared_fingerprint,),
                 )
+                local.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                    "VALUES('last_ack_vector',?)",
+                    (json.dumps(checkpoint["vector"], sort_keys=True),),
+                )
+                local.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                    "VALUES('last_ack_shared_fingerprint',?)",
+                    (info.shared_fingerprint,),
+                )
                 local.commit()
             return state
         except (protocol.ProtocolError, incremental_state.StateError) as exc:
