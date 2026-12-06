@@ -1,4 +1,4 @@
--- Local-only journal for the next incremental sync protocol.
+-- Local-only journal for the next LifeGraph sync protocol.
 -- These tables are never included in shared checkpoints or event payloads.
 
 CREATE TABLE sync_v2_meta (
