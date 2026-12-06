@@ -424,7 +424,7 @@ const Views = {
         <div class="card"><h3 data-lg-icon="database">Данные <span class="sub">${D.s.nodes.length} узлов · ${D.s.edges.length} связей · ${Math.round(kb)} КБ</span></h3>
           <div class="small muted" style="margin-bottom:10px">${Store.memoryOnly ? 'Режим теста: изменения не сохраняются.' : Store.server ? 'Данные хранятся в базе SQLite на этом компьютере и сохраняются автоматически после каждого изменения.' : Store.persistOk ? 'Данные сохраняются в хранилище этого браузера (localStorage) автоматически. Сделайте экспорт, чтобы перенести их.' : 'Браузер не даёт сохранять данные — работа только в памяти до закрытия вкладки. Используйте экспорт.'}</div>
           <div class="row wrap">
-            <button class="btn" data-act="exportJson">Граф и журнал JSON</button>
+            <button class="btn" data-act="exportJson">${Store.server ? 'Граф, журнал и финансы JSON' : 'Граф и журнал JSON'}</button>
             <label class="btn">Импорт JSON<input type="file" accept=".json,application/json" data-ch="importJson" hidden></label>
             <button class="btn" data-act="exportCsv">Метрики CSV</button>
             <button class="btn" data-act="exportJournal">Журнал CSV</button>

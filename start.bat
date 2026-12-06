@@ -1,12 +1,12 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-if not exist ".venv\Scripts\python.exe" (
-  echo Не найдено окружение .venv в папке %~dp0
-  echo Создайте его командой:  py -3.12 -m venv .venv
-  echo и установите пакеты:    .venv\Scripts\pip install -r requirements.txt
-  pause
-  exit /b 1
+if exist ".venv\Scripts\python.exe" (
+  ".venv\Scripts\python.exe" backend\run.py %*
+) else (
+  echo .venv не найден. Запуск через системный Python.
+  python backend\run.py %*
 )
-".venv\Scripts\python.exe" backend\run.py %*
+set result=%errorlevel%
 pause
+exit /b %result%

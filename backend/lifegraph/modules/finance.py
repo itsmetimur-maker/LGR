@@ -602,3 +602,86 @@ def reconcile(conn, payload):
         ON CONFLICT(id) DO UPDATE SET date=excluded.date,amount=excluded.amount,
         included_ids=excluded.included_ids,revision=excluded.revision""",item)
     return {**item,"included_ids":included}
+
+# ---------------------------------------------------------------- JSON backup / restore
+EXPORT_FORMAT = "lifegraph-finance"
+EXPORT_VERSION = 1
+
+
+def export_data(conn):
+    """Return the complete persisted finance ledger for a full LifeGraph JSON backup.
+
+    Export raw table rows rather than calculated UI state so IDs, revisions,
+    import source rows, reconciliation checkpoints and all account/category
+    attributes survive a restore without lossy reconstruction.
+    """
+    tables = {}
+    for table in TABLES:
+        tables[table] = [
+            dict(item) for item in conn.execute(
+                "SELECT * FROM " + table + " ORDER BY id"
+            )
+        ]
+    return {"format": EXPORT_FORMAT, "version": EXPORT_VERSION, "tables": tables}
+
+
+def replace_export_data(conn, payload):
+    """Replace finance data from a validated full-backup section.
+
+    The caller owns the surrounding SQLite transaction. Missing finance
+    sections are handled by the caller as legacy graph-only imports and do
+    not call this function.
+    """
+    if not isinstance(payload, dict) or payload.get("format") != EXPORT_FORMAT or payload.get("version") != EXPORT_VERSION:
+        error("Неизвестный формат финансового раздела JSON")
+    tables = payload.get("tables")
+    if not isinstance(tables, dict) or set(tables) != set(TABLES):
+        error("В JSON отсутствуют обязательные таблицы финансового раздела")
+
+    prepared = {}
+    for table in TABLES:
+        rows = tables.get(table)
+        if not isinstance(rows, list):
+            error("Некорректный список финансовых записей: " + table)
+        columns = [item[1] for item in conn.execute("PRAGMA table_info(" + table + ")")]
+        checked = []
+        seen_ids = set()
+        for item in rows:
+            if not isinstance(item, dict) or set(item) != set(columns):
+                error("Структура финансовой записи не соответствует таблице " + table)
+            if any(isinstance(value, (dict, list)) for value in item.values()):
+                error("Финансовые поля должны содержать только скалярные значения: " + table)
+            ident_value = item.get("id")
+            if not isinstance(ident_value, str) or not ident_value or ident_value in seen_ids:
+                error("Пустой или повторяющийся ID в таблице " + table)
+            seen_ids.add(ident_value)
+            checked.append(tuple(item[column] for column in columns))
+        prepared[table] = (columns, checked)
+
+    # Delete children before parents; all inserts occur after the graph has
+    # already been restored, so finance_operations.node_id can be validated.
+    for table in (
+        "finance_operations",
+        "finance_import_rows",
+        "finance_reconciliations",
+        "finance_budgets",
+        "finance_categories",
+        "finance_accounts",
+    ):
+        conn.execute("DELETE FROM " + table)
+
+    for table in TABLES:
+        columns, rows = prepared[table]
+        if not rows:
+            continue
+        names = ",".join('"' + column.replace('"', '""') + '"' for column in columns)
+        placeholders = ",".join("?" for _ in columns)
+        try:
+            conn.executemany(
+                "INSERT INTO " + table + " (" + names + ") VALUES (" + placeholders + ")",
+                rows,
+            )
+        except sqlite3.IntegrityError as exc:
+            error("Нарушена целостность финансовых данных в " + table + ": " + str(exc))
+
+    return {table: len(prepared[table][1]) for table in TABLES}
