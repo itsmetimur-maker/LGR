@@ -97,7 +97,9 @@ def _legacy_base(cfg, folder: Path, password: str, baseline: dict | None,
     if version is not None:
         raw = work / "legacy-base-raw.db"
         sync.load_payload(version, cipher, raw)
-        if sync.fingerprint(raw)[0] != baseline.get("hash"):
+        full_hash = sync.fingerprint(raw)[0]
+        shared_hash, _ = sync_payload.shared_fingerprint(raw)
+        if baseline.get("hash") not in (full_hash, shared_hash):
             raise sync.SyncError("Локальная исходная версия не совпадает с историей Dropbox.")
         base = work / "legacy-base.db"
         sync_payload.shared_snapshot(raw, base)
