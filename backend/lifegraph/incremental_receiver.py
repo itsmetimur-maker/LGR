@@ -34,6 +34,7 @@ class ReceivePlan:
     file_hash: str
     frame_count: int
     applied_transactions: int
+    base_shared_fingerprint: str
     shared_fingerprint: str
     row_counts: dict[str, int]
 
@@ -133,6 +134,7 @@ def prepare_receive(
 
         local_schema = schema.schema_fingerprint(local)
         local_version = int(local.execute("PRAGMA user_version").fetchone()[0])
+        base_shared_fingerprint, _ = snapshot.shared_fingerprint(local)
         if (
             local_schema != checkpoint["schema_fingerprint"]
             or local_version != checkpoint["schema_version"]
@@ -178,6 +180,7 @@ def prepare_receive(
             file_hash=state.file_hash,
             frame_count=state.frame_count,
             applied_transactions=applied,
+            base_shared_fingerprint=base_shared_fingerprint,
             shared_fingerprint=final_hash,
             row_counts=counts,
         )
@@ -194,3 +197,197 @@ def prepare_receive(
         except sqlite3.Error:
             pass
         source.close()
+
+
+
+def _sequence_values(conn: sqlite3.Connection) -> dict[str, int]:
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
+    ).fetchone()
+    if not exists:
+        return {}
+    return {
+        str(row["name"]): int(row["seq"])
+        for row in conn.execute(
+            "SELECT name,seq FROM sqlite_sequence WHERE name IN ("
+            + ",".join("?" for _ in schema.SHARED_TABLES)
+            + ")",
+            tuple(sorted(schema.SHARED_TABLES)),
+        ).fetchall()
+    }
+
+
+def _copy_shared_rows(
+    destination: sqlite3.Connection,
+    source: sqlite3.Connection,
+) -> None:
+    schema.assert_schema_classified(destination)
+    schema.assert_schema_classified(source)
+    before_sequences = _sequence_values(destination)
+    source_sequences = _sequence_values(source)
+
+    destination.execute("PRAGMA defer_foreign_keys=ON")
+    for table in sorted(schema.SHARED_TABLES):
+        destination.execute(f"DELETE FROM {schema.quote_identifier(table)}")
+
+    for table in sorted(schema.SHARED_TABLES):
+        columns = tuple(str(row["name"]) for row in schema.table_info(source, table))
+        names = ",".join(schema.quote_identifier(name) for name in columns)
+        placeholders = ",".join("?" for _ in columns)
+        cursor = source.execute(
+            f"SELECT {names} FROM {schema.quote_identifier(table)}"
+        )
+        insert_sql = (
+            f"INSERT INTO {schema.quote_identifier(table)} ({names}) "
+            f"VALUES ({placeholders})"
+        )
+        while True:
+            rows = cursor.fetchmany(1000)
+            if not rows:
+                break
+            destination.executemany(
+                insert_sql,
+                [tuple(row[name] for name in columns) for row in rows],
+            )
+
+    if destination.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
+    ).fetchone():
+        for table in schema.SHARED_TABLES:
+            candidates = [
+                value for value in (
+                    before_sequences.get(table),
+                    source_sequences.get(table),
+                ) if value is not None
+            ]
+            if not candidates:
+                continue
+            destination.execute(
+                "DELETE FROM sqlite_sequence WHERE name=?", (table,)
+            )
+            destination.execute(
+                "INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)",
+                (table, max(candidates)),
+            )
+
+
+def commit_receive(
+    cfg: Config,
+    plan: ReceivePlan,
+    log_path: Path,
+    password: str,
+) -> dict[str, Any]:
+    """Atomically promote a prepared shared projection while preserving local tables."""
+    staging_path = Path(plan.staging_path)
+    if not staging_path.is_file():
+        raise ReceiveError("Подготовленная временная база не найдена.")
+
+    try:
+        log_state = protocol.read_log(log_path, password, include_frames=True)
+        checkpoint = incremental_engine._checkpoint_from_log(log_state)
+        event_hashes, _ = incremental_engine._validated_event_index(log_state, checkpoint)
+    except (protocol.ProtocolError, incremental_engine.ExchangeError) as exc:
+        raise ReceiveError(str(exc)) from exc
+
+    if (
+        log_state.file_id != plan.file_id
+        or log_state.file_hash != plan.file_hash
+        or log_state.frame_count != plan.frame_count
+    ):
+        raise ReceiveError("Облачный файл изменился после подготовки приёма.")
+
+    stage = sqlite3.connect(staging_path, timeout=10)
+    stage.row_factory = sqlite3.Row
+    try:
+        stage.execute("PRAGMA foreign_keys=ON")
+        staged_hash, staged_counts = snapshot.shared_fingerprint(stage)
+        if (
+            staged_hash != plan.shared_fingerprint
+            or staged_counts != plan.row_counts
+        ):
+            raise ReceiveError("Временная база изменилась после подготовки приёма.")
+
+        # Every event in the cloud log must have a matching durable receipt
+        # in the staged DB before any live data can be changed.
+        for (device_id, sequence), digest in event_hashes.items():
+            receipt = stage.execute(
+                "SELECT event_hash FROM sync_v2_applied WHERE device_id=? AND sequence=?",
+                (device_id, sequence),
+            ).fetchone()
+            if receipt is None or str(receipt["event_hash"]) != digest:
+                raise ReceiveError("Во временной базе отсутствует подтверждение применённой транзакции.")
+
+        with db.reader(cfg) as live:
+            current_hash, _ = snapshot.shared_fingerprint(live)
+            already_committed = (
+                _receipt(live, "last_file_hash") == plan.file_hash
+                and current_hash == plan.shared_fingerprint
+            )
+            if already_committed:
+                return {
+                    "already_committed": True,
+                    "applied_transactions": 0,
+                    "shared_fingerprint": current_hash,
+                }
+            if current_hash != plan.base_shared_fingerprint:
+                raise ReceiveError(
+                    "Локальные общие данные изменились после подготовки. "
+                    "Повторите подготовку; текущая база не изменена."
+                )
+
+        if plan.base_shared_fingerprint != plan.shared_fingerprint:
+            db.backup(cfg, reason="before-incremental-receive")
+
+        with db.session(cfg) as live:
+            with journal.suppress_events(live):
+                _copy_shared_rows(live, stage)
+
+                for (device_id, sequence), digest in event_hashes.items():
+                    receipt = stage.execute(
+                        "SELECT transaction_id,applied_utc,event_hash "
+                        "FROM sync_v2_applied WHERE device_id=? AND sequence=?",
+                        (device_id, sequence),
+                    ).fetchone()
+                    live.execute(
+                        "INSERT OR IGNORE INTO sync_v2_applied"
+                        "(device_id,sequence,transaction_id,event_hash,applied_utc) "
+                        "VALUES(?,?,?,?,?)",
+                        (
+                            device_id,
+                            sequence,
+                            receipt["transaction_id"],
+                            digest,
+                            receipt["applied_utc"],
+                        ),
+                    )
+
+                live.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) VALUES('last_file_hash',?)",
+                    (plan.file_hash,),
+                )
+                live.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) VALUES('last_frame_count',?)",
+                    (str(plan.frame_count),),
+                )
+                live.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) VALUES('last_shared_fingerprint',?)",
+                    (plan.shared_fingerprint,),
+                )
+                final_hash, final_counts = snapshot.shared_fingerprint(live)
+                if (
+                    final_hash != plan.shared_fingerprint
+                    or final_counts != plan.row_counts
+                ):
+                    raise ReceiveError("Итоговая локальная общая база не совпала с подготовленной.")
+                violations = live.execute("PRAGMA foreign_key_check").fetchall()
+                if violations:
+                    raise ReceiveError("После применения обнаружены нарушения внешних ключей.")
+
+        return {
+            "already_committed": False,
+            "applied_transactions": plan.applied_transactions,
+            "shared_fingerprint": plan.shared_fingerprint,
+            "row_counts": plan.row_counts,
+        }
+    finally:
+        stage.close()

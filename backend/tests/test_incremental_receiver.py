@@ -126,3 +126,71 @@ def test_receive_is_idempotent_when_event_receipt_is_already_in_local_copy(tmp_p
     second = receiver.prepare_receive(target, log, PASSWORD, tmp_path / "second.db")
     assert second.applied_transactions == 0
     assert node_title(second.staging_path, "once") == "Once"
+
+
+
+def test_commit_receive_promotes_shared_rows_and_preserves_live_personal_data(tmp_path):
+    source = make_db(tmp_path, "source")
+    target = make_db(tmp_path, "target")
+    log = tmp_path / "cloud" / "lifegraph.lgrsync"
+    engine.initialize_log(source, log, PASSWORD, device_id="device-a")
+    receiver.register_device(target, log, PASSWORD)
+    add_node(source, "remote", "Remote row")
+    engine.publish_pending(source, log, PASSWORD)
+
+    staging = tmp_path / "staging" / "target.db"
+    plan = receiver.prepare_receive(target, log, PASSWORD, staging)
+    result = receiver.commit_receive(target, plan, log, PASSWORD)
+
+    assert result["already_committed"] is False
+    assert node_title(target.db_path, "remote") == "Remote row"
+    with sqlite3.connect(target.db_path) as conn:
+        assert conn.execute("SELECT content FROM ai_messages").fetchone()[0] == "private note"
+    repeated = receiver.commit_receive(target, plan, log, PASSWORD)
+    assert repeated["already_committed"] is True
+
+
+def test_commit_receive_refuses_live_changes_after_prepare(tmp_path):
+    source = make_db(tmp_path, "source")
+    target = make_db(tmp_path, "target")
+    log = tmp_path / "cloud" / "lifegraph.lgrsync"
+    engine.initialize_log(source, log, PASSWORD, device_id="device-a")
+    receiver.register_device(target, log, PASSWORD)
+    add_node(source, "remote", "Remote row")
+    engine.publish_pending(source, log, PASSWORD)
+
+    plan = receiver.prepare_receive(
+        target, log, PASSWORD, tmp_path / "staging" / "target.db"
+    )
+    add_node(target, "new-local", "Changed after preparation")
+
+    with pytest.raises(receiver.ReceiveError, match="изменились после подготовки"):
+        receiver.commit_receive(target, plan, log, PASSWORD)
+
+    assert node_title(target.db_path, "remote") is None
+    assert node_title(target.db_path, "new-local") == "Changed after preparation"
+
+
+def test_commit_receive_does_not_replace_local_autoincrement_high_watermark(tmp_path):
+    source = make_db(tmp_path, "source")
+    target = make_db(tmp_path, "target")
+    log = tmp_path / "cloud" / "lifegraph.lgrsync"
+    engine.initialize_log(source, log, PASSWORD, device_id="device-a")
+    receiver.register_device(target, log, PASSWORD)
+    add_node(source, "remote", "Remote row")
+    engine.publish_pending(source, log, PASSWORD)
+
+    plan = receiver.prepare_receive(
+        target, log, PASSWORD, tmp_path / "staging" / "target.db"
+    )
+    receiver.commit_receive(target, plan, log, PASSWORD)
+
+    with sqlite3.connect(target.db_path) as conn:
+        conn.execute(
+            "INSERT INTO ai_messages(t,conv,role,mode,content) "
+            "VALUES(2,'local','user','assistant','second private note')"
+        )
+        conn.commit()
+        assert conn.execute(
+            "SELECT COUNT(*) FROM ai_messages"
+        ).fetchone()[0] == 2
