@@ -9,6 +9,7 @@ from typing import Any
 
 from . import incremental_admin as admin
 from . import incremental_engine as engine
+from . import incremental_identity as identity
 from . import incremental_protocol as protocol
 from . import incremental_receiver as receiver
 from .config import Config
@@ -71,7 +72,7 @@ def exchange(
             "file_size": log_path.stat().st_size,
             "completed_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
         }
-    except (admin.AdminError, engine.ExchangeError, receiver.ReceiveError, protocol.ProtocolError) as exc:
+    except (admin.AdminError, engine.ExchangeError, receiver.ReceiveError, protocol.ProtocolError, identity.IdentityError) as exc:
         raise ExchangeError(str(exc)) from exc
     finally:
         stage.unlink(missing_ok=True)
