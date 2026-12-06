@@ -34,7 +34,7 @@ def _insert_finance_baseline(cfg: Config) -> None:
         )
         conn.execute(
             "INSERT INTO finance_import_rows(id,source,row_number,raw,operation_id,reason) "
-            "VALUES ('import-base','bank.csv',2,'{""amount"":1250}',"
+            "VALUES ('import-base','bank.csv',2,'amount=1250',"
             "'operation-base','')"
         )
         conn.execute(
@@ -98,7 +98,7 @@ def _finance_state(cfg: Config) -> dict[str, list[dict]]:
 def test_finance_tables_sync_incrementally_in_both_directions(tmp_path):
     home, work, folder, path = _prepare_pair(tmp_path)
 
-    # Joining downloads the shared finance state but keeps the receiver's local tables.
+    # The second device joins the verified shared checkpoint and keeps its local tables.
     incremental_sync.exchange(work, folder, PASSWORD, "work")
     assert _finance_state(work) == _finance_state(home)
 
