@@ -213,7 +213,7 @@ def test_ack_cannot_claim_events_not_yet_present_in_log(tmp_path):
 
 
 def test_initialize_refuses_existing_legacy_snapshot_folder(tmp_path):
-    cfg = make_db(tmp_path / "data")
+    cfg = make_db(tmp_path)
     folder = tmp_path / "cloud"
     folder.mkdir()
     old_snapshot = folder / "5bc7f34c2a924e41a2d569ce2fb182bf.lgrsync"
