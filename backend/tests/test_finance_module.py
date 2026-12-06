@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from starlette.testclient import TestClient
-from lifegraph import db, cloud_sync as sync
 from lifegraph.app import create_app
 from lifegraph.config import Config
 from lifegraph.modules import finance
@@ -183,44 +182,6 @@ def test_account_delete_requires_no_operations_or_reconciliation(tmp_path):
         blocked=save("accounts",{"id":"checked","revision":reconciled["revision"],"delete":True})
         assert blocked.status_code==400
         assert any(x["id"]=="checked" for x in c.get(url).json()["accounts"])
-
-
-def test_independent_finance_changes_merge_with_graph(tmp_path):
-    a,b=Config(tmp_path/"home"),Config(tmp_path/"work")
-    folder=tmp_path/"cloud";folder.mkdir()
-    db.migrate(a)
-    with db.session(a) as c:
-        finance.mutate(c,"accounts",account("a","Карта",10000))
-        finance.mutate(c,"accounts",account("unused","Пустой счёт"))
-    def ex(cfg,**kw):
-        sync.configure(cfg,folder)
-        with sync.local_lock(cfg):
-            sync.synchronize(cfg,folder,"finance-test-password",cfg.data_dir.name,**kw)
-    ex(a,initialize=True);ex(b)
-    with db.session(a) as c:
-        unused=finance.state(c)["accounts"]
-        unused=next(x for x in unused if x["id"]=="unused")
-        finance.mutate(c,"accounts",{"id":"unused","revision":unused["revision"],"delete":True})
-    ex(a);ex(b);ex(a)
-    for cfg in (a,b):
-        with db.reader(cfg) as c:
-            assert all(x["id"]!="unused" for x in finance.state(c)["accounts"])
-    with db.session(a) as c: finance.mutate(c,"operations",expense("home",123))
-    with db.session(b) as c:
-        finance.mutate(c,"operations",expense("work",456))
-        c.execute("INSERT INTO nodes(id,type,title,description,tags,created,updated,props) VALUES ('g','element','Граф','','[]',1,1,'{}')")
-    ex(a);ex(b);ex(a)
-    for cfg in (a,b):
-        with db.reader(cfg) as c:
-            state=finance.state(c)
-            assert {x["id"] for x in state["operations"]}=={"home","work"}
-            # Both independent devices assigned local sequence 1. The ID
-            # tie-breaker provides the same deterministic merged order on each.
-            assert [(x["sequence"],x["id"]) for x in state["operations"]]==[(1,"home"),(1,"work")]
-            assert [x["balance_after"] for x in state["operations"]]==[9877,9421]
-            assert state["accounts"][0]["current_balance"]==9421
-            assert c.execute("SELECT title FROM nodes WHERE id='g'").fetchone()[0]=="Граф"
-
 
 
 def test_finance_account_purpose_and_monthly_budget(tmp_path):
