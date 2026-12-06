@@ -32,7 +32,7 @@ def _checkpoint_from_log(state: protocol.LogState) -> dict[str, Any]:
         raise ExchangeError("Для обмена требуется полностью проверенная контрольная точка.")
     checkpoint = state.frames[0]
     try:
-        incremental_state.reduce_frames([checkpoint])
+        incremental_state.reduce_frame(None, checkpoint)
     except incremental_state.StateError as exc:
         raise ExchangeError(str(exc)) from exc
     return checkpoint
