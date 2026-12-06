@@ -466,10 +466,10 @@ def migrate(cfg, folder: Path, password: str, device: str) -> str:
         shared.unlink(missing_ok=True)
 
 
-def _legacy_cleanup_manifest(folder: Path, current_path: Path) -> list[dict]:
+def _legacy_cleanup_manifest(validated_paths: list[Path], current_path: Path) -> list[dict]:
+    """Build the deletion allow-list only from files already authenticated."""
     candidates = sorted(
-        [p for p in folder.glob("*.lgrsync") if p != current_path]
-        + list(folder.glob("lifegraph-legacy-*.lgrlegacy")),
+        {Path(item) for item in validated_paths if Path(item) != current_path},
         key=lambda item: item.name.casefold(),
     )
     return [
@@ -671,8 +671,12 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
                 sync.load_payload(old, old_cipher, legacy_single_check)
                 legacy_single_check.unlink(missing_ok=True)
 
+            # Only include authenticated immutable-chain members and the
+            # fixed-name backup that was decrypted and validated above.
+            validated_paths = [item["path"] for item in legacy.values()]
+            validated_paths.extend(legacy_single)
             manifest = _validate_cleanup_manifest(
-                _legacy_cleanup_manifest(folder, path), path
+                _legacy_cleanup_manifest(validated_paths, path), path
             )
             compacted = work / "checkpoint.db"
             sync_payload.shared_snapshot(remote, compacted)
@@ -706,7 +710,7 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
                 )
             with db.session(cfg) as conn:
                 sync_journal.prune_compacted(conn, state["vector"])
-            return "Старые снимки уже очищены. Оставлен только постоянный файл lifegraph.lgrsync."
+            return "Старая история снимков очищена. Постоянный файл lifegraph.lgrsync сохранён; остальные файлы общей папки не затрагивались."
 
         removed_count, removed_bytes, failure_count, failures = _apply_cleanup_manifest(
             folder, path, manifest
@@ -743,5 +747,5 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
     return (
         f"Удалено старых файлов: {removed_count}; освобождаемый объём: "
         f"{removed_bytes / (1024 * 1024):.2f} МБ. "
-        "Оставлен только постоянный файл lifegraph.lgrsync."
+        "Старая история снимков удалена. Остальные файлы общей папки не затрагивались."
     )
