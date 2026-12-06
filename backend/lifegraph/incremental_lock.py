@@ -5,9 +5,14 @@ import os
 from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
+from threading import Lock
 from typing import Any, Callable, Iterator, TypeVar
 
 from .config import Config
+
+
+_registry_guard = Lock()
+_held_paths: set[str] = set()
 
 
 class SyncLockError(RuntimeError):
@@ -19,6 +24,14 @@ def process_lock(cfg: Config) -> Iterator[None]:
     """Acquire a non-blocking OS lock; the lock file itself is persistent and harmless."""
     cfg.ensure()
     path = cfg.data_dir / ".lifegraph-sync-v2.lock"
+    canonical = str(path.resolve()).casefold()
+    with _registry_guard:
+        if canonical in _held_paths:
+            raise SyncLockError(
+                "Другой процесс LifeGraph уже выполняет синхронизацию."
+            )
+        _held_paths.add(canonical)
+
     stream = path.open("a+b")
     locked = False
     try:
@@ -59,6 +72,8 @@ def process_lock(cfg: Config) -> Iterator[None]:
                 stream.close()
         else:
             stream.close()
+        with _registry_guard:
+            _held_paths.discard(canonical)
 
 
 F = TypeVar("F", bound=Callable[..., Any])
