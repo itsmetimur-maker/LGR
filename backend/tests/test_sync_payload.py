@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from lifegraph import db
+from lifegraph.config import Config
+from lifegraph.sync_payload import (
+    LOCAL_ONLY_TABLES,
+    restore_preserving_local_tables,
+    shared_fingerprint,
+    shared_snapshot,
+)
+
+
+def add_node(cfg: Config, ident: str, title: str) -> None:
+    with db.session(cfg) as conn:
+        conn.execute(
+            "INSERT INTO nodes(id, type, title) VALUES (?, 'goal', ?)",
+            (ident, title),
+        )
+
+
+def add_local_book(cfg: Config) -> str:
+    with db.session(cfg) as conn:
+        cur = conn.execute(
+            "INSERT INTO kb_docs(t, title, file, chars, chunks) VALUES (1, ?, ?, 48, 1)",
+            ("LOCAL_BOOK_SECRET_TITLE", "book.pdf"),
+        )
+        doc_id = cur.lastrowid
+        conn.execute(
+            "INSERT INTO kb_source_metadata(doc_id, source_type, author) VALUES (?, 'book', 'Local Author')",
+            (doc_id,),
+        )
+        cur = conn.execute(
+            "INSERT INTO kb_chunks(doc_id, idx, locator, text) VALUES (?, 1, 'стр. 1', ?)",
+            (doc_id, "LOCAL_BOOK_SECRET_TEXT that must stay on this computer."),
+        )
+        chunk_id = cur.lastrowid
+        conn.execute(
+            "INSERT INTO ai_embeddings(kind, ref, model, hash, vec) VALUES ('kb', ?, 'test-model', 'test-hash', ?)",
+            (str(chunk_id), b"local-vector-secret"),
+        )
+    return "LOCAL_BOOK_SECRET_TITLE"
+
+
+def counts(path: Path) -> dict[str, int]:
+    with sqlite3.connect(path) as conn:
+        return {
+            table: conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+            for table in LOCAL_ONLY_TABLES
+        }
+
+
+def test_shared_snapshot_excludes_books_chunks_metadata_and_embeddings(tmp_path):
+    cfg = Config(tmp_path / "device")
+    db.migrate(cfg)
+    add_node(cfg, "shared-node", "Shared goal")
+    add_local_book(cfg)
+
+    payload = tmp_path / "shared.db"
+    shared_hash, _ = shared_snapshot(cfg.db_path, payload)
+
+    assert counts(payload) == {table: 0 for table in LOCAL_ONLY_TABLES}
+    with sqlite3.connect(payload) as conn:
+        assert conn.execute("SELECT title FROM nodes WHERE id='shared-node'").fetchone()[0] == "Shared goal"
+    raw = payload.read_bytes()
+    assert b"LOCAL_BOOK_SECRET_TITLE" not in raw
+    assert b"LOCAL_BOOK_SECRET_TEXT" not in raw
+    assert shared_fingerprint(cfg.db_path)[0] == shared_hash
+
+
+def test_receiving_shared_snapshot_preserves_receiving_devices_ai_library(tmp_path):
+    local = Config(tmp_path / "home")
+    remote = Config(tmp_path / "work")
+    db.migrate(local)
+    db.migrate(remote)
+
+    add_node(local, "home-only-node", "Home node")
+    add_local_book(local)
+    add_node(remote, "work-node", "Work node")
+
+    payload = tmp_path / "remote-shared.db"
+    expected_hash, _ = shared_snapshot(remote.db_path, payload)
+    restored = tmp_path / "restored.db"
+
+    result_hash, _ = restore_preserving_local_tables(payload, local.db_path, restored)
+
+    assert result_hash == expected_hash
+    assert shared_fingerprint(restored)[0] == expected_hash
+    with sqlite3.connect(restored) as conn:
+        nodes = {row[0] for row in conn.execute("SELECT id FROM nodes")}
+        assert nodes == {"work-node"}
+        assert conn.execute("SELECT title FROM kb_docs").fetchone()[0] == "LOCAL_BOOK_SECRET_TITLE"
+        assert conn.execute("SELECT text FROM kb_chunks").fetchone()[0].startswith("LOCAL_BOOK_SECRET_TEXT")
+        assert conn.execute("SELECT vec FROM ai_embeddings WHERE kind='kb'").fetchone()[0] == b"local-vector-secret"
+        assert conn.execute("PRAGMA foreign_key_check").fetchone() is None
