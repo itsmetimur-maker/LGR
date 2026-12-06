@@ -9,6 +9,7 @@ from lifegraph import incremental_admin as admin
 from lifegraph import incremental_engine as engine
 from lifegraph import incremental_receiver as receiver
 from lifegraph import incremental_protocol as protocol
+from lifegraph import incremental_state as sync_state
 
 
 PASSWORD = "test-password-for-incremental-admin"
@@ -77,10 +78,17 @@ def test_last_active_device_cannot_be_retired(tmp_path):
     admin.retire_device(
         source, log, PASSWORD, registration["device_id"], confirmation="ДА"
     )
+    current, _ = sync_state.read_state(log, PASSWORD)
 
-    with pytest.raises(admin.AdminError, match="не найдено или уже отключено"):
-        admin.retire_device(
-            source, log, PASSWORD, registration["device_id"], confirmation="ДА"
+    with pytest.raises(sync_state.StateError, match="Отключение устройства"):
+        sync_state.reduce_frame(
+            current,
+            {
+                "type": "DEVICE_RETIRE",
+                "device_id": "device-a",
+                "retired_by": registration["device_id"],
+                "retired_utc": "2026-12-06T12:00:00Z",
+            },
         )
 
 
