@@ -217,6 +217,9 @@ def apply_batch(conn: sqlite3.Connection, actor: str, events: list[dict]) -> int
 
     if not isinstance(actor, str) or not actor or len(actor) > 128:
         raise ValueError("Invalid event actor.")
+    # A row event batch can temporarily change parent/child rows in any
+    # order; validate foreign keys once the caller's transaction commits.
+    conn.execute("PRAGMA defer_foreign_keys=ON")
     previous_suppression = conn.execute(
         "SELECT value FROM sync_local_meta WHERE key=?", (SUPPRESS_KEY,)
     ).fetchone()
