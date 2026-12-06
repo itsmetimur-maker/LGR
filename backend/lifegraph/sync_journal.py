@@ -14,6 +14,7 @@ LOCAL_TABLES = frozenset({
     "sync_local_meta",
     "sync_events",
     "sync_applied",
+    "change_log",
     "kb_docs",
     "kb_source_metadata",
     "kb_chunks",
