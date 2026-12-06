@@ -82,6 +82,15 @@ def initialize_log(
     log_path = Path(log_path)
     if log_path.exists():
         raise ExchangeError("Файл синхронизации уже существует; инициализация запрещена.")
+    existing_snapshots = [
+        item for item in log_path.parent.glob("lifegraph*.lgrsync")
+        if item.resolve() != log_path.resolve()
+    ] if log_path.parent.exists() else []
+    if existing_snapshots:
+        raise ExchangeError(
+            "В общей папке уже есть файлы прежней синхронизации. "
+            "Инициализация разрешена только в новой пустой папке."
+        )
     cfg.ensure()
 
     # Install local-only metadata and triggers before taking the shared snapshot.
