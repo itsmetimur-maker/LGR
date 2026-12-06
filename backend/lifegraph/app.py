@@ -124,7 +124,8 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
     async def export(request):
         with db.reader(cfg) as conn:
             s = repo.load_state(conn)
-        s = {"format": "lifegraph", "schemaVersion": 1, "exported": time.strftime("%Y-%m-%dT%H:%M:%S"), **s}
+            s["finance"] = modules.finance.export_data(conn)
+        s = {"format": "lifegraph", "schemaVersion": 2, "exported": time.strftime("%Y-%m-%dT%H:%M:%S"), **s}
         name = f"lifegraph-{time.strftime('%Y-%m-%d')}.json"
         return Response(json.dumps(s, ensure_ascii=False, indent=1), media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
@@ -133,7 +134,16 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         data = await body(request)
         if cfg.db_path.exists():
             db.backup(cfg, reason="before-import")
-        stats = write(lambda conn: repo.replace_all(conn, data))
+
+        def restore(conn):
+            stats = repo.replace_all(conn, data)
+            # Older graph-only JSON files remain importable. New full backups
+            # replace the finance ledger in the same transaction as the graph.
+            if "finance" in data:
+                stats["finance"] = modules.finance.replace_export_data(conn, data["finance"])
+            return stats
+
+        stats = write(restore)
         return ok({"ok": True, "stats": stats})
 
     # ------------------------------------------------------------ REST: узлы
