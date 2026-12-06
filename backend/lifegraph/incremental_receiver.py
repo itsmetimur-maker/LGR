@@ -21,6 +21,7 @@ from . import incremental_protocol as protocol
 from . import incremental_snapshot as snapshot
 from . import incremental_schema as schema
 from .config import Config
+from .incremental_lock import locked_sync
 
 
 class ReceiveError(ValueError):
@@ -46,6 +47,7 @@ def _receipt(conn: sqlite3.Connection, key: str) -> str | None:
     return str(row[0]) if row else None
 
 
+@locked_sync
 def register_device(
     cfg: Config,
     log_path: Path,
@@ -102,6 +104,7 @@ def register_device(
     }
 
 
+@locked_sync
 def prepare_receive(
     cfg: Config,
     log_path: Path,
@@ -271,6 +274,7 @@ def _copy_shared_rows(
             )
 
 
+@locked_sync
 def commit_receive(
     cfg: Config,
     plan: ReceivePlan,

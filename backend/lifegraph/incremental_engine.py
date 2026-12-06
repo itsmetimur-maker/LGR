@@ -19,6 +19,7 @@ from . import incremental_journal as journal
 from . import incremental_protocol as protocol
 from . import incremental_snapshot as snapshot
 from .config import Config
+from .incremental_lock import locked_sync
 
 
 class ExchangeError(ValueError):
@@ -74,6 +75,7 @@ def _decode_checkpoint(checkpoint: dict[str, Any], destination: Path) -> snapsho
     return info
 
 
+@locked_sync
 def initialize_log(
     cfg: Config,
     log_path: Path,
@@ -173,6 +175,7 @@ def _validated_event_index(
     return event_hashes, last_by_device
 
 
+@locked_sync
 def publish_pending(
     cfg: Config,
     log_path: Path,
