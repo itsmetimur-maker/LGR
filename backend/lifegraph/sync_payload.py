@@ -70,8 +70,10 @@ def shared_snapshot(source: Path, dest: Path) -> tuple[str, int]:
         with contextlib.closing(sqlite3.connect(dest)) as conn:
             removed = _strip_local_only(conn)
             conn.commit()
-            if removed:
-                # Reclaim pages occupied by full-text book chunks before encryption.
+            free_pages = conn.execute("PRAGMA freelist_count").fetchone()[0]
+            if removed or free_pages:
+                # Reclaim pages occupied by full-text books or deleted source data
+                # before encryption, including residual free pages in old databases.
                 conn.execute("VACUUM")
         return sync.fingerprint(dest)
     except (OSError, sqlite3.Error, sync.SyncError) as exc:
