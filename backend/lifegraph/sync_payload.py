@@ -1,8 +1,8 @@
 """Shared cloud payload projection.
 
-The AI knowledge library and locally generated embeddings are device-local. The
-cloud payload keeps their schema but strips their rows, and receiving a shared
-snapshot restores the receiving device's own local-only rows.
+The AI knowledge library, audit log and locally generated embeddings are
+device-local. The cloud payload keeps their schema but strips their rows, and
+receiving a shared snapshot restores the receiving device's own local-only rows.
 """
 from __future__ import annotations
 
