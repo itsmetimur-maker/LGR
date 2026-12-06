@@ -521,8 +521,9 @@ def acknowledge_receive(
     ack = {
         "type": "ACK",
         "device_id": device_id,
-        "ack_vector": ack_vector,
-        "ack_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "vector": ack_vector,
+        "shared_fingerprint": local_hash,
+        "observed_file_hash": state.file_hash,
     }
     try:
         updated = protocol.append_frame(
