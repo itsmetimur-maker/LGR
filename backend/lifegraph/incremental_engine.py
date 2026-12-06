@@ -137,6 +137,8 @@ def initialize_log(
                 "checkpoint_shared_fingerprint": info.shared_fingerprint,
                 "base_vector": checkpoint["vector"],
             }
+            initial_state = incremental_state.reduce_frame(None, checkpoint)
+            incremental_state.reduce_frame(initial_state, registration)
             state = protocol.append_frame(
                 log_path,
                 password,

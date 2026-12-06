@@ -201,6 +201,11 @@ def register_device(
         "base_vector": checkpoint["vector"],
     }
     try:
+        base_state = reduced_state or incremental_state.reduce_frame(None, checkpoint)
+        incremental_state.reduce_frame(base_state, registration)
+    except incremental_state.StateError as exc:
+        raise ReceiveError(str(exc)) from exc
+    try:
         state = protocol.append_frame(
             log_path,
             password,
