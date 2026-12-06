@@ -41,11 +41,14 @@ def event_hash(batch: dict[str, Any]) -> str:
     return hashlib.sha256(_canonical(batch)).hexdigest()
 
 
-def _validate_row(table: str, row: Any) -> dict[str, Any]:
+def _validate_row(
+    table: str,
+    row: Any,
+    columns: tuple[str, ...],
+) -> dict[str, Any]:
     if not isinstance(row, dict):
         raise ApplyError(f"В событии отсутствует образ строки таблицы {table}.")
-    with_columns = {str(item["name"]) for item in _cached_table_info(table)}
-    if set(row) != with_columns:
+    if set(row) != set(columns):
         raise ApplyError(f"Набор столбцов строки {table} не совпадает со схемой.")
     for value in row.values():
         if isinstance(value, bytes):
@@ -55,26 +58,17 @@ def _validate_row(table: str, row: Any) -> dict[str, Any]:
     return row
 
 
-_TABLE_INFO: dict[str, tuple[dict[str, Any], ...]] = {}
-
-
-def _cached_table_info(table: str) -> tuple[dict[str, Any], ...]:
-    # The cache is populated per connection by _table_columns below. This
-    # fallback exists only to make malformed direct calls fail closed.
-    info = _TABLE_INFO.get(table)
-    if info is None:
-        raise ApplyError("Не инициализирована проверка схемы для применения события.")
-    return info
-
-
-def _prepare_schema(conn: sqlite3.Connection) -> dict[str, tuple[str, ...]]:
+def _prepare_schema(
+    conn: sqlite3.Connection,
+) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[str, ...]]]:
     tables = schema.assert_schema_classified(conn)
     keys: dict[str, tuple[str, ...]] = {}
+    columns: dict[str, tuple[str, ...]] = {}
     for table in tables:
         info = schema.table_info(conn, table)
-        _TABLE_INFO[table] = tuple(dict(row) for row in info)
+        columns[table] = tuple(str(row["name"]) for row in info)
         keys[table] = schema.primary_key_columns(conn, table)
-    return keys
+    return keys, columns
 
 
 def _where_key(key: dict[str, Any], columns: tuple[str, ...]) -> tuple[str, tuple[Any, ...]]:
@@ -154,6 +148,7 @@ def _delete_row(
 def _validate_change(
     change: Any,
     table_keys: dict[str, tuple[str, ...]],
+    table_columns: dict[str, tuple[str, ...]],
 ) -> dict[str, Any]:
     required = {"ordinal", "table", "pk", "operation", "before", "after"}
     if not isinstance(change, dict) or set(change) != required:
@@ -172,11 +167,11 @@ def _validate_change(
     if operation == "insert":
         if before is not None:
             raise ApplyError("Вставка не должна содержать образ строки до изменения.")
-        after = _validate_row(table, after)
+        after = _validate_row(table, after, table_columns[table])
         if _key_from_row(after, keys) != pk:
             raise ApplyError("Первичный ключ вставляемой строки не совпадает с событием.")
     elif operation == "update":
-        before = _validate_row(table, before)
+        before = _validate_row(table, before, table_columns[table])
         after = _validate_row(table, after)
         if _key_from_row(before, keys) != pk:
             raise ApplyError("Ключ обновляемой строки не совпадает с исходным образом.")
@@ -266,8 +261,10 @@ def apply_batch(conn: sqlite3.Connection, batch: dict[str, Any]) -> bool:
             return False
         raise ApplyError("Один номер события устройства содержит разные данные.")
 
-    table_keys = _prepare_schema(conn)
-    normalized = [_validate_change(change, table_keys) for change in changes]
+    table_keys, table_columns = _prepare_schema(conn)
+    normalized = [
+        _validate_change(change, table_keys, table_columns) for change in changes
+    ]
     if [change["ordinal"] for change in normalized] != list(range(len(normalized))):
         raise ApplyError("Нарушена последовательность строк внутри транзакции.")
 
