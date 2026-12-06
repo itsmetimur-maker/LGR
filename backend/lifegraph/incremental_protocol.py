@@ -15,7 +15,7 @@ import uuid
 import zlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
@@ -73,6 +73,7 @@ class LogState:
     file_hash: str
     file_size: int
     frames: tuple[dict[str, Any], ...]
+    last_frame: dict[str, Any]
 
 
 def _canonical_json(value: Any) -> bytes:
@@ -131,57 +132,6 @@ def _new_header(password: str) -> tuple[bytes, AESGCM, dict[str, Any]]:
     return raw, AESGCM(key), header
 
 
-def _read_header(stream, file_hasher) -> tuple[bytes, dict[str, Any], AESGCM, int]:
-    magic = stream.read(len(MAGIC))
-    if magic != MAGIC:
-        raise ProtocolError("Неизвестный формат файла синхронизации.")
-    file_hasher.update(magic)
-    raw_len = stream.read(HEADER_LENGTH.size)
-    if len(raw_len) != HEADER_LENGTH.size:
-        raise IncompleteTail("Неполный заголовок файла.", last_good_offset=0)
-    file_hasher.update(raw_len)
-    header_len = HEADER_LENGTH.unpack(raw_len)[0]
-    if not 1 <= header_len <= MAX_HEADER_BYTES:
-        raise ProtocolError("Недопустимый размер заголовка.")
-    raw = stream.read(header_len)
-    if len(raw) != header_len:
-        raise IncompleteTail("Заголовок файла загружен не полностью.", last_good_offset=0)
-    file_hasher.update(raw)
-    try:
-        header = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError) as exc:
-        raise ProtocolError("Заголовок файла повреждён.") from exc
-    if not isinstance(header, dict) or header.get("version") != FORMAT_VERSION:
-        raise ProtocolError("Версия файла синхронизации не поддерживается.")
-    if header.get("cipher") != CIPHER_NAME:
-        raise ProtocolError("Алгоритм шифрования файла не поддерживается.")
-    kdf = header.get("kdf")
-    if not isinstance(kdf, dict) or (
-        kdf.get("name"), kdf.get("n"), kdf.get("r"), kdf.get("p")
-    ) != (KDF_NAME, KDF_N, KDF_R, KDF_P):
-        raise ProtocolError("Параметры получения ключа не поддерживаются.")
-    try:
-        salt = base64.b64decode(kdf["salt"], validate=True)
-    except (KeyError, ValueError, TypeError) as exc:
-        raise ProtocolError("Соль ключа повреждена.") from exc
-    if len(salt) != SALT_BYTES:
-        raise ProtocolError("Некорректная длина соли ключа.")
-    if not isinstance(header.get("file_id"), str) or not header["file_id"]:
-        raise ProtocolError("В заголовке отсутствует идентификатор файла.")
-    # Re-serialization must be byte-identical: the authenticated header has one
-    # canonical representation and cannot be changed by whitespace/key ordering.
-    if _canonical_json(header) != raw:
-        raise ProtocolError("Заголовок файла неканонический.")
-    key = _derive_key_from_salt_placeholder(salt)
-    # The placeholder is replaced by read_log after it validates the password.
-    return raw, header, key, len(MAGIC) + HEADER_LENGTH.size + header_len
-
-
-def _derive_key_from_salt_placeholder(salt: bytes) -> AESGCM:
-    """Internal sentinel; read_log replaces this with the password-derived cipher."""
-    return AESGCM(bytes(32))
-
-
 def _encode_frame(
     cipher: AESGCM,
     header_raw: bytes,
@@ -208,7 +158,7 @@ def _encode_frame(
     return frame, hashlib.sha256(frame).digest()
 
 
-def _decode_payload(cipher: AESGCM, compressed: bytes, *, max_size: int) -> dict[str, Any]:
+def _decode_payload(compressed: bytes, *, max_size: int) -> dict[str, Any]:
     decompressor = zlib.decompressobj()
     try:
         raw = decompressor.decompress(compressed, max_size + 1)
@@ -250,14 +200,26 @@ def create_log(path: Path, password: str, checkpoint: dict[str, Any]) -> LogStat
     return read_log(path, password)
 
 
-def read_log(path: Path, password: str) -> LogState:
-    """Verify the complete file and decrypt every frame before returning state."""
+def read_log(
+    path: Path,
+    password: str,
+    *,
+    include_frames: bool = False,
+    on_frame: Callable[[dict[str, Any]], None] | None = None,
+) -> LogState:
+    """Verify frames incrementally; optionally collect or stream verified payloads.
+
+    A callback may write only to a disposable staging database: a later frame can
+    still fail validation, so callbacks must never mutate the live database.
+    """
     path = Path(path)
     if not path.is_file():
         raise ProtocolError("Файл синхронизации не найден.")
     _password_bytes(password)
     file_hasher = hashlib.sha256()
     frames: list[dict[str, Any]] = []
+    last_frame: dict[str, Any] | None = None
+    frame_count = 0
     previous_hash = ZERO_HASH
     expected_ordinal = 0
     last_good_offset = 0
@@ -334,28 +296,34 @@ def read_log(path: Path, password: str) -> LogState:
                 compressed = cipher.decrypt(nonce, body[FRAME_PREFIX.size:], aad)
             except Exception as exc:
                 raise ProtocolError("Неверный пароль или нарушена целостность кадра.") from exc
-            payload = _decode_payload(cipher, compressed, max_size=MAX_PAYLOAD_BYTES)
+            payload = _decode_payload(compressed, max_size=MAX_PAYLOAD_BYTES)
             if expected_ordinal == 0 and payload.get("type") != "CHECKPOINT":
                 raise ProtocolError("Первым кадром должен быть CHECKPOINT.")
             if expected_ordinal > 0 and payload.get("type") == "CHECKPOINT":
                 raise ProtocolError("Контрольная точка может быть только первым кадром файла.")
             frame_bytes = raw_frame_len + body
             previous_hash = hashlib.sha256(frame_bytes).digest()
-            frames.append(payload)
+            if include_frames:
+                frames.append(payload)
+            if on_frame is not None:
+                on_frame(payload)
+            last_frame = payload
+            frame_count += 1
             expected_ordinal += 1
             last_good_offset = stream.tell()
 
-        if not frames:
+        if frame_count == 0 or last_frame is None:
             raise ProtocolError("Файл не содержит контрольной точки.")
         file_size = stream.tell()
 
     return LogState(
         file_id=header["file_id"],
-        frame_count=len(frames),
+        frame_count=frame_count,
         last_hash=previous_hash.hex(),
         file_hash=file_hasher.hexdigest(),
         file_size=file_size,
         frames=tuple(frames),
+        last_frame=last_frame,
     )
 
 
@@ -404,6 +372,6 @@ def append_frame(
         # A partial tail is intentionally preserved for explicit recovery.
         raise
     updated = read_log(path, password)
-    if updated.frame_count != state.frame_count + 1 or updated.frames[-1] != payload:
+    if updated.frame_count != state.frame_count + 1 or updated.last_frame != payload:
         raise ProtocolError("Кадр добавлен, но проверка чтения обратно не пройдена.")
     return updated

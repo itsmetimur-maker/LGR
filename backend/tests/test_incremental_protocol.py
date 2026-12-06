@@ -28,7 +28,7 @@ def test_create_and_read_encrypted_checkpoint(tmp_path):
     path = tmp_path / "lifegraph.lgrsync"
     state = protocol.create_log(path, PASSWORD, checkpoint())
 
-    loaded = protocol.read_log(path, PASSWORD)
+    loaded = protocol.read_log(path, PASSWORD, include_frames=True)
 
     assert loaded.file_id == state.file_id
     assert loaded.frame_count == 1
@@ -67,11 +67,12 @@ def test_append_builds_authenticated_hash_chain(tmp_path):
         path, PASSWORD, {"type": "ACK", "device_id": "device-a", "vector": {"device-a": 1}},
         expected_file_hash=second.file_hash,
     )
+    verified = protocol.read_log(path, PASSWORD, include_frames=True)
 
     assert third.frame_count == 3
-    assert third.frames[0]["type"] == "CHECKPOINT"
-    assert third.frames[1] == event_batch()
-    assert third.frames[2]["type"] == "ACK"
+    assert verified.frames[0]["type"] == "CHECKPOINT"
+    assert verified.frames[1] == event_batch()
+    assert verified.frames[2]["type"] == "ACK"
     assert third.last_hash != first.last_hash
 
 
