@@ -19,6 +19,9 @@ def test_row_tracking_covers_shared_finance_but_keeps_ai_library_local(tmp_path)
         conn.execute(
             "INSERT INTO kb_docs(t,title,file,chars,chunks) "
             "VALUES (1,'Private local book','private.pdf',16,1)"
+        ); 
+        conn.execute(
+            "INSERT INTO change_log(t,label,ids,origin) VALUES (1,'Local audit entry','[]','user')"
         )
 
     with db.reader(cfg) as conn:
@@ -32,6 +35,12 @@ def test_row_tracking_covers_shared_finance_but_keeps_ai_library_local(tmp_path)
         assert conn.execute(
             "SELECT title FROM kb_docs"
         ).fetchone()[0] == "Private local book"
+        assert conn.execute(
+            "SELECT label FROM change_log"
+        ).fetchone()[0] == "Local audit entry"
+        assert conn.execute(
+            "SELECT COUNT(*) FROM sync_events WHERE table_name='change_log'"
+        ).fetchone()[0] == 0
 
     # A stale trigger left by an older sync implementation is removed,
     # while the current generated triggers remain installed.
