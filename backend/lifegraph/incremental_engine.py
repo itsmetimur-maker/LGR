@@ -17,7 +17,6 @@ from typing import Any
 from . import incremental_apply
 from . import incremental_journal as journal
 from . import incremental_identity as identity
-from . import incremental_identity as identity
 from . import incremental_protocol as protocol
 from . import incremental_snapshot as snapshot
 from . import incremental_state

@@ -333,7 +333,7 @@ def adopt_compacted_log(
         log = protocol.read_log(log_path, password, include_frames=True)
         checkpoint = engine._checkpoint_from_log(log)
         current = state.reduce_frames(log.frames, file_id=log.file_id)
-    except (protocol.ProtocolError, state.StateError, incremental_engine.ExchangeError) as exc:
+    except (protocol.ProtocolError, state.StateError, engine.ExchangeError) as exc:
         raise AdminError(str(exc)) from exc
 
     with sqlite3.connect(cfg.db_path, timeout=10) as conn:
