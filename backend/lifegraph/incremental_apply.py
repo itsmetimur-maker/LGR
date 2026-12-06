@@ -172,13 +172,13 @@ def _validate_change(
             raise ApplyError("Первичный ключ вставляемой строки не совпадает с событием.")
     elif operation == "update":
         before = _validate_row(table, before, table_columns[table])
-        after = _validate_row(table, after)
+        after = _validate_row(table, after, table_columns[table])
         if _key_from_row(before, keys) != pk:
             raise ApplyError("Ключ обновляемой строки не совпадает с исходным образом.")
     elif operation == "delete":
         if after is not None:
             raise ApplyError("Удаление не должно содержать образ строки после изменения.")
-        before = _validate_row(table, before)
+        before = _validate_row(table, before, table_columns[table])
         if _key_from_row(before, keys) != pk:
             raise ApplyError("Первичный ключ удаляемой строки не совпадает с событием.")
     else:
