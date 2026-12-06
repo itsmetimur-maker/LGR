@@ -72,18 +72,20 @@ class Ollama:
         if response is None:
             return True
         try:
+            # First interrupt a blocking recv/read on the underlying socket.
             sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
             if sock is not None:
                 try:
                     sock.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
-            else:
-                try:
-                    response.close()
-                except (OSError, ValueError, AttributeError):
-                    pass
-        except (OSError, ValueError, AttributeError):
+            # Also close the HTTP response/file wrapper. On some Python/platform
+            # combinations shutdown alone does not wake a buffered readline().
+            try:
+                response.close()
+            except (OSError, ValueError, AttributeError, RuntimeError):
+                pass
+        except (OSError, ValueError, AttributeError, RuntimeError):
             pass
         return True
 
