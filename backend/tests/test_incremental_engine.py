@@ -225,3 +225,40 @@ def test_initialize_refuses_existing_legacy_snapshot_folder(tmp_path):
 
     assert old_snapshot.read_bytes() == b"preserve old file"
     assert not log.exists()
+
+
+def test_publish_conflict_preserves_local_change_and_records_cloud_row(tmp_path):
+    cfg = make_db(tmp_path)
+    from lifegraph import incremental_receiver as receiver
+
+    target = make_db(tmp_path / "second-device")
+    log = tmp_path / "cloud" / "lifegraph.lgrsync"
+    engine.initialize_log(cfg, log, PASSWORD, device_id="device-a")
+    receiver.register_device(target, log, PASSWORD)
+
+    with db.session(cfg) as conn:
+        conn.execute("UPDATE nodes SET title='Remote version' WHERE id='base'")
+    engine.publish_pending(cfg, log, PASSWORD)
+
+    with db.session(target) as conn:
+        conn.execute("UPDATE nodes SET title='Local version' WHERE id='base'")
+    before_frames = protocol.read_log(log, PASSWORD).frame_count
+
+    with pytest.raises(engine.ExchangeError, match="конфликтует"):
+        engine.publish_pending(target, log, PASSWORD)
+
+    with db.reader(target) as conn:
+        local_title = conn.execute(
+            "SELECT title FROM nodes WHERE id='base'"
+        ).fetchone()[0]
+        conflict = conn.execute(
+            "SELECT local_json,remote_before_json,remote_after_json,resolved_utc "
+            "FROM sync_v2_conflicts ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    assert local_title == "Local version"
+    assert conflict is not None
+    assert '"Local version"' in conflict["local_json"]
+    assert '"Base row"' in conflict["remote_before_json"]
+    assert '"Remote version"' in conflict["remote_after_json"]
+    assert conflict["resolved_utc"] is None
+    assert protocol.read_log(log, PASSWORD).frame_count == before_frames
