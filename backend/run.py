@@ -103,11 +103,14 @@ def prepare_cloud_session(cfg, *, interactive_setup: bool, remember_password: bo
         cfg, folder, password, device, initialize=initialize
     ))
 
-    # The first publication is a one-time bootstrap. Immediately convert it
-    # to the append-only delta journal; all subsequent exchanges carry row events.
+    # Keep the initial snapshot protocol until the second PC has joined.
+    # Incremental migration requires both devices to have a verified common
+    # baseline; migrating immediately here would strand a fresh second device.
     if initialize:
-        from lifegraph.incremental_sync import migrate
-        print("Переход на инкрементальный журнал:", migrate(cfg, folder, password, device))
+        print("Общая исходная версия создана.")
+        print("Сначала подключите второй компьютер к этой истории через start-sync.bat.")
+        print("После успешного подключения обоих ПК остановите LifeGraph на обоих устройствах")
+        print("и выполните sync.bat migrate на основном компьютере.")
 
     if saved is None and remember_password and cloud_secret.supported():
         if input("Запомнить пароль для текущего пользователя Windows? (ДА/нет): ").strip().casefold() == "да":
