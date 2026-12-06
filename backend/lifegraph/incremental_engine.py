@@ -18,6 +18,7 @@ from typing import Any, Iterator
 from . import incremental_apply
 from . import incremental_journal as journal
 from . import incremental_identity as identity
+from . import incremental_schema as schema
 from . import incremental_protocol as protocol
 from . import incremental_snapshot as snapshot
 from . import incremental_state
@@ -283,6 +284,12 @@ def _materialized_remote_connection(
                 snapshot.replace_shared_rows(remote, checkpoint_conn)
             remote.execute("DELETE FROM sync_v2_applied")
             remote.commit()
+            checkpoint_hash, checkpoint_counts = snapshot.shared_fingerprint(remote)
+            if (
+                checkpoint_hash != checkpoint_info.shared_fingerprint
+                or checkpoint_counts != checkpoint_info.row_counts
+            ):
+                raise ExchangeError("Не удалось точно восстановить облачную контрольную точку.")
 
             remote.execute("BEGIN IMMEDIATE")
             try:
@@ -329,8 +336,8 @@ def _record_publish_conflicts(
     with sqlite3.connect(cfg.db_path, timeout=10) as conn:
         for conflict in conflicts:
             table = str(conflict.get("table") or "")
-            if table not in snapshot.schema.SHARED_TABLES if hasattr(snapshot, "schema") else False:
-                pass
+            if table not in schema.SHARED_TABLES:
+                table = ""
             pk_json = json.dumps(conflict.get("pk"), ensure_ascii=False, sort_keys=True)
             # In this direction, the event's after-image is the local choice and
             # conflict["local"] is the current cloud row.

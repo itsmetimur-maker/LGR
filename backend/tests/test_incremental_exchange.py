@@ -93,6 +93,11 @@ def test_full_exchange_refuses_same_row_conflict_and_records_evidence(tmp_path):
     assert '"PC2 version"' in row["local_json"]
     assert '"PC1 version"' in row["remote_after_json"]
     assert row["resolved_utc"] is None
+    cloud_state = protocol.read_log(cloud, PASSWORD, include_frames=True)
+    assert not any(
+        frame.get("type") == "EVENT_BATCH" and frame.get("device_id") == "pc2"
+        for frame in cloud_state.frames
+    )
 
 
 def test_ack_is_not_written_when_new_local_change_arrives_during_exchange(tmp_path):
