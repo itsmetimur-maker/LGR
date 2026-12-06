@@ -87,6 +87,16 @@ def test_receive_conflict_preserves_live_database_and_removes_failed_stage(tmp_p
 
     assert node_title(target.db_path, "base") == "Local version"
     assert not staging.exists()
+    with sqlite3.connect(target.db_path) as conn:
+        conflict = conn.execute(
+            "SELECT table_name,local_json,remote_after_json,resolved_utc "
+            "FROM sync_v2_conflicts ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    assert conflict is not None
+    assert conflict[0] == "nodes"
+    assert '"Local version"' in conflict[1]
+    assert '"Remote version"' in conflict[2]
+    assert conflict[3] is None
 
 
 def test_registration_refuses_a_different_existing_shared_database(tmp_path):

@@ -24,8 +24,6 @@ from . import incremental_state
 from . import incremental_schema as schema
 from . import db
 from . import incremental_identity as identity
-from . import db
-from . import incremental_identity as identity
 from .config import Config
 from .incremental_lock import locked_sync
 

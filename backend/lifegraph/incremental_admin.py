@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import shutil
-import tempfile
 import sqlite3
 import tempfile
 import uuid
@@ -84,12 +83,7 @@ def retire_device(
         raise AdminError(str(exc)) from exc
 
     with sqlite3.connect(cfg.db_path, timeout=10) as conn:
-        row = conn.execute(
-            "SELECT value FROM sync_v2_meta WHERE key='device_id'"
-        ).fetchone()
-        if row is None or not row[0]:
-            raise AdminError("Локальное устройство не зарегистрировано.")
-        retired_by = str(row[0])
+        retired_by = identity.ensure_identity(cfg, conn)
 
     target = current.devices.get(device_id)
     if target is None or target.retired:
@@ -153,12 +147,7 @@ def compact_log(
 
     with sqlite3.connect(cfg.db_path, timeout=10) as conn:
         conn.row_factory = sqlite3.Row
-        device_row = conn.execute(
-            "SELECT value FROM sync_v2_meta WHERE key='device_id'"
-        ).fetchone()
-        if device_row is None or not device_row["value"]:
-            raise AdminError("Локальное устройство не зарегистрировано.")
-        local_device = str(device_row["value"])
+        local_device = identity.ensure_identity(cfg, conn)
         local_hash, row_counts = snapshot.shared_fingerprint(conn)
         pending = journal.pending_transactions(conn, limit=1)
         last_shared = conn.execute(
@@ -341,12 +330,7 @@ def adopt_compacted_log(
 
     with sqlite3.connect(cfg.db_path, timeout=10) as conn:
         conn.row_factory = sqlite3.Row
-        device_row = conn.execute(
-            "SELECT value FROM sync_v2_meta WHERE key='device_id'"
-        ).fetchone()
-        if device_row is None or not device_row["value"]:
-            raise AdminError("Локальное устройство не зарегистрировано.")
-        device_id = str(device_row["value"])
+        device_id = identity.ensure_identity(cfg, conn)
         device = current.devices.get(device_id)
         if device is None or device.retired:
             raise AdminError("Устройство отсутствует в новом журнале или отключено.")
