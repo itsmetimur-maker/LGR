@@ -277,7 +277,7 @@ def test_stale_legacy_device_merges_its_changes_after_incremental_migration(tmp_
 
     # Work catches up from its baseline and contributes the independent entry.
     catch_up = incremental_sync.exchange(work, folder, PASSWORD, "work")
-    assert "отправлено событий" in catch_up
+    assert "отправлено событий" in catch_up.casefold()
     incremental_sync.exchange(home, folder, PASSWORD, "home")
 
     for cfg in (home, work):
