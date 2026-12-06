@@ -88,7 +88,7 @@ def _replay_local(cfg, batches: list[dict]) -> int:
 
 
 def _expected_state_with_local_pending(cfg, remote_state: Path, actor: str,
-                                       remote_sequence: int, work: Path) -> tuple[str, int]:
+                                       remote_sequence: int, work: Path) -> tuple[str, int, Path]:
     """Compute remote checkpoint + only this device's not-yet-published events.
 
     This proves that every local difference is represented by the durable row
@@ -125,7 +125,7 @@ def _expected_state_with_local_pending(cfg, remote_state: Path, actor: str,
                 )
             conn.commit()
         fingerprint, _ = sync_payload.shared_fingerprint(candidate)
-        return fingerprint, len(pending)
+        return fingerprint, len(pending), candidate
     except (sqlite3.Error, ValueError, RuntimeError) as exc:
         candidate.unlink(missing_ok=True)
         if isinstance(exc, sync.SyncError):
@@ -194,19 +194,21 @@ def _legacy_base(cfg, folder: Path, password: str, baseline: dict | None,
 
 
 def _register_legacy_client(cfg, folder: Path, password: str, actor: str,
-                             batches: list[dict], remote_state: Path,
-                             remote_hash: str, checkpoint_hash: str,
+                             batches: list[dict], remote_state: Path, local_state: Path,
+                             checkpoint_state: Path, remote_hash: str, checkpoint_hash: str,
                              work: Path, local_hash: str, local_cursor: int) -> tuple[int, int]:
     """Safely reconcile a first-time device against the retained old snapshot chain."""
-    if local_hash == remote_hash:
+    if local_hash == remote_hash or sync_payload.database_equal(local_state, remote_state):
         _seed_applied_and_cursor(cfg, batches, local_cursor)
         return 0, local_cursor
-    if local_hash == checkpoint_hash:
+    if local_hash == checkpoint_hash or sync_payload.database_equal(local_state, checkpoint_state):
         # The device is at the original checkpoint and only needs the post-checkpoint
         # event frames. Pre-existing local no-op events are already reflected in it.
         _set_export_cursor(cfg, local_cursor)
         received = _replay_local(cfg, batches)
-        if sync_payload.shared_fingerprint(cfg.db_path)[0] != remote_hash:
+        verified_local = work / "legacy-catch-up-shared.db"
+        sync_payload.shared_snapshot(cfg.db_path, verified_local)
+        if not sync_payload.database_equal(verified_local, remote_state):
             raise sync.SyncError("Компьютер не пришёл к актуальному состоянию после применения журнала.")
         return received, local_cursor
 
@@ -344,9 +346,11 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
     with tempfile.TemporaryDirectory(prefix="lgr-incremental-", dir=cfg.data_dir) as tmp:
         work = Path(tmp)
         remote_state = work / "remote-state.db"
-        checkpoint_hash, _ = log_file.checkpoint_to_db(log, work / "checkpoint.db")
+        checkpoint_state = work / "checkpoint.db"
+        checkpoint_hash, _ = log_file.checkpoint_to_db(log, checkpoint_state)
         remote_hash, _ = _materialize(log, remote_state)
-        local_hash, _ = sync_payload.shared_fingerprint(cfg.db_path)
+        local_state = work / "local-shared-state.db"
+        local_hash, _ = sync_payload.shared_snapshot(cfg.db_path, local_state)
         registered = actor in state["devices"]
         received = 0
 
@@ -357,8 +361,8 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                     "Первое подключение выполняется при закрытом LGR."
                 )
             received, covered_cursor = _register_legacy_client(
-                cfg, folder, password, actor, state["batches"], remote_state,
-                remote_hash, checkpoint_hash, work, local_hash, local_cursor,
+                cfg, folder, password, actor, state["batches"], remote_state, local_state,
+                checkpoint_state, remote_hash, checkpoint_hash, work, local_hash, local_cursor,
             )
             register_cursor = covered_cursor
         else:
@@ -368,7 +372,7 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                     "Проверьте резервную копию устройства; автоматическая отправка остановлена."
                 )
             covered = state["vector"].get(actor, 0)
-            if local_hash == remote_hash:
+            if local_hash == remote_hash or sync_payload.database_equal(local_state, remote_state):
                 # The shared rows may match even when this device has new local
                 # journal entries whose net effect is zero. Advance only through
                 # events already represented by the cloud state.
@@ -388,10 +392,14 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                         "В облаке есть изменения с другого компьютера. "
                         "Получение отложено до следующего запуска LGR; текущая база не изменена."
                     )
-                expected_hash, pending_count = _expected_state_with_local_pending(
+                expected_hash, pending_count, expected_state = _expected_state_with_local_pending(
                     cfg, remote_state, actor, covered, work
                 )
-                if expected_hash != local_hash or pending_count == 0:
+                if (
+                    (expected_hash != local_hash
+                     and not sync_payload.database_equal(local_state, expected_state))
+                    or pending_count == 0
+                ):
                     raise sync.SyncError(
                         "Состояние открытой базы не соответствует облаку и локальному журналу. "
                         "Фоновая отправка остановлена; выполните обычную синхронизацию при закрытом LGR."
@@ -400,11 +408,12 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                     _seed_applied_and_cursor(cfg, state["batches"], covered)
             else:
                 received = _replay_local(cfg, state["batches"])
-                local_after_remote, _ = sync_payload.shared_fingerprint(cfg.db_path)
-                expected_hash, _ = _expected_state_with_local_pending(
+                local_after_state = work / "local-after-remote-shared.db"
+                sync_payload.shared_snapshot(cfg.db_path, local_after_state)
+                expected_hash, _, expected_state = _expected_state_with_local_pending(
                     cfg, remote_state, actor, covered, work
                 )
-                if local_after_remote != expected_hash:
+                if not sync_payload.database_equal(local_after_state, expected_state):
                     raise sync.SyncError(
                         "Локальная база не совпадает с облачным checkpoint и собственными "
                         "неопубликованными изменениями. Возможен откат из старой резервной копии "
@@ -525,14 +534,15 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                 differences.append(
                     f"версия схемы: облако={final_schema}, локально={local_schema}"
                 )
-            detail = "; ".join(differences) if differences else (
-                f"отпечатки общей проекции: облако={final_hash}, локально={local_final_hash}"
-            )
-            raise sync.SyncError(
-                "После обмена локальная база не совпала с итоговым облачным состоянием. "
-                "Локальная версия сохранена; статус связи не обновлён. "
-                "Диагностика общей проекции: " + detail
-            )
+            if not sync_payload.database_equal(remote_projection, local_projection):
+                detail = "; ".join(differences) if differences else (
+                    f"отпечатки общей проекции: облако={final_hash}, локально={local_final_hash}"
+                )
+                raise sync.SyncError(
+                    "После обмена локальная база не совпала с итоговым облачным состоянием. "
+                    "Локальная версия сохранена; статус связи не обновлён. "
+                    "Диагностика общей проекции: " + detail
+                )
         if log_file.digest(path) != log["stamp"]:
             raise sync.SyncError(
                 "Общий файл изменился после обмена. Статус связи не обновлён; повторите синхронизацию."
@@ -605,8 +615,9 @@ def migrate(cfg, folder: Path, password: str, device: str) -> str:
     try:
         sync.load_payload(current, cipher, raw)
         remote_hash, _ = sync_payload.shared_snapshot(raw, shared)
-        local_hash, _ = sync_payload.shared_fingerprint(cfg.db_path)
-        if local_hash != remote_hash:
+        local_shared = cfg.data_dir / "incremental-migration-local-shared.db"
+        local_hash, _ = sync_payload.shared_snapshot(cfg.db_path, local_shared)
+        if local_hash != remote_hash and not sync_payload.database_equal(local_shared, shared):
             raise sync.SyncError(
                 "Локальная и облачная рабочие данные пока различаются. "
                 "Сначала выполните обычную синхронизацию на обоих компьютерах."
@@ -660,6 +671,7 @@ def migrate(cfg, folder: Path, password: str, device: str) -> str:
     finally:
         raw.unlink(missing_ok=True)
         shared.unlink(missing_ok=True)
+        (cfg.data_dir / "incremental-migration-local-shared.db").unlink(missing_ok=True)
 
 
 def _legacy_cleanup_manifest(validated_paths: list[Path], current_path: Path) -> list[dict]:
@@ -813,8 +825,9 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
         work = Path(tmp)
         remote = work / "remote.db"
         remote_hash, _ = _materialize(log, remote)
-        local_hash, _ = sync_payload.shared_fingerprint(cfg.db_path)
-        if local_hash != remote_hash:
+        local_projection = work / "local-shared.db"
+        local_hash, _ = sync_payload.shared_snapshot(cfg.db_path, local_projection)
+        if local_hash != remote_hash and not sync_payload.database_equal(local_projection, remote):
             raise sync.SyncError(
                 "Этот компьютер не совпадает с актуальным общим состоянием. "
                 "Сначала выполните обычную синхронизацию."
