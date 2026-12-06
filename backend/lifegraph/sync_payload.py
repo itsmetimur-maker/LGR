@@ -59,7 +59,7 @@ def _strip_local_only(conn: sqlite3.Connection) -> int:
     ).fetchone():
         conn.execute(
             "DELETE FROM sqlite_sequence WHERE name IN "
-            "('kb_docs', 'kb_chunks', 'sync_events')"
+            "('kb_docs', 'kb_chunks', 'sync_events', 'ai_suggestions')"
         )
     return removed
 
@@ -143,6 +143,36 @@ def restore_preserving_local_tables(shared_source: Path, local_source: Path, des
                     target.executemany(
                         'INSERT INTO "' + table + '" (' + columns + ') VALUES (' + placeholders + ')',
                         rows,
+                    )
+            # Preserve local AUTOINCREMENT high-water marks even when the
+            # corresponding local table has been emptied by the user or a
+            # previous compaction. In particular, sync_events.seq must remain
+            # above last_exported_seq or new changes could be skipped forever.
+            sequence_tables = [
+                name for name in ("kb_docs", "kb_chunks", "ai_suggestions", "sync_events")
+                if name in local_tables and name in target_tables
+            ]
+            if sequence_tables:
+                local_has_sequence = local.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
+                ).fetchone()
+                target_has_sequence = target.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
+                ).fetchone()
+                if local_has_sequence and target_has_sequence:
+                    placeholders = ", ".join("?" for _ in sequence_tables)
+                    saved_sequences = local.execute(
+                        "SELECT name, seq FROM sqlite_sequence WHERE name IN (" +
+                        placeholders + ")",
+                        sequence_tables,
+                    ).fetchall()
+                    target.execute(
+                        "DELETE FROM sqlite_sequence WHERE name IN (" + placeholders + ")",
+                        sequence_tables,
+                    )
+                    target.executemany(
+                        "INSERT INTO sqlite_sequence(name, seq) VALUES (?, ?)",
+                        saved_sequences,
                     )
             target.commit()
             if target.execute("PRAGMA foreign_key_check").fetchone():
