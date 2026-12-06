@@ -645,7 +645,7 @@ def receive(cfg, incoming, expected_hash, local, logical):
                     raise s.SyncError("Проверка возврата прежней базы не пройдена.")
             except (s.SyncError, OSError, sqlite3.Error) as rollback:
                 raise s.SyncError(f"Ошибка восстановления. Прежняя база сохранена: {backup}") from rollback
-            raise s.SyncError(f"Обмен отменён, прежняя база восстановлена. Копия: {backup}") from exc
+            raise s.SyncError(f"Обмен отменён, прежняя база восстановлена. Копия: {backup}. Причина: {exc}") from exc
         raise s.SyncError("Не удалось принять снимок. Облачная версия сохранена.") from exc
 
 
@@ -725,10 +725,17 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
                     "Обе базы сохранены; автоматический обмен остановлен."
                 )
 
-        if logical==m["hash"]:
-            new=m if current else publish(
-                folder,incoming,m["hash"],m["schema"],m,salt,cipher,device,stamp,legacy_head
-            )
+        remote_hash, remote_schema = s.fingerprint(incoming)
+        if logical == remote_hash:
+            if current and m.get("single") == 1 and m.get("hash") == remote_hash:
+                new = m
+            else:
+                # The legacy checkpoint may include local AI library rows that
+                # are deliberately absent from the shared projection.
+                new = publish(
+                    folder, incoming, remote_hash, remote_schema, m,
+                    salt, cipher, device, stamp, legacy_head,
+                )
             remember(cfg,new,incoming)
             return "Данные совпадают. Актуальный файл lifegraph.lgrsync проверен."
 
