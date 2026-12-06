@@ -45,6 +45,10 @@ LOCAL_ONLY_TABLES = frozenset({
     "kb_docs",
     "kb_chunks",
     "kb_source_metadata",
+    # Local-only remnants from the retired incremental-sync prototype.
+    "sync_local_meta",
+    "sync_events",
+    "sync_applied",
 })
 
 PROTOCOL_LOCAL_TABLES = frozenset({

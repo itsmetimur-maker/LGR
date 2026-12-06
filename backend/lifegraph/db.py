@@ -80,6 +80,15 @@ def migrate(cfg: Config) -> list[str]:
     migrations_succeeded = False
     try:
         conn.execute("PRAGMA journal_mode = WAL")
+        # Remove trigger code from the retired sync prototype. Its local journal
+        # tables are preserved and classified as local-only; only stale triggers
+        # are removed so they cannot write to an obsolete journal.
+        legacy_triggers = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'lgr_sync_%'"
+        ).fetchall()
+        for trigger in legacy_triggers:
+            name = str(trigger[0]).replace('"', '""')
+            conn.execute(f'DROP TRIGGER IF EXISTS "{name}"')
         current = schema_version(conn)
         pending = [(n, p) for n, p in available_migrations() if n > current]
         if pending and existed and current > 0:

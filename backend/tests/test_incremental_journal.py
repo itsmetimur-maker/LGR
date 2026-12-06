@@ -125,3 +125,40 @@ def test_migrate_reinstalls_tracking_triggers_without_creating_sync_events(tmp_p
     assert applied == []
     assert [batch["sequence"] for batch in pending] == [1, 2]
     assert all(len(batch["changes"]) == 1 for batch in pending)
+
+def test_upgrade_removes_legacy_sync_triggers_but_preserves_legacy_tables(tmp_path, monkeypatch):
+    cfg = Config(tmp_path)
+    migrations = db.available_migrations()
+    monkeypatch.setattr(db, "available_migrations", lambda: [(n, p) for n, p in migrations if n < 17])
+    db.migrate(cfg)
+
+    with db.session(cfg) as conn:
+        conn.execute("CREATE TABLE sync_local_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute("CREATE TABLE sync_events (id INTEGER PRIMARY KEY, payload TEXT)")
+        conn.execute("CREATE TABLE sync_applied (id TEXT PRIMARY KEY)")
+    conn = db.connect(cfg)
+    try:
+        conn.execute("PRAGMA user_version=16")
+        conn.execute(
+            "CREATE TRIGGER lgr_sync_legacy AFTER INSERT ON nodes "
+            "BEGIN INSERT INTO sync_events(id,payload) VALUES(1,'legacy'); END"
+        )
+    finally:
+        conn.close()
+
+    monkeypatch.setattr(db, "available_migrations", lambda: migrations)
+    applied = db.migrate(cfg)
+
+    with db.reader(cfg) as conn:
+        names = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )}
+        trigger = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='lgr_sync_legacy'"
+        ).fetchone()
+        version = db.schema_version(conn)
+
+    assert applied == ["017_incremental_sync_v2.sql"]
+    assert {"sync_local_meta", "sync_events", "sync_applied"} <= names
+    assert trigger is None
+    assert version == 17

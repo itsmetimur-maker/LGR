@@ -53,3 +53,14 @@ def test_shared_schema_fingerprint_is_stable_and_changes_with_ddl(tmp_path):
         changed = schema.schema_fingerprint(conn)
 
     assert changed != first
+
+def test_legacy_incremental_journal_tables_are_local_only(tmp_path):
+    cfg = migrated_db(tmp_path)
+    with db.session(cfg) as conn:
+        conn.execute("CREATE TABLE sync_local_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute("CREATE TABLE sync_events (id INTEGER PRIMARY KEY, payload TEXT)")
+        conn.execute("CREATE TABLE sync_applied (id TEXT PRIMARY KEY)")
+    with db.reader(cfg) as conn:
+        shared = set(schema.assert_schema_classified(conn))
+    assert shared == schema.SHARED_TABLES
+    assert {"sync_local_meta", "sync_events", "sync_applied"} <= schema.LOCAL_ONLY_TABLES
