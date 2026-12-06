@@ -40,6 +40,8 @@ def prepare_pair(tmp_path):
     work = Config(tmp_path / "work")
     folder = tmp_path / "cloud"
     folder.mkdir()
+    unrelated = folder / "LGR-finance-import.json"
+    unrelated.write_text('{"keep": true}', encoding="utf-8")
     for cfg in (home, work):
         db.migrate(cfg)
         add_node(cfg, "base", "Shared baseline")
@@ -312,8 +314,9 @@ def test_stale_legacy_device_merges_its_changes_after_incremental_migration(tmp_
 
     monkeypatch.setattr(Path, "unlink", original_unlink)
     cleaned = incremental_sync.cleanup_legacy(home, folder, PASSWORD, "home")
-    assert "Оставлен только постоянный файл" in cleaned
+    assert "Старая история снимков удалена" in cleaned
     assert len(list(folder.glob("*.lgrsync"))) == 1
+    assert unrelated.read_text(encoding="utf-8") == '{"keep": true}'
     assert not list(folder.glob("lifegraph-legacy-*.lgrlegacy"))
     compacted = incremental_log.read_log(folder / "lifegraph.lgrsync", PASSWORD)
     assert len(compacted["frames"]) == 1
