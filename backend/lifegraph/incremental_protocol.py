@@ -73,7 +73,8 @@ class LogState:
     file_hash: str
     file_size: int
     frames: tuple[dict[str, Any], ...]
-    last_frame: dict[str, Any]
+    last_frame_type: str
+    last_frame_hash: str
 
 
 def _canonical_json(value: Any) -> bytes:
@@ -87,6 +88,11 @@ def _canonical_json(value: Any) -> bytes:
         ).encode("utf-8")
     except (TypeError, ValueError, UnicodeError) as exc:
         raise ProtocolError("Кадр содержит неподдерживаемые данные.") from exc
+
+
+def hash_payload(payload: dict[str, Any]) -> str:
+    """Return the canonical plaintext hash of a frame payload."""
+    return hashlib.sha256(_canonical_json(payload)).hexdigest()
 
 
 def _password_bytes(password: str) -> bytes:
@@ -220,7 +226,8 @@ def read_log(
     _password_bytes(password)
     file_hasher = hashlib.sha256()
     frames: list[dict[str, Any]] = []
-    last_frame: dict[str, Any] | None = None
+    last_frame_type: str | None = None
+    last_frame_hash: str | None = None
     frame_count = 0
     previous_hash = ZERO_HASH
     expected_ordinal = 0
@@ -308,12 +315,13 @@ def read_log(
                 frames.append(payload)
             if on_frame is not None:
                 on_frame(payload)
-            last_frame = payload
+            last_frame_type = str(payload["type"])
+            last_frame_hash = hashlib.sha256(_canonical_json(payload)).hexdigest()
             frame_count += 1
             expected_ordinal += 1
             last_good_offset = stream.tell()
 
-        if frame_count == 0 or last_frame is None:
+        if frame_count == 0 or last_frame_type is None or last_frame_hash is None:
             raise ProtocolError("Файл не содержит контрольной точки.")
         file_size = stream.tell()
 
@@ -324,7 +332,8 @@ def read_log(
         file_hash=file_hasher.hexdigest(),
         file_size=file_size,
         frames=tuple(frames),
-        last_frame=last_frame,
+        last_frame_type=last_frame_type,
+        last_frame_hash=last_frame_hash,
     )
 
 
@@ -373,6 +382,7 @@ def append_frame(
         # A partial tail is intentionally preserved for explicit recovery.
         raise
     updated = read_log(path, password)
-    if updated.frame_count != state.frame_count + 1 or updated.last_frame != payload:
+    payload_hash = hashlib.sha256(_canonical_json(payload)).hexdigest()
+    if updated.frame_count != state.frame_count + 1 or updated.last_frame_hash != payload_hash:
         raise ProtocolError("Кадр добавлен, но проверка чтения обратно не пройдена.")
     return updated

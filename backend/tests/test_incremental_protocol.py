@@ -154,5 +154,6 @@ def test_verified_frames_can_be_streamed_without_collecting_them(tmp_path):
 
     assert state.frames == ()
     assert state.frame_count == 2
-    assert state.last_frame == event_batch()
+    assert state.last_frame_type == "EVENT_BATCH"
+    assert state.last_frame_hash == protocol.hash_payload(event_batch())
     assert observed == [checkpoint(), event_batch()]
