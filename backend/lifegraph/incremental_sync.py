@@ -491,14 +491,17 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
                 raise sync.SyncError(
                     "Старая история не связана с checkpoint или имеет другую ветвь. Файлы сохранены."
                 )
-            for ident, version in legacy.items():
-                sync.load_payload(version, legacy_cipher, work / (ident + ".db"))
+            legacy_check = work / "legacy-check.db"
+            for version in legacy.values():
+                sync.load_payload(version, legacy_cipher, legacy_check)
+                legacy_check.unlink(missing_ok=True)
         elif legacy_head:
             raise sync.SyncError("Не найдена старая история, указанная в checkpoint. Файлы не удалены.")
 
         legacy_single = sorted(folder.glob("lifegraph-legacy-*.lgrlegacy"))
         expected_legacy_salt = legacy_salt if legacy else None
-        for index, old_path in enumerate(legacy_single):
+        legacy_single_check = work / "legacy-single-check.db"
+        for old_path in legacy_single:
             old, old_salt, old_cipher, _ = single_sync.read_current(old_path, password)
             if old_path.name != f"lifegraph-legacy-{old['meta']['id']}.lgrlegacy":
                 raise sync.SyncError(f"Имя резервной копии «{old_path.name}» не соответствует её ID.")
@@ -514,7 +517,8 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
                 expected_legacy_salt = old_salt
             elif old_salt != expected_legacy_salt:
                 raise sync.SyncError(f"Резервная копия «{old_path.name}» использует другую историю шифрования.")
-            sync.load_payload(old, old_cipher, work / f"legacy-single-{index}.db")
+            sync.load_payload(old, old_cipher, legacy_single_check)
+            legacy_single_check.unlink(missing_ok=True)
 
         compacted = work / "checkpoint.db"
         sync_payload.shared_snapshot(remote, compacted)
