@@ -342,6 +342,12 @@ def reduce_frames(
         )
     if state is None:
         raise StateError("Журнал не содержит контрольной точки.")
+    missing = set(state.checkpoint_vector) - set(state.devices)
+    if missing:
+        raise StateError(
+            "В журнале отсутствует регистрация устройств контрольной точки: "
+            + ", ".join(sorted(missing))
+        )
     if file_id is not None:
         mismatched = [
             device.device_id
@@ -373,6 +379,12 @@ def read_state(
 
     log_state = protocol.read_log(path, password, on_frame=consume)
     current = holder["state"]
+    missing = set(current.checkpoint_vector) - set(current.devices)
+    if missing:
+        raise StateError(
+            "В журнале отсутствует регистрация устройств контрольной точки: "
+            + ", ".join(sorted(missing))
+        )
     mismatched = [
         device.device_id
         for device in current.devices.values()
