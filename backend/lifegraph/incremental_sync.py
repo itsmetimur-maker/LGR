@@ -395,3 +395,113 @@ def migrate(cfg, folder: Path, password: str, device: str) -> str:
     finally:
         raw.unlink(missing_ok=True)
         shared.unlink(missing_ok=True)
+
+
+def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
+    """Explicitly remove old snapshot files only after all expected PCs acknowledge."""
+    if len(password) < 12:
+        raise sync.SyncError("Пароль должен содержать не менее 12 символов.")
+    if not folder.is_dir():
+        raise sync.SyncError("Общая папка Dropbox недоступна.")
+    _reject_conflict_copies(folder)
+    db.migrate(cfg)
+    path = folder / single_sync.NAME
+    with path.open("rb") if path.is_file() else contextlib.nullcontext(None) as current_file:
+        magic = current_file.read(len(log_file.MAGIC)) if current_file else b""
+    if magic != log_file.MAGIC:
+        raise sync.SyncError("Ожидается инкрементальный файл lifegraph.lgrsync.")
+    log = log_file.read_log(path, password)
+    state = log_file.log_state(log)
+    if len(state["devices"]) < state["requiredDeviceCount"]:
+        raise sync.SyncError(
+            "Очистка запрещена: не все обязательные компьютеры подключили инкрементальную синхронизацию."
+        )
+    if not log_file.all_devices_acknowledged(state):
+        raise sync.SyncError(
+            "Очистка запрещена: один из компьютеров ещё не подтвердил получение последних изменений."
+        )
+    actor, _, _ = _identity(cfg)
+    with tempfile.TemporaryDirectory(prefix="lgr-legacy-cleanup-", dir=cfg.data_dir) as tmp:
+        work = Path(tmp)
+        remote = work / "remote.db"
+        remote_hash, _ = _materialize(log, remote)
+        local_hash, _ = sync_payload.shared_fingerprint(cfg.db_path)
+        if local_hash != remote_hash:
+            raise sync.SyncError(
+                "Этот компьютер не совпадает с актуальным общим состоянием. "
+                "Сначала выполните обычную синхронизацию."
+            )
+
+        legacy_head = log["frames"][0]["meta"].get("legacyHead")
+        legacy, heads, legacy_salt, legacy_cipher = sync.scan(
+            folder, password, legacy_only=True
+        )
+        if legacy_head and legacy:
+            if legacy_salt != log["salt"] or heads != [legacy_head]:
+                raise sync.SyncError(
+                    "Старая история не прошла проверку целостности или имеет другую ветвь. Файлы сохранены."
+                )
+            for ident, version in legacy.items():
+                sync.load_payload(version, legacy_cipher, work / (ident + ".db"))
+        elif legacy_head and not legacy:
+            # A previous cleanup attempt may already have removed the old chain
+            # after the checkpoint pointer was cleared.
+            raise sync.SyncError("Не найдена старая история, указанная в checkpoint. Файлы не удалены.")
+        elif legacy:
+            raise sync.SyncError(
+                "Найдены старые снимки, не связанные с текущей миграцией. Автоматическое удаление запрещено."
+            )
+
+        legacy_single = sorted(folder.glob("lifegraph-legacy-*.lgrlegacy"))
+        for index, old_path in enumerate(legacy_single):
+            old, old_salt, old_cipher, _ = single_sync.read_current(old_path, password)
+            if old_salt != log["salt"]:
+                raise sync.SyncError(f"Резервная копия «{old_path.name}» использует другую историю шифрования.")
+            sync.load_payload(old, old_cipher, work / f"legacy-single-{index}.db")
+
+        compacted = work / "checkpoint.db"
+        sync_payload.shared_snapshot(remote, compacted)
+        new_meta = log_file.create_log(
+            path, compacted, password, device,
+            legacy_head=None,
+            actor=actor,
+            vector=state["vector"],
+            devices=state["devices"],
+            ack_vectors={item: dict(state["vector"]) for item in state["devices"]},
+            required_device_count=state["requiredDeviceCount"],
+            replace=True,
+            expected=log["stamp"],
+        )
+        verified = log_file.read_log(path, password)
+        verified_state = log_file.log_state(verified)
+        if (len(verified["frames"]) != 1
+                or verified["frames"][0]["meta"].get("legacyHead") is not None
+                or not log_file.all_devices_acknowledged(verified_state)):
+            raise sync.SyncError(
+                "Новый checkpoint не прошёл контроль. Старые снимки не удалены."
+            )
+
+    # Only the explicit CLI cleanup command reaches this point. The current
+    # permanent incremental file is retained; all validated predecessor files
+    # can now be removed because every required device acknowledged the checkpoint.
+    obsolete = [
+        p for p in folder.glob("*.lgrsync") if p != path
+    ] + list(folder.glob("lifegraph-legacy-*.lgrlegacy"))
+    removed_bytes = 0
+    removed_count = 0
+    failures = []
+    for old_path in obsolete:
+        try:
+            removed_bytes += old_path.stat().st_size
+            old_path.unlink()
+            removed_count += 1
+        except OSError:
+            failures.append(old_path.name)
+    detail = (
+        f"Удалено старых файлов: {removed_count}; освобождаемый объём: {removed_bytes / (1024 * 1024):.2f} МБ."
+    )
+    if failures:
+        detail += " Не удалось удалить: " + ", ".join(failures[:8]) + ". Повторите очистку после устранения блокировки."
+    else:
+        detail += " Оставлен только постоянный файл lifegraph.lgrsync."
+    return detail
