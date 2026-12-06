@@ -20,6 +20,7 @@ LOCAL_ONLY_TABLES = (
     "kb_source_metadata",
     "kb_chunks",
     "ai_embeddings",
+    "ai_suggestions",
     "sync_local_meta",
     "sync_events",
     "sync_applied",
@@ -41,7 +42,7 @@ def _strip_local_only(conn: sqlite3.Connection) -> int:
     removed = 0
     for table in (
         "kb_chunks", "kb_source_metadata", "kb_docs", "ai_embeddings",
-        "sync_events", "sync_applied",
+        "ai_suggestions", "sync_events", "sync_applied",
     ):
         if table in present:
             removed += conn.execute('DELETE FROM "' + table + '"').rowcount
