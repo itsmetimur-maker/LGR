@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import json
 import sys
+
+import pytest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lifegraph import db
 from lifegraph.config import Config
-from lifegraph.sync_journal import actor_id
+from lifegraph.sync_journal import actor_id, ensure_tracking
 
 
 def test_row_insert_update_delete_are_journaled_with_before_after_images(tmp_path):
@@ -78,3 +80,20 @@ def test_device_actor_is_stable_across_startup_migrations(tmp_path):
 
     assert first
     assert first == second
+
+
+@pytest.mark.parametrize(
+    "ddl, message",
+    [
+        ("CREATE TABLE shared_binary(id TEXT PRIMARY KEY, payload BLOB)", "BLOB"),
+        ("CREATE TABLE shared_keyless(value TEXT)", "первичного ключа"),
+    ],
+)
+def test_untrackable_shared_table_fails_closed(tmp_path, ddl, message):
+    cfg = Config(tmp_path / "device")
+    db.migrate(cfg)
+
+    with pytest.raises(RuntimeError, match=message):
+        with db.session(cfg) as conn:
+            conn.execute(ddl)
+            ensure_tracking(conn)
