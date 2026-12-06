@@ -14,7 +14,7 @@ from lifegraph.config import Config, default_data_dir
 
 def main():
     parser = argparse.ArgumentParser(description="Синхронизация базы LifeGraph")
-    parser.add_argument("command", nargs="?", choices=("setup", "init", "adopt", "sync", "migrate", "forget"), default="sync")
+    parser.add_argument("command", nargs="?", choices=("setup", "init", "adopt", "sync", "migrate", "cleanup-legacy", "forget"), default="sync")
     parser.add_argument("--data", type=Path, help="Та же папка данных, что при запуске LifeGraph")
     args = parser.parse_args()
     cfg = Config(args.data or default_data_dir())
@@ -51,11 +51,15 @@ def main():
                 print("Будет создан инкрементальный журнал в постоянном файле.")
                 print("Перед миграцией оба компьютера должны быть обновлены и синхронизированы.")
                 print("Старые снимки останутся в папке Dropbox.")
-            if args.command in ("init", "adopt", "migrate"):
+            elif args.command == "cleanup-legacy":
+                print("Будет удалена старая цепочка снимков и резервные копии прежнего формата из общей папки.")
+                print("Операция разрешается только после подтверждения получения изменений обоими компьютерами.")
+                print("Текущая база и постоянный инкрементальный файл сохраняются.")
+            if args.command in ("init", "adopt", "migrate", "cleanup-legacy"):
                 if input("Для подтверждения введите ДА: ").strip().casefold() != "да":
                     print("Отменено. Данные не изменены.")
                     return 0
-            saved = cloud_secret.load(cfg) if args.command in ("sync", "migrate") else None
+            saved = cloud_secret.load(cfg) if args.command in ("sync", "migrate", "cleanup-legacy") else None
             password = saved if saved is not None else getpass.getpass("Пароль общей истории (минимум 12 символов): ")
             if args.command == "init":
                 if password != getpass.getpass("Повторите пароль: "):
@@ -63,6 +67,9 @@ def main():
             if args.command == "migrate":
                 from lifegraph.incremental_sync import migrate
                 result = migrate(cfg, folder, password, socket.gethostname())
+            elif args.command == "cleanup-legacy":
+                from lifegraph.incremental_sync import cleanup_legacy
+                result = cleanup_legacy(cfg, folder, password, socket.gethostname())
             else:
                 result = sync.synchronize(cfg, folder, password, socket.gethostname(),
                                           initialize=args.command == "init", adopt=args.command == "adopt")
