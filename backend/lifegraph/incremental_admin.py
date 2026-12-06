@@ -88,12 +88,20 @@ def retire_device(
     if confirmation != "ДА":
         raise AdminError("Для отключения устройства требуется явное подтверждение «ДА».")
     try:
-        current, log = state.read_state(log_path, password)
+        log = protocol.read_log(log_path, password, include_frames=True)
+        current = state.reduce_frames(log.frames, file_id=log.file_id)
     except (protocol.ProtocolError, state.StateError) as exc:
         raise AdminError(str(exc)) from exc
 
     with sqlite3.connect(cfg.db_path, timeout=10) as conn:
+        conn.row_factory = sqlite3.Row
         retired_by = identity.ensure_identity(cfg, conn)
+        local_hash, _ = snapshot.shared_fingerprint(conn)
+        last_shared = _receipt(conn, "last_shared_fingerprint")
+        pending = journal.pending_transactions(conn, limit=1)
+
+    if pending or (last_shared is not None and last_shared != local_hash):
+        raise AdminError("Нельзя отключить устройство: локальные общие изменения ещё не опубликованы.")
 
     target = current.devices.get(device_id)
     if target is None or target.retired:
@@ -102,6 +110,27 @@ def retire_device(
         raise AdminError("Нельзя отключить устройство, с которого выполняется операция.")
     if not state.dominates(current.ack_vectors.get(device_id, {}), current.vector):
         raise AdminError("Устройство ещё не подтвердило все опубликованные изменения.")
+
+    # For post-checkpoint history, retirement requires a real ACK bound to the
+    # exact journal prefix and to the same materialized shared state. The
+    # reducer's vector alone is not sufficient evidence of successful apply.
+    if current.vector != current.checkpoint_vector:
+        latest_ack = None
+        for index, item in enumerate(log.frames[1:], start=1):
+            if item.get("type") == "ACK" and item.get("device_id") == device_id:
+                if index >= len(log.frame_prefix_file_hashes):
+                    raise AdminError("Не удалось проверить версию журнала, подтверждённую устройством.")
+                if item.get("observed_file_hash") != log.frame_prefix_file_hashes[index]:
+                    raise AdminError("Подтверждение устройства ссылается на другую версию журнала.")
+                latest_ack = item
+        if (
+            latest_ack is None
+            or not state.dominates(latest_ack.get("vector", {}), current.vector)
+            or latest_ack.get("shared_fingerprint") != local_hash
+        ):
+            raise AdminError(
+                "Нельзя отключить устройство: нет подтверждения получения и применения полного текущего состояния."
+            )
 
     frame = {
         "type": "DEVICE_RETIRE",
