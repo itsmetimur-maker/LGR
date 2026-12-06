@@ -67,10 +67,12 @@ def test_incremental_roundtrip_sends_only_row_changes_and_keeps_each_book_local(
     with db.reader(work) as conn:
         assert conn.execute("SELECT title FROM kb_docs").fetchone()[0] == "WORK_PRIVATE_BOOK"
 
+    initial_size = path.stat().st_size
     add_node(home, "home-change", "Home changed row")
     incremental_sync.exchange(home, folder, PASSWORD, "home")
 
     size_after_delta = path.stat().st_size
+    assert size_after_delta - initial_size < 32 * 1024
     result = incremental_sync.exchange(work, folder, PASSWORD, "work")
     assert "получено" in result
     assert "Home changed row" in titles(work)
@@ -296,3 +298,19 @@ def test_stale_legacy_device_merges_its_changes_after_incremental_migration(tmp_
     compacted = incremental_log.read_log(folder / "lifegraph.lgrsync", PASSWORD)
     assert len(compacted["frames"]) == 1
     assert compacted["frames"][0]["meta"].get("legacyHead") is None
+
+def test_dropbox_conflict_copy_stops_sync_and_preserves_both_files(tmp_path):
+    home, work, folder, path = prepare_pair(tmp_path)
+    conflict = folder / "lifegraph (Конфликтующая копия с компьютера).lgrsync"
+    conflict.write_bytes(b"preserve this provider copy")
+    before = path.read_bytes()
+
+    try:
+        incremental_sync.exchange(home, folder, PASSWORD, "home")
+    except Exception as exc:
+        assert "конфликтующая копия" in str(exc).casefold()
+    else:
+        raise AssertionError("A Dropbox conflict copy must stop incremental sync")
+
+    assert path.read_bytes() == before
+    assert conflict.read_bytes() == b"preserve this provider copy"
