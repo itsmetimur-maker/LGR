@@ -206,3 +206,9 @@ def test_retired_device_acknowledgement_is_required_only_through_retirement(tmp_
     assert current.devices["device-b"].retired_vector == {"device-a": 1}
     assert state.all_devices_acknowledged(current)
     assert state.can_compact(current)
+
+
+
+def test_single_registered_device_cannot_compact_even_if_fully_acknowledged(tmp_path):
+    current = state.reduce_frames([checkpoint(tmp_path), register("device-a")])
+    assert state.can_compact(current) is False

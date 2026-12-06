@@ -418,9 +418,13 @@ def can_compact(state: SyncState) -> bool:
     active = [
         device_id for device_id, device in state.devices.items() if not device.retired
     ]
-    return bool(active) and all(
-        dominates(state.ack_vectors.get(device_id, {}), state.vector)
-        for device_id in active
+    return (
+        len(state.devices) >= state.required_device_count
+        and bool(active)
+        and all(
+            dominates(state.ack_vectors.get(device_id, {}), state.vector)
+            for device_id in active
+        )
     )
 
 
