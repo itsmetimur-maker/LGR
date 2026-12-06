@@ -136,11 +136,33 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
             db.backup(cfg, reason="before-import")
 
         def restore(conn):
+            # Replacing graph nodes triggers ON DELETE SET NULL on finance_operations.
+            # For legacy graph-only imports, preserve links whose node IDs are restored.
+            finance_links = []
+            if "finance" not in data:
+                finance_links = [
+                    (item["id"], item["node_id"])
+                    for item in conn.execute(
+                        "SELECT id, node_id FROM finance_operations WHERE node_id IS NOT NULL"
+                    )
+                ]
+
             stats = repo.replace_all(conn, data)
-            # Older graph-only JSON files remain importable. New full backups
-            # replace the finance ledger in the same transaction as the graph.
             if "finance" in data:
+                # Restore the finance ledger together with the graph in this transaction.
                 stats["finance"] = modules.finance.replace_export_data(conn, data["finance"])
+            else:
+                restored_links = 0
+                for operation_id, node_id in finance_links:
+                    exists = conn.execute("SELECT 1 FROM nodes WHERE id=?", (node_id,)).fetchone()
+                    if exists:
+                        conn.execute(
+                            "UPDATE finance_operations SET node_id=? WHERE id=?",
+                            (node_id, operation_id),
+                        )
+                        restored_links += 1
+                if finance_links:
+                    stats["financeNodeLinksRestored"] = restored_links
             return stats
 
         stats = write(restore)
