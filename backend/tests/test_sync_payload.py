@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from lifegraph import db
+from lifegraph import db, cloud_sync as sync
 from lifegraph.config import Config
 from lifegraph.sync_payload import (
     LOCAL_ONLY_TABLES,
@@ -101,3 +101,39 @@ def test_receiving_shared_snapshot_preserves_receiving_devices_ai_library(tmp_pa
         assert conn.execute("SELECT text FROM kb_chunks").fetchone()[0].startswith("LOCAL_BOOK_SECRET_TEXT")
         assert conn.execute("SELECT vec FROM ai_embeddings WHERE kind='kb'").fetchone()[0] == b"local-vector-secret"
         assert conn.execute("PRAGMA foreign_key_check").fetchone() is None
+
+
+def test_legacy_schema_is_upgraded_before_shared_projection_without_touching_source(tmp_path):
+    cfg = Config(tmp_path / "device")
+    db.migrate(cfg)
+    add_node(cfg, "legacy-node", "Legacy shared row")
+    add_local_book(cfg, "LEGACY_PRIVATE_BOOK")
+
+    legacy = tmp_path / "legacy-v15.db"
+    db_path = cfg.db_path
+    sync.snapshot(db_path, legacy)
+    with sqlite3.connect(legacy) as conn:
+        for trigger in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger'"
+        ).fetchall():
+            conn.execute('DROP TRIGGER IF EXISTS "' + trigger[0].replace('"', '""') + '"')
+        conn.execute("DROP TABLE sync_applied")
+        conn.execute("DROP TABLE sync_events")
+        conn.execute("DROP TABLE sync_local_meta")
+        conn.execute("PRAGMA user_version=15")
+
+    before_version = sqlite3.connect(legacy).execute("PRAGMA user_version").fetchone()[0]
+    projected = tmp_path / "projected.db"
+    fingerprint, schema = shared_snapshot(legacy, projected)
+
+    assert before_version == 15
+    assert schema == 16
+    assert fingerprint == shared_fingerprint(cfg.db_path)[0]
+    with sqlite3.connect(projected) as conn:
+        assert conn.execute("SELECT title FROM nodes WHERE id='legacy-node'").fetchone()[0] == "Legacy shared row"
+        assert conn.execute("SELECT COUNT(*) FROM kb_docs").fetchone()[0] == 0
+        assert conn.execute("SELECT key, value FROM sync_local_meta").fetchall() == [("suppress_events", "1")]
+    # The source remains on its original schema and retains its local library.
+    with sqlite3.connect(legacy) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 15
+        assert conn.execute("SELECT title FROM kb_docs").fetchone()[0] == "LEGACY_PRIVATE_BOOK"
