@@ -751,9 +751,9 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         if logical is None or clean or (adopt and not baseline):
             if publish_only:
                 raise s.SyncError("В облаке более новая версия. Завершите работу и запустите LGR с синхронизацией. Локальная база не заменена.")
-            receive(cfg,incoming,m["hash"],local,logical)
-            new=m if current else publish(
-                folder,incoming,m["hash"],m["schema"],m,salt,cipher,device,stamp,legacy_head
+            receive(cfg,incoming,remote_hash,local,logical)
+            new=m if current and m.get("hash") == remote_hash else publish(
+                folder,incoming,remote_hash,remote_schema,m,salt,cipher,device,stamp,legacy_head
             )
             remember(cfg,new,incoming)
             return "Облачная версия получена."
