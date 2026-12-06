@@ -73,7 +73,7 @@ def register_device(
                 raise
             current_vector = dict(checkpoint["vector"])
             reduced_state = None
-    except (protocol.ProtocolError, incremental_engine.ExchangeError) as exc:
+    except (protocol.ProtocolError, incremental_engine.ExchangeError, identity.IdentityError) as exc:
         raise ReceiveError(str(exc)) from exc
 
     with sqlite3.connect(cfg.db_path, timeout=10) as conn:

@@ -177,7 +177,7 @@ def initialize_log(
                 )
                 local.commit()
             return state
-        except (protocol.ProtocolError, incremental_state.StateError) as exc:
+        except (protocol.ProtocolError, incremental_state.StateError, identity.IdentityError) as exc:
             raise ExchangeError(str(exc)) from exc
 
 

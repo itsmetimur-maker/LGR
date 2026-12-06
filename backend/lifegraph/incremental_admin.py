@@ -36,7 +36,7 @@ class AdminError(ValueError):
 def inspect_sync_state(log_path: Path, password: str) -> dict[str, Any]:
     try:
         current, log = state.read_state(log_path, password)
-    except (protocol.ProtocolError, state.StateError) as exc:
+    except (protocol.ProtocolError, state.StateError, identity.IdentityError) as exc:
         raise AdminError(str(exc)) from exc
 
     devices: list[dict[str, Any]] = []
