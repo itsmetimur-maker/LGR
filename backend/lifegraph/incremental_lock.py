@@ -60,22 +60,24 @@ def process_lock(cfg: Config) -> Iterator[None]:
         locked = True
         yield
     finally:
-        if stream is not None:
-            if locked:
-                try:
-                    stream.seek(0)
-                    if os.name == "nt":
-                        import msvcrt
-                        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-                    else:
-                        import fcntl
-                        fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
-                finally:
+        try:
+            if stream is not None:
+                if locked:
+                    try:
+                        stream.seek(0)
+                        if os.name == "nt":
+                            import msvcrt
+                            msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                        else:
+                            import fcntl
+                            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+                    finally:
+                        stream.close()
+                else:
                     stream.close()
-            else:
-                stream.close()
-        with _registry_guard:
-            _held_paths.discard(canonical)
+        finally:
+            with _registry_guard:
+                _held_paths.discard(canonical)
 
 
 F = TypeVar("F", bound=Callable[..., Any])
