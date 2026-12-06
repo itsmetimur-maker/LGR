@@ -5,6 +5,7 @@ on:
       - feature/cloud-snapshot-sync
       - fix/immutable-dropbox-snapshots
       - feature/single-cloud-file
+      - feature/incremental-cloud-sync
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,7 +26,7 @@ jobs:
       - name: Compile backend modules
         run: python -m compileall -q backend
       - name: Isolated cloud sync tests
-        run: python -m pytest backend/tests/test_cloud_sync.py -q
+        run: python -m pytest backend/tests/test_cloud_sync.py backend/tests/test_sync_payload.py -q
       # The base branch has an unrelated Windows-only AI cancellation test
       # failure; run the full backend regression suite on Linux and the
       # cloud-sync acceptance suite on both operating systems.
