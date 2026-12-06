@@ -524,13 +524,15 @@ def test_categorized_records_with_node_links(client):
 
 # ------------------------------------------------------------- полный JSON-бэкап финансов
 def test_export_import_roundtrip_includes_complete_finance_ledger(client, cfg):
-    # make_graph always creates eight spheres; use enough nodes to also create goals.
-    graph = make_graph(20)
-    client.post("/api/sync", json={
-        "nodes": {"upsert": graph["nodes"]},
-        "edges": {"upsert": graph["edges"]},
+    # Use one explicit node so this test isolates finance backup/restore behavior.
+    node_id = "finance_backup_node"
+    synced = client.post("/api/sync", json={
+        "nodes": {"upsert": [{
+            "id": node_id, "type": "sphere", "title": "Тестовая сфера",
+            "created": 1, "updated": 1,
+        }]},
     })
-    node_id = graph["nodes"][0]["id"]
+    assert synced.status_code == 200, synced.text
 
     with db.session(cfg) as conn:
         conn.execute(
