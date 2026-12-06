@@ -388,9 +388,11 @@ def synchronize(cfg: Config, folder: Path, password: str, device: str, *, initia
     """Exchange and persist a local receipt. Caller must hold the local lock."""
     try:
         current_path = folder / "lifegraph.lgrsync"
+        with current_path.open("rb") if current_path.is_file() else contextlib.nullcontext(None) as current_file:
+            header = current_file.read(8) if current_file else b""
         if current_path.is_file():
             from .incremental_log import MAGIC as INCREMENTAL_MAGIC
-            if current_path.read_bytes()[:len(INCREMENTAL_MAGIC)] == INCREMENTAL_MAGIC:
+            if header == INCREMENTAL_MAGIC:
                 from .incremental_sync import exchange
             else:
                 from .single_sync import exchange
