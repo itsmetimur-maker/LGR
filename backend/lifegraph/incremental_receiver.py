@@ -375,75 +375,11 @@ def _record_conflicts(
 
 
 
-def _sequence_values(conn: sqlite3.Connection) -> dict[str, int]:
-    exists = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
-    ).fetchone()
-    if not exists:
-        return {}
-    return {
-        str(row["name"]): int(row["seq"])
-        for row in conn.execute(
-            "SELECT name,seq FROM sqlite_sequence WHERE name IN ("
-            + ",".join("?" for _ in schema.SHARED_TABLES)
-            + ")",
-            tuple(sorted(schema.SHARED_TABLES)),
-        ).fetchall()
-    }
-
-
 def _copy_shared_rows(
     destination: sqlite3.Connection,
     source: sqlite3.Connection,
 ) -> None:
-    schema.assert_schema_classified(destination)
-    schema.assert_schema_classified(source)
-    before_sequences = _sequence_values(destination)
-    source_sequences = _sequence_values(source)
-
-    destination.execute("PRAGMA defer_foreign_keys=ON")
-    for table in sorted(schema.SHARED_TABLES):
-        destination.execute(f"DELETE FROM {schema.quote_identifier(table)}")
-
-    for table in sorted(schema.SHARED_TABLES):
-        columns = tuple(str(row["name"]) for row in schema.table_info(source, table))
-        names = ",".join(schema.quote_identifier(name) for name in columns)
-        placeholders = ",".join("?" for _ in columns)
-        cursor = source.execute(
-            f"SELECT {names} FROM {schema.quote_identifier(table)}"
-        )
-        insert_sql = (
-            f"INSERT INTO {schema.quote_identifier(table)} ({names}) "
-            f"VALUES ({placeholders})"
-        )
-        while True:
-            rows = cursor.fetchmany(1000)
-            if not rows:
-                break
-            destination.executemany(
-                insert_sql,
-                [tuple(row[name] for name in columns) for row in rows],
-            )
-
-    if destination.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
-    ).fetchone():
-        for table in schema.SHARED_TABLES:
-            candidates = [
-                value for value in (
-                    before_sequences.get(table),
-                    source_sequences.get(table),
-                ) if value is not None
-            ]
-            if not candidates:
-                continue
-            destination.execute(
-                "DELETE FROM sqlite_sequence WHERE name=?", (table,)
-            )
-            destination.execute(
-                "INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)",
-                (table, max(candidates)),
-            )
+    snapshot.replace_shared_rows(destination, source)
 
 
 @locked_sync

@@ -78,6 +78,75 @@ def shared_fingerprint(conn: sqlite3.Connection) -> tuple[str, dict[str, int]]:
     return digest.hexdigest(), row_counts
 
 
+
+def replace_shared_rows(
+    destination: sqlite3.Connection,
+    source: sqlite3.Connection,
+) -> None:
+    """Replace only shared rows, preserving local tables and AUTOINCREMENT high-watermarks."""
+    schema.assert_schema_classified(destination)
+    schema.assert_schema_classified(source)
+
+    def sequence_values(conn: sqlite3.Connection) -> dict[str, int]:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
+        ).fetchone()
+        if not exists:
+            return {}
+        return {
+            str(row["name"]): int(row["seq"])
+            for row in conn.execute(
+                "SELECT name,seq FROM sqlite_sequence WHERE name IN ("
+                + ",".join("?" for _ in schema.SHARED_TABLES)
+                + ")",
+                tuple(sorted(schema.SHARED_TABLES)),
+            ).fetchall()
+        }
+
+    before_sequences = sequence_values(destination)
+    source_sequences = sequence_values(source)
+    destination.execute("PRAGMA defer_foreign_keys=ON")
+    for table in sorted(schema.SHARED_TABLES):
+        destination.execute(f"DELETE FROM {schema.quote_identifier(table)}")
+
+    for table in sorted(schema.SHARED_TABLES):
+        columns = tuple(str(row["name"]) for row in table_info(source, table))
+        names = ",".join(schema.quote_identifier(name) for name in columns)
+        placeholders = ",".join("?" for _ in columns)
+        cursor = source.execute(
+            f"SELECT {names} FROM {schema.quote_identifier(table)}"
+        )
+        insert_sql = (
+            f"INSERT INTO {schema.quote_identifier(table)} ({names}) "
+            f"VALUES ({placeholders})"
+        )
+        while True:
+            rows = cursor.fetchmany(1000)
+            if not rows:
+                break
+            destination.executemany(
+                insert_sql,
+                [tuple(row[name] for name in columns) for row in rows],
+            )
+
+    has_sequence = destination.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
+    ).fetchone()
+    if has_sequence:
+        for table in schema.SHARED_TABLES:
+            candidates = [
+                value for value in (before_sequences.get(table), source_sequences.get(table))
+                if value is not None
+            ]
+            if not candidates:
+                continue
+            destination.execute("DELETE FROM sqlite_sequence WHERE name=?", (table,))
+            destination.execute(
+                "INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)",
+                (table, max(candidates)),
+            )
+
+
 def _drop_local_content(conn: sqlite3.Connection) -> None:
     triggers = conn.execute(
         "SELECT name FROM sqlite_master WHERE type='trigger' "
