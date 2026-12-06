@@ -387,6 +387,17 @@ def migrate(cfg, folder: Path, password: str, device: str) -> str:
             ident = meta.get("id")
             if not isinstance(ident, str) or len(ident) != 32:
                 raise sync.SyncError("У старого корневого снимка нет корректного ID.")
+            # Validate the complete legacy chain and decrypt the fixed-name
+            # root payload before changing its filename in the cloud folder.
+            versions, heads, scan_salt, scan_cipher = sync.scan(folder, password)
+            root_version = versions.get(ident)
+            if root_version is None or len(heads) != 1:
+                raise sync.SyncError(
+                    "Старая облачная история не прошла проверку целостности или имеет несколько ветвей."
+                )
+            with tempfile.TemporaryDirectory(prefix="lgr-migration-root-check-", dir=cfg.data_dir) as tmp:
+                verified_root = Path(tmp) / "legacy-root.db"
+                sync.load_payload(root_version, scan_cipher, verified_root)
             renamed = folder / (ident + sync.EXT)
             if renamed.exists():
                 raise sync.SyncError("Корневой снимок с таким ID уже существует. Файлы не изменены.")
