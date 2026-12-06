@@ -24,6 +24,7 @@ LOCAL_TABLES = frozenset({
 SUPPRESS_KEY = "suppress_events"
 DEVICE_KEY = "device_id"
 LAST_EXPORTED_KEY = "last_exported_seq"
+UNTRACKED_KEY = "untracked_shared_tables"
 
 
 def _quote(name: str) -> str:
@@ -48,6 +49,7 @@ def ensure_tracking(conn: sqlite3.Connection) -> str:
         "SELECT value FROM sync_local_meta WHERE key=?", (DEVICE_KEY,)
     ).fetchone()[0]
 
+    untracked = []
     tables = [
         row[0] for row in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' "
@@ -67,20 +69,15 @@ def ensure_tracking(conn: sqlite3.Connection) -> str:
             "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
         ).fetchone()[0] or ""
         if not pk:
-            raise RuntimeError(
-                f"Общая таблица «{table}» не имеет первичного ключа; "
-                "инкрементальная синхронизация остановлена."
-            )
+            untracked.append((table, "нет первичного ключа"))
+            continue
         columns = [row[1] for row in info]
         if any("BLOB" in str(row[2]).upper() for row in info):
-            raise RuntimeError(
-                f"Общая таблица «{table}» содержит BLOB-поля; "
-                "сначала определите, должны ли эти данные оставаться локальными."
-            )
+            untracked.append((table, "содержит BLOB-поле"))
+            continue
         if len(columns) > 60:
-            raise RuntimeError(
-                f"В общей таблице «{table}» слишком много столбцов для безопасного журнала."
-            )
+            untracked.append((table, "более 60 столбцов"))
+            continue
         digest = hashlib.sha1(table.encode("utf-8")).hexdigest()[:12]
         qtable = _quote(table)
         qcols = ", ".join(_quote(name) for name in columns)
@@ -145,6 +142,12 @@ def ensure_tracking(conn: sqlite3.Connection) -> str:
     # after its device-local trigger installation is complete.
     conn.execute(
         "UPDATE sync_local_meta SET value='0' WHERE key=?", (SUPPRESS_KEY,)
+    )
+    import json
+    conn.execute(
+        "INSERT INTO sync_local_meta(key,value) VALUES (?,?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (UNTRACKED_KEY, json.dumps(untracked, ensure_ascii=False)),
     )
     return actor
 
@@ -461,3 +464,20 @@ def prune_compacted(conn: sqlite3.Connection, vector: dict[str, int]) -> tuple[i
                 (actor, int(sequence)),
             ).rowcount
     return deleted_events, deleted_applied
+
+
+def assert_trackable(conn: sqlite3.Connection) -> None:
+    """Stop cloud exchange, but not local application startup, for unsupported tables."""
+    import json
+    row = conn.execute(
+        "SELECT value FROM sync_local_meta WHERE key=?", (UNTRACKED_KEY,)
+    ).fetchone()
+    untracked = json.loads(row[0]) if row else []
+    if untracked:
+        descriptions = "; ".join(
+            f"{table}: {reason}" for table, reason in untracked
+        )
+        raise RuntimeError(
+            "Инкрементальная синхронизация остановлена: есть таблицы, "
+            "которые не включены в журнал изменений (" + descriptions + ")."
+        )
