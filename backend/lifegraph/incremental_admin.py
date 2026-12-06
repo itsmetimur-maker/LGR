@@ -35,9 +35,13 @@ def inspect_sync_state(log_path: Path, password: str) -> dict[str, Any]:
     devices: list[dict[str, Any]] = []
     for device_id, device in sorted(current.devices.items()):
         ack = current.ack_vectors.get(device_id, {})
+        required_vector = (
+            device.retired_vector if device.retired and device.retired_vector is not None
+            else current.vector
+        )
         missing = {
             actor: sequence
-            for actor, sequence in current.vector.items()
+            for actor, sequence in required_vector.items()
             if ack.get(actor, 0) < sequence
         }
         devices.append({

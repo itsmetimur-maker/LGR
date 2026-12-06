@@ -184,3 +184,25 @@ def test_checkpoint_rejects_vector_for_unknown_device_after_registration(tmp_pat
 
     with pytest.raises(state.StateError, match="исходному вектору"):
         state.reduce_frame(current, register("device-a", {"unknown-device": 1}))
+
+
+
+def test_retired_device_acknowledgement_is_required_only_through_retirement(tmp_path):
+    current = state.reduce_frames([checkpoint(tmp_path)])
+    current = state.reduce_frame(current, register_second())
+    current = state.reduce_frame(current, event(sequence=1))
+    current = state.reduce_frame(current, ack("device-a", {"device-a": 1}))
+    current = state.reduce_frame(current, ack("device-b", {"device-a": 1}))
+    retire = {
+        "type": "DEVICE_RETIRE",
+        "device_id": "device-b",
+        "retired_by": "device-a",
+        "retired_utc": "2026-12-06T10:12:00Z",
+    }
+    current = state.reduce_frame(current, retire)
+    current = state.reduce_frame(current, event(sequence=2))
+    current = state.reduce_frame(current, ack("device-a", {"device-a": 2}))
+
+    assert current.devices["device-b"].retired_vector == {"device-a": 1}
+    assert state.all_devices_acknowledged(current)
+    assert state.can_compact(current)

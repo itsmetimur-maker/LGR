@@ -27,6 +27,7 @@ class DeviceState:
     registered_utc: str
     checkpoint_file_id: str
     retired: bool = False
+    retired_vector: dict[str, int] | None = None
 
 
 @dataclass
@@ -316,6 +317,7 @@ def reduce_frame(
             state.devices[device_id].registered_utc,
             state.devices[device_id].checkpoint_file_id,
             True,
+            dict(state.vector),
         )
 
     else:
@@ -401,10 +403,15 @@ def read_state(
 
 
 def all_devices_acknowledged(state: SyncState) -> bool:
-    return bool(state.devices) and all(
-        dominates(state.ack_vectors.get(device_id, {}), state.vector)
-        for device_id in state.devices
-    )
+    if not state.devices:
+        return False
+    for device_id, device in state.devices.items():
+        required_vector = device.retired_vector if device.retired else state.vector
+        if required_vector is None or not dominates(
+            state.ack_vectors.get(device_id, {}), required_vector
+        ):
+            return False
+    return True
 
 
 def can_compact(state: SyncState) -> bool:
