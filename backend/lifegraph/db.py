@@ -93,11 +93,20 @@ def migrate(cfg: Config) -> list[str]:
             sql = path.read_text(encoding="utf-8")
             conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {num};\nCOMMIT;")
             applied.append(path.name)
-        # Install device-local row triggers after every migration. The journal
-        # records shared tables (including all finance_* tables) while leaving
-        # the knowledge library and AI workspaces local to this computer.
-        from .sync_journal import ensure_tracking
-        ensure_tracking(conn)
+        # Install device-local row triggers only after the incremental-sync
+        # journal schema exists. migrate() is also used to create/upgrade legacy
+        # databases in stages (for example, tests and recovery tooling may apply
+        # only migrations up to v4 or v6); those schemas must remain migratable
+        # without referencing sync_local_meta before migration 016 creates it.
+        journal_tables = {
+            row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name IN ('sync_local_meta', 'sync_events', 'sync_applied')"
+            )
+        }
+        if journal_tables == {"sync_local_meta", "sync_events", "sync_applied"}:
+            from .sync_journal import ensure_tracking
+            ensure_tracking(conn)
         return applied
     finally:
         conn.close()
