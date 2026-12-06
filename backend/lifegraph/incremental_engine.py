@@ -144,12 +144,34 @@ def initialize_log(
                 "checkpoint_shared_fingerprint": info.shared_fingerprint,
                 "base_vector": checkpoint["vector"],
             }
-            return protocol.append_frame(
+            state = protocol.append_frame(
                 log_path,
                 password,
                 registration,
                 expected_file_hash=state.file_hash,
             )
+            with sqlite3.connect(cfg.db_path, timeout=10) as local:
+                local.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) VALUES('file_id',?)",
+                    (state.file_id,),
+                )
+                local.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                    "VALUES('checkpoint_shared_fingerprint',?)",
+                    (info.shared_fingerprint,),
+                )
+                local.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                    "VALUES('registered_device_id',?)",
+                    (local_device,),
+                )
+                local.execute(
+                    "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+                    "VALUES('last_shared_fingerprint',?)",
+                    (info.shared_fingerprint,),
+                )
+                local.commit()
+            return state
         except protocol.ProtocolError as exc:
             raise ExchangeError(str(exc)) from exc
 
@@ -214,6 +236,24 @@ def publish_pending(
         if device_row is None or not device_row["value"]:
             raise ExchangeError("Локальное устройство ещё не зарегистрировано в журнале.")
         device_id = str(device_row["value"])
+        registrations = [
+            frame for frame in state.frames[1:]
+            if frame.get("type") == "DEVICE_REGISTER"
+            and frame.get("device_id") == device_id
+        ]
+        if len(registrations) != 1:
+            raise ExchangeError("В облачном журнале отсутствует однозначная регистрация устройства.")
+        local_file_id = conn.execute(
+            "SELECT value FROM sync_v2_receipts WHERE key='file_id'"
+        ).fetchone()
+        local_device_id = conn.execute(
+            "SELECT value FROM sync_v2_receipts WHERE key='registered_device_id'"
+        ).fetchone()
+        if (
+            local_file_id is None or str(local_file_id["value"]) != state.file_id
+            or local_device_id is None or str(local_device_id["value"]) != device_id
+        ):
+            raise ExchangeError("Локальная регистрация устройства не завершена.")
         pending = journal.pending_transactions(conn, limit=limit)
 
     appended = 0
@@ -264,6 +304,16 @@ def publish_pending(
         appended += 1
         with sqlite3.connect(cfg.db_path, timeout=10) as conn:
             journal.mark_exported(conn, [batch["transaction_id"]])
+
+    with sqlite3.connect(cfg.db_path, timeout=10) as conn:
+        conn.row_factory = sqlite3.Row
+        shared_hash, _ = snapshot.shared_fingerprint(conn)
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_v2_receipts(key,value) "
+            "VALUES('last_shared_fingerprint',?)",
+            (shared_hash,),
+        )
+        conn.commit()
 
     return {
         "device_id": device_id,
