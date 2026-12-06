@@ -539,7 +539,7 @@ def test_lost_append_readback_does_not_advance_local_event_cursor(tmp_path, monk
     home, work, folder, path = prepare_pair(tmp_path)
     incremental_sync.exchange(work, folder, PASSWORD, "work")
     add_node(home, "pending-before-loss", "Keep pending until verified")
-    actor, cursor_before, exported_before = incremental_sync._identity(home)
+    actor, _, exported_before = incremental_sync._identity(home)
     log = incremental_log.read_log(path, PASSWORD)
     state = incremental_log.log_state(log)
 
@@ -566,7 +566,7 @@ def test_lost_append_readback_does_not_advance_local_event_cursor(tmp_path, monk
         last_exported = int(conn.execute(
             "SELECT value FROM sync_local_meta WHERE key='last_exported_seq'"
         ).fetchone()[0])
-        pending = sync_journal_pending = conn.execute(
+        pending = conn.execute(
             "SELECT COUNT(*) FROM sync_events WHERE seq>?", (exported_before,)
         ).fetchone()[0]
     assert pending >= 1
