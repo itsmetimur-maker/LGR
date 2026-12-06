@@ -115,3 +115,44 @@ def test_snapshot_inspection_rejects_local_only_tables(tmp_path):
 
     with pytest.raises(snapshot.SnapshotError, match="локальные таблицы"):
         snapshot.inspect_shared_snapshot(bad)
+
+
+def test_replace_shared_rows_copies_shared_autoincrement_sequence_exactly(tmp_path, monkeypatch):
+    cfg = ready_db(tmp_path)
+    monkeypatch.setattr(
+        schema,
+        "SHARED_TABLES",
+        schema.SHARED_TABLES | {"seq_probe"},
+    )
+    source = sqlite3.connect(cfg.db_path)
+    destination_path = tmp_path / "destination.db"
+    destination = sqlite3.connect(destination_path)
+    try:
+        source.execute(
+            "CREATE TABLE seq_probe(id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT)"
+        )
+        destination.execute(
+            "CREATE TABLE seq_probe(id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT)"
+        )
+        source.execute("INSERT INTO seq_probe(value) VALUES('checkpoint')")
+        source.commit()
+        destination.execute("INSERT INTO seq_probe(id,value) VALUES(99,'stale')")
+        destination.execute("DELETE FROM seq_probe")
+        destination.commit()
+
+        snapshot.replace_shared_rows(destination, source)
+
+        source_seq = source.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name='seq_probe'"
+        ).fetchone()[0]
+        destination_seq = destination.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name='seq_probe'"
+        ).fetchone()[0]
+        assert source_seq == 1
+        assert destination_seq == source_seq
+        assert destination.execute(
+            "SELECT id,value FROM seq_probe"
+        ).fetchall() == [(1, "checkpoint")]
+    finally:
+        destination.close()
+        source.close()
