@@ -21,6 +21,9 @@ LOCAL_ONLY_TABLES = (
     "kb_chunks",
     "ai_embeddings",
     "ai_suggestions",
+    "ai_messages",
+    "ai_summaries",
+    "ai_queue",
     "sync_local_meta",
     "sync_events",
     "sync_applied",
@@ -50,7 +53,8 @@ def _strip_local_only(conn: sqlite3.Connection) -> int:
     removed = 0
     for table in (
         "kb_chunks", "kb_source_metadata", "kb_docs", "ai_embeddings",
-        "ai_suggestions", "sync_events", "sync_applied",
+        "ai_suggestions", "ai_messages", "ai_summaries", "ai_queue",
+        "sync_events", "sync_applied",
     ):
         if table in present:
             removed += conn.execute('DELETE FROM "' + table + '"').rowcount
@@ -67,7 +71,7 @@ def _strip_local_only(conn: sqlite3.Connection) -> int:
     ).fetchone():
         conn.execute(
             "DELETE FROM sqlite_sequence WHERE name IN "
-            "('kb_docs', 'kb_chunks', 'sync_events', 'ai_suggestions')"
+            "('kb_docs', 'kb_chunks', 'sync_events', 'ai_suggestions', 'ai_messages', 'ai_queue')"
         )
     return removed
 
@@ -157,7 +161,7 @@ def restore_preserving_local_tables(shared_source: Path, local_source: Path, des
             # previous compaction. In particular, sync_events.seq must remain
             # above last_exported_seq or new changes could be skipped forever.
             sequence_tables = [
-                name for name in ("kb_docs", "kb_chunks", "ai_suggestions", "sync_events")
+                name for name in ("kb_docs", "kb_chunks", "ai_suggestions", "ai_messages", "ai_queue", "sync_events")
                 if name in local_tables and name in target_tables
             ]
             if sequence_tables:
