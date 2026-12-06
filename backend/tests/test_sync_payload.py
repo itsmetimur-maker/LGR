@@ -61,7 +61,13 @@ def test_shared_snapshot_excludes_books_chunks_metadata_and_embeddings(tmp_path)
     payload = tmp_path / "shared.db"
     shared_hash, _ = shared_snapshot(cfg.db_path, payload)
 
-    assert counts(payload) == {table: 0 for table in LOCAL_ONLY_TABLES}
+    expected_counts = {table: 0 for table in LOCAL_ONLY_TABLES}
+    expected_counts["sync_local_meta"] = 1  # non-device suppression sentinel only
+    assert counts(payload) == expected_counts
+    with sqlite3.connect(payload) as conn:
+        assert conn.execute(
+            "SELECT key, value FROM sync_local_meta"
+        ).fetchall() == [("suppress_events", "1")]
     with sqlite3.connect(payload) as conn:
         assert conn.execute("SELECT title FROM nodes WHERE id='shared-node'").fetchone()[0] == "Shared goal"
     raw = payload.read_bytes()
