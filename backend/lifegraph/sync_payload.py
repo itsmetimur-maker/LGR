@@ -90,7 +90,7 @@ def _upgrade_schema(conn: sqlite3.Connection) -> None:
             continue
         sql = migration.read_text(encoding="utf-8")
         conn.executescript(
-            f"BEGIN;\\n{sql}\\nPRAGMA user_version = {number};\\nCOMMIT;"
+            f"BEGIN;\n{sql}\nPRAGMA user_version = {number};\nCOMMIT;"
         )
         current = number
 
