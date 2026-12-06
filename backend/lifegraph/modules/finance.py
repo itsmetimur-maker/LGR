@@ -649,6 +649,8 @@ def replace_export_data(conn, payload):
         for item in rows:
             if not isinstance(item, dict) or set(item) != set(columns):
                 error("Структура финансовой записи не соответствует таблице " + table)
+            if any(isinstance(value, (dict, list)) for value in item.values()):
+                error("Финансовые поля должны содержать только скалярные значения: " + table)
             ident_value = item.get("id")
             if not isinstance(ident_value, str) or not ident_value or ident_value in seen_ids:
                 error("Пустой или повторяющийся ID в таблице " + table)
@@ -674,9 +676,12 @@ def replace_export_data(conn, payload):
             continue
         names = ",".join('"' + column.replace('"', '""') + '"' for column in columns)
         placeholders = ",".join("?" for _ in columns)
-        conn.executemany(
-            "INSERT INTO " + table + " (" + names + ") VALUES (" + placeholders + ")",
-            rows,
-        )
+        try:
+            conn.executemany(
+                "INSERT INTO " + table + " (" + names + ") VALUES (" + placeholders + ")",
+                rows,
+            )
+        except sqlite3.IntegrityError as exc:
+            error("Нарушена целостность финансовых данных в " + table + ": " + str(exc))
 
     return {table: len(prepared[table][1]) for table in TABLES}
