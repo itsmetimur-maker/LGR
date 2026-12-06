@@ -314,3 +314,21 @@ def test_dropbox_conflict_copy_stops_sync_and_preserves_both_files(tmp_path):
 
     assert path.read_bytes() == before
     assert conflict.read_bytes() == b"preserve this provider copy"
+
+
+def test_compaction_threshold_ignores_large_checkpoint_without_delta_frames(tmp_path):
+    home, work, folder, path = prepare_pair(tmp_path)
+    log = incremental_log.read_log(path, PASSWORD)
+    state = incremental_log.log_state(log)
+
+    # Model a large base checkpoint; there is no appended change history yet.
+    log["size"] = len(incremental_log.MAGIC) + 16 + 8 + len(log["frames"][0]["raw"]) + 40 * 1024 * 1024
+    assert not incremental_log.needs_compaction(
+        log, state, max_bytes=16 * 1024 * 1024, max_events=1000, max_age_days=365
+    )
+
+    # Once appended frames exceed the growth threshold, compaction is due.
+    log["size"] += 17 * 1024 * 1024
+    assert incremental_log.needs_compaction(
+        log, state, max_bytes=16 * 1024 * 1024, max_events=1000, max_age_days=365
+    )
