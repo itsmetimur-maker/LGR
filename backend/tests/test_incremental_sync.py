@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lifegraph import db, incremental_log, incremental_sync, sync_payload
+from lifegraph import db, incremental_log, incremental_sync, sync_journal, sync_payload
 from lifegraph.config import Config
 
 
@@ -114,6 +114,50 @@ def test_same_row_concurrent_edits_stop_without_overwriting_either_device(tmp_pa
     with db.reader(work) as conn:
         assert conn.execute("SELECT title FROM nodes WHERE id='base'").fetchone()[0] == "Work version"
 
+
+
+def test_inbound_verification_failure_rolls_back_rows_and_sync_receipts(tmp_path, monkeypatch):
+    home, work, folder, path = prepare_pair(tmp_path)
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+
+    add_node(home, "remote-change", "Remote change")
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+
+    with db.reader(work) as conn:
+        before_cursor = conn.execute(
+            "SELECT value FROM sync_local_meta WHERE key=?",
+            (sync_journal.LAST_EXPORTED_KEY,),
+        ).fetchone()[0]
+        before_applied = conn.execute("SELECT COUNT(*) FROM sync_applied").fetchone()[0]
+        before_local_events = conn.execute("SELECT COUNT(*) FROM sync_events").fetchone()[0]
+        assert conn.execute(
+            "SELECT 1 FROM nodes WHERE id='remote-change'"
+        ).fetchone() is None
+
+    # Force the post-apply convergence check to fail. The real comparator is
+    # covered separately; this test targets the surrounding transaction.
+    monkeypatch.setattr(sync_payload, "database_equal_connection", lambda *_args: False)
+    try:
+        incremental_sync.exchange(work, folder, PASSWORD, "work")
+    except Exception as exc:
+        assert "ожидаемым общим состоянием" in str(exc)
+    else:
+        raise AssertionError("A failed convergence check must abort inbound sync")
+
+    with db.reader(work) as conn:
+        assert conn.execute(
+            "SELECT 1 FROM nodes WHERE id='remote-change'"
+        ).fetchone() is None
+        after_cursor = conn.execute(
+            "SELECT value FROM sync_local_meta WHERE key=?",
+            (sync_journal.LAST_EXPORTED_KEY,),
+        ).fetchone()[0]
+        after_applied = conn.execute("SELECT COUNT(*) FROM sync_applied").fetchone()[0]
+        after_local_events = conn.execute("SELECT COUNT(*) FROM sync_events").fetchone()[0]
+        assert after_cursor == before_cursor
+        assert after_applied == before_applied
+        assert after_local_events == before_local_events
+        assert conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
 
 def test_compaction_waits_for_every_registered_device_acknowledgement(tmp_path):
     home, work, folder, path = prepare_pair(tmp_path)
@@ -531,6 +575,42 @@ def test_registered_device_refuses_stale_backup_after_compaction(tmp_path):
         assert conn.execute(
             "SELECT 1 FROM nodes WHERE id='remote-checkpoint-edit'"
         ).fetchone() is None
+
+
+def test_registered_device_reports_stale_backup_after_other_device_changes_and_compacts(tmp_path):
+    from lifegraph import cloud_sync as sync
+
+    home, work, folder, path = prepare_pair(tmp_path)
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+
+    # The backup predates a change authored only by the other registered device.
+    stale_backup = tmp_path / "home-before-work-update.db"
+    sync.snapshot(home.db_path, stale_backup)
+
+    add_node(work, "work-checkpoint-edit", "Work checkpoint edit")
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+    incremental_sync.exchange(work, folder, PASSWORD, "work")
+    incremental_sync.exchange(home, folder, PASSWORD, "home")
+    _compact_current_history(home, folder, PASSWORD, tmp_path)
+
+    # The local device has no own event sequence to compare with the checkpoint
+    # vector, so the common-state verification must explain the possible rollback.
+    sync.snapshot(stale_backup, home.db_path)
+    try:
+        incremental_sync.exchange(home, folder, PASSWORD, "home")
+    except Exception as exc:
+        message = str(exc).casefold()
+        assert "откат" in message or "резервной копии" in message
+    else:
+        raise AssertionError("A stale backup missing another device's compacted changes must be rejected")
+
+    with db.reader(home) as conn:
+        assert conn.execute(
+            "SELECT 1 FROM nodes WHERE id='work-checkpoint-edit'"
+        ).fetchone() is None
+        assert conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
 
 
 def test_lost_append_readback_does_not_advance_local_event_cursor(tmp_path, monkeypatch):

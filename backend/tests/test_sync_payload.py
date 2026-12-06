@@ -8,6 +8,7 @@ from lifegraph.config import Config
 from lifegraph.sync_payload import (
     LOCAL_ONLY_TABLES,
     database_equal,
+    database_equal_connection,
     restore_preserving_local_tables,
     shared_fingerprint,
     shared_snapshot,
@@ -67,6 +68,26 @@ def add_local_book(cfg: Config, title: str = "LOCAL_BOOK_SECRET_TITLE") -> str:
         )
     return title
 
+
+
+def test_live_connection_compares_shared_rows_and_ignores_local_only_data(tmp_path):
+    cfg = Config(tmp_path / "device")
+    db.migrate(cfg)
+    add_node(cfg, "shared-node", "Shared goal")
+    add_local_book(cfg, "LOCAL_BOOK_STAYS_PRIVATE")
+
+    expected = tmp_path / "expected-shared.db"
+    shared_snapshot(cfg.db_path, expected)
+
+    with db.session(cfg) as conn:
+        # The local library and event journal differ from the cloud projection,
+        # but are deliberately excluded from shared-state equality.
+        assert database_equal_connection(conn, expected)
+        conn.execute(
+            "UPDATE nodes SET title='Unexpected shared change' WHERE id='shared-node'"
+        )
+        # The comparator sees the uncommitted UPDATE on this same connection.
+        assert not database_equal_connection(conn, expected)
 
 def counts(path: Path) -> dict[str, int]:
     with sqlite3.connect(path) as conn:
