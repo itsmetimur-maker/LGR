@@ -493,7 +493,15 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                     "SELECT name, seq FROM sqlite_sequence ORDER BY name"
                 ).fetchall()
             if remote_sequence != local_sequence:
-                differences.append("sqlite_sequence: различаются счётчики AUTOINCREMENT")
+                remote_counters = dict(remote_sequence)
+                local_counters = dict(local_sequence)
+                counter_details = [
+                    f"{name}: облако={remote_counters.get(name, 0)}, "
+                    f"локально={local_counters.get(name, 0)}"
+                    for name in sorted(set(remote_counters) | set(local_counters))
+                    if remote_counters.get(name) != local_counters.get(name)
+                ]
+                differences.append("sqlite_sequence (" + "; ".join(counter_details) + ")")
             detail = "; ".join(differences) if differences else (
                 "расхождение внутренних счётчиков или структуры SQLite"
             )
