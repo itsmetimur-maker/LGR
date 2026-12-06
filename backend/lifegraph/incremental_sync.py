@@ -37,6 +37,21 @@ def _set_export_cursor(cfg, cursor: int) -> None:
         sync_journal.set_exported_cursor(conn, cursor)
 
 
+def _save_incremental_receipt(cfg, log: dict, state: dict, logical_hash: str) -> None:
+    """Keep local UI/status metadata linked to the active incremental history."""
+    latest = log["frames"][-1]["meta"]
+    sync.atomic_json(
+        sync.baseline_path(cfg),
+        {
+            "id": latest["id"],
+            "hash": logical_hash,
+            "single": True,
+            "incremental": True,
+            "vector": state["vector"],
+        },
+    )
+
+
 def _materialize(log: dict, destination: Path) -> tuple[str, int]:
     """Build the latest shared state by replaying the checkpoint and all event frames."""
     logical, schema = log_file.checkpoint_to_db(log, destination)
@@ -454,9 +469,27 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
             # The replacement checkpoint now authenticates every sequence in
             # the vector and every device has acknowledged it. Local journals
             # can be pruned without removing any unacknowledged operation.
+            state = log_file.log_state(verified_compact)
+            log = verified_compact
             with db.session(cfg) as conn:
                 sync_journal.prune_compacted(conn, state["vector"])
             compacted = True
+
+        # Do not advertise a new linked version unless the reread log and this
+        # device's shared database represent exactly the same state.
+        final_remote_state = work / "final-remote-state.db"
+        final_hash, _ = _materialize(log, final_remote_state)
+        local_final_hash, _ = sync_payload.shared_fingerprint(cfg.db_path)
+        if local_final_hash != final_hash:
+            raise sync.SyncError(
+                "После обмена локальная база не совпала с итоговым облачным состоянием. "
+                "Локальная версия сохранена; статус связи не обновлён."
+            )
+        if log_file.digest(path) != log["stamp"]:
+            raise sync.SyncError(
+                "Общий файл изменился после обмена. Статус связи не обновлён; повторите синхронизацию."
+            )
+        _save_incremental_receipt(cfg, log, state, final_hash)
 
     if sent == 0 and received == 0:
         result = "Данные совпадают. Инкрементальный файл lifegraph.lgrsync проверен."
@@ -569,6 +602,8 @@ def migrate(cfg, folder: Path, password: str, device: str) -> str:
                 "Общий файл изменился во время проверки миграции. "
                 "Исходная копия сохранена: " + backup_name.name
             )
+        migrated_state = log_file.log_state(verified)
+        _save_incremental_receipt(cfg, verified, migrated_state, checked_hash)
         return (
             "Создан постоянный инкрементальный файл lifegraph.lgrsync. "
             "Старые снимки сохранены. Подключите второй компьютер обычной командой sync; "
