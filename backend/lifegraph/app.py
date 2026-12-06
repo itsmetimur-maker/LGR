@@ -5,7 +5,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import sqlite3
@@ -21,7 +20,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import VERSION, cloud_secret, cloud_sync, db, device, repo, manual_snapshot
+from . import VERSION, db, device, repo
 from .ai import kb, memory
 from . import modules
 from .ai.assistant import AIUnavailable, Assistant
@@ -30,40 +29,6 @@ from .catalog import EDGE_TYPES, NODE_TYPES
 from .config import Config, default_data_dir, frontend_dir
 
 log = logging.getLogger("lifegraph")
-
-CLOUD_RETRY_SECONDS = 30
-CLOUD_DEBOUNCE_SECONDS = 2
-
-
-async def auto_cloud_worker(app, cfg):
-    """Send only committed data, coalesce edits and retry without browser input.
-    Receiving a snapshot remains an offline operation to protect live clients.
-    """
-    wake = app.state.cloud_wake
-    while not app.state.cloud_stop:
-        try:
-            await asyncio.wait_for(wake.wait(), timeout=CLOUD_RETRY_SECONDS)
-        except asyncio.TimeoutError:
-            pass
-        wake.clear()
-        if app.state.cloud_stop:
-            break
-        await asyncio.sleep(CLOUD_DEBOUNCE_SECONDS)
-        if app.state.cloud_stop:
-            break
-        generation = app.state.cloud_generation
-        app.state.cloud_busy = True
-        try:
-            await run_in_threadpool(app.state.cloud_auto_publish)
-            app.state.cloud_published_generation = generation
-        except (cloud_sync.SyncError, OSError, ValueError, RuntimeError, sqlite3.Error):
-            # synchronize() writes a safe diagnostic receipt. Retry at the next
-            # interval or edit; no dialog and no destructive fallback.
-            log.debug("Автоматический обмен отложен")
-        finally:
-            app.state.cloud_busy = False
-
-
 
 class NoCacheStatic(StaticFiles):
     """Файлы интерфейса без кэша браузера: после обновления программы сразу видна новая версия."""
@@ -86,22 +51,9 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         b = db.daily_backup(cfg)
         if b:
             log.info("Резервная копия: %s", b.name)
-        task = None
-        if callable(getattr(app.state, "cloud_auto_publish", None)):
-            app.state.cloud_wake = asyncio.Event()
-            app.state.cloud_stop = False
-            app.state.cloud_busy = False
-            app.state.cloud_generation = 0
-            app.state.cloud_published_generation = 0
-            app.state.cloud_wake.set()
-            task = asyncio.create_task(auto_cloud_worker(app, cfg))
         try:
             yield
         finally:
-            if task is not None:
-                app.state.cloud_stop = True
-                app.state.cloud_wake.set()
-                await task
             app.state.graceful_shutdown = True
 
     # ------------------------------------------------------------ помощники
@@ -119,9 +71,6 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         try:
             with db.session(cfg) as conn:
                 result = fn(conn)
-            if hasattr(app.state, "cloud_wake"):
-                app.state.cloud_generation += 1
-                app.state.cloud_wake.set()
             return result
         except repo.ValidationError as e:
             raise HTTPException(400, str(e)) from None
@@ -136,85 +85,6 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         size = cfg.db_path.stat().st_size if cfg.db_path.exists() else 0
         return ok({"version": VERSION, "schema": ver, "dataDir": str(cfg.data_dir), "dbPath": str(cfg.db_path),
                    "dbSize": size, "counts": c, "backups": db.list_backups(cfg)[:5]})
-
-    async def cloud_status(request):
-        try:
-            result = cloud_sync.status(cfg)
-        except (cloud_sync.SyncError, OSError, ValueError, TypeError):
-            raise HTTPException(400, "Не удалось прочитать локальные настройки синхронизации.") from None
-        result["sessionEnabled"] = bool(getattr(request.app.state, "cloud_sync_session", False))
-        result["canPublish"] = callable(getattr(request.app.state, "cloud_publish", None))
-        result["passwordRemembered"] = cloud_secret.supported() and cloud_secret.path(cfg).is_file()
-        result["automatic"] = callable(getattr(request.app.state, "cloud_auto_publish", None))
-        result["busy"] = bool(getattr(request.app.state, "cloud_busy", False))
-        result["pending"] = getattr(request.app.state, "cloud_generation", 0) != getattr(request.app.state, "cloud_published_generation", 0)
-        return ok(result)
-
-    async def cloud_publish(request):
-        publish = getattr(request.app.state, "cloud_publish", None)
-        if not callable(publish):
-            raise HTTPException(409, "Запустите LGR с помощью start-sync.bat.")
-        try:
-            message = await run_in_threadpool(publish)
-        except cloud_sync.SyncError as e:
-            raise HTTPException(409, str(e)) from None
-        except (OSError, ValueError, RuntimeError, sqlite3.Error) as e:
-            raise HTTPException(500, "Отправка не завершена. Локальная база сохранена; проверьте состояние обмена.") from None
-        return ok({"ok": True, "message": message})
-
-    async def cloud_configure(request):
-        if getattr(request.app.state, "cloud_sync_session", False):
-            raise HTTPException(409, "Изменение папки во время сеанса синхронизации запрещено.")
-        data = await body(request)
-        folder = data.get("folder") if isinstance(data, dict) else None
-        if not isinstance(folder, str) or not folder.strip() or len(folder) > 4096:
-            raise HTTPException(400, "Укажите полный путь к облачной папке.")
-        try:
-            path = Path(folder.strip()).expanduser()
-            if not path.is_absolute():
-                raise cloud_sync.SyncError("Укажите полный абсолютный путь к облачной папке.")
-            cloud_sync.configure(cfg, path)
-        except (cloud_sync.SyncError, OSError, ValueError, RuntimeError) as e:
-            raise HTTPException(400, str(e)) from None
-        return await cloud_status(request)
-
-    async def manual_status(request):
-        return ok({"pending": manual_snapshot.status(cfg), "linked": cloud_sync.baseline_path(cfg).exists(),
-                   "sessionEnabled": bool(getattr(request.app.state, "cloud_sync_session", False))})
-
-    async def manual_export(request):
-        data = await body(request)
-        if not isinstance(data, dict):
-            raise HTTPException(400, "Неверный запрос.")
-        try:
-            payload = await run_in_threadpool(manual_snapshot.export_snapshot, cfg, data.get("password"))
-        except (cloud_sync.SyncError, OSError, sqlite3.Error, ValueError) as e:
-            raise HTTPException(400, str(e)) from None
-        return Response(payload, media_type="application/octet-stream",
-                        headers={"Content-Disposition": f'attachment; filename="lifegraph-{time.strftime("%Y-%m-%d-%H%M%S")}.lgrsync"', "Cache-Control":"no-store"})
-
-    async def manual_import(request):
-        if getattr(request.app.state, "cloud_sync_session", False):
-            raise HTTPException(409, "Закройте сеанс облачного обмена и запустите LGR через start.bat.")
-        # Read a bounded multipart body; no password is stored on disk or in a URL.
-        raw = bytearray()
-        async for chunk in request.stream():
-            raw.extend(chunk)
-            if len(raw) > manual_snapshot.MAX_BYTES:
-                raise HTTPException(413, "Размер файла превышает 128 МиБ.")
-        # Password and explicit detach confirmation are sent in headers, never query parameters.
-        import base64
-        try:
-            password = base64.b64decode(request.headers.get("x-snapshot-password", ""), validate=True).decode("utf-8")
-            result = await run_in_threadpool(manual_snapshot.stage, cfg, bytes(raw), password,
-                                             request.headers.get("x-snapshot-detach") == "yes")
-        except (cloud_sync.SyncError, OSError, sqlite3.Error, ValueError) as e:
-            raise HTTPException(400, str(e)) from None
-        return ok({"ok": True, "pending": result})
-
-    async def manual_cancel(request):
-        await run_in_threadpool(manual_snapshot.cancel, cfg)
-        return ok()
 
     async def make_backup(request):
         p = db.backup(cfg, reason="manual")
@@ -536,10 +406,6 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
 
     routes = [
         Route("/api/health", health), Route("/api/info", info), Route("/api/backup", make_backup, methods=["POST"]),
-        Route("/api/cloud-sync", cloud_status), Route("/api/cloud-sync/configure", cloud_configure, methods=["POST"]),
-        Route("/api/cloud-sync/publish", cloud_publish, methods=["POST"]),
-        Route("/api/manual-snapshot", manual_status), Route("/api/manual-snapshot/export", manual_export, methods=["POST"]),
-        Route("/api/manual-snapshot/import", manual_import, methods=["POST"]), Route("/api/manual-snapshot/cancel", manual_cancel, methods=["POST"]),
         Route("/api/state", state), Route("/api/sync", sync, methods=["POST"]),
         Route("/api/modules", modules_list), Route("/api/modules/{module}", module_state),
         Route("/api/modules/{module}/{kind}", module_write, methods=["POST"]),

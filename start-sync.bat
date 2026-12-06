@@ -1,5 +1,6 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-call start.bat --cloud-sync --cloud-setup --remember-cloud-password %*
+echo Облачная синхронизация временно отключена. Запускается локальная версия LifeGraph.
+call start.bat %*
 exit /b %errorlevel%
