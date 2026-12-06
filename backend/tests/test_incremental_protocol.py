@@ -143,3 +143,16 @@ def test_modified_ciphertext_is_rejected(tmp_path):
 
     with pytest.raises(protocol.ProtocolError, match="целостность кадра"):
         protocol.read_log(path, PASSWORD)
+
+def test_verified_frames_can_be_streamed_without_collecting_them(tmp_path):
+    path = tmp_path / "lifegraph.lgrsync"
+    first = protocol.create_log(path, PASSWORD, checkpoint())
+    protocol.append_frame(path, PASSWORD, event_batch(), expected_file_hash=first.file_hash)
+    observed = []
+
+    state = protocol.read_log(path, PASSWORD, on_frame=observed.append)
+
+    assert state.frames == ()
+    assert state.frame_count == 2
+    assert state.last_frame == event_batch()
+    assert observed == [checkpoint(), event_batch()]

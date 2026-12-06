@@ -177,6 +177,8 @@ def _decode_payload(compressed: bytes, *, max_size: int) -> dict[str, Any]:
         raise ProtocolError("Содержимое кадра повреждено.") from exc
     if not isinstance(payload, dict) or payload.get("type") not in FRAME_TYPES:
         raise ProtocolError("В кадре отсутствует корректный тип операции.")
+    if _canonical_json(payload) != raw:
+        raise ProtocolError("Кадр имеет неканоническое представление.")
     return payload
 
 
@@ -187,7 +189,7 @@ def create_log(path: Path, password: str, checkpoint: dict[str, Any]) -> LogStat
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     header_raw, cipher, header = _new_header(password)
-    frame, digest = _encode_frame(cipher, header_raw, 0, ZERO_HASH, checkpoint)
+    frame, _ = _encode_frame(cipher, header_raw, 0, ZERO_HASH, checkpoint)
     prefix = MAGIC + HEADER_LENGTH.pack(len(header_raw)) + header_raw
     content = prefix + frame
     try:
@@ -266,7 +268,6 @@ def read_log(
         last_good_offset = len(MAGIC) + HEADER_LENGTH.size + header_len
 
         while True:
-            frame_start = stream.tell()
             raw_frame_len = stream.read(FRAME_LENGTH.size)
             if not raw_frame_len:
                 break
