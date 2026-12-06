@@ -187,6 +187,69 @@ def database_equal(left: Path, right: Path) -> bool:
         return False
 
 
+
+def database_equal_connection(left: sqlite3.Connection, right: Path) -> bool:
+    """Compare a live DB transaction with a shared projection.
+
+    Local-only table contents, their AUTOINCREMENT sequences, and per-device
+    change-tracking triggers are intentionally excluded. The caller's
+    connection is used directly, so uncommitted changes are visible.
+    """
+    try:
+        with contextlib.closing(sqlite3.connect(
+            Path(right).resolve().as_uri() + "?mode=ro", uri=True
+        )) as b:
+            if left.execute("PRAGMA user_version").fetchone()[0] != b.execute(
+                "PRAGMA user_version"
+            ).fetchone()[0]:
+                return False
+            if left.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                return False
+            if b.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                return False
+
+            objects_sql = (
+                "SELECT type, name, tbl_name, sql FROM sqlite_master "
+                "WHERE name NOT LIKE 'sqlite_%' "
+                "AND NOT (type='trigger' AND name LIKE 'lgr_sync_%') "
+                "ORDER BY type, name, tbl_name, sql"
+            )
+            if left.execute(objects_sql).fetchall() != b.execute(objects_sql).fetchall():
+                return False
+
+            tables_left, tables_right = _tables(left), _tables(b)
+            if tables_left != tables_right:
+                return False
+            shared_tables = tables_left - set(LOCAL_ONLY_TABLES)
+            for table in sorted(shared_tables):
+                quoted = '"' + table.replace('"', '""') + '"'
+                rows_left = Counter(tuple(row) for row in left.execute("SELECT * FROM " + quoted))
+                rows_right = Counter(tuple(row) for row in b.execute("SELECT * FROM " + quoted))
+                if rows_left != rows_right:
+                    return False
+
+            def shared_sequences(conn: sqlite3.Connection):
+                exists = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'"
+                ).fetchone()
+                if not exists:
+                    return []
+                return sorted(tuple(row) for row in conn.execute(
+                    "SELECT name, seq FROM sqlite_sequence WHERE name NOT IN (" +
+                    ", ".join("?" for _ in LOCAL_ONLY_TABLES) + ")",
+                    LOCAL_ONLY_TABLES,
+                ))
+
+            if shared_sequences(left) != shared_sequences(b):
+                return False
+            if left.execute("PRAGMA foreign_key_check").fetchall():
+                return False
+            if b.execute("PRAGMA foreign_key_check").fetchall():
+                return False
+            return True
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        return False
+
 def restore_preserving_local_tables(shared_source: Path, local_source: Path, dest: Path) -> tuple[str, int]:
     """Restore shared records while retaining the receiving PC's local AI library."""
     sync.snapshot(shared_source, dest)
