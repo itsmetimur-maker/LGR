@@ -182,6 +182,11 @@ def restore_preserving_local_tables(shared_source: Path, local_source: Path, des
                         "INSERT INTO sqlite_sequence(name, seq) VALUES (?, ?)",
                         saved_sequences,
                     )
+            # Reinstall this device's own journal triggers after copying the
+            # trigger-free shared schema. Without this, subsequent local edits
+            # would silently stop entering the incremental event journal.
+            from .sync_journal import ensure_tracking
+            ensure_tracking(target)
             target.commit()
             if target.execute("PRAGMA foreign_key_check").fetchone():
                 raise sync.SyncError("Сохранение локальной библиотеки нарушило связи SQLite.")
