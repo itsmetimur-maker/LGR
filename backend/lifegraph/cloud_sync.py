@@ -387,7 +387,17 @@ def status(cfg: Config) -> dict:
 def synchronize(cfg: Config, folder: Path, password: str, device: str, *, initialize=False, adopt=False, publish_only=False) -> str:
     """Exchange and persist a local receipt. Caller must hold the local lock."""
     try:
-        from .single_sync import exchange
+        current_path = folder / "lifegraph.lgrsync"
+        with current_path.open("rb") if current_path.is_file() else contextlib.nullcontext(None) as current_file:
+            header = current_file.read(8) if current_file else b""
+        if current_path.is_file():
+            from .incremental_log import MAGIC as INCREMENTAL_MAGIC
+            if header == INCREMENTAL_MAGIC:
+                from .incremental_sync import exchange
+            else:
+                from .single_sync import exchange
+        else:
+            from .single_sync import exchange
         result = exchange(cfg, folder, password, device, initialize=initialize, adopt=adopt, publish_only=publish_only)
     except (SyncError, OSError, ValueError, sqlite3.Error) as exc:
         # Do not log password, key or payload. Only domain errors have safe public messages.

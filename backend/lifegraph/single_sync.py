@@ -18,14 +18,18 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from . import cloud_sync as s, db, repo, modules
+from . import cloud_sync as s, db, repo, modules, sync_payload
 
 NAME = "lifegraph.lgrsync"
 MAX_ANCESTORS = 256
 RECORDS = {"inbox": ("id", "inbox_nodes", "inbox_id"),
            "discoveries": ("id", "discovery_nodes", "discovery_id"),
            "journal": ("date", "journal_nodes", "date")}
-SPECIAL = set(RECORDS) | {v[1] for v in RECORDS.values()} | {"checks", "change_log", "sqlite_sequence"}
+SPECIAL = set(RECORDS) | {v[1] for v in RECORDS.values()} | {
+    "checks", "change_log", "sqlite_sequence",
+    "sync_local_meta", "sync_events", "sync_applied", "ai_suggestions",
+    "ai_messages", "ai_summaries", "ai_queue",
+}
 MISSING = object()
 
 
@@ -399,10 +403,10 @@ def same_payload(table, left, right, info):
 
 
 def merge(base, local, incoming, output):
-    # Versions 9-15 only add finance tables/metadata. Upgrade verified temporary
-    # copies, never originals or the live database.
+    # Versions 9-16 add finance metadata and the local sync journal schema.
+    # Upgrade verified temporary copies, never originals or the live database.
     versions={s.fingerprint(p)[1] for p in (base,local,incoming)}
-    if len(versions)>1 and versions <= {8,9,10,11,12,13,14,15}:
+    if len(versions)>1 and versions <= set(range(8,17)):
         target=max(versions)
         migrations=db.available_migrations()
         with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
@@ -492,13 +496,20 @@ def find_initial_base(cfg, meta, legacy, cipher, dest, schema, versions=None):
             candidates.extend(folder.glob("*.db"))
     for path in sorted(candidates, key=lambda p:p.stat().st_mtime, reverse=True):
         try:
-            fingerprint, ver = s.fingerprint(path)
-            if fingerprint in hashes and ver == schema:
-                s.snapshot(path,dest)
-                if s.fingerprint(dest) == (fingerprint,ver):
-                    return True
-                dest.unlink(missing_ok=True)
+            # Backups made by newer clients contain per-device AI tables and
+            # journal triggers. Their full fingerprint is therefore different
+            # from an authenticated shared cloud version. Compare both the
+            # original database and its normalized shared projection.
+            fingerprint, _ = s.fingerprint(path)
+            sync_payload.shared_snapshot(path, dest)
+            shared_hash, shared_schema = s.fingerprint(dest)
+            if shared_schema == schema and (
+                fingerprint in hashes or shared_hash in hashes
+            ):
+                return True
+            dest.unlink(missing_ok=True)
         except (OSError, sqlite3.Error, s.SyncError):
+            dest.unlink(missing_ok=True)
             continue
     return False
 
@@ -618,20 +629,37 @@ def initial_union(local,incoming,output,decisions=None):
 
 
 def receive(cfg, incoming, expected_hash, local, logical):
-    backup = s.recover(cfg,local) if logical is not None else None
+    # Recovery copies are full local databases and must retain the AI knowledge
+    # library even though that library is not part of the shared cloud payload.
+    full_logical = s.fingerprint(cfg.db_path)[0] if cfg.db_path.is_file() else None
+    backup = s.recover(cfg, cfg.db_path) if full_logical is not None else None
     try:
-        s.snapshot(incoming,cfg.db_path)
-        if s.fingerprint(cfg.db_path)[0] != expected_hash:
-            raise s.SyncError("Проверка восстановленной базы не пройдена.")
-    except (s.SyncError,OSError,sqlite3.Error) as exc:
+        with tempfile.TemporaryDirectory(prefix="lgr-receive-", dir=cfg.data_dir) as tmp:
+            restored = Path(tmp) / "restored.db"
+            if cfg.db_path.is_file():
+                sync_payload.restore_preserving_local_tables(incoming, cfg.db_path, restored)
+            else:
+                s.snapshot(incoming, restored)
+            s.snapshot(restored, cfg.db_path)
+        # Reinstall local-only event triggers if the accepted legacy snapshot
+        # was upgraded from a schema that predates the incremental journal.
+        db.migrate(cfg)
+        with tempfile.TemporaryDirectory(prefix="lgr-receive-check-", dir=cfg.data_dir) as check_dir:
+            projected = Path(check_dir) / "shared.db"
+            actual_hash, _ = sync_payload.shared_snapshot(cfg.db_path, projected)
+            if actual_hash != expected_hash:
+                differences = database_difference_summary(incoming, projected)
+                detail = "; ".join(differences) if differences else "не совпадает логический отпечаток"
+                raise s.SyncError("Проверка восстановленной общей базы не пройдена: " + detail)
+    except (s.SyncError, OSError, sqlite3.Error) as exc:
         if backup is not None:
             try:
-                s.snapshot(backup,cfg.db_path)
-                if s.fingerprint(cfg.db_path)[0] != logical:
+                s.snapshot(backup, cfg.db_path)
+                if s.fingerprint(cfg.db_path)[0] != full_logical:
                     raise s.SyncError("Проверка возврата прежней базы не пройдена.")
-            except (s.SyncError,OSError,sqlite3.Error) as rollback:
+            except (s.SyncError, OSError, sqlite3.Error) as rollback:
                 raise s.SyncError(f"Ошибка восстановления. Прежняя база сохранена: {backup}") from rollback
-            raise s.SyncError(f"Обмен отменён, прежняя база восстановлена. Копия: {backup}") from exc
+            raise s.SyncError(f"Обмен отменён, прежняя база восстановлена. Копия: {backup}. Причина: {exc}") from exc
         raise s.SyncError("Не удалось принять снимок. Облачная версия сохранена.") from exc
 
 
@@ -675,10 +703,11 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         raise s.SyncError("Нет облачной базы, которую можно принять.")
 
     with tempfile.TemporaryDirectory(prefix="lgr-sync-",dir=cfg.data_dir) as work:
-        local,incoming,base,output=(Path(work)/name for name in ("local.db","incoming.db","base.db","merged.db"))
+        local,incoming,incoming_raw,base,base_raw,output=(Path(work)/name for name in
+            ("local.db","incoming.db","incoming-raw.db","base.db","base-raw.db","merged.db"))
         logical,schema=None,None
         if cfg.db_path.is_file():
-            s.snapshot(cfg.db_path,local)
+            sync_payload.shared_snapshot(cfg.db_path, local)
             logical,schema=s.fingerprint(local)
             if not 1<=schema<=max(n for n,_ in db.available_migrations()):
                 raise s.SyncError("Несовместимая локальная база. Сначала обновите LGR.")
@@ -692,13 +721,15 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
             remember(cfg,new,local)
             return "Создан актуальный файл lifegraph.lgrsync."
 
-        s.load_payload(version,cipher,incoming)
+        s.load_payload(version,cipher,incoming_raw)
+        sync_payload.shared_snapshot(incoming_raw, incoming)
         if current and digest(current_path)!=stamp:
             raise s.SyncError("Облачный файл изменился во время чтения. Повторите обмен.")
 
-        if logical is not None and schema>m["schema"] and logical!=m["hash"]:
-            if not baseline or baseline.get("id")!=m["id"]:
-                raise s.SyncError("Облачная база старее по схеме. Автоматическое понижение версии запрещено.")
+        # The incoming payload has already been migrated in a temporary
+        # workspace to the current schema by shared_snapshot(). Do not reject
+        # a legacy cloud snapshot solely because its authenticated metadata
+        # records the older on-disk schema version.
 
         if baseline:
             bid,bhash=baseline.get("id"),baseline.get("hash")
@@ -709,10 +740,17 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
                     "Обе базы сохранены; автоматический обмен остановлен."
                 )
 
-        if logical==m["hash"]:
-            new=m if current else publish(
-                folder,incoming,m["hash"],m["schema"],m,salt,cipher,device,stamp,legacy_head
-            )
+        remote_hash, remote_schema = s.fingerprint(incoming)
+        if logical == remote_hash:
+            if current and m.get("single") == 1 and m.get("hash") == remote_hash:
+                new = m
+            else:
+                # The legacy checkpoint may include local AI library rows that
+                # are deliberately absent from the shared projection.
+                new = publish(
+                    folder, incoming, remote_hash, remote_schema, m,
+                    salt, cipher, device, stamp, legacy_head,
+                )
             remember(cfg,new,incoming)
             return "Данные совпадают. Актуальный файл lifegraph.lgrsync проверен."
 
@@ -725,9 +763,9 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         if logical is None or clean or (adopt and not baseline):
             if publish_only:
                 raise s.SyncError("В облаке более новая версия. Завершите работу и запустите LGR с синхронизацией. Локальная база не заменена.")
-            receive(cfg,incoming,m["hash"],local,logical)
-            new=m if current else publish(
-                folder,incoming,m["hash"],m["schema"],m,salt,cipher,device,stamp,legacy_head
+            receive(cfg,incoming,remote_hash,local,logical)
+            new=m if current and m.get("hash") == remote_hash else publish(
+                folder,incoming,remote_hash,remote_schema,m,salt,cipher,device,stamp,legacy_head
             )
             remember(cfg,new,incoming)
             return "Облачная версия получена."
@@ -744,22 +782,24 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         else:
             bp=base_file(cfg,baseline["id"])
             if bp.exists() and s.fingerprint(bp)[0]==baseline["hash"]:
-                s.snapshot(bp,base)
+                sync_payload.shared_snapshot(bp, base)
             elif baseline["id"] in versions:
-                s.load_payload(versions[baseline["id"]],cipher,base)
+                s.load_payload(versions[baseline["id"]],cipher,base_raw)
+                sync_payload.shared_snapshot(base_raw, base)
             elif baseline["id"] in legacy:
-                s.load_payload(legacy[baseline["id"]],cipher,base)
+                s.load_payload(legacy[baseline["id"]],cipher,base_raw)
+                sync_payload.shared_snapshot(base_raw, base)
             else:
                 raise s.SyncError("Не найдена проверенная исходная база для слияния. Обе версии сохранены.")
             merged_hash,merged_schema=merge(base,local,incoming,output)
 
         remote_backup=s.recover(cfg,incoming)
         if decisions:
-            local_backup=s.recover(cfg,local)
+            local_backup=s.recover(cfg,cfg.db_path)
             report=cfg.data_dir/"sync-recovery"/("initial-merge-"+uuid.uuid4().hex+".json")
             s.atomic_json(report,{"localBackup":local_backup.name,"cloudBackup":remote_backup.name,
                                   "decisions":decisions,"created":dt.datetime.now(dt.timezone.utc).isoformat()})
-        if s.fingerprint(cfg.db_path)[0]!=logical:
+        if sync_payload.shared_fingerprint(cfg.db_path)[0]!=logical:
             raise s.SyncError("Локальная база изменилась во время обмена. Повторите синхронизацию.")
 
         new=publish(folder,output,merged_hash,merged_schema,m,salt,cipher,device,stamp,legacy_head)

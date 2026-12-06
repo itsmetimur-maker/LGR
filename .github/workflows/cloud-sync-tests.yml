@@ -5,7 +5,13 @@ on:
       - feature/cloud-snapshot-sync
       - fix/immutable-dropbox-snapshots
       - feature/single-cloud-file
+  pull_request:
+    branches:
+      - feature/ai-cancel-request
   workflow_dispatch:
+concurrency:
+  group: cloud-sync-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -25,7 +31,7 @@ jobs:
       - name: Compile backend modules
         run: python -m compileall -q backend
       - name: Isolated cloud sync tests
-        run: python -m pytest backend/tests/test_cloud_sync.py -q
+        run: python -m pytest backend/tests/test_cloud_sync.py backend/tests/test_sync_payload.py backend/tests/test_sync_journal.py backend/tests/test_sync_journal_apply.py backend/tests/test_incremental_sync.py -q
       # The base branch has an unrelated Windows-only AI cancellation test
       # failure; run the full backend regression suite on Linux and the
       # cloud-sync acceptance suite on both operating systems.

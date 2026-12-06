@@ -1,0 +1,950 @@
+"""Incremental, single-file LifeGraph cloud synchronization coordinator."""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import sqlite3
+import tempfile
+import shutil
+from pathlib import Path
+
+from . import cloud_sync as sync
+from . import db, incremental_log as log_file, single_sync, sync_journal, sync_payload
+
+
+def _assert_trackable(cfg) -> None:
+    try:
+        with db.reader(cfg) as conn:
+            sync_journal.assert_trackable(conn)
+    except RuntimeError as exc:
+        raise sync.SyncError(str(exc)) from exc
+
+
+def _identity(cfg) -> tuple[str, int, int]:
+    with db.reader(cfg) as conn:
+        actor = sync_journal.actor_id(conn)
+        cursor = sync_journal.event_cursor(conn)
+        last = conn.execute(
+            "SELECT value FROM sync_local_meta WHERE key=?",
+            (sync_journal.LAST_EXPORTED_KEY,),
+        ).fetchone()
+        return actor, cursor, int(last[0]) if last else 0
+
+
+def _set_export_cursor(cfg, cursor: int) -> None:
+    with db.session(cfg) as conn:
+        sync_journal.set_exported_cursor(conn, cursor)
+
+
+def _save_incremental_receipt(cfg, log: dict, state: dict, logical_hash: str) -> None:
+    """Keep local UI/status metadata linked to the active incremental history."""
+    latest = log["frames"][-1]["meta"]
+    sync.atomic_json(
+        sync.baseline_path(cfg),
+        {
+            "id": latest["id"],
+            "hash": logical_hash,
+            "single": True,
+            "incremental": True,
+            "vector": state["vector"],
+        },
+    )
+
+
+def _materialize(log: dict, destination: Path) -> tuple[str, int]:
+    """Build the latest shared state by replaying the checkpoint and all event frames."""
+    logical, schema = log_file.checkpoint_to_db(log, destination)
+    try:
+        with contextlib.closing(sqlite3.connect(destination)) as conn:
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA recursive_triggers=ON")
+            conn.execute("BEGIN")
+            state = log_file.log_state(log)
+            for batch in state["batches"]:
+                sync_journal.apply_batch(conn, batch["actor"], batch["events"])
+            if conn.execute("PRAGMA foreign_key_check").fetchone():
+                raise sync.SyncError("Журнал изменений нарушает связи SQLite.")
+            conn.commit()
+        return sync_payload.shared_fingerprint(destination)
+    except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
+        destination.unlink(missing_ok=True)
+        if isinstance(exc, sync.SyncError):
+            raise
+        raise sync.SyncError(f"Не удалось собрать состояние из инкрементального журнала: {exc}") from exc
+
+
+def _replay_local(cfg, batches: list[dict]) -> int:
+    applied = 0
+    try:
+        with db.session(cfg) as conn:
+            for batch in batches:
+                applied += sync_journal.apply_batch(conn, batch["actor"], batch["events"])
+    except (sqlite3.Error, ValueError, RuntimeError) as exc:
+        raise sync.SyncError(
+            f"Полученные изменения не применены. Возможен конфликт одной записи: {exc}"
+        ) from exc
+    return applied
+
+
+def _expected_state_with_local_pending(cfg, remote_state: Path, actor: str,
+                                       remote_sequence: int, work: Path) -> tuple[str, int]:
+    """Compute remote checkpoint + only this device's not-yet-published events.
+
+    This proves that every local difference is represented by the durable row
+    journal. It also detects a database restored from an old backup after the
+    cloud history has already been compacted.
+    """
+    with db.reader(cfg) as conn:
+        batch = sync_journal.pending_batch(conn)
+    pending = [
+        event for event in batch["events"]
+        if int(event["seq"]) > int(remote_sequence)
+    ]
+    expected_sequence = int(remote_sequence) + 1
+    for event in pending:
+        if int(event["seq"]) != expected_sequence:
+            raise sync.SyncError(
+                "В локальном журнале обнаружен пропуск номера события. "
+                "Автоматическое слияние остановлено; исходные данные сохранены."
+            )
+        expected_sequence += 1
+
+    candidate = work / "remote-plus-local-pending.db"
+    sync.snapshot(remote_state, candidate)
+    try:
+        with contextlib.closing(sqlite3.connect(candidate)) as conn:
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA recursive_triggers=ON")
+            conn.execute("BEGIN")
+            if pending:
+                sync_journal.apply_batch(conn, actor, pending)
+            if conn.execute("PRAGMA foreign_key_check").fetchone():
+                raise sync.SyncError(
+                    "Локальные неопубликованные изменения нарушают связи SQLite."
+                )
+            conn.commit()
+        fingerprint, _ = sync_payload.shared_fingerprint(candidate)
+        return fingerprint, len(pending)
+    except (sqlite3.Error, ValueError, RuntimeError) as exc:
+        candidate.unlink(missing_ok=True)
+        if isinstance(exc, sync.SyncError):
+            raise
+        raise sync.SyncError(
+            f"Не удалось проверить локальные изменения относительно облачного checkpoint: {exc}"
+        ) from exc
+
+
+def _seed_applied_and_cursor(cfg, batches: list[dict], cursor: int) -> None:
+    try:
+        with db.session(cfg) as conn:
+            sync_journal.mark_batches_applied(conn, batches)
+            sync_journal.set_exported_cursor(conn, cursor)
+    except (sqlite3.Error, ValueError, RuntimeError) as exc:
+        raise sync.SyncError(f"Не удалось зафиксировать полученную историю синхронизации: {exc}") from exc
+
+
+def _legacy_base(cfg, folder: Path, password: str, baseline: dict | None,
+                 versions: dict, cipher, work: Path) -> Path | None:
+    if not baseline or not baseline.get("id"):
+        return None
+    ident = baseline["id"]
+    cached = single_sync.base_file(cfg, ident)
+    if cached.is_file():
+        try:
+            fingerprint, _ = sync.fingerprint(cached)
+            if fingerprint == baseline.get("hash"):
+                base = work / "legacy-base.db"
+                sync_payload.shared_snapshot(cached, base)
+                return base
+            shared, _ = sync_payload.shared_fingerprint(cached)
+            if shared == baseline.get("hash"):
+                base = work / "legacy-base.db"
+                sync_payload.shared_snapshot(cached, base)
+                return base
+        except (OSError, sqlite3.Error, sync.SyncError):
+            pass
+    version = versions.get(ident)
+    if version is not None:
+        raw = work / "legacy-base-raw.db"
+        sync.load_payload(version, cipher, raw)
+        full_hash = sync.fingerprint(raw)[0]
+        shared_hash, _ = sync_payload.shared_fingerprint(raw)
+        if baseline.get("hash") not in (full_hash, shared_hash):
+            raise sync.SyncError("Локальная исходная версия не совпадает с историей Dropbox.")
+        base = work / "legacy-base.db"
+        sync_payload.shared_snapshot(raw, base)
+        return base
+    # The current pre-incremental fixed file is retained as .lgrlegacy for
+    # recovery and may itself be the device's last common baseline.
+    for retained in folder.glob(f"lifegraph-legacy-{ident}.lgrlegacy"):
+        legacy, _, legacy_cipher, _ = single_sync.read_current(retained, password)
+        if legacy["meta"].get("id") != ident:
+            continue
+        raw = work / "legacy-current-raw.db"
+        sync.load_payload(legacy, legacy_cipher, raw)
+        full_hash = sync.fingerprint(raw)[0]
+        shared_hash, _ = sync_payload.shared_fingerprint(raw)
+        if baseline.get("hash") not in (full_hash, shared_hash):
+            raise sync.SyncError("Сохранённая исходная копия не совпадает с локальной точкой.")
+        base = work / "legacy-base.db"
+        sync_payload.shared_snapshot(raw, base)
+        return base
+    return None
+
+
+def _register_legacy_client(cfg, folder: Path, password: str, actor: str,
+                             batches: list[dict], remote_state: Path,
+                             remote_hash: str, checkpoint_hash: str,
+                             work: Path, local_hash: str, local_cursor: int) -> tuple[int, int]:
+    """Safely reconcile a first-time device against the retained old snapshot chain."""
+    if local_hash == remote_hash:
+        _seed_applied_and_cursor(cfg, batches, local_cursor)
+        return 0, local_cursor
+    if local_hash == checkpoint_hash:
+        # The device is at the original checkpoint and only needs the post-checkpoint
+        # event frames. Pre-existing local no-op events are already reflected in it.
+        _set_export_cursor(cfg, local_cursor)
+        received = _replay_local(cfg, batches)
+        if sync_payload.shared_fingerprint(cfg.db_path)[0] != remote_hash:
+            raise sync.SyncError("Компьютер не пришёл к актуальному состоянию после применения журнала.")
+        return received, local_cursor
+
+    baseline = sync.read_json(sync.baseline_path(cfg))
+    if not baseline.get("id"):
+        raise sync.SyncError(
+            "Этот компьютер не совпадает с базовой версией облака и не имеет сохранённой точки слияния. "
+            "Сначала синхронизируйте его со старой общей историей."
+        )
+
+    legacy_versions, legacy_heads, legacy_salt, legacy_cipher = sync.scan(
+        folder, password, legacy_only=True
+    )
+    legacy_head = None
+    # The checkpoint's authenticated migration pointer must match the retained
+    # immutable chain when that chain is available.
+    try:
+        existing_log = log_file.read_log(folder / single_sync.NAME, password)
+    except Exception:
+        existing_log = None
+    if existing_log:
+        legacy_head = existing_log["frames"][0]["meta"].get("legacyHead")
+    if legacy_versions:
+        if legacy_salt is None:
+            raise sync.SyncError("Не удалось проверить сохранённую старую историю.")
+        if legacy_head and legacy_heads != [legacy_head]:
+            raise sync.SyncError("Старая история не завершена. Нельзя выполнить безопасное слияние.")
+        if not legacy_head and len(legacy_heads) != 1:
+            raise sync.SyncError("В старой истории обнаружено несколько ветвей.")
+    elif legacy_head:
+        raise sync.SyncError("Не найдена старая история, необходимая для подключения этого компьютера.")
+
+    base = _legacy_base(cfg, folder, password, baseline, legacy_versions,
+                        legacy_cipher, work)
+    if base is None:
+        raise sync.SyncError(
+            "Не найдена сохранённая общая исходная версия. Обе базы оставлены без изменений."
+        )
+
+    local_shared = work / "local-shared.db"
+    sync_payload.shared_snapshot(cfg.db_path, local_shared)
+    merged = work / "merged.db"
+    merged_hash, _ = single_sync.merge(base, local_shared, remote_state, merged)
+
+    # Replace only shared data; the receiver's own AI library and device journal
+    # remain local. The subsequent diff becomes the first event batch for this device.
+    single_sync.receive(cfg, merged, merged_hash, local_shared, local_hash)
+    with db.session(cfg) as conn:
+        sync_journal.mark_batches_applied(conn, batches)
+        sync_journal.set_exported_cursor(conn, local_cursor)
+        sync_journal.record_diff(conn, remote_state, cfg.db_path)
+    return 0, local_cursor
+
+
+def _verify_appended_frame(log: dict, receipt: dict, kind: str) -> None:
+    """Do not advance local receipts unless our exact frame is in the reread log."""
+    frame_id = receipt.get("id")
+    expected_hash = receipt.get("hash")
+    matched = next(
+        (frame for frame in log["frames"] if frame["meta"].get("id") == frame_id),
+        None,
+    )
+    if matched is None or matched["meta"].get("kind") != kind or matched["hash"] != expected_hash:
+        raise sync.SyncError(
+            "Общий файл изменился сразу после записи. Отправка не подтверждена; "
+            "локальные события сохранены и будут проверены при следующем обмене."
+        )
+
+
+def _append_pending(cfg, path: Path, password: str, actor: str,
+                    log: dict, state: dict) -> tuple[dict, int]:
+    with db.reader(cfg) as conn:
+        batch = sync_journal.pending_batch(conn)
+    events = batch["events"]
+    if not events:
+        return log, 0
+    expected = state["vector"].get(actor, 0) + 1
+    if int(events[0]["seq"]) != expected:
+        raise sync.SyncError(
+            "Локальный журнал изменений не продолжает облачную последовательность. "
+            "Отправка остановлена для сохранения обеих версий."
+        )
+    receipt = log_file.append_events(path, log, batch)
+    _reject_conflict_copies(path.parent)
+    updated_log = log_file.read_log(path, password)
+    _verify_appended_frame(updated_log, receipt, "events")
+    try:
+        with db.session(cfg) as conn:
+            sync_journal.mark_published(conn, batch)
+    except (sqlite3.Error, ValueError, RuntimeError) as exc:
+        # The frame is already safely present. Re-reading on the next run will
+        # allow the local applied marker to be repaired without re-sending it.
+        raise sync.SyncError(f"Пакет записан, но локальная квитанция не обновлена: {exc}") from exc
+    return updated_log, len(events)
+
+
+def _reject_conflict_copies(folder: Path) -> None:
+    conflicts = sorted(
+        p.name for p in folder.glob("*.lgrsync")
+        if "конфликт" in p.name.casefold() or "conflict" in p.name.casefold()
+    )
+    if conflicts:
+        raise sync.SyncError(
+            "Обнаружена конфликтующая копия Dropbox: " + ", ".join(conflicts[:4]) +
+            ". Автоматический обмен остановлен; обе версии сохранены."
+        )
+
+
+def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
+             adopt=False, publish_only=False) -> str:
+    """Exchange row deltas through one authenticated append-only file."""
+    if len(password) < 12:
+        raise sync.SyncError("Пароль должен содержать не менее 12 символов.")
+    if initialize or adopt:
+        raise sync.SyncError(
+            "Для уже созданного инкрементального файла команды init/adopt запрещены. "
+            "Используйте обычную команду sync."
+        )
+    if not folder.is_dir():
+        raise sync.SyncError("Общая папка Dropbox недоступна.")
+    _reject_conflict_copies(folder)
+    if not cfg.db_path.is_file():
+        raise sync.SyncError("Локальная база не найдена.")
+    db.migrate(cfg)
+    _assert_trackable(cfg)
+    path = folder / single_sync.NAME
+    with path.open("rb") if path.is_file() else contextlib.nullcontext(None) as current_file:
+        magic = current_file.read(len(log_file.MAGIC)) if current_file else b""
+    if not path.is_file() or magic != log_file.MAGIC:
+        raise sync.SyncError("Инкрементальный журнал ещё не создан. На основном ПК выполните команду migrate.")
+    log = log_file.read_log(path, password)
+    state = log_file.log_state(log)
+    actor, local_cursor, last_exported = _identity(cfg)
+
+    with tempfile.TemporaryDirectory(prefix="lgr-incremental-", dir=cfg.data_dir) as tmp:
+        work = Path(tmp)
+        remote_state = work / "remote-state.db"
+        checkpoint_hash, _ = log_file.checkpoint_to_db(log, work / "checkpoint.db")
+        remote_hash, _ = _materialize(log, remote_state)
+        local_hash, _ = sync_payload.shared_fingerprint(cfg.db_path)
+        registered = actor in state["devices"]
+        received = 0
+
+        if not registered:
+            if publish_only:
+                raise sync.SyncError(
+                    "Компьютер ещё не подключён к инкрементальной истории. "
+                    "Первое подключение выполняется при закрытом LGR."
+                )
+            received, covered_cursor = _register_legacy_client(
+                cfg, folder, password, actor, state["batches"], remote_state,
+                remote_hash, checkpoint_hash, work, local_hash, local_cursor,
+            )
+            register_cursor = covered_cursor
+        else:
+            if last_exported > state["vector"].get(actor, 0):
+                raise sync.SyncError(
+                    "Локальная отметка отправки опережает облачную историю. "
+                    "Проверьте резервную копию устройства; автоматическая отправка остановлена."
+                )
+            covered = state["vector"].get(actor, 0)
+            if local_hash == remote_hash:
+                # The shared rows may match even when this device has new local
+                # journal entries whose net effect is zero. Advance only through
+                # events already represented by the cloud state.
+                _seed_applied_and_cursor(cfg, state["batches"], covered)
+            elif publish_only:
+                # A live server may publish its own pending events, but must
+                # never apply remote rows to the open database. Prove that its
+                # complete local state is explained by the remote state plus its
+                # own pending event journal before appending anything.
+                acknowledged = state["acks"].get(actor, {})
+                unseen_remote = [
+                    remote_actor for remote_actor, sequence in state["vector"].items()
+                    if remote_actor != actor and acknowledged.get(remote_actor, 0) < sequence
+                ]
+                if unseen_remote:
+                    raise sync.SyncError(
+                        "В облаке есть изменения с другого компьютера. "
+                        "Получение отложено до следующего запуска LGR; текущая база не изменена."
+                    )
+                expected_hash, pending_count = _expected_state_with_local_pending(
+                    cfg, remote_state, actor, covered, work
+                )
+                if expected_hash != local_hash or pending_count == 0:
+                    raise sync.SyncError(
+                        "Состояние открытой базы не соответствует облаку и локальному журналу. "
+                        "Фоновая отправка остановлена; выполните обычную синхронизацию при закрытом LGR."
+                    )
+                if covered > last_exported:
+                    _seed_applied_and_cursor(cfg, state["batches"], covered)
+            else:
+                received = _replay_local(cfg, state["batches"])
+                local_after_remote, _ = sync_payload.shared_fingerprint(cfg.db_path)
+                expected_hash, _ = _expected_state_with_local_pending(
+                    cfg, remote_state, actor, covered, work
+                )
+                if local_after_remote != expected_hash:
+                    raise sync.SyncError(
+                        "Локальная база не совпадает с облачным checkpoint и собственными "
+                        "неопубликованными изменениями. Возможен откат из старой резервной копии "
+                        "или изменение вне журнала. Обмен остановлен без перезаписи данных."
+                    )
+                # Only after proving convergence do we advance the local receipt.
+                _seed_applied_and_cursor(cfg, state["batches"], covered)
+            register_cursor = None
+
+        # A first-time device registers only after its shared data has been
+        # reconciled with the complete authenticated cloud state.
+        if not registered:
+            vector = dict(state["vector"])
+            vector[actor] = max(vector.get(actor, 0), int(register_cursor or 0))
+            ack_receipt = log_file.append_ack(path, log, actor, vector, register=True)
+            _reject_conflict_copies(folder)
+            log = log_file.read_log(path, password)
+            _verify_appended_frame(log, ack_receipt, "ack")
+            state = log_file.log_state(log)
+
+        log, sent = _append_pending(cfg, path, password, actor, log, state)
+        state = log_file.log_state(log)
+
+        prior_ack = state["acks"].get(actor, {})
+        if any(prior_ack.get(key, 0) < value for key, value in state["vector"].items()):
+            ack_receipt = log_file.append_ack(path, log, actor, dict(state["vector"]), register=False)
+            _reject_conflict_copies(folder)
+            log = log_file.read_log(path, password)
+            _verify_appended_frame(log, ack_receipt, "ack")
+            state = log_file.log_state(log)
+
+        # Once the cloud file is a single verified checkpoint and all
+        # registered devices acknowledge its vector, this PC may also discard
+        # old local receipts even when another device performed the compaction.
+        if (len(log["frames"]) == 1
+                and log_file.all_devices_acknowledged(state)
+                and sync_payload.shared_fingerprint(cfg.db_path)[0] == remote_hash):
+            with db.session(cfg) as conn:
+                sync_journal.prune_compacted(conn, state["vector"])
+
+        compacted = False
+        if log_file.needs_compaction(log, state) and log_file.all_devices_acknowledged(state):
+            compact_source = work / "compact-source.db"
+            _materialize(log, compact_source)
+            compact_shared = work / "compact-shared.db"
+            sync_payload.shared_snapshot(compact_source, compact_shared)
+            log_file.compact_log(path, log, state, compact_shared, password, device, actor)
+            _reject_conflict_copies(path.parent)
+            verified_compact = log_file.read_log(path, password)
+            checked_hash, checked_schema = log_file.checkpoint_to_db(
+                verified_compact, work / "verified-compact.db"
+            )
+            expected_hash, expected_schema = sync.fingerprint(compact_shared)
+            if (log_file.digest(path) != verified_compact["stamp"]
+                    or len(verified_compact["frames"]) != 1
+                    or checked_hash != expected_hash
+                    or checked_schema != expected_schema
+                    or not log_file.all_devices_acknowledged(log_file.log_state(verified_compact))):
+                raise sync.SyncError(
+                    "Новый checkpoint не прошёл контроль. Локальный журнал сохранён."
+                )
+            # The replacement checkpoint now authenticates every sequence in
+            # the vector and every device has acknowledged it. Local journals
+            # can be pruned without removing any unacknowledged operation.
+            state = log_file.log_state(verified_compact)
+            log = verified_compact
+            with db.session(cfg) as conn:
+                sync_journal.prune_compacted(conn, state["vector"])
+            compacted = True
+
+        # Do not advertise a new linked version unless the reread log and this
+        # device's shared database represent exactly the same state.
+        final_remote_state = work / "final-remote-state.db"
+        final_hash, final_schema = _materialize(log, final_remote_state)
+        local_projection = work / "final-local-shared.db"
+        local_final_hash, local_schema = sync_payload.shared_snapshot(
+            cfg.db_path, local_projection
+        )
+        if local_final_hash != final_hash or local_schema != final_schema:
+            # Compare like with like: the full local DB intentionally contains
+            # private AI tables and the device journal. Comparing it directly
+            # with the cloud checkpoint reports expected local-only rows and
+            # hides the actual shared-state discrepancy.
+            remote_projection = work / "final-remote-shared.db"
+            sync_payload.shared_snapshot(final_remote_state, remote_projection)
+            differences = single_sync.database_difference_summary(
+                remote_projection, local_projection
+            )
+            with contextlib.closing(sqlite3.connect(remote_projection)) as remote_db, \
+                 contextlib.closing(sqlite3.connect(local_projection)) as local_db:
+                remote_sequence = remote_db.execute(
+                    "SELECT name, seq FROM sqlite_sequence ORDER BY name"
+                ).fetchall()
+                local_sequence = local_db.execute(
+                    "SELECT name, seq FROM sqlite_sequence ORDER BY name"
+                ).fetchall()
+                remote_schema_objects = remote_db.execute(
+                    "SELECT type, name, tbl_name, sql FROM sqlite_master "
+                    "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+                ).fetchall()
+                local_schema_objects = local_db.execute(
+                    "SELECT type, name, tbl_name, sql FROM sqlite_master "
+                    "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+                ).fetchall()
+            if remote_sequence != local_sequence:
+                remote_counters = dict(remote_sequence)
+                local_counters = dict(local_sequence)
+                counter_details = [
+                    f"{name}: облако={remote_counters.get(name, 0)}, "
+                    f"локально={local_counters.get(name, 0)}"
+                    for name in sorted(set(remote_counters) | set(local_counters))
+                    if remote_counters.get(name) != local_counters.get(name)
+                ]
+                differences.append("sqlite_sequence (" + "; ".join(counter_details) + ")")
+            if remote_schema_objects != local_schema_objects:
+                differences.append("различаются определения таблиц, индексов или триггеров")
+            if local_schema != final_schema:
+                differences.append(
+                    f"версия схемы: облако={final_schema}, локально={local_schema}"
+                )
+            detail = "; ".join(differences) if differences else (
+                f"отпечатки общей проекции: облако={final_hash}, локально={local_final_hash}"
+            )
+            raise sync.SyncError(
+                "После обмена локальная база не совпала с итоговым облачным состоянием. "
+                "Локальная версия сохранена; статус связи не обновлён. "
+                "Диагностика общей проекции: " + detail
+            )
+        if log_file.digest(path) != log["stamp"]:
+            raise sync.SyncError(
+                "Общий файл изменился после обмена. Статус связи не обновлён; повторите синхронизацию."
+            )
+        _save_incremental_receipt(cfg, log, state, final_hash)
+
+    if sent == 0 and received == 0:
+        result = "Данные совпадают. Инкрементальный файл lifegraph.lgrsync проверен."
+    else:
+        result = f"Инкрементальная синхронизация завершена. Отправлено событий: {sent}; получено: {received}."
+    if compacted:
+        result += " История безопасно уплотнена после подтверждения всеми компьютерами."
+    result += " Локальная библиотека ИИ не передавалась."
+    return result
+
+
+def migrate(cfg, folder: Path, password: str, device: str) -> str:
+    """Convert the verified current single snapshot into a delta log checkpoint."""
+    if len(password) < 12:
+        raise sync.SyncError("Пароль должен содержать не менее 12 символов.")
+    if not folder.is_dir():
+        raise sync.SyncError("Общая папка Dropbox недоступна.")
+    _reject_conflict_copies(folder)
+    if not cfg.db_path.is_file():
+        raise sync.SyncError("Локальная база не найдена.")
+    db.migrate(cfg)
+    _assert_trackable(cfg)
+    path = folder / single_sync.NAME
+    with path.open("rb") if path.is_file() else contextlib.nullcontext(None) as current_file:
+        magic = current_file.read(len(log_file.MAGIC)) if current_file else b""
+    if path.exists() and magic == log_file.MAGIC:
+        raise sync.SyncError("Инкрементальный журнал уже создан. Используйте обычную синхронизацию.")
+
+    # The original immutable root may still have the fixed name. Rename it to its
+    # authenticated ID so the legacy chain scanner can validate its full ancestry.
+    if path.exists():
+        try:
+            single_sync.read_current(path, password)
+        except sync.SyncError:
+            salt, token, _ = sync._header(path)
+            cipher = sync._key(password, salt)
+            try:
+                meta = json.loads(cipher.decrypt(token))
+            except Exception as exc:
+                raise sync.SyncError("Не удалось проверить прежний корневой снимок.") from exc
+            ident = meta.get("id")
+            if not isinstance(ident, str) or len(ident) != 32:
+                raise sync.SyncError("У старого корневого снимка нет корректного ID.")
+            # Validate the complete legacy chain and decrypt the fixed-name
+            # root payload before changing its filename in the cloud folder.
+            versions, heads, scan_salt, scan_cipher = sync.scan(folder, password)
+            root_version = versions.get(ident)
+            if root_version is None or len(heads) != 1:
+                raise sync.SyncError(
+                    "Старая облачная история не прошла проверку целостности или имеет несколько ветвей."
+                )
+            with tempfile.TemporaryDirectory(prefix="lgr-migration-root-check-", dir=cfg.data_dir) as tmp:
+                verified_root = Path(tmp) / "legacy-root.db"
+                sync.load_payload(root_version, scan_cipher, verified_root)
+            renamed = folder / (ident + sync.EXT)
+            if renamed.exists():
+                raise sync.SyncError("Корневой снимок с таким ID уже существует. Файлы не изменены.")
+            os.replace(path, renamed)
+
+    # Bring this device to the current filtered single-snapshot state first.
+    single_sync.exchange(cfg, folder, password, device)
+    current, salt, cipher, stamp = single_sync.read_current(path, password)
+    raw = cfg.data_dir / "incremental-migration-remote.db"
+    shared = cfg.data_dir / "incremental-migration-shared.db"
+    try:
+        sync.load_payload(current, cipher, raw)
+        remote_hash, _ = sync_payload.shared_snapshot(raw, shared)
+        local_hash, _ = sync_payload.shared_fingerprint(cfg.db_path)
+        if local_hash != remote_hash:
+            raise sync.SyncError(
+                "Локальная и облачная рабочие данные пока различаются. "
+                "Сначала выполните обычную синхронизацию на обоих компьютерах."
+            )
+
+        actor, cursor, _ = _identity(cfg)
+        # Snapshot already includes everything up to the current local cursor.
+        with db.session(cfg) as conn:
+            sync_journal.set_exported_cursor(conn, cursor)
+
+        backup_name = folder / (f"lifegraph-legacy-{current['meta']['id']}.lgrlegacy")
+        if backup_name.exists():
+            raise sync.SyncError("Резервная копия исходного постоянного файла уже существует.")
+        shutil.copy2(path, backup_name)
+        if log_file.digest(backup_name) != stamp:
+            raise sync.SyncError("Резервная копия прежнего постоянного файла не прошла проверку.")
+        log_file.create_log(
+            path, shared, password, device,
+            current["meta"].get("legacyHead"),
+            actor=actor,
+            vector={actor: cursor},
+            devices=[actor],
+            ack_vectors={actor: {actor: cursor}},
+            required_device_count=2,
+            replace=True,
+            expected=stamp,
+        )
+        verified = log_file.read_log(path, password)
+        _reject_conflict_copies(folder)
+        with tempfile.TemporaryDirectory(prefix="lgr-migration-check-", dir=cfg.data_dir) as check_dir:
+            checked_hash, checked_schema = log_file.checkpoint_to_db(
+                verified, Path(check_dir) / "checkpoint.db"
+            )
+        if checked_hash != remote_hash or checked_schema != sync.fingerprint(shared)[1]:
+            raise sync.SyncError(
+                "Новый инкрементальный файл не прошёл проверку checkpoint. "
+                "Исходная копия сохранена: " + backup_name.name
+            )
+        if log_file.digest(path) != verified["stamp"]:
+            raise sync.SyncError(
+                "Общий файл изменился во время проверки миграции. "
+                "Исходная копия сохранена: " + backup_name.name
+            )
+        migrated_state = log_file.log_state(verified)
+        _save_incremental_receipt(cfg, verified, migrated_state, checked_hash)
+        return (
+            "Создан постоянный инкрементальный файл lifegraph.lgrsync. "
+            "Старые снимки сохранены. Подключите второй компьютер обычной командой sync; "
+            "удалять старые снимки пока нельзя."
+        )
+    finally:
+        raw.unlink(missing_ok=True)
+        shared.unlink(missing_ok=True)
+
+
+def _legacy_cleanup_manifest(validated_paths: list[Path], current_path: Path) -> list[dict]:
+    """Build the deletion allow-list only from files already authenticated."""
+    candidates = sorted(
+        {Path(item) for item in validated_paths if Path(item) != current_path},
+        key=lambda item: item.name.casefold(),
+    )
+    return [
+        {
+            "name": item.name,
+            "size": item.stat().st_size,
+            "sha256": log_file.digest(item),
+        }
+        for item in candidates
+    ]
+
+
+def _validate_cleanup_manifest(manifest: object, current_path: Path) -> list[dict]:
+    if not isinstance(manifest, list):
+        raise sync.SyncError("Повреждён манифест очистки старых снимков.")
+    seen = set()
+    validated = []
+    for item in manifest:
+        if not isinstance(item, dict):
+            raise sync.SyncError("Повреждена запись манифеста очистки.")
+        name, size, checksum = item.get("name"), item.get("size"), item.get("sha256")
+        if (not isinstance(name, str) or not name or Path(name).name != name
+                or "/" in name or "\\" in name or name == current_path.name
+                or type(size) is not int or size < 0
+                or not isinstance(checksum, str) or len(checksum) != 64
+                or any(ch not in "0123456789abcdef" for ch in checksum)):
+            raise sync.SyncError("Некорректная запись манифеста старых файлов.")
+        is_legacy_snapshot = name.endswith(sync.EXT)
+        is_legacy_fixed_backup = name.startswith("lifegraph-legacy-") and name.endswith(".lgrlegacy")
+        if not (is_legacy_snapshot or is_legacy_fixed_backup):
+            raise sync.SyncError("Манифест содержит недопустимое имя файла.")
+        if name in seen:
+            raise sync.SyncError("Манифест содержит повторяющееся имя файла.")
+        seen.add(name)
+        validated.append({"name": name, "size": size, "sha256": checksum})
+    return validated
+
+
+def _apply_cleanup_manifest(folder: Path, current_path: Path, manifest: list[dict]) -> tuple[int, int, int, list[str]]:
+    allowed = {item["name"] for item in manifest}
+    removed_count = 0
+    removed_bytes = 0
+    failures = []
+    for item in manifest:
+        old_path = folder / item["name"]
+        if not old_path.exists():
+            continue
+        try:
+            if old_path.is_dir():
+                raise sync.SyncError(f"Вместо старого файла найден каталог «{old_path.name}».")
+            if old_path.stat().st_size != item["size"] or log_file.digest(old_path) != item["sha256"]:
+                raise sync.SyncError(
+                    f"Файл «{old_path.name}» изменился после проверки. Он не удалён."
+                )
+            size = old_path.stat().st_size
+            old_path.unlink()
+            removed_count += 1
+            removed_bytes += size
+        except OSError:
+            failures.append(old_path.name)
+
+    remaining_unknown = [
+        item.name for item in (
+            [p for p in folder.glob("*.lgrsync") if p != current_path]
+            + list(folder.glob("lifegraph-legacy-*.lgrlegacy"))
+        )
+        if item.name not in allowed
+    ]
+    if remaining_unknown:
+        raise sync.SyncError(
+            "В общей папке обнаружены старые файлы, которых нет в проверенном манифесте: "
+            + ", ".join(sorted(remaining_unknown)[:8])
+            + ". Они сохранены."
+        )
+    return removed_count, removed_bytes, len(failures), failures
+
+
+def _replace_with_cleanup_checkpoint(path: Path, checkpoint: Path, log: dict,
+                                     state: dict, password: str, device: str,
+                                     actor: str, manifest: list[dict]) -> dict:
+    logical, schema = sync.fingerprint(checkpoint)
+    log_file.create_log(
+        path, checkpoint, password, device,
+        legacy_head=None,
+        actor=actor,
+        vector=state["vector"],
+        devices=state["devices"],
+        ack_vectors={item: dict(state["vector"]) for item in state["devices"]},
+        required_device_count=state["requiredDeviceCount"],
+        cleanup_files=manifest,
+        replace=True,
+        expected=log["stamp"],
+    )
+    verified = log_file.read_log(path, password)
+    _reject_conflict_copies(path.parent)
+    verified_state = log_file.log_state(verified)
+    check_db = checkpoint.parent / "verified-cleanup-checkpoint.db"
+    try:
+        checked_hash, checked_schema = log_file.checkpoint_to_db(verified, check_db)
+        if (log_file.digest(path) != verified["stamp"]
+                or len(verified["frames"]) != 1
+                or checked_hash != logical
+                or checked_schema != schema
+                or not log_file.all_devices_acknowledged(verified_state)
+                or verified["frames"][0]["meta"].get("cleanupFiles") != manifest
+                or verified["frames"][0]["meta"].get("legacyHead") is not None):
+            raise sync.SyncError(
+                "Новый checkpoint не прошёл контроль. Старые снимки не удалены."
+            )
+    finally:
+        check_db.unlink(missing_ok=True)
+    return verified
+
+
+def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
+    """Explicit, resumable removal of old files after all devices acknowledge."""
+    if len(password) < 12:
+        raise sync.SyncError("Пароль должен содержать не менее 12 символов.")
+    if not folder.is_dir():
+        raise sync.SyncError("Общая папка Dropbox недоступна.")
+    _reject_conflict_copies(folder)
+    db.migrate(cfg)
+    _assert_trackable(cfg)
+    path = folder / single_sync.NAME
+    with path.open("rb") if path.is_file() else contextlib.nullcontext(None) as current_file:
+        magic = current_file.read(len(log_file.MAGIC)) if current_file else b""
+    if magic != log_file.MAGIC:
+        raise sync.SyncError("Ожидается инкрементальный файл lifegraph.lgrsync.")
+
+    log = log_file.read_log(path, password)
+    state = log_file.log_state(log)
+    actor, _, _ = _identity(cfg)
+    if len(state["devices"]) < state["requiredDeviceCount"]:
+        raise sync.SyncError(
+            "Очистка запрещена: не все обязательные компьютеры подключили инкрементальную синхронизацию."
+        )
+    if actor not in state["devices"]:
+        raise sync.SyncError("Очистку может выполнить только зарегистрированный компьютер.")
+    if not log_file.all_devices_acknowledged(state):
+        raise sync.SyncError(
+            "Очистка запрещена: один из компьютеров ещё не подтвердил получение последних изменений."
+        )
+
+    with tempfile.TemporaryDirectory(prefix="lgr-legacy-cleanup-", dir=cfg.data_dir) as tmp:
+        work = Path(tmp)
+        remote = work / "remote.db"
+        remote_hash, _ = _materialize(log, remote)
+        local_hash, _ = sync_payload.shared_fingerprint(cfg.db_path)
+        if local_hash != remote_hash:
+            raise sync.SyncError(
+                "Этот компьютер не совпадает с актуальным общим состоянием. "
+                "Сначала выполните обычную синхронизацию."
+            )
+
+        checkpoint_meta = log["frames"][0]["meta"]
+        stored_manifest = checkpoint_meta.get("cleanupFiles")
+        if stored_manifest is None:
+            # First cleanup attempt: fully authenticate the old chain and every
+            # fixed-name backup before writing a signed, resumable allow-list.
+            legacy_head = checkpoint_meta.get("legacyHead")
+            legacy, heads, legacy_salt, legacy_cipher = sync.scan(
+                folder, password, legacy_only=True
+            )
+            if legacy:
+                if not legacy_head or heads != [legacy_head]:
+                    raise sync.SyncError(
+                        "Старая история не связана с checkpoint или имеет другую ветвь. Файлы сохранены."
+                    )
+                legacy_check = work / "legacy-check.db"
+                for version in legacy.values():
+                    sync.load_payload(version, legacy_cipher, legacy_check)
+                    legacy_check.unlink(missing_ok=True)
+            elif legacy_head:
+                raise sync.SyncError(
+                    "Не найдена старая история, указанная в checkpoint. Файлы не удалены."
+                )
+
+            legacy_single = sorted(folder.glob("lifegraph-legacy-*.lgrlegacy"))
+            expected_legacy_salt = legacy_salt if legacy else None
+            legacy_single_check = work / "legacy-single-check.db"
+            for old_path in legacy_single:
+                old, old_salt, old_cipher, _ = single_sync.read_current(old_path, password)
+                if old_path.name != f"lifegraph-legacy-{old['meta']['id']}.lgrlegacy":
+                    raise sync.SyncError(f"Имя резервной копии «{old_path.name}» не соответствует её ID.")
+                if old["meta"].get("hash") != checkpoint_meta.get("logicalHash"):
+                    raise sync.SyncError(
+                        f"Резервная копия «{old_path.name}» не совпадает с текущим checkpoint."
+                    )
+                if old["meta"].get("legacyHead") != legacy_head:
+                    raise sync.SyncError(
+                        f"Резервная копия «{old_path.name}» указывает на другую старую историю."
+                    )
+                if expected_legacy_salt is None:
+                    expected_legacy_salt = old_salt
+                elif old_salt != expected_legacy_salt:
+                    raise sync.SyncError(
+                        f"Резервная копия «{old_path.name}» использует другую историю шифрования."
+                    )
+                sync.load_payload(old, old_cipher, legacy_single_check)
+                legacy_single_check.unlink(missing_ok=True)
+
+            # Only include authenticated immutable-chain members and the
+            # fixed-name backup that was decrypted and validated above.
+            validated_paths = [item["path"] for item in legacy.values()]
+            validated_paths.extend(legacy_single)
+            manifest = _validate_cleanup_manifest(
+                _legacy_cleanup_manifest(validated_paths, path), path
+            )
+            compacted = work / "checkpoint.db"
+            sync_payload.shared_snapshot(remote, compacted)
+            log = log_file.read_log(path, password)
+            verified = _replace_with_cleanup_checkpoint(
+                path, compacted, log, state, password, device, actor, manifest
+            )
+        else:
+            manifest = _validate_cleanup_manifest(stored_manifest, path)
+            if checkpoint_meta.get("legacyHead") is not None:
+                raise sync.SyncError("Неполное состояние возобновляемой очистки. Старые файлы сохранены.")
+            verified = log
+
+        _reject_conflict_copies(folder)
+        if log_file.digest(path) != verified["stamp"]:
+            raise sync.SyncError(
+                "Постоянный файл изменился после проверки checkpoint. Старые снимки сохранены."
+            )
+
+        if not manifest:
+            remaining = [
+                p.name for p in (
+                    [item for item in folder.glob("*.lgrsync") if item != path]
+                    + list(folder.glob("lifegraph-legacy-*.lgrlegacy"))
+                )
+            ]
+            if remaining:
+                raise sync.SyncError(
+                    "В общей папке остались старые файлы вне манифеста: "
+                    + ", ".join(sorted(remaining)[:8])
+                )
+            with db.session(cfg) as conn:
+                sync_journal.prune_compacted(conn, state["vector"])
+            _save_incremental_receipt(cfg, verified, log_file.log_state(verified), remote_hash)
+            return "Старая история снимков очищена. Постоянный файл lifegraph.lgrsync сохранён; остальные файлы общей папки не затрагивались."
+
+        removed_count, removed_bytes, failure_count, failures = _apply_cleanup_manifest(
+            folder, path, manifest
+        )
+        _reject_conflict_copies(folder)
+        if failure_count:
+            with db.session(cfg) as conn:
+                sync_journal.prune_compacted(conn, state["vector"])
+            _save_incremental_receipt(cfg, verified, log_file.log_state(verified), remote_hash)
+            detail = (
+                f"Удалено старых файлов: {removed_count}; освобождаемый объём: "
+                f"{removed_bytes / (1024 * 1024):.2f} МБ. "
+                "Очистка сохранена в манифесте и может быть продолжена повторным запуском. "
+                "Не удалось удалить: " + ", ".join(failures[:8]) + "."
+            )
+            return detail
+
+        # No predecessor files remain. Clear the authenticated manifest last;
+        # if the process stops before this write, the next run sees the same
+        # manifest, treats already-deleted files as complete, and finishes.
+        final_checkpoint = work / "final-checkpoint.db"
+        sync_payload.shared_snapshot(remote, final_checkpoint)
+        latest = log_file.read_log(path, password)
+        final_log = _replace_with_cleanup_checkpoint(
+            path, final_checkpoint, latest, state, password, device, actor, []
+        )
+        _reject_conflict_copies(folder)
+        if log_file.digest(path) != final_log["stamp"]:
+            raise sync.SyncError(
+                "Постоянный файл изменился при завершении очистки. Манифест сохранён."
+            )
+        with db.session(cfg) as conn:
+            sync_journal.prune_compacted(conn, state["vector"])
+        _save_incremental_receipt(cfg, final_log, log_file.log_state(final_log), remote_hash)
+
+    return (
+        f"Удалено старых файлов: {removed_count}; освобождаемый объём: "
+        f"{removed_bytes / (1024 * 1024):.2f} МБ. "
+        "Старая история снимков удалена. Остальные файлы общей папки не затрагивались."
+    )
