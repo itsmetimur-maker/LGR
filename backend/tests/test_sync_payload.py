@@ -21,11 +21,11 @@ def add_node(cfg: Config, ident: str, title: str) -> None:
         )
 
 
-def add_local_book(cfg: Config) -> str:
+def add_local_book(cfg: Config, title: str = "LOCAL_BOOK_SECRET_TITLE") -> str:
     with db.session(cfg) as conn:
         cur = conn.execute(
             "INSERT INTO kb_docs(t, title, file, chars, chunks) VALUES (1, ?, ?, 48, 1)",
-            ("LOCAL_BOOK_SECRET_TITLE", "book.pdf"),
+            (title, title + ".pdf"),
         )
         doc_id = cur.lastrowid
         conn.execute(
@@ -41,7 +41,7 @@ def add_local_book(cfg: Config) -> str:
             "INSERT INTO ai_embeddings(kind, ref, model, hash, vec) VALUES ('kb', ?, 'test-model', 'test-hash', ?)",
             (str(chunk_id), b"local-vector-secret"),
         )
-    return "LOCAL_BOOK_SECRET_TITLE"
+    return title
 
 
 def counts(path: Path) -> dict[str, int]:
@@ -122,7 +122,8 @@ def test_legacy_schema_is_upgraded_before_shared_projection_without_touching_sou
         conn.execute("DROP TABLE sync_local_meta")
         conn.execute("PRAGMA user_version=15")
 
-    before_version = sqlite3.connect(legacy).execute("PRAGMA user_version").fetchone()[0]
+    with sqlite3.connect(legacy) as conn:
+        before_version = conn.execute("PRAGMA user_version").fetchone()[0]
     projected = tmp_path / "projected.db"
     fingerprint, schema = shared_snapshot(legacy, projected)
 
