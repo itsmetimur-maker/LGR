@@ -389,6 +389,22 @@ def migrate(cfg, folder: Path, password: str, device: str) -> str:
             replace=True,
             expected=stamp,
         )
+        verified = log_file.read_log(path, password)
+        _reject_conflict_copies(folder)
+        with tempfile.TemporaryDirectory(prefix="lgr-migration-check-", dir=cfg.data_dir) as check_dir:
+            checked_hash, checked_schema = log_file.checkpoint_to_db(
+                verified, Path(check_dir) / "checkpoint.db"
+            )
+        if checked_hash != remote_hash or checked_schema != sync.fingerprint(shared)[1]:
+            raise sync.SyncError(
+                "Новый инкрементальный файл не прошёл проверку checkpoint. "
+                "Исходная копия сохранена: " + backup_name.name
+            )
+        if log_file.digest(path) != verified["stamp"]:
+            raise sync.SyncError(
+                "Общий файл изменился во время проверки миграции. "
+                "Исходная копия сохранена: " + backup_name.name
+            )
         return (
             "Создан постоянный инкрементальный файл lifegraph.lgrsync. "
             "Старые снимки сохранены. Подключите второй компьютер обычной командой sync; "
@@ -480,8 +496,13 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
         verified_state = log_file.log_state(verified)
         if log_file.digest(path) != verified["stamp"]:
             raise sync.SyncError("Общий файл изменился во время проверки нового checkpoint. Старые снимки не удалены.")
+        with tempfile.TemporaryDirectory(prefix="lgr-cleanup-check-", dir=cfg.data_dir) as check_dir:
+            checked_hash, _ = log_file.checkpoint_to_db(
+                verified, Path(check_dir) / "checkpoint.db"
+            )
         if (len(verified["frames"]) != 1
                 or verified["frames"][0]["meta"].get("legacyHead") is not None
+                or checked_hash != remote_hash
                 or not log_file.all_devices_acknowledged(verified_state)):
             raise sync.SyncError(
                 "Новый checkpoint не прошёл контроль. Старые снимки не удалены."
