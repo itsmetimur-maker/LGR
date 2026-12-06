@@ -355,9 +355,16 @@ def append_ack(path: Path, log: dict, device: str, vector: dict, *, register: bo
 def needs_compaction(log: dict, state: dict, *, max_bytes: int = 16 * 1024 * 1024,
                      max_events: int = 1000, max_age_days: int = 30) -> bool:
     event_count = sum(len(batch["events"]) for batch in state["batches"])
+    # The checkpoint may itself exceed the growth threshold. Compact only the
+    # appended history, otherwise every sync would rewrite a large base forever.
+    checkpoint_size = (
+        len(MAGIC) + 16 + FRAME_LENGTH_SIZE
+        + len(log["frames"][0]["raw"])
+    )
+    appended_bytes = max(0, int(log["size"]) - checkpoint_size)
     checkpoint_time = dt.datetime.fromisoformat(log["frames"][0]["meta"]["created"])
     old = (dt.datetime.now(dt.timezone.utc) - checkpoint_time).days >= max_age_days
-    return log["size"] >= max_bytes or event_count >= max_events or old
+    return appended_bytes >= max_bytes or event_count >= max_events or old
 
 
 def all_devices_acknowledged(state: dict) -> bool:
