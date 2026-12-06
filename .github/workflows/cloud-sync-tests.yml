@@ -6,6 +6,9 @@ on:
       - fix/immutable-dropbox-snapshots
       - feature/single-cloud-file
       - feature/incremental-cloud-sync
+  pull_request:
+    branches:
+      - feature/ai-cancel-request
   workflow_dispatch:
 permissions:
   contents: read
