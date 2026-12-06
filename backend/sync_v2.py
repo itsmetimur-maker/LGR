@@ -20,6 +20,7 @@ from lifegraph.config import Config, default_data_dir
 from lifegraph import incremental_admin as admin
 from lifegraph import incremental_engine as engine
 from lifegraph import incremental_exchange as exchange
+from lifegraph.incremental_lock import process_lock
 
 
 FIXED_FILENAME = "lifegraph.lgrsync"
@@ -135,33 +136,40 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         cfg = _config(args)
-        _ensure_schema(cfg)
-
-        if args.command == "init":
-            result = engine.initialize_log(cfg, log_path, password)
-            _print({
-                "created": True,
-                "file": str(log_path),
-                "file_id": result.file_id,
-                "file_size": result.file_size,
-                "frame_count": result.frame_count,
-                "message": "Первичный файл создан. Дождитесь полной синхронизации Dropbox перед подключением второго компьютера.",
-            })
-        elif args.command == "exchange":
-            _print(exchange.exchange(cfg, log_path, password))
-        elif args.command == "compact":
-            _print(admin.compact_log(cfg, log_path, password))
-        elif args.command == "adopt":
-            _print(admin.adopt_compacted_log(cfg, log_path, password))
-        elif args.command == "retire":
+        confirmation = None
+        if args.command == "retire":
             confirmation = input(
                 f"Отключить устройство {args.device_id}? Введите ДА для подтверждения: "
             ).strip()
-            _print(admin.retire_device(
-                cfg, log_path, password, args.device_id, confirmation=confirmation
-            ))
-        else:
-            raise CliError("Неизвестная команда.")
+
+        # The app holds this same OS lock for its whole lifetime. Acquire it
+        # before migrations as well as the sync command, so no schema change
+        # can run while the server is using the database.
+        with process_lock(cfg):
+            _ensure_schema(cfg)
+
+            if args.command == "init":
+                result = engine.initialize_log.__wrapped__(cfg, log_path, password)
+                _print({
+                    "created": True,
+                    "file": str(log_path),
+                    "file_id": result.file_id,
+                    "file_size": result.file_size,
+                    "frame_count": result.frame_count,
+                    "message": "Первичный файл создан. Дождитесь полной синхронизации Dropbox перед подключением второго компьютера.",
+                })
+            elif args.command == "exchange":
+                _print(exchange.exchange.__wrapped__(cfg, log_path, password))
+            elif args.command == "compact":
+                _print(admin.compact_log.__wrapped__(cfg, log_path, password))
+            elif args.command == "adopt":
+                _print(admin.adopt_compacted_log.__wrapped__(cfg, log_path, password))
+            elif args.command == "retire":
+                _print(admin.retire_device.__wrapped__(
+                    cfg, log_path, password, args.device_id, confirmation=confirmation
+                ))
+            else:
+                raise CliError("Неизвестная команда.")
         return 0
     except (CliError, ValueError, RuntimeError, OSError, sqlite3.Error) as exc:
         print("Ошибка синхронизации: " + str(exc), file=sys.stderr)
