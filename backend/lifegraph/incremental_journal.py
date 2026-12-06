@@ -205,7 +205,7 @@ def finish_transaction(conn: sqlite3.Connection, txid: str | None) -> str | None
     if count == 0:
         conn.execute("DELETE FROM sync_v2_transactions WHERE txid=?", (txid,))
         conn.execute(
-            "UPDATE sync_v2_meta SET value=? WHERE key='next_sequence'=?",
+            "UPDATE sync_v2_meta SET value=? WHERE key='next_sequence' AND value=?",
             (str(sequence), str(sequence + 1)),
         )
         return None

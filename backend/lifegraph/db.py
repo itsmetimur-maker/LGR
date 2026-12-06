@@ -28,11 +28,19 @@ def connect(cfg: Config) -> sqlite3.Connection:
 
 @contextmanager
 def session(cfg: Config) -> Iterator[sqlite3.Connection]:
-    """Соединение с транзакцией: всё или ничего."""
+    """Соединение с транзакцией: всё или ничего.
+
+    When the v2 journal has been enabled, its transaction envelope is created
+    and finalized inside the same SQLite transaction as the application write.
+    """
     conn = connect(cfg)
     try:
         conn.execute("BEGIN IMMEDIATE")
+        from . import incremental_journal
+        txid = incremental_journal.begin_transaction(conn)
         yield conn
+        if txid is not None:
+            incremental_journal.finish_transaction(conn, txid)
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")
