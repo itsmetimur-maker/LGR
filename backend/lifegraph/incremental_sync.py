@@ -660,7 +660,7 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
             )
         else:
             manifest = _validate_cleanup_manifest(stored_manifest, path)
-            if checkpoint_meta.get("legacyHead") is not None or len(log["frames"]) != 1:
+            if checkpoint_meta.get("legacyHead") is not None:
                 raise sync.SyncError("Неполное состояние возобновляемой очистки. Старые файлы сохранены.")
             verified = log
 
@@ -669,6 +669,22 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
             raise sync.SyncError(
                 "Постоянный файл изменился после проверки checkpoint. Старые снимки сохранены."
             )
+
+        if not manifest:
+            remaining = [
+                p.name for p in (
+                    [item for item in folder.glob("*.lgrsync") if item != path]
+                    + list(folder.glob("lifegraph-legacy-*.lgrlegacy"))
+                )
+            ]
+            if remaining:
+                raise sync.SyncError(
+                    "В общей папке остались старые файлы вне манифеста: "
+                    + ", ".join(sorted(remaining)[:8])
+                )
+            with db.session(cfg) as conn:
+                sync_journal.prune_compacted(conn, state["vector"])
+            return "Старые снимки уже очищены. Оставлен только постоянный файл lifegraph.lgrsync."
 
         removed_count, removed_bytes, failure_count, failures = _apply_cleanup_manifest(
             folder, path, manifest
