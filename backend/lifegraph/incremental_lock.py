@@ -32,9 +32,10 @@ def process_lock(cfg: Config) -> Iterator[None]:
             )
         _held_paths.add(canonical)
 
-    stream = path.open("a+b")
+    stream = None
     locked = False
     try:
+        stream = path.open("a+b")
         stream.seek(0, os.SEEK_END)
         if stream.tell() == 0:
             stream.write(b"\0")
@@ -59,19 +60,20 @@ def process_lock(cfg: Config) -> Iterator[None]:
         locked = True
         yield
     finally:
-        if locked:
-            try:
-                stream.seek(0)
-                if os.name == "nt":
-                    import msvcrt
-                    msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
-            finally:
+        if stream is not None:
+            if locked:
+                try:
+                    stream.seek(0)
+                    if os.name == "nt":
+                        import msvcrt
+                        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+                finally:
+                    stream.close()
+            else:
                 stream.close()
-        else:
-            stream.close()
         with _registry_guard:
             _held_paths.discard(canonical)
 
