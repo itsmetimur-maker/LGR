@@ -70,6 +70,9 @@ def register_device(
         conn.execute("PRAGMA foreign_keys=ON")
         device_id = journal.ensure_metadata(conn)
         journal.install_tracking(conn)
+        existing_file = _receipt(conn, "file_id")
+        existing_checkpoint = _receipt(conn, "checkpoint_shared_fingerprint")
+        existing_device = _receipt(conn, "registered_device_id")
         reduced_state = incremental_state.reduce_frames(state.frames)
         device_state = reduced_state.devices.get(device_id)
         if device_state is not None:
@@ -88,10 +91,6 @@ def register_device(
                 "local_row_counts": None,
                 "already_registered": True,
             }
-
-        existing_file = _receipt(conn, "file_id")
-        existing_checkpoint = _receipt(conn, "checkpoint_shared_fingerprint")
-        existing_device = _receipt(conn, "registered_device_id")
         if existing_file and (
             existing_file != state.file_id
             or existing_checkpoint != checkpoint["shared_fingerprint"]
