@@ -551,7 +551,7 @@ h3[data-lg-icon],h4[data-lg-icon],.section-title[data-lg-icon],.chat-heading b[d
 .day-create-rocket:hover{background:transparent;filter:brightness(1.12)}
 .day-create-rocket:focus-visible{outline:2px solid var(--text);outline-offset:3px}
 .day-rocket-raster{position:relative;z-index:1;display:block;width:28.5px;height:28.5px;flex:none}
-.day-create-rocket::before,.day-create-rocket::after{content:"";position:absolute;z-index:0;left:51.5%;top:55.5%;bottom:auto;pointer-events:none;opacity:0;transform:translateX(-50%) rotate(45deg) scaleY(.7);transform-origin:50% 0;clip-path:polygon(50% 0,88% 55%,100% 84%,50% 100%,0 84%,12% 55%)}
+.day-create-rocket::before,.day-create-rocket::after{content:"";position:absolute;z-index:0;left:44%;top:60%;bottom:auto;pointer-events:none;opacity:0;transform:translateX(-50%) rotate(45deg) scaleY(.7);transform-origin:50% 0;clip-path:polygon(0 0,100% 0,72% 68%,50% 100%,28% 68%)}
 .day-create-rocket::before{width:4px;height:8px;background:linear-gradient(180deg,#fff6b0 0%,#ffc94f 55%,#ff9b37 100%)}
 .day-create-rocket::after{width:8px;height:13px;background:linear-gradient(180deg,#ffd05b 0%,#ff983e 55%,#ed5938 100%);filter:blur(.35px)}
 .day-create-rocket:hover::before,.day-create-rocket:hover::after,.day-create-rocket:focus-visible::before,.day-create-rocket:focus-visible::after{animation:day-rocket-flame .24s ease-in-out infinite alternate}
