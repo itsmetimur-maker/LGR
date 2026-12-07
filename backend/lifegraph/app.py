@@ -15,12 +15,14 @@ from pathlib import Path
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from . import VERSION, db, device, repo
+from .auth import AuthError, AuthRateLimitError, LocalAuth, LocalAuthMiddleware
 from .ai import kb, memory
 from . import modules
 from .ai.assistant import AIUnavailable, Assistant
@@ -42,6 +44,7 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
     cfg = cfg or Config(default_data_dir())
     static_dir = static_dir or frontend_dir()
     ai = assistant or Assistant(cfg)
+    auth = LocalAuth(cfg)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -65,6 +68,57 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
 
     def ok(data=None, status=200):
         return JSONResponse(data if data is not None else {"ok": True}, status_code=status)
+
+    # ------------------------------------------------------------ локальная защита
+    async def auth_status(request):
+        token = request.headers.get("x-lgr-session", "")
+        return ok({"enabled": auth.enabled, "authenticated": auth.is_authenticated(token)})
+
+    async def auth_login(request):
+        data = await body(request)
+        password = data.get("password") if isinstance(data, dict) else None
+        try:
+            token = auth.login(password)
+        except AuthRateLimitError as exc:
+            raise HTTPException(429, str(exc)) from None
+        except AuthError as exc:
+            raise HTTPException(401, str(exc)) from None
+        return ok({"token": token, "enabled": True})
+
+    async def auth_setup(request):
+        data = await body(request)
+        data = data if isinstance(data, dict) else {}
+        try:
+            token = auth.setup(data.get("password"), data.get("confirmation"))
+        except AuthError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return ok({"token": token, "enabled": True})
+
+    async def auth_change_password(request):
+        data = await body(request)
+        data = data if isinstance(data, dict) else {}
+        try:
+            token = auth.change_password(
+                data.get("currentPassword"),
+                data.get("password"),
+                data.get("confirmation"),
+            )
+        except AuthError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return ok({"token": token, "enabled": True})
+
+    async def auth_disable(request):
+        data = await body(request)
+        data = data if isinstance(data, dict) else {}
+        try:
+            auth.disable(data.get("password"))
+        except AuthError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return ok({"enabled": False})
+
+    async def auth_lock(request):
+        auth.lock_all()
+        return ok({"locked": True})
 
     def write(fn):
         """Выполнить изменение в транзакции; ошибки данных — 400 с текстом."""
@@ -437,6 +491,12 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         return Response(str(exc.detail), status_code=exc.status_code)
 
     routes = [
+        Route("/api/auth/status", auth_status),
+        Route("/api/auth/login", auth_login, methods=["POST"]),
+        Route("/api/auth/setup", auth_setup, methods=["POST"]),
+        Route("/api/auth/change-password", auth_change_password, methods=["POST"]),
+        Route("/api/auth/disable", auth_disable, methods=["POST"]),
+        Route("/api/auth/lock", auth_lock, methods=["POST"]),
         Route("/api/health", health), Route("/api/info", info), Route("/api/backup", make_backup, methods=["POST"]),
         Route("/api/state", state), Route("/api/sync", sync, methods=["POST"]),
         Route("/api/modules", modules_list), Route("/api/modules/{module}", module_state),
@@ -465,7 +525,9 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
     if static_dir.exists():
         routes.append(Mount("/", app=NoCacheStatic(directory=str(static_dir), html=True), name="frontend"))
 
-    app = Starlette(routes=routes, lifespan=lifespan, exception_handlers={HTTPException: http_error})
+    app = Starlette(routes=routes, lifespan=lifespan, exception_handlers={HTTPException: http_error},
+                    middleware=[Middleware(LocalAuthMiddleware, auth=auth)])
     app.state.cfg = cfg
     app.state.ai = ai
+    app.state.auth = auth
     return app

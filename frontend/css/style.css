@@ -711,3 +711,16 @@ html[data-theme=dark] .day-rocket-raster{filter:invert(.72)}
 .fin-setting-category-info{display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:anywhere}
 .fin-setting-category .row{flex:none}
 @media(max-width:600px){.fin-setting-category{align-items:flex-start;flex-direction:column}.fin-setting-category .row{width:100%}}
+
+
+/* ---------- local password gate ---------- */
+#lgrAuthGate{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--text)}
+#lgrAuthGate[hidden]{display:none}
+.auth-gate-panel{width:min(420px,100%);padding:28px;background:var(--surface);border:1px solid var(--border);border-radius:16px;box-shadow:0 18px 70px rgba(0,0,0,.2)}
+.auth-gate-brand{margin-bottom:20px;color:var(--accent);font-weight:750;letter-spacing:.02em}
+.auth-gate-panel h1{margin:0 0 8px;font-size:1.55rem}
+.auth-gate-panel p{margin:0 0 20px;line-height:1.5}
+.auth-gate-panel .fld{margin-bottom:14px}
+.auth-gate-submit{width:100%;justify-content:center;margin-top:8px;padding:9px 14px}
+.auth-gate-error{min-height:1.35em;color:var(--bad);font-size:.9rem}
+.auth-gate-hint{margin-top:18px;text-align:center}

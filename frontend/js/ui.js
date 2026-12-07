@@ -19,8 +19,14 @@ const NAV = {reflection:['✎','Рефлексия'],development:['✦','Раз�
 for(const m of Modules.list()){NAV[m.id]=['',m.label];VIEW_ORDER.push(m.id);}
 
 const App = {
-  view: 'overview', sel: null, day: todayISO(), panelTab: 'props',
+  view: 'overview', sel: null, day: todayISO(), panelTab: 'props', started:false,
   async init(){
+    const unlocked = await AuthGate.bootstrap();
+    if (!unlocked) return;
+    await this.start();
+  },
+  async start(){
+    if (this.started) return;
     try { await Store.load(); }
     catch(e){ document.body.innerHTML = `<div class="empty" style="padding:60px">Не удалось загрузить данные с сервера: ${esc(e.message)}.<br>Проверьте, что окно сервера LifeGraph открыто, и обновите страницу (F5).</div>`; return; }
     this.applyTheme();
@@ -35,6 +41,7 @@ const App = {
     if(this.view==='overview') Chat.setSize('collapsed');
     this.renderPanel(); this.renderFoot();
     if (Store.server && !D.s.nodes.length && !(D.s.inbox||[]).length && !Object.keys(D.s.journal||{}).length && !(D.s.discoveries||[]).length) UI.welcome();
+    this.started = true;
   },
   applyTheme(){
     const root=document.documentElement,s=D.s.settings;
@@ -677,6 +684,45 @@ const Act = {
     });
     Chat.renderPrompts();
   },
+  authEnable: async () => {
+    const password = $('#authNewPassword')?.value || '';
+    const confirmation = $('#authNewPasswordConfirm')?.value || '';
+    try {
+      await AuthGate.enable(password, confirmation);
+      toast('Защита паролем включена');
+      App.renderView();
+    } catch(e) { toast(e.message, 'bad'); }
+  },
+  authDisable: async () => {
+    const password = $('#authDisablePassword')?.value || '';
+    if (!await UI.confirm('Отключить запрос пароля при загрузке LifeGraph?', 'Отключить защиту')) return;
+    try {
+      await AuthGate.disable(password);
+      toast('Защита паролем отключена');
+      App.renderView();
+    } catch(e) { toast(e.message, 'bad'); }
+  },
+  authChange: async () => {
+    const current = $('#authChangeCurrent')?.value || '';
+    const password = $('#authChangeNew')?.value || '';
+    const confirmation = $('#authChangeConfirm')?.value || '';
+    try {
+      await AuthGate.changePassword(current, password, confirmation);
+      toast('Пароль изменён');
+      App.renderView();
+    } catch(e) { toast(e.message, 'bad'); }
+  },
+  authLock: () => AuthGate.lock(),
+  srvExport: async () => {
+    try {
+      const response = await fetch('api/export', {cache:'no-store'});
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || ('HTTP ' + response.status));
+      }
+      download(await response.blob(), 'lifegraph-' + todayISO() + '.json', 'application/json');
+    } catch(e) { toast('Не удалось скачать экспорт: ' + e.message, 'bad'); }
+  },
   theme: d => Store.change('Тема оформления', s => { s.settings.theme = d.v; }, {kind:'reset'}),
   fontReset: ()=>Store.change('Восстановлен шрифт интерфейса',s=>{s.settings.uiFont='system';s.settings.uiFontSize=14;},{kind:'reset'}),
   exportJson: () => IO.json(), exportCsv: () => IO.csvMetrics(), exportJournal: () => IO.csvJournal(), exportGraphml: () => IO.graphml(),
@@ -811,6 +857,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => { const t = e.target.closest('[data-ch]'); if (t && Ch[t.dataset.ch]) Ch[t.dataset.ch](t, e); });
 document.addEventListener('input', e => { const t = e.target; if (t.type === 'range' && t.dataset.ch === 'eweight') { const b = t.closest('label')?.querySelector('b'); if (b) b.textContent = (t.value > 0 ? '+' : '') + t.value; } if (t.type === 'range' && t.dataset.ch === 'fieldNum') { const b = t.closest('label')?.querySelector('b'); if (b) b.textContent = t.dataset.k === 'probability' ? Math.round(t.value*100) + '%' : t.value; } });
 document.addEventListener('keydown', e => {
+  if (typeof AuthGate !== 'undefined' && AuthGate.handleShortcut(e)) return;
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey &&
       (e.code === 'KeyB' || ['b','и'].includes(e.key.toLowerCase()))) {

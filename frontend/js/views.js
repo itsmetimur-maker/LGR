@@ -387,6 +387,7 @@ const Views = {
       const kb = JSON.stringify(D.s).length / 1024;
       const prompts = s.assistantPrompts || [];
       return `<div class="grid2">
+        <div class="card"><h3>Защита доступа</h3><div id="authInfo" class="small muted">Загрузка настроек защиты…</div></div>
         <div class="card"><h3 data-lg-icon="appearance">Внешний вид</h3>
           <div class="row"><span>Тема</span><div class="seg" style="margin-left:auto"><button class="${s.theme==='light'?'on':''}" data-act="theme" data-v="light">Светлая</button><button class="${s.theme==='dark'?'on':''}" data-act="theme" data-v="dark">Тёмная</button></div></div>
           <div class="ui-font-settings">
@@ -460,7 +461,7 @@ const Views = {
       </div>`;
     },
     async after(){
-      this.aiCard(); this.kbCard();
+      this.authCard(); this.aiCard(); this.kbCard();
       const el = $('#srvInfo'); if (!el) return;
       try {
         const i = await Server.info(); const c = i.counts; const kb = v => (v / 1024).toFixed(0) + ' КБ';
@@ -470,8 +471,37 @@ const Views = {
           <dt>Сохранение на локальный сервер</dt><dd>${Server.lastSync ? 'последняя ' + fmtTime(Server.lastSync) : 'изменений в этом сеансе не было'}</dd></dl>
           <div class="section-title" data-lg-icon="backup">Резервные копии <span class="faint" style="text-transform:none">(ежедневно, хранятся последние 14)</span></div>
           ${i.backups.map(b => `<div class="log-item"><time>${esc(b.time.replace('T', ' ').slice(5, 16))}</time><span>${esc(b.name)} · ${kb(b.size)}</span></div>`).join('') || '<div class="muted">Пока нет</div>'}
-          <div class="row wrap" style="margin-top:10px"><button class="btn sm" data-act="srvBackup">Сделать копию сейчас</button><a class="btn sm" href="api/export" download>Скачать экспорт с сервера</a></div>`;
+          <div class="row wrap" style="margin-top:10px"><button class="btn sm" data-act="srvBackup">Сделать копию сейчас</button><button class="btn sm" data-act="srvExport">Скачать экспорт с сервера</button></div>`;
       } catch(e) { el.textContent = 'Сервер недоступен: ' + e.message; }
+    },
+    async authCard(){
+      const el = $('#authInfo'); if (!el) return;
+      if (!Store.server) {
+        el.textContent = 'Защита паролем доступна при запуске LifeGraph через локальный сервер.';
+        return;
+      }
+      let status;
+      try { status = await AuthGate.status(); }
+      catch(e) { el.textContent = 'Не удалось получить состояние защиты: ' + e.message; return; }
+      el.classList.remove('muted');
+      if (!status.enabled) {
+        el.innerHTML = '<p>Защита выключена. При включении пароль будет запрашиваться при каждой новой загрузке страницы и открытии новой вкладки.</p>' +
+          '<label class="fld"><span>Новый пароль (не менее 4 символов)</span><input id="authNewPassword" class="inp" type="password" minlength="4" maxlength="1024" autocomplete="new-password"></label>' +
+          '<label class="fld"><span>Повторите пароль</span><input id="authNewPasswordConfirm" class="inp" type="password" minlength="4" maxlength="1024" autocomplete="new-password"></label>' +
+          '<button class="btn primary" data-act="authEnable">Включить пароль</button>';
+      } else {
+        el.innerHTML = '<p><span class="pill good">Защита включена</span> Пароль хранится локально на этом компьютере, отдельно от общей базы.</p>' +
+          '<div class="row wrap" style="margin-bottom:10px"><button class="btn primary" data-act="authLock">Заблокировать сейчас</button></div>' +
+          '<div class="section-title">Отключить защиту</div>' +
+          '<label class="fld"><span>Текущий пароль для подтверждения</span><input id="authDisablePassword" class="inp" type="password" autocomplete="current-password"></label>' +
+          '<button class="btn danger" data-act="authDisable">Отключить пароль</button>' +
+          '<details style="margin-top:12px"><summary class="small muted" style="cursor:pointer">Изменить пароль</summary>' +
+          '<label class="fld" style="margin-top:10px"><span>Текущий пароль</span><input id="authChangeCurrent" class="inp" type="password" autocomplete="current-password"></label>' +
+          '<label class="fld"><span>Новый пароль (не менее 4 символов)</span><input id="authChangeNew" class="inp" type="password" minlength="4" maxlength="1024" autocomplete="new-password"></label>' +
+          '<label class="fld"><span>Повторите новый пароль</span><input id="authChangeConfirm" class="inp" type="password" minlength="4" maxlength="1024" autocomplete="new-password"></label>' +
+          '<button class="btn" data-act="authChange">Сохранить новый пароль</button></details>';
+      }
+      el.insertAdjacentHTML('beforeend', '<div class="section-title">Горячие клавиши</div><div class="small muted"><code>Ctrl+Shift+L</code> — блокировка · <code>Ctrl+Shift+U</code> — фокус на поле пароля при блокировке. Работают, пока активна вкладка LifeGraph.</div>');
     },
     async kbCard(){
       const el = $('#kbInfo'); if (!el) return;
