@@ -18,7 +18,7 @@
   function events(day){
     const out=[];
     const cutoff=addDays(day,-29);
-    const validDate=date=>typeof date==='string'&&/^\\d{4}-\\d{2}-\\d{2}$/.test(date)&&iso(parseISO(date))===date;
+    const validDate=date=>typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&iso(parseISO(date))===date;
     const add=(date,title,kind,id,t=0,meta={})=>{
       if(!validDate(date)||date<cutoff||date>day||typeof title!=='string'||!title.trim())return;
       const stamp=Number(t);
@@ -33,7 +33,8 @@
       const label=JOURNAL_TYPES[type]||JOURNAL_TYPES.entry;
       add(recordDate(x),x.text,'record',x.id,x.t,{
         label:label.charAt(0).toLocaleUpperCase('ru-RU')+label.slice(1),
-        icon:RECORD_ICONS[type]||'inbox'
+        icon:RECORD_ICONS[type]||'inbox',
+        tone:type==='error'?'error':''
       });
     }
     for(const n of D.nodes()){
@@ -287,7 +288,7 @@
     const label=item.label||'Событие';
     const icon=item.icon||'events';
     const time=Number(item.t)>0?fmtTime(item.t):'';
-    return '<article class="ov-event ov-event-'+esc(item.kind)+'">'+
+    return '<article class="ov-event ov-event-'+esc(item.kind)+(item.tone?' ov-event-tone-'+esc(item.tone):'')+'">'+
       '<time class="ov-event-date" datetime="'+esc(item.date)+'">'+esc(dateLabel(item.date))+'</time>'+
       '<span class="ov-event-mark">'+LGRIcons.glyph(icon,'ov-event-glyph')+'</span>'+
       '<div class="ov-event-main"><div class="ov-event-meta"><span class="ov-event-kind">'+esc(label)+'</span>'+
