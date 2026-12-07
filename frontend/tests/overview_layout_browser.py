@@ -106,6 +106,19 @@ with tempfile.TemporaryDirectory() as work:
                     ]
                 },
                 "journal": {"upsert": {today: {"text": "Запись для обзора"}}},
+                "inbox": {
+                    "upsert": [
+                        {
+                            "id": "event-error",
+                            "text": "Тестовая запись с типом ошибки",
+                            "date": today,
+                            "type": "error",
+                            "t": int(time.time() * 1000),
+                            "updated": int(time.time() * 1000),
+                            "nodeIds": [],
+                        }
+                    ]
+                },
                 "metricValues": {
                     "upsert": [
                         ["prod", yesterday, 6],
@@ -148,6 +161,15 @@ with tempfile.TemporaryDirectory() as work:
             )
             expect(page.locator(".ov-goals-card")).to_contain_text("Развитие проекта")
             expect(page.locator(".ov-events")).to_contain_text("Запись для обзора")
+            error_event = page.locator(".ov-events-card .ov-event-tone-error")
+            expect(error_event).to_have_count(1)
+            expect(error_event.locator(".ov-event-kind")).to_have_text("Ошибка")
+            expect(error_event.locator(".ov-event-title")).to_have_attribute("data-act", "inboxEdit")
+            expect(error_event.locator(".ov-event-date")).to_have_attribute("datetime", today)
+            select_control = page.locator(".ov-now-card .ov-action-card .ov-meta-select").first
+            expect(select_control).to_have_css("appearance", "none")
+            assert select_control.evaluate("el => getComputedStyle(el).borderRadius") == "8px"
+            assert select_control.evaluate("el => getComputedStyle(el).height") == "30px"
             expect(page.locator(".ov-life-card")).to_contain_text("Работа")
             expect(page.locator(".ov-state-card")).to_be_visible()
 
