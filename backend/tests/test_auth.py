@@ -40,7 +40,7 @@ def test_setup_rejects_short_or_mismatched_password(tmp_path):
     auth = make_auth(tmp_path)
 
     with pytest.raises(AuthError, match="не менее"):
-        auth.setup("short", "short")
+        auth.setup("abc", "abc")
     with pytest.raises(AuthError, match="не совпадают"):
         auth.setup(PASSWORD, "different")
     assert auth.enabled is False
