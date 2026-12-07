@@ -187,7 +187,7 @@ with tempfile.TemporaryDirectory() as work:
             pending_card = page.locator('.fin-account').filter(has_text="Тестовые наличные")
             unverified_card = page.locator('.fin-account').filter(has_text="Неподтверждённый счёт")
             expect(main_card.locator('b')).to_contain_text("1 000,25")
-            expect(page.locator('.fin-total')).to_contain_text("1 000,25")
+            expect(page.locator('.fin-analytics .fin-total')).to_contain_text("1 000,25")
             reconcile_link=page.locator('.fin-summary [data-fin="reconcile"]')
             expect(reconcile_link).to_have_count(1)
             assert reconcile_link.evaluate("(el)=>el.classList.contains('fin-inline-link')")
