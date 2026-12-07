@@ -277,7 +277,7 @@ const Ops = {
       const oldDeadline = n.deadline || null;
       const reason = typeof changes.deadlineReason === 'string' ? changes.deadlineReason.trim().slice(0, 4000) : '';
       delete changes.deadlineReason;
-      if (requested !== null && (typeof requested !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(requested) || iso(parseISO(requested)) !== requested)) {
+      if (requested !== null && (typeof requested !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(requested) || iso(parseISO(requested)) !== requested)) {
         toast('Укажите корректную дату срока', 'bad');
         return;
       }
