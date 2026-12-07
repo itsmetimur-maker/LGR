@@ -60,7 +60,10 @@ def test_health_and_info(client):
 def test_sync_roundtrip_all_entities(client):
     ops = {
         "nodes": {"upsert": [node(1, "sphere", status=None, color="#2f9e6b", share=30),
-                              node(2, deadline="2027-05-01", criterion="10 км", startValue=3, targetValue=10, pos={"x": 10.5, "y": -3}),
+                              node(2, deadline="2027-05-01", criterion="10 км", startValue=3, targetValue=10, pos={"x": 10.5, "y": -3},
+                                   deadlineHistory=[{"id": "h1", "changedAt": 1, "changedOn": "2026-11-09",
+                                                    "from": "2027-04-01", "to": "2027-05-01",
+                                                    "reason": "Недооценил объём работы"}]),
                               node(3, "metric", unit="км", agg="last"), node(4, "habit", schedule={"mode": "days", "days": [1, 3]})]},
         "edges": {"upsert": [{"id": "e1", "source": "n2", "target": "n1", "type": "part", "weight": 1},
                               {"id": "e2", "source": "n3", "target": "n2", "type": "measures", "weight": 1},
@@ -77,6 +80,9 @@ def test_sync_roundtrip_all_entities(client):
     s = client.get("/api/state").json()
     n2 = next(n for n in s["nodes"] if n["id"] == "n2")
     assert n2["deadline"] == "2027-05-01" and n2["targetValue"] == 10 and n2["pos"] == {"x": 10.5, "y": -3}
+    assert n2["deadlineHistory"] == [{"id": "h1", "changedAt": 1, "changedOn": "2026-11-09",
+                                      "from": "2027-04-01", "to": "2027-05-01",
+                                      "reason": "Недооценил объём работы"}]
     assert next(n for n in s["nodes"] if n["id"] == "n1")["color"] == "#2f9e6b"
     assert s["settings"]["assistantPrompts"] == [{"id": "p1", "text": "Проверь противоречия в целях"}]
     assert next(n for n in s["nodes"] if n["id"] == "n4")["schedule"]["days"] == [1, 3]

@@ -162,7 +162,9 @@ const Panel = {
     if (n.type === 'goal') {
       const me = D.inc(n.id, 'measures')[0]; const pr = Analytics.progress(n.id);
       h += this.fld('Критерий готовности', `<textarea class="inp" rows="2" data-ch="field" data-id="${n.id}" data-k="criterion" placeholder="Как поймёте, что цель достигнута?">${esc(n.criterion||'')}</textarea>`);
-      h += F('deadline', 'Срок', 'date');
+      h += F('deadline', 'Срок достижения', 'date');
+      h += this.fld('Причина изменения срока', `<textarea class="inp" id="goalDeadlineReason" rows="2" maxlength="4000" placeholder="Почему срок изменяется? Для переноса или снятия установленного срока причина обязательна."></textarea>`);
+      h += '<div class="small muted" style="margin:0 0 8px">Это плановая дата достижения цели. Просрочка не меняет статус цели автоматически.</div>';
       h += `<div class="small muted" style="margin-bottom:4px">Целевая метрика: ${me ? nodeLink(me.source) : '<i>не задана</i> — <a href="#" data-act="ptab" data-v="links">добавить связь «измеряет»</a>'}</div>`;
       if (me) h += `<div class="row">${F('startValue','Старт','number','step="any"')}${F('targetValue','Цель','number','step="any"')}</div>`;
       if (pr) h += `<div class="row" style="margin-bottom:10px">${progBar(pr.value, D.color(n.id))}<b>${pct(pr.value)}</b></div>`;
@@ -258,7 +260,17 @@ const Panel = {
         <div class="faint small" style="margin-top:5px">Зафиксировано ${fmtTime(r.t)}</div></div>`).join('') || '<div class="muted small">Пока нет смысловых изменений.</div>');
     const discoveries = (D.s.discoveries || []).filter(x=>(x.nodeIds || []).includes(n.id)).sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t);
     const learned = '<div class="section-title" data-lg-icon="discovery">Связанные открытия</div>' + (discoveries.slice(0,20).map(x=>discoveryEntry(x,true)).join('') || '<div class="muted small">Нет связанных открытий.</div>') + (discoveries.length>20 ? '<div class="faint small">Показаны 20 последних. Остальные доступны в журнале по названию элемента.</div>' : '');
-    return evolution + newLinked + linked + learned + '<div class="section-title" data-lg-icon="history">Техническая история узла</div>' + (items.map(l => `<div class="log-item"><time>${fmtTime(l.t)}</time><span>${l.origin==='ai'?'<span class="pill acc">ИИ</span> ':''}${esc(l.label)}</span></div>`).join('') || '<div class="muted small">Изменений пока нет. Здесь появляется каждое действие с этим узлом — включая изменения, сделанные через ИИ-чат.</div>');
+    const deadlineItems = n.type === 'goal' ? [...(n.deadlineHistory || [])].sort((a,b)=>(b.changedAt||0)-(a.changedAt||0)) : [];
+    const deadlineHistory = n.type === 'goal'
+      ? '<div class="section-title" data-lg-icon="history">История сроков ' + (deadlineItems.length ? '· ' + deadlineItems.length : '') + '</div>' +
+        (deadlineItems.map(h => {
+          const from = h.from ? fmtDateY(h.from) : 'не установлен';
+          const to = h.to ? fmtDateY(h.to) : 'снят';
+          const action = !h.from ? 'Срок установлен' : !h.to ? 'Срок снят' : 'Срок перенесён';
+          return `<div class="entry"><b>${esc(action)}</b><div class="small muted">${esc(h.changedOn ? fmtDateY(h.changedOn) : h.changedAt ? fmtDateY(iso(new Date(h.changedAt))) : 'Дата не указана')}</div><div>${esc(from)} → ${esc(to)}</div>${h.reason ? `<div class="small" style="margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere">${esc(h.reason)}</div>` : ''}</div>`;
+        }).join('') || '<div class="muted small">Срок ещё не изменялся.</div>')
+      : '';
+    return deadlineHistory + evolution + newLinked + linked + learned + '<div class="section-title" data-lg-icon="history">Техническая история узла</div>' + (items.map(l => `<div class="log-item"><time>${fmtTime(l.t)}</time><span>${l.origin==='ai'?'<span class="pill acc">ИИ</span> ':''}${esc(l.label)}</span></div>`).join('') || '<div class="muted small">Изменений пока нет. Здесь появляется каждое действие с этим узлом — включая изменения, сделанные через ИИ-чат.</div>');
   },
   edge(e){
     if (!e) return this.overview(); const a = D.node(e.source), b = D.node(e.target);
@@ -708,7 +720,25 @@ const Act = {
 };
 const Ch = {
   title: t => { const v = t.value.trim(); if (v && v !== D.node(t.dataset.id).title) Ops.updateNode(t.dataset.id, {title: v}, `Переименовано в «${v}»`); },
-  field: t => { const n = D.node(t.dataset.id); let v = t.value; if (t.type === 'number') v = t.value === '' ? null : Number(t.value); if (n[t.dataset.k] !== v) Ops.updateNode(t.dataset.id, {[t.dataset.k]: v}); },
+  field: t => {
+    const n = D.node(t.dataset.id); if (!n) return;
+    let v = t.value; if (t.type === 'number') v = t.value === '' ? null : Number(v);
+    if (t.dataset.k === 'deadline' && n.type === 'goal') {
+      const current = n.deadline || null, next = v || null;
+      if (current === next) return;
+      const reasonInput = $('#goalDeadlineReason');
+      const reason = reasonInput?.value.trim() || '';
+      if (current && !reason) {
+        toast('Чтобы перенести или снять срок, укажите причину', 'bad');
+        t.value = current;
+        reasonInput?.focus();
+        return;
+      }
+      Ops.updateNode(n.id, {deadline:next, deadlineReason:reason});
+      return;
+    }
+    if (n[t.dataset.k] !== v) Ops.updateNode(t.dataset.id, {[t.dataset.k]: v});
+  },
   fieldNum: t => Ops.updateNode(t.dataset.id, {[t.dataset.k]: Number(t.value)}),
   fieldBool: t => Ops.updateNode(t.dataset.id, {[t.dataset.k]: t.checked}),
   tags: t => Ops.updateNode(t.dataset.id, {tags: t.value.split(',').map(x => x.trim().replace(/^#/, '')).filter(Boolean)}),
