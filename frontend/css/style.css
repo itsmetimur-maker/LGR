@@ -740,3 +740,88 @@ html[data-ui-font-size="17"] #nav,html[data-ui-font-size="18"] #nav{overflow-y:a
 
 /* Автоматически распознанные ссылки в пользовательском тексте. */
 a.auto-link{overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:2px}
+
+
+/* ---------- Stable viewport layout for the Overview dashboard ---------- */
+/* Use the actual browser viewport where supported; keep a vh fallback. */
+#app{height:100vh;height:100dvh;min-height:0}
+#main,#view{min-height:0;min-width:0}
+#app.overview-active #view{min-height:0;overflow:hidden}
+
+/* Cards are layout containers, not independent scroll panes.
+   Only their long content lists below may scroll when they truly overflow. */
+#app.overview-active .ov-card{overflow:hidden;overscroll-behavior:contain}
+#app.overview-active .ov-dashboard{height:100%;min-height:0}
+#app.overview-active .ov-layout{flex:1 1 auto;min-height:0}
+#app.overview-active .ov-col{min-height:0;min-width:0}
+
+/* Keep the journal composer and heading visible; scroll only the record list. */
+#app.overview-active .ov-day-detail{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+#app.overview-active .ov-day-detail>h3,
+#app.overview-active .ov-day-detail>.record-composer{flex:0 0 auto}
+#app.overview-active .ov-day-detail>.record-day-list{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+
+/* The right-hand cards keep their headings visible and scroll only long lists. */
+#app.overview-active .ov-events{min-height:0}
+#app.overview-active .ov-events>.ov-timeline{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#app.overview-active .ov-goals-card>.ov-goal-list{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#app.overview-active .ov-map-card>.ov-life-grid{flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+
+/* Moderate-height desktop windows: compress spacing before content starts to overflow. */
+@media(min-width:901px) and (max-height:980px){
+  #app.overview-active #view{padding:8px 12px 10px}
+  .ov-hero{margin-bottom:6px;padding:2px 0 5px;gap:10px}
+  .ov-hero h2{margin:0 0 3px;font-size:clamp(1.35rem,2vw,1.8rem)}
+  .ov-hero p{font-size:.82rem;line-height:1.3}
+  .ov-layout,.ov-col{gap:7px}
+  .ov-card{padding:8px 10px}
+  .ov-head{margin-bottom:5px;gap:6px}
+  .ov-head h3{font-size:1.05rem}
+  .ov-day-detail>h3{font-size:1rem;margin-bottom:6px}
+  .ov-day-detail .record-composer{gap:5px;margin-bottom:6px}
+  .ov-day-detail .record-composer textarea{height:58px;min-height:48px;max-height:72px}
+  .ov-day-detail .record-day-list{margin-bottom:4px}
+  .ov-events .ov-caption{margin-top:3px}
+  .ov-event{padding:3px 0;gap:6px}
+  .ov-goal-row{padding:4px 0}
+  .ov-life-card{padding:6px 7px;gap:3px}
+  .ov-note{padding:4px 0;margin-top:4px}
+  .ov-footer{margin-top:5px}
+  .ov-plan-actions .day-create-rocket{width:46.2px;height:46.2px}
+}
+
+/* Short desktop viewports: preserve the dashboard grid and keep overflow in lists. */
+@media(min-width:901px) and (max-height:780px){
+  #app.overview-active #view{padding:5px 9px 7px}
+  .ov-hero{margin-bottom:4px;padding:1px 0 3px}
+  .ov-hero h2{font-size:1.28rem;line-height:1.1;margin:0 0 2px}
+  .ov-hero p{font-size:.76rem;line-height:1.2}
+  .ov-layout,.ov-col{gap:5px}
+  .ov-card{padding:6px 8px}
+  .ov-head{margin-bottom:3px}
+  .ov-head h3{font-size:.96rem}
+  .ov-caption,.ov-eyebrow{font-size:.72rem}
+  .ov-event{padding:2px 0;gap:4px}
+  .ov-event .ov-text{font-size:.78rem;line-height:1.2}
+  .ov-goal-row{padding:3px 0}
+  .ov-goal-head>.ov-text{font-size:.82rem}
+  .ov-goal-meta{margin-top:1px}
+  .ov-goal-progress{margin-top:2px}
+  .ov-life-card{padding:5px 6px;gap:2px}
+  .ov-life-head>.ov-text{font-size:.82rem}
+  .ov-life-card small{font-size:.7rem;line-height:1.2}
+  .ov-day-detail>h3{font-size:.94rem;margin-bottom:4px}
+  .ov-day-detail .record-composer{gap:3px;margin-bottom:4px}
+  .ov-day-detail .record-composer textarea{height:48px;min-height:42px}
+}
+
+/* On narrow/mobile layouts the page itself scrolls; desktop card scrollers are disabled. */
+@media(max-width:900px){
+  #app.overview-active #view{overflow:auto}
+  #app.overview-active .ov-card{overflow:visible}
+  #app.overview-active .ov-day-detail{overflow:visible}
+  #app.overview-active .ov-day-detail>.record-day-list,
+  #app.overview-active .ov-events>.ov-timeline,
+  #app.overview-active .ov-goals-card>.ov-goal-list,
+  #app.overview-active .ov-map-card>.ov-life-grid{overflow:visible}
+}
