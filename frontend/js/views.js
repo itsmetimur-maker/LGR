@@ -1,7 +1,7 @@
 'use strict';
 /* ================= Экраны ================= */
 // The same entry point is used in the full day plan and the overview.
-const dayCreateButton=day=>`<button type="button" class="day-create-rocket" data-act="dayCreateNode" data-due="${esc(day)}" title="Создать элемент: цель, действие, сфера и другие" aria-label="Создать элемент"><img class="day-rocket-raster" src="assets/rocket.png" alt="" aria-hidden="true" draggable="false"></button>`;
+const dayCreateButton=day=>`<button type="button" class="day-create-rocket" data-act="dayCreateNode" data-due="${esc(day)}" title="Создать действие · Shift + нажатие — составить план списком" aria-label="Создать действие. Shift + нажатие — составить план списком"><img class="day-rocket-raster" src="assets/rocket.svg" alt="" aria-hidden="true" draggable="false"></button>`;
 const icon = (n, color) => `<span class="ti" style="color:${color || D.color(n.id)}">${TYPES[n.type].icon}</span>`;
 const sphereChip = id => { const s = D.sphereOf(id); return s ? `<span class="pill"><i class="sw" style="background:${displaySphereColor(s.color)}"></i>${esc(s.title)}</span>` : ''; };
 const statusPill = st => st ? `<span class="pill ${st==='done'?'good':st==='active'?'acc':st==='dropped'?'bad':''}">${STATUSES[st]}</span>` : '';
@@ -56,28 +56,30 @@ const RecordComposer={
 };
 // Compact, single-line record rows. Full text and links remain accessible.
 const recordPreview=x=>String(x.text||'').replace(/\s+/g,' ').trim();
+function recordExpandControl(text){
+  const value=String(text||'');
+  if(value.length<=60)return '';
+  return `<details class="record-expand"><summary title="Развернуть или свернуть запись" aria-label="Развернуть или свернуть запись"></summary></details><div class="record-expanded-text">${esc(value)}</div>`;
+}
 const recordTime=x=>x.t?fmtTime(x.t):'—';
 function compactRecordLinks(x,editAct,attr,unlinkAct=''){
   const nodes=(x.nodeIds||[]).map(id=>D.node(id)).filter(Boolean);
   const title=nodes.length?nodes.map(n=>n.title).join('; '):'Связать с элементами';
   return `<span class="record-links"><button type="button" class="btn sm ghost record-link-button" data-act="${editAct}" ${attr} title="${esc(title)}" aria-label="Связанные элементы: ${nodes.length}">${LGRIcons.glyph('link','lg-glyph lg-glyph-small')}<span class="record-link-label">${nodes.length===1?esc(nodes[0].title):nodes.length||''}</span></button>${unlinkAct&&nodes.length===1?`<button type="button" class="btn sm ghost record-unlink" data-act="${unlinkAct}" ${attr} data-n="${esc(nodes[0].id)}" title="Снять привязку" aria-label="Снять привязку: ${esc(nodes[0].title)}">×</button>`:''}</span>`;
 }
-function compactEditButton(act,attr){
-  return `<button type="button" class="btn sm ghost record-edit" data-act="${act}" ${attr} title="Изменить / связать" aria-label="Изменить / связать">${LGRIcons.glyph('edit','lg-glyph lg-glyph-small')}</button>`;
-}
 function recordRow(x){
   const type=recordType(x.type), attr=`data-id="${esc(x.id)}"`;
-  return `<article class="entry personal-record compact-record" data-record-id="${esc(x.id)}">${recordGlyph(type)}<select class="inp sm record-category" data-ch="recordCategory" ${attr} aria-label="Категория записи" title="${esc(JOURNAL_TYPES[type])}">${recordOptions(type)}</select><button type="button" class="record-text" data-act="inboxEdit" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</button><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'inboxEdit',attr,'recordUnlink')}${compactEditButton('inboxEdit',attr)}</article>`;
+  return `<article class="entry personal-record compact-record" data-record-id="${esc(x.id)}">${recordGlyph(type)}<select class="inp sm record-category" data-ch="recordCategory" ${attr} aria-label="Категория записи" title="${esc(JOURNAL_TYPES[type])}">${recordOptions(type)}</select><span role="button" tabindex="0" class="record-text" data-act="inboxEdit" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</span><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'inboxEdit',attr,'recordUnlink')}${recordExpandControl(x.text)}</article>`;
 }
 const recordsForDay=date=>(D.s.inbox||[]).filter(x=>recordDate(x)===date).sort((a,b)=>b.t-a.t||b.id.localeCompare(a.id));
 const recordDayList=date=>unifiedJournalFeed('', '', date, false);
 function legacyJournalRow(date,x){
   const attr=`data-d="${esc(date)}"`, type=recordType(x.type);
-  return `<article class="entry compact-record legacy-record">${recordGlyph(type)}<span class="record-category record-static-category" title="Прежняя запись дня · ${esc(JOURNAL_TYPES[type])}">${esc(JOURNAL_TYPES[type])}</span><button type="button" class="record-text" data-act="journalOpen" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</button><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'journalNodes',attr)}${compactEditButton('journalOpen',attr)}</article>`;
+  return `<article class="entry compact-record legacy-record">${recordGlyph(type)}<span class="record-category record-static-category" title="Прежняя запись дня · ${esc(JOURNAL_TYPES[type])}">${esc(JOURNAL_TYPES[type])}</span><span role="button" tabindex="0" class="record-text" data-act="journalOpen" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</span><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'journalNodes',attr)}${recordExpandControl(x.text)}</article>`;
 }
 function compactDiscoveryRow(x){
   const attr=`data-id="${esc(x.id)}"`;
-  return `<article class="entry compact-record discovery-record">${recordGlyph('discovery')}<span class="record-category record-static-category" title="Что сегодня узнал нового">Открытие</span><button type="button" class="record-text" data-act="discoveryEdit" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</button><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'discoveryEdit',attr)}${compactEditButton('discoveryEdit',attr)}</article>`;
+  return `<article class="entry compact-record discovery-record">${recordGlyph('discovery')}<span class="record-category record-static-category" title="Что сегодня узнал нового">Открытие</span><span role="button" tabindex="0" class="record-text" data-act="discoveryEdit" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</span><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'discoveryEdit',attr)}${recordExpandControl(x.text)}</article>`;
 }
 function unifiedJournalFeed(q,filter,day=null,group=true){
   const list=[
@@ -114,7 +116,7 @@ function dayPlanHtml(day,plan=dayPlanData(day),cls='card'){
   const {habits,actions,items,row}=plan;
   return `<section class="${cls} day-plan"><h3 data-lg-icon="action">План дня <span class="sub">${habits.length} привыч. · ${actions.length} действ.</span></h3>
           ${items.length ? items.map(row).join('') : '<div class="empty">На этот день ничего не запланировано</div>'}
-          <div class="row wrap day-plan-actions" style="margin-top:10px">${dayCreateButton(day)}<button class="btn sm primary" data-act="planDay" data-d="${day}">+ Составить план списком</button></div>
+          <div class="row wrap day-plan-actions" style="margin-top:10px">${dayCreateButton(day)}</div>
         </section>`;
 }
 
