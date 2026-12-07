@@ -272,8 +272,6 @@
     overviewPriority(b.id)-overviewPriority(a.id)||
     (a.due||a.deadline||'9999-12-31').localeCompare(b.due||b.deadline||'9999-12-31')||
     a.title.localeCompare(b.title,'ru');
-  const ovRecordSort=(a,b)=>overviewPriority(b.id)-overviewPriority(a.id)||
-    recordDate(b).localeCompare(recordDate(a))||(b.t||0)-(a.t||0);
   const ovEvent=(item)=>{
     const act=item.kind==='journal'?'journalOpen':item.kind==='discovery'?'discoveryEdit':
       item.kind==='record'?'inboxEdit':['change','deadline'].includes(item.kind)?'overviewHistory':'sel';
@@ -296,8 +294,8 @@
       const allThoughts=[
         ...(D.s.inbox||[]).map(item=>({kind:'record',item})),
         ...generalDiscoveries().map(item=>({kind:'discovery',item}))
-      ].sort((a,b)=>overviewPriority(b.item.id)-overviewPriority(a.item.id)||
-        recordDate(b.item).localeCompare(recordDate(a.item))||(b.item.t||0)-(a.item.t||0));
+      ].sort((a,b)=>recordDate(b.item).localeCompare(recordDate(a.item))||
+        (b.item.t||0)-(a.item.t||0));
       const horizons={now:[],soon:[],long:[],inbox:[]};
       allThoughts.forEach(entry=>horizons[recordHorizon(entry.item,day)].push(entry));
       const actions=D.nodes('action').filter(n=>n.status==='active'&&!n.archived);
@@ -309,8 +307,9 @@
       const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(parseISO(day));
       const currentItems=[...horizons.now.map(entry=>({kind:entry.kind,item:entry.item})),...actionGroups.now.map(item=>({kind:'action',item}))];
       currentItems.sort((a,b)=>{
-        const byPriority=overviewPriority(b.item.id)-overviewPriority(a.item.id);
-        if(byPriority)return byPriority;
+        const aPriority=a.kind==='action'?overviewPriority(a.item.id):0;
+        const bPriority=b.kind==='action'?overviewPriority(b.item.id):0;
+        if(bPriority!==aPriority)return bPriority-aPriority;
         const aDate=a.kind==='record'?recordDate(a.item):(a.item.due||day);
         const bDate=b.kind==='record'?recordDate(b.item):(b.item.due||day);
         return bDate.localeCompare(aDate)||(a.kind===b.kind?0:a.kind==='record'?-1:1);
