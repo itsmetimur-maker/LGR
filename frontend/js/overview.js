@@ -18,19 +18,36 @@
   function events(day){
     const out=[];
     const cutoff=addDays(day,-29);
-    const add=(date,title,kind,id,t=0)=>{if(date>=cutoff&&date<=day&&title)out.push({date,title,kind,id,t});};
-    for(const [date,j] of Object.entries(D.s.journal||{}))add(date,j.text,'journal',date,j.t);
-    for(const x of generalDiscoveries())add(x.date,x.text,'discovery',x.id,x.t);
-    for(const x of D.s.inbox||[])add(recordDate(x),x.text,'record',x.id,x.t);
+    const validDate=date=>typeof date==='string'&&/^\\d{4}-\\d{2}-\\d{2}$/.test(date)&&iso(parseISO(date))===date;
+    const add=(date,title,kind,id,t=0,meta={})=>{
+      if(!validDate(date)||date<cutoff||date>day||typeof title!=='string'||!title.trim())return;
+      const stamp=Number(t);
+      out.push({date,title,kind,id,t:Number.isFinite(stamp)?stamp:0,...meta});
+    };
+    for(const [date,j] of Object.entries(D.s.journal||{}))
+      add(date,j?.text,'journal',date,j?.t,{label:'Запись в журнале',icon:'journal'});
+    for(const x of generalDiscoveries())
+      add(x.date,x.text,'discovery',x.id,x.t,{label:'Открытие',icon:'discovery'});
+    for(const x of D.s.inbox||[]){
+      const type=recordType(x.type);
+      const label=JOURNAL_TYPES[type]||JOURNAL_TYPES.entry;
+      add(recordDate(x),x.text,'record',x.id,x.t,{
+        label:label.charAt(0).toLocaleUpperCase('ru-RU')+label.slice(1),
+        icon:RECORD_ICONS[type]||'inbox'
+      });
+    }
     for(const n of D.nodes()){
-      for(const h of n.semanticHistory||[]) add(h.date,`${n.title}: ${h.after}`,'change',n.id,h.t);
-      for(const h of n.deadlineHistory||[]) {
+      for(const h of n.semanticHistory||[])
+        add(h.date,`${n.title}: ${h.after}`,'change',n.id,h.t,{label:'Смысловое изменение',icon:'history'});
+      for(const h of n.deadlineHistory||[]){
         const date=h.changedOn||(h.changedAt?iso(new Date(h.changedAt)):'');
         const from=h.from?fmtDateY(h.from):'не установлен';
         const to=h.to?fmtDateY(h.to):'снят';
-        add(date,`${n.title}: срок ${from} → ${to}`,'deadline',n.id,h.changedAt||0);
+        const label=!h.from?'Срок установлен':!h.to?'Срок снят':'Срок перенесён';
+        add(date,`${n.title}: ${from} → ${to}`,'deadline',n.id,h.changedAt||0,{label,icon:'goal'});
       }
-      if(n.type==='action'&&n.doneDate)add(n.doneDate,n.title,'done',n.id,D.check(n.doneDate,n.id)?.t||0);
+      if(n.type==='action'&&n.doneDate)
+        add(n.doneDate,n.title,'done',n.id,D.check(n.doneDate,n.id)?.t||0,{label:'Выполнено',icon:'action'});
     }
     return out.sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t||a.title.localeCompare(b.title,'ru'));
   }
@@ -267,9 +284,15 @@
     const act=item.kind==='journal'?'journalOpen':item.kind==='discovery'?'discoveryEdit':
       item.kind==='record'?'inboxEdit':['change','deadline'].includes(item.kind)?'overviewHistory':'sel';
     const attr=item.kind==='journal'?'data-d="'+esc(item.id)+'"':'data-id="'+esc(item.id)+'"';
-    const kind=({journal:'Журнал',discovery:'Открытие',record:'Запись',change:'Изменение',deadline:'Срок изменён',done:'Выполнено'})[item.kind]||'Событие';
-    return '<div class="ov-event"><time>'+esc(dateLabel(item.date))+'</time><div><span class="ov-eyebrow">'+kind+'</span>'+
-      '<button class="ov-text" data-act="'+act+'" '+attr+' title="'+esc(item.title)+'">'+esc(short(item.title,100))+'</button></div></div>';
+    const label=item.label||'Событие';
+    const icon=item.icon||'events';
+    const time=Number(item.t)>0?fmtTime(item.t):'';
+    return '<article class="ov-event ov-event-'+esc(item.kind)+'">'+
+      '<time class="ov-event-date" datetime="'+esc(item.date)+'">'+esc(dateLabel(item.date))+'</time>'+
+      '<span class="ov-event-mark">'+LGRIcons.glyph(icon,'ov-event-glyph')+'</span>'+
+      '<div class="ov-event-main"><div class="ov-event-meta"><span class="ov-event-kind">'+esc(label)+'</span>'+
+      (time?'<time class="ov-event-time">'+esc(time)+'</time>':'')+'</div>'+
+      '<button class="ov-event-title" data-act="'+act+'" '+attr+' title="'+esc(item.title)+'">'+esc(short(item.title,116))+'</button></div></article>';
   };
   Views.overview={
     title:'Обзор',
