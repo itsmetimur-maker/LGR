@@ -180,6 +180,7 @@
     if(node.due&&node.due<=day)return 'now';
     return 'soon';
   };
+  const priorityAttr=id=>'data-priority="'+overviewPriority(id)+'"';
   const prioritySelect=(id)=>{
     const value=overviewPriority(id);
     return '<select class="ov-meta-select" data-ov-field="priority" data-ov-id="'+esc(id)+'" aria-label="Личный приоритет">'+
@@ -202,7 +203,7 @@
     const nodes=(item.nodeIds||[]).map(id=>D.node(id)).filter(Boolean);
     const attr='data-id="'+esc(item.id)+'"';
     const linked=typeof compactRecordLinks==='function'?compactRecordLinks(item,'inboxEdit',attr,'recordUnlink'):'';
-    return '<article class="ov-intention-card ov-record-card">'+
+    return '<article class="ov-intention-card ov-record-card" '+priorityAttr(item.id)+' >'+
       '<div class="ov-intention-meta"><span>'+esc(JOURNAL_TYPES[type]||'запись')+'</span><time>'+esc(dateLabel(recordDate(item)))+'</time></div>'+
       '<button class="ov-intention-title" data-act="inboxEdit" '+attr+' title="'+esc(item.text)+'">'+esc(short(item.text,190))+'</button>'+
       '<div class="ov-intention-footer">'+linked+
@@ -212,7 +213,7 @@
   const ovDiscoveryCard=(item,day)=>{
     const nodes=(item.nodeIds||[]).map(id=>D.node(id)).filter(Boolean);
     const attr='data-id="'+esc(item.id)+'"', horizon=recordHorizon(item,day);
-    return '<article class="ov-intention-card ov-record-card ov-discovery-card">'+
+    return '<article class="ov-intention-card ov-record-card ov-discovery-card" '+priorityAttr(item.id)+' >'+
       '<div class="ov-intention-meta"><span>Открытие / инсайт</span><time>'+esc(dateLabel(item.date))+'</time></div>'+
       '<button class="ov-intention-title" data-act="discoveryEdit" '+attr+' title="'+esc(item.text)+'">'+esc(short(item.text,190))+'</button>'+
       (item.source?'<small class="ov-discovery-source">Источник: '+esc(short(item.source,100))+'</small>':'')+
@@ -229,7 +230,7 @@
     const result=D.check(day,node.id)?.result||(node.doneDate===day?'done':'');
     const checked=result==='done';
     const parent=D.parent(node.id);
-    return '<article class="ov-intention-card ov-action-card">'+
+    return '<article class="ov-intention-card ov-action-card" '+priorityAttr(node.id)+' >'+
       '<div class="ov-action-main"><button class="tick '+esc(result)+'" data-act="check" data-d="'+esc(day)+'" data-id="'+esc(node.id)+'" data-r="'+(checked?'':'done')+'" title="Отметить выполненным">'+(checked?'✓':result==='partial'?'½':result==='skip'?'×':'')+'</button>'+
       '<div class="ov-action-info">'+itemLink(node)+'<small class="'+(late?'ov-due':'')+'">'+esc(dueLabel)+(parent&&parent.type==='goal'?' · '+esc(parent.title):'')+'</small></div></div>'+
       '<div class="ov-action-checks"><button class="btn sm ghost" data-act="check" data-d="'+esc(day)+'" data-id="'+esc(node.id)+'" data-r="'+(result==='partial'?'':'partial')+'" title="Частично">½</button>'+
@@ -239,7 +240,7 @@
   const ovGoalCard=(goal,day)=>{
     const progress=Analytics.progress(goal.id);
     const state=goal.status==='paused'?' · на паузе':goal.status==='idea'?' · идея':'';
-    return '<article class="ov-goal-row ov-goal-item"><div class="ov-goal-head ov-goal-title-row">'+itemLink(goal)+
+    return '<article class="ov-goal-row ov-goal-item" '+priorityAttr(goal.id)+' ><div class="ov-goal-head ov-goal-title-row">'+itemLink(goal)+
       '<span class="ov-goal-status">'+esc(state)+'</span></div>'+
       '<div class="ov-goal-meta ov-goal-deadline">'+goalDeadlineHtml(goal,day)+'</div>'+
       '<div class="ov-goal-progress">'+(progress?
