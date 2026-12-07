@@ -323,6 +323,12 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
             listed=[n for n in api("state")["nodes"] if n["title"].startswith("Действие из списка")]
             assert len(listed)==2 and all(n["type"]=="action" and n["due"]==today for n in listed), listed
+            # A user can move an action to a different display horizon without changing its due date.
+            listed_card=page.locator('.ov-upcoming-card .ov-action-card').filter(has_text="Действие из списка 1")
+            listed_card.locator('select[data-ov-field="horizon"]').select_option("long")
+            expect(page.locator('.ov-long-card .ov-action-card')).to_contain_text("Действие из списка 1")
+            listed_id=listed[0]["id"]
+            assert api("state")["settings"]["overviewItems"][listed_id]["horizon"]=="long"
             expect(page.locator(".ov-events")).to_contain_text("Запись для обзора")
             expect(detail.locator('[data-lg-icon="metrics"]')).to_have_count(0)
             expect(page.locator('#journalBox')).to_have_count(1)
@@ -427,7 +433,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('[data-act="check"][data-id="task"][data-r="done"]').click()
             page.locator('#navItems [data-v="overview"]').click()
             expect(page.locator('.ov-events')).to_contain_text("Проверить проект")
-            expect(page.locator('.ov-now-card .ov-action-card').filter(has_text="Проверить проект")).to_have_count(0)
+            expect(page.locator('.ov-now-card .ov-action-card').filter(has_text="Проверить проект").locator('.tick.done')).to_be_visible()
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
             page.locator('.ov-events a[data-v="journal"]').click()
             expect(page.locator('.day-detail-card [data-lg-icon="metrics"]')).to_have_count(0)
