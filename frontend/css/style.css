@@ -992,10 +992,6 @@ a.auto-link{overflow-wrap:anywhere;text-decoration:underline;text-underline-offs
 .ov-intention-card:last-child{border-bottom:0}
 .ov-intention-meta{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:.75rem}
 .ov-intention-meta time{margin-left:auto;white-space:nowrap}
-.ov-intention-title{display:block;width:100%;border:0;background:transparent;padding:0;color:var(--text);font:inherit;font-weight:600;text-align:left;line-height:1.3;cursor:pointer;overflow-wrap:anywhere}
-.ov-intention-title:hover{color:var(--accent)}
-.ov-intention-footer{display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap}
-.ov-linked-count{color:var(--muted);font-size:.72rem}
 .ov-item-controls{display:flex;align-items:center;gap:5px;margin-left:auto;max-width:100%}
 .ov-meta-select{max-width:132px;min-width:0;font-size:.73rem;padding:3px 5px;height:25px}
 .ov-action-card{display:flex;flex-direction:row;align-items:center;gap:8px}
@@ -1087,8 +1083,6 @@ a.auto-link{overflow-wrap:anywhere;text-decoration:underline;text-underline-offs
 .ov-goal-item[data-priority="2"] .ov-goal-title-row>.ov-text{font-weight:700}
 .ov-goal-item[data-priority="3"]{padding-top:9px;padding-bottom:9px}
 .ov-goal-item[data-priority="3"] .ov-goal-title-row>.ov-text{font-weight:750;font-size:1.02em}
-.ov-discovery-source,.ov-discovery-application{display:block;color:var(--muted);font-size:.73rem;line-height:1.25}
-.ov-discovery-links{display:flex;gap:4px;flex-wrap:wrap;min-width:0}
 
 /* ---------- Overview refinements: native selects and recent-event timeline ---------- */
 .ov-dashboard-intentions select{
@@ -1234,3 +1228,57 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
   .ov-event-list .ov-event{grid-template-columns:68px 23px minmax(0,1fr);gap:7px}
   .ov-event-mark{width:22px;height:22px}
 }
+
+/* Read-only record cards: the card itself opens its editor, while its content stays informational. */
+.ov-record-open{
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  gap:5px;
+  width:100%;
+  min-width:0;
+  margin:-2px -3px;
+  padding:2px 3px;
+  border:0;
+  border-radius:7px;
+  background:transparent;
+  color:var(--text);
+  font:inherit;
+  text-align:left;
+  cursor:pointer;
+  transition:background-color .15s ease;
+}
+.ov-record-open:hover{background:var(--surface2)}
+.ov-record-open:focus-visible{
+  outline:2px solid var(--accent);
+  outline-offset:2px;
+}
+.ov-record-open .ov-intention-meta{width:100%}
+.ov-record-text{
+  display:block;
+  color:var(--text);
+  font-size:.86rem;
+  font-weight:550;
+  line-height:1.35;
+  overflow-wrap:anywhere;
+}
+.ov-record-open:hover .ov-record-text{color:var(--accent)}
+.ov-record-detail{
+  display:block;
+  color:var(--muted);
+  font-size:.72rem;
+  line-height:1.3;
+  overflow-wrap:anywhere;
+}
+.ov-record-related{
+  display:flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:4px 7px;
+  min-width:0;
+  color:var(--muted);
+  font-size:.71rem;
+  line-height:1.3;
+}
+.ov-record-related-label{color:var(--faint)}
+.ov-record-related-names{overflow-wrap:anywhere}
