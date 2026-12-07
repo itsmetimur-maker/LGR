@@ -282,6 +282,10 @@ const Ops = {
         return;
       }
       if (requested !== oldDeadline) {
+        if (oldDeadline && !reason) {
+          toast('Чтобы перенести или снять срок, укажите причину', 'bad');
+          return;
+        }
         const changedAt = Date.now();
         const historyEntry = {id:uid('dlh'), changedAt, changedOn:todayISO(), from:oldDeadline, to:requested};
         if (reason) historyEntry.reason = reason;
