@@ -92,7 +92,9 @@
   function mapHtml(day){
     const nodes=mapCandidates().filter(n=>mapMode(n)!=='hidden').sort((a,b)=>Number(mapMode(b)==='priority')-Number(mapMode(a)==='priority')||a.title.localeCompare(b.title,'ru'));
     if(!nodes.length)return `<div class="ov-empty">Выберите сферы и навыки для обзора в настройках.</div>`;
-    return `<div class="ov-life-grid">${nodes.map(n=>lifeCard(n,day,mapMode(n)==='priority')).join('')}</div>`;
+    const limit=nodes.length>5?4:5;
+    const shown=nodes.slice(0,limit);
+    return `<div class="ov-life-grid">${shown.map(n=>lifeCard(n,day,mapMode(n)==='priority')).join('')}${nodes.length>limit?`<div class="ov-life-more">Ещё ${nodes.length-limit} элементов · ${link('settings','настроить список')}</div>`:''}</div>`;
   }
   // Existing settings page hosts the composition controls; nothing is removed from the graph.
   Views.lifeMapSettings=()=>`<div class="card"><h3 data-lg-icon="map">Карта жизни</h3><div class="small muted" style="margin-bottom:10px">Выберите элементы главного экрана и текущие приоритеты. Приоритетные карточки шире и показывают больше информации. Скрытие не удаляет данные.</div>${mapCandidates().map(n=>`<label class="fld row ov-life-setting-row"><span class="ov-life-setting-name"><span class="ov-life-icon" aria-hidden="true">${lifeNodeIcon(n)}</span><span>${esc(n.title)} <small class="muted">· ${esc(TYPES[n.type].short)}</small></span></span><select class="inp sm" style="width:145px" data-ch="lifeMapMode" data-id="${esc(n.id)}">${[['hidden','Не показывать'],['compact','Компактно'],['priority','Приоритет']].map(([v,l])=>`<option value="${v}" ${mapMode(n)===v?'selected':''}>${l}</option>`).join('')}</select></label>`).join('')||'<div class="muted small">Создайте сферу, навык или цель на графе.</div>'}</div>`;
@@ -165,8 +167,8 @@
         </div><div class="ov-col ov-right">
         <section class="ov-card ov-events"><div class="ov-head"><h3 data-lg-icon="events">Ключевые события</h3>${link('journal','Журнал')}</div>
           <div class="ov-caption">Последние записи и зафиксированные изменения · 30 дней</div>
-          <div class="ov-timeline">${recent.slice(0,4).map(x=>`<div class="ov-event"><time>${esc(dateLabel(x.date))}</time><i></i><div><span class="ov-eyebrow">${({journal:'Журнал',discovery:'Открытие',record:'Запись',change:'Изменение',deadline:'Срок изменён',done:'Выполнено'})[x.kind]}</span><button class="ov-text" data-act="${x.kind==='journal'?'journalOpen':x.kind==='discovery'?'discoveryEdit':x.kind==='record'?'inboxEdit':['change','deadline'].includes(x.kind)?'overviewHistory':'sel'}" ${x.kind==='journal'?`data-d="${esc(x.id)}"`:`data-id="${esc(x.id)}"`} title="${esc(x.title)}">${esc(short(x.title,110))}</button></div></div>`).join('')||empty('Пока нет записей за этот период.')}</div></section>
-        <section class="ov-card ov-goals-card"><div class="ov-head"><h3 data-lg-icon="goal">Цели <span class="sub">${goals.length} открытых</span></h3>${link('tree','Все цели')}</div>${goalsHtml(goals,day)}</section>
+          <div class="ov-timeline">${recent.slice(0,2).map(x=>`<div class="ov-event"><time>${esc(dateLabel(x.date))}</time><i></i><div><span class="ov-eyebrow">${({journal:'Журнал',discovery:'Открытие',record:'Запись',change:'Изменение',deadline:'Срок изменён',done:'Выполнено'})[x.kind]}</span><button class="ov-text" data-act="${x.kind==='journal'?'journalOpen':x.kind==='discovery'?'discoveryEdit':x.kind==='record'?'inboxEdit':['change','deadline'].includes(x.kind)?'overviewHistory':'sel'}" ${x.kind==='journal'?`data-d="${esc(x.id)}"`:`data-id="${esc(x.id)}"`} title="${esc(x.title)}">${esc(short(x.title,110))}</button></div></div>`).join('')||empty('Пока нет записей за этот период.')}</div></section>
+        <section class="ov-card ov-goals-card"><div class="ov-head"><h3 data-lg-icon="goal">Цели <span class="sub">${goals.length} открытых</span></h3>${link('tree','Все цели')}</div>${goalsHtml(goals.slice(0,3),day)}${goals.length>3?`<div class="ov-list-more">Ещё ${goals.length-3} целей — полный список по ссылке выше</div>`:''}</section>
         <section class="ov-card ov-map-card"><div class="ov-head"><h3 data-lg-icon="map">Карта жизни</h3><span class="ov-life-links">${link('settings','Настроить')}${link('graph','Открыть граф')}</span></div>${mapHtml(day)}</section>
         </div></div></div>`;
     },

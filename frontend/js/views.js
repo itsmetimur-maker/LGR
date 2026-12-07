@@ -1,7 +1,7 @@
 'use strict';
 /* ================= Экраны ================= */
 // The same entry point is used in the full day plan and the overview.
-const dayCreateButton=day=>`<button type="button" class="day-create-rocket" data-act="dayCreateNode" data-due="${esc(day)}" title="Создать действие · Shift + нажатие — составить план списком" aria-label="Создать действие. Shift + нажатие — составить план списком"><img class="day-rocket-raster" src="assets/rocket.svg" alt="" aria-hidden="true" draggable="false"></button>`;
+const dayCreateButton=day=>`<button type="button" class="day-create-rocket" data-act="dayCreateNode" data-due="${esc(day)}" title="Создать действие · Shift + нажатие — составить план списком" aria-label="Создать действие. Shift + нажатие — составить план списком"><svg class="day-rocket-raster" viewBox="0 0 287 287" aria-hidden="true" focusable="false"><g fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M143 212 L84 151 L114 109 C151 67 216 13 268 19 C274 49 258 79 239 102 C223 124 205 151 192 174 Z"/><path d="M114 109 L80 98 L20 141 L84 151"/><path d="M192 174 L196 186 L191 211 L144 269 L143 212"/><path d="M193 44 L239 99"/><circle cx="181" cy="116" r="19"/></g></svg></button>`;
 const icon = (n, color) => `<span class="ti" style="color:${color || D.color(n.id)}">${TYPES[n.type].icon}</span>`;
 const sphereChip = id => { const s = D.sphereOf(id); return s ? `<span class="pill"><i class="sw" style="background:${displaySphereColor(s.color)}"></i>${esc(s.title)}</span>` : ''; };
 const statusPill = st => st ? `<span class="pill ${st==='done'?'good':st==='active'?'acc':st==='dropped'?'bad':''}">${STATUSES[st]}</span>` : '';
