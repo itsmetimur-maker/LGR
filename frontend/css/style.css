@@ -563,7 +563,7 @@ h3[data-lg-icon],h4[data-lg-icon],.section-title[data-lg-icon],.chat-heading b[d
 .ov-plan-actions .day-rocket-raster{width:30.4px;height:30.4px}
 .node-create-types button{display:inline-flex;align-items:center;gap:5px}
 @media(min-width:901px) and (max-height:850px){.ov-plan-actions .day-create-rocket{width:46.2px;height:46.2px}.ov-plan-actions .day-rocket-raster{width:30.4px;height:30.4px}}
-@media(prefers-reduced-motion:reduce){.day-create-rocket:hover::before,.day-create-rocket:hover::after,.day-create-rocket:focus-visible::before,.day-create-rocket:focus-visible::after{animation:none;opacity:.75}}
+@media(prefers-reduced-motion:reduce){.day-create-rocket::before,.day-create-rocket::after{animation:none;opacity:0}}
 
 /* Typography settings, with proportional sizes and responsive overflow at large text sizes. */
 .ui-font-settings{display:flex;flex-direction:column;gap:8px;margin-top:16px}
