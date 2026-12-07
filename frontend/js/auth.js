@@ -198,7 +198,7 @@ const AuthGate = {
   handleShortcut(event){
     const modifier = (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey;
     if (!modifier) return false;
-    if (event.code === 'KeyL') {
+    if (event.code === 'KeyL' && this.enabled && this.token && !this.locked) {
       event.preventDefault();
       if (!event.repeat) this.lock();
       return true;
