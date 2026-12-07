@@ -1075,3 +1075,6 @@ a.auto-link{overflow-wrap:anywhere;text-decoration:underline;text-underline-offs
   .ov-intention-footer{align-items:flex-start}
   .ov-state-list .ov-daily-indicators{grid-template-columns:1fr 1fr}
 }
+
+.ov-action-checks{display:flex;align-items:center;gap:2px;flex:none}
+.ov-action-checks .btn{min-width:24px;padding:2px 5px}
