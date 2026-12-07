@@ -171,7 +171,7 @@
   };
   const recordHorizon=(item,day)=>{
     const selected=overviewMeta(item.id).horizon;
-    if(['now','soon','long','inbox'].includes(selected))return selected;
+    if(['now','soon','long'].includes(selected))return selected;
     return diffDays(recordDate(item),day)<=2?'now':'inbox';
   };
   const actionHorizon=(node,day)=>{
@@ -179,6 +179,14 @@
     if(['now','soon','long','inbox'].includes(selected))return selected;
     if(node.due&&node.due<=day)return 'now';
     return 'soon';
+  };
+  const actionHorizonSelect=(id,value)=>{
+    const selected=overviewMeta(id).horizon||'';
+    return '<select class="ov-meta-select" data-ov-field="horizon" data-ov-id="'+esc(id)+'" aria-label="Временной горизонт действия">'+
+      '<option value="" '+(!selected?'selected':'')+'>Авто</option>'+
+      '<option value="now" '+(selected==='now'?'selected':'')+'>Сейчас</option>'+
+      '<option value="soon" '+(selected==='soon'?'selected':'')+'>Ближайшие</option>'+
+      '<option value="long" '+(selected==='long'?'selected':'')+'>Перспектива</option></select>';
   };
   const priorityAttr=id=>'data-priority="'+overviewPriority(id)+'"';
   const prioritySelect=(id)=>{
@@ -235,7 +243,7 @@
       '<div class="ov-action-info">'+itemLink(node)+'<small class="'+(late?'ov-due':'')+'">'+esc(dueLabel)+(parent&&parent.type==='goal'?' · '+esc(parent.title):'')+'</small></div></div>'+
       '<div class="ov-action-checks"><button class="btn sm ghost" data-act="check" data-d="'+esc(day)+'" data-id="'+esc(node.id)+'" data-r="'+(result==='partial'?'':'partial')+'" title="Частично">½</button>'+
       '<button class="btn sm ghost" data-act="check" data-d="'+esc(day)+'" data-id="'+esc(node.id)+'" data-r="'+(result==='skip'?'':'skip')+'" title="Пропущено">–</button></div>'+
-      '<div class="ov-item-controls">'+horizonSelect(node.id,actionHorizon(node,day))+prioritySelect(node.id)+'</div></article>';
+      '<div class="ov-item-controls">'+actionHorizonSelect(node.id,actionHorizon(node,day))+prioritySelect(node.id)+'</div></article>';
   };
   const ovGoalCard=(goal,day)=>{
     const progress=Analytics.progress(goal.id);
