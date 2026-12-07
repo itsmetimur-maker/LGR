@@ -176,7 +176,7 @@
   };
   const actionHorizon=(node,day)=>{
     const selected=overviewMeta(node.id).horizon;
-    if(['now','soon','inbox'].includes(selected))return selected;
+    if(['now','soon','long','inbox'].includes(selected))return selected;
     if(node.due&&node.due<=day)return 'now';
     return 'soon';
   };
@@ -220,7 +220,7 @@
       '<div class="ov-action-info">'+itemLink(node)+'<small class="'+(late?'ov-due':'')+'">'+esc(dueLabel)+(parent&&parent.type==='goal'?' · '+esc(parent.title):'')+'</small></div></div>'+
       '<div class="ov-action-checks"><button class="btn sm ghost" data-act="check" data-d="'+esc(day)+'" data-id="'+esc(node.id)+'" data-r="'+(result==='partial'?'':'partial')+'" title="Частично">½</button>'+
       '<button class="btn sm ghost" data-act="check" data-d="'+esc(day)+'" data-id="'+esc(node.id)+'" data-r="'+(result==='skip'?'':'skip')+'" title="Пропущено">–</button></div>'+
-      '<div class="ov-item-controls">'+prioritySelect(node.id)+'</div></article>';
+      '<div class="ov-item-controls">'+horizonSelect(node.id,actionHorizon(node,day))+prioritySelect(node.id)+'</div></article>';
   };
   const ovGoalCard=(goal,day)=>{
     const progress=Analytics.progress(goal.id);
@@ -256,7 +256,7 @@
       const horizons={now:[],soon:[],long:[],inbox:[]};
       allRecords.forEach(item=>horizons[recordHorizon(item,day)].push(item));
       const actions=D.nodes('action').filter(n=>n.status==='active'&&!n.archived);
-      const actionGroups={now:[],soon:[],inbox:[]};
+      const actionGroups={now:[],soon:[],long:[],inbox:[]};
       actions.forEach(node=>actionGroups[actionHorizon(node,day)].push(node));
       Object.values(actionGroups).forEach(items=>items.sort(overviewSort));
       const goals=D.nodes('goal').filter(n=>!['done','dropped'].includes(n.status)).sort(overviewSort);
@@ -273,7 +273,8 @@
       const currentHtml=currentItems.slice(0,6).map(x=>x.kind==='record'?ovRecordCard(x.item,day):ovActionCard(x.item,day)).join('')||empty('Сейчас нет элементов с высокой актуальностью. Запишите мысль или переместите сюда важный элемент.');
       const upcomingHtml=[...actionGroups.soon.slice(0,5).map(n=>ovActionCard(n,day)),
         ...horizons.soon.slice(0,3).map(x=>ovRecordCard(x,day))].join('')||empty('Ближайших планов пока нет.');
-      const longIdeas=horizons.long.slice(0,2).map(x=>ovRecordCard(x,day)).join('');
+      const longIdeas=[...actionGroups.long.slice(0,2).map(n=>ovActionCard(n,day)),
+        ...horizons.long.slice(0,2).map(x=>ovRecordCard(x,day))].join('');
       const goalHtml=goals.slice(0,4).map(g=>ovGoalCard(g,day)).join('')||empty('Пока нет открытых целей.');
       const inboxHtml=horizons.inbox.slice(0,5).map(x=>ovRecordCard(x,day)).join('')||empty('Входящих мыслей нет.');
       const habitRows=plan.habits.slice(0,3).map(n=>plan.row(n)).join('');
