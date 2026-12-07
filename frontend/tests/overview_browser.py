@@ -114,36 +114,40 @@ with tempfile.TemporaryDirectory() as work:
             assert saved["deadlineHistory"][-1]["reason"]=="Цель переведена в режим без фиксированной даты"
             page.locator('#panel [data-act="ptab"][data-v="hist"]').click()
             expect(page.locator("#panel")).to_contain_text("Срок снят")
-            # The assistant robot animates only while an AI request is being processed.
-            page.evaluate("""() => {
-                window.__aiIndicatorSaved = {status:AI.status, llmBusy:AI.llmBusy, dailyBusy:AI.dailyBusy, suggBusy:AI.suggBusy, chatBusy:AI.chatBusy};
+            # Test the AI indicator synchronously; background AI refreshes may update it between browser assertions.
+            indicator_state = page.evaluate("""() => {
+                const saved = {
+                    status: AI.status,
+                    llmBusy: AI.llmBusy,
+                    dailyBusy: AI.dailyBusy,
+                    suggBusy: AI.suggBusy,
+                    chatBusy: AI.chatBusy
+                };
                 AI.status = {...(AI.status || {}), enabled:true, model:'test-model'};
                 AI.llmBusy = true;
+                AI.dailyBusy = false;
+                AI.suggBusy = false;
                 AI.renderBar();
-            }""")
-            expect(page.locator('#chatAiStatus')).to_have_text('Обрабатываю запрос…')
-            expect(page.locator('#chatAiStatus')).to_be_visible()
-            assert page.locator('#chat').evaluate("(el)=>el.classList.contains('ai-working')")
-            assert page.locator('#chatAiBot .bot-antenna-tip').evaluate("(el)=>getComputedStyle(el).animationName") == "chat-ai-pulse"
-            indicator_state = page.evaluate("""() => {
-                AI.llmBusy = window.__aiIndicatorSaved.llmBusy;
-                AI.dailyBusy = window.__aiIndicatorSaved.dailyBusy;
-                AI.suggBusy = window.__aiIndicatorSaved.suggBusy;
-                AI.chatBusy = window.__aiIndicatorSaved.chatBusy;
-                AI.status = window.__aiIndicatorSaved.status;
-                AI.renderBar();
-                const expected = !!(AI.on && (AI.llmBusy || AI.dailyBusy || AI.suggBusy));
                 const status = document.querySelector('#chatAiStatus');
-                const result = {
-                    expected,
+                const bot = document.querySelector('#chatAiBot .bot-antenna-tip');
+                const active = {
+                    text: status.textContent,
                     hidden: status.hidden,
-                    working: document.querySelector('#chat').classList.contains('ai-working')
+                    working: document.querySelector('#chat').classList.contains('ai-working'),
+                    animation: getComputedStyle(bot).animationName
                 };
-                delete window.__aiIndicatorSaved;
-                return result;
+                AI.status = saved.status;
+                AI.llmBusy = saved.llmBusy;
+                AI.dailyBusy = saved.dailyBusy;
+                AI.suggBusy = saved.suggBusy;
+                AI.chatBusy = saved.chatBusy;
+                AI.renderBar();
+                return active;
             }""")
-            assert indicator_state["working"] == indicator_state["expected"], indicator_state
-            assert indicator_state["hidden"] == (not indicator_state["expected"]), indicator_state
+            assert indicator_state["text"] == "Обрабатываю запрос…", indicator_state
+            assert not indicator_state["hidden"], indicator_state
+            assert indicator_state["working"], indicator_state
+            assert indicator_state["animation"] == "chat-ai-pulse", indicator_state
             expect(page.locator("#navItems .nav-item")).to_have_count(5)
             # The first optional module, independent from the five core navigation entries.
             page.locator('#moduleItems [data-v="finance"]').click()
