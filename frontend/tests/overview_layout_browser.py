@@ -208,9 +208,9 @@ with tempfile.TemporaryDirectory() as work:
                 assert page.locator(".ov-card-list").first.evaluate(
                     "el => getComputedStyle(el).overflowY === 'visible'"
                 ), (width, "card list should not create a nested vertical scroller")
-                assert page.locator(".ov-card").first.evaluate(
-                    "el => getComputedStyle(el).overflowY === 'visible'"
-                ), (width, "card should not create a nested vertical scroller")
+                assert page.locator(".ov-intentions-grid > .ov-card").evaluate_all(
+                    "els => els.every(el => getComputedStyle(el).overflowY === 'visible')"
+                ), (width, "intentions cards should not create nested vertical scrollers")
 
             assert not errors, errors
             browser.close()
