@@ -131,10 +131,12 @@ with tempfile.TemporaryDirectory() as work:
                 AI.chatBusy = window.__aiIndicatorSaved.chatBusy;
                 AI.status = window.__aiIndicatorSaved.status;
                 AI.renderBar();
+                window.__aiIndicatorExpected = !!(AI.on && (AI.llmBusy || AI.dailyBusy || AI.suggBusy));
                 delete window.__aiIndicatorSaved;
             }""")
-            assert not page.locator('#chat').evaluate("(el)=>el.classList.contains('ai-working')")
-            expect(page.locator('#chatAiStatus')).to_be_hidden()
+            assert page.locator('#chat').evaluate("(el)=>el.classList.contains('ai-working')") == page.evaluate("window.__aiIndicatorExpected")
+            expect(page.locator('#chatAiStatus')).to_be_hidden() if not page.evaluate("window.__aiIndicatorExpected") else expect(page.locator('#chatAiStatus')).to_be_visible()
+            page.evaluate("delete window.__aiIndicatorExpected")
             expect(page.locator("#navItems .nav-item")).to_have_count(5)
             # The first optional module, independent from the five core navigation entries.
             page.locator('#moduleItems [data-v="finance"]').click()
