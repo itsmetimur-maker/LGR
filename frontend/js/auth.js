@@ -41,10 +41,17 @@ const AuthGate = {
         headers.set('X-LGR-Session', this.token);
         options = {...init, headers};
       }
-      return original(input, options).then(response => {
-        if (isApi && this.enabled && response.status === 401 &&
-            !url.pathname.startsWith('/api/auth/')) {
-          this.forceLock();
+      return original(input, options).then(async response => {
+        if (isApi && response.status === 401 && !url.pathname.startsWith('/api/auth/')) {
+          // A different tab may have enabled protection without BroadcastChannel support.
+          if (!this.enabled) {
+            try {
+              const statusResponse = await this.nativeFetch('api/auth/status', {cache:'no-store'});
+              const status = statusResponse.ok ? await statusResponse.json() : null;
+              this.enabled = status?.enabled === true;
+            } catch(e) {}
+          }
+          if (this.enabled) this.forceLock();
         }
         return response;
       });
