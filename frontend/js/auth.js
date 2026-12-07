@@ -149,12 +149,19 @@ const AuthGate = {
     this.channel?.postMessage({type:'disabled'});
   },
 
-  async lock(){
+  lock(){
     if (!this.enabled || !this.token || this.locked) return;
-    try { await this.post('api/auth/lock', {}); } catch(e) {
-      // Локально закрываем интерфейс и в случае временного сбоя запроса.
-    }
-    this.forceLock();
+    const token = this.token;
+    // Lock the UI immediately; the request revokes every session server-side.
+    this.token = null;
+    this.locked = true;
+    this.showGate();
+    this.channel?.postMessage({type:'lock'});
+    this.nativeFetch('api/auth/lock', {
+      method:'POST',
+      headers:{'X-LGR-Session':token},
+      keepalive:true
+    }).catch(() => {});
   },
 
   forceLock(broadcast = true){
