@@ -1,7 +1,12 @@
 name: Life overview acceptance
 on:
   push:
-    branches: [feature/life-overview]
+    branches:
+      - feature/life-overview
+      - feat/goal-deadline-history-overview
+  pull_request:
+    branches:
+      - fix/single-computer-stable
   workflow_dispatch:
 permissions:
   contents: read
