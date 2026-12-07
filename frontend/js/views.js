@@ -486,8 +486,8 @@ const Views = {
       el.classList.remove('muted');
       if (!status.enabled) {
         el.innerHTML = '<p>Защита выключена. При включении пароль будет запрашиваться при каждой новой загрузке страницы и открытии новой вкладки.</p>' +
-          '<label class="fld"><span>Новый пароль (не менее 12 символов)</span><input id="authNewPassword" class="inp" type="password" minlength="12" maxlength="1024" autocomplete="new-password"></label>' +
-          '<label class="fld"><span>Повторите пароль</span><input id="authNewPasswordConfirm" class="inp" type="password" minlength="12" maxlength="1024" autocomplete="new-password"></label>' +
+          '<label class="fld"><span>Новый пароль (не менее 4 символов)</span><input id="authNewPassword" class="inp" type="password" minlength="4" maxlength="1024" autocomplete="new-password"></label>' +
+          '<label class="fld"><span>Повторите пароль</span><input id="authNewPasswordConfirm" class="inp" type="password" minlength="4" maxlength="1024" autocomplete="new-password"></label>' +
           '<button class="btn primary" data-act="authEnable">Включить пароль</button>';
       } else {
         el.innerHTML = '<p><span class="pill good">Защита включена</span> Пароль хранится локально на этом компьютере, отдельно от общей базы.</p>' +
@@ -497,8 +497,8 @@ const Views = {
           '<button class="btn danger" data-act="authDisable">Отключить пароль</button>' +
           '<details style="margin-top:12px"><summary class="small muted" style="cursor:pointer">Изменить пароль</summary>' +
           '<label class="fld" style="margin-top:10px"><span>Текущий пароль</span><input id="authChangeCurrent" class="inp" type="password" autocomplete="current-password"></label>' +
-          '<label class="fld"><span>Новый пароль (не менее 12 символов)</span><input id="authChangeNew" class="inp" type="password" minlength="12" maxlength="1024" autocomplete="new-password"></label>' +
-          '<label class="fld"><span>Повторите новый пароль</span><input id="authChangeConfirm" class="inp" type="password" minlength="12" maxlength="1024" autocomplete="new-password"></label>' +
+          '<label class="fld"><span>Новый пароль (не менее 4 символов)</span><input id="authChangeNew" class="inp" type="password" minlength="4" maxlength="1024" autocomplete="new-password"></label>' +
+          '<label class="fld"><span>Повторите новый пароль</span><input id="authChangeConfirm" class="inp" type="password" minlength="4" maxlength="1024" autocomplete="new-password"></label>' +
           '<button class="btn" data-act="authChange">Сохранить новый пароль</button></details>';
       }
       el.insertAdjacentHTML('beforeend', '<div class="section-title">Горячие клавиши</div><div class="small muted"><code>Ctrl+Shift+L</code> — блокировка · <code>Ctrl+Shift+U</code> — фокус на поле пароля при блокировке. Работают, пока активна вкладка LifeGraph.</div>');
