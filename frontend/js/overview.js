@@ -209,6 +209,20 @@
       '<span class="ov-linked-count">'+(nodes.length?nodes.length+' связей':'')+'</span>'+
       '<div class="ov-item-controls">'+horizonSelect(item.id,horizon)+prioritySelect(item.id)+'</div></div></article>';
   };
+  const ovDiscoveryCard=(item,day)=>{
+    const nodes=(item.nodeIds||[]).map(id=>D.node(id)).filter(Boolean);
+    const attr='data-id="'+esc(item.id)+'"', horizon=recordHorizon(item,day);
+    return '<article class="ov-intention-card ov-record-card ov-discovery-card">'+
+      '<div class="ov-intention-meta"><span>Открытие / инсайт</span><time>'+esc(dateLabel(item.date))+'</time></div>'+
+      '<button class="ov-intention-title" data-act="discoveryEdit" '+attr+' title="'+esc(item.text)+'">'+esc(short(item.text,190))+'</button>'+
+      (item.source?'<small class="ov-discovery-source">Источник: '+esc(short(item.source,100))+'</small>':'')+
+      (item.application?'<small class="ov-discovery-application">Применение: '+esc(short(item.application,120))+'</small>':'')+
+      '<div class="ov-intention-footer"><span class="ov-discovery-links">'+nodes.map(n=>'<button class="btn sm ghost" data-act="sel" data-id="'+esc(n.id)+'">'+esc(n.title)+'</button>').join('')+
+      '<button class="btn sm ghost" data-act="discoveryEdit" '+attr+'>Изменить / связать</button></span>'+
+      '<div class="ov-item-controls">'+horizonSelect(item.id,horizon)+prioritySelect(item.id)+'</div></div></article>';
+  };
+  const ovThoughtCard=(entry,day)=>entry.kind==='discovery'?ovDiscoveryCard(entry.item,day):ovRecordCard(entry.item,day);
+
   const ovActionCard=(node,day)=>{
     const late=node.due&&node.due<day;
     const dueLabel=!node.due?'Без срока':late?'Просрочено · '+fmtDate(node.due):node.due===day?'Сегодня':fmtDate(node.due);
@@ -252,9 +266,13 @@
     toolbar(){return '<div class="ov-toolbar">'+link('today','День подробнее')+link('tree','Цели и навыки')+link('metrics','Метрики')+link('journal','Журнал')+'</div>';},
     render(){
       const day=todayISO(), plan=dayPlanData(day), ts=tasks(day), done=ts.filter(x=>x.done).length;
-      const allRecords=[...(D.s.inbox||[])].sort(ovRecordSort);
+      const allThoughts=[
+        ...(D.s.inbox||[]).map(item=>({kind:'record',item})),
+        ...generalDiscoveries().map(item=>({kind:'discovery',item}))
+      ].sort((a,b)=>overviewPriority(b.item.id)-overviewPriority(a.item.id)||
+        recordDate(b.item).localeCompare(recordDate(a.item))||(b.item.t||0)-(a.item.t||0));
       const horizons={now:[],soon:[],long:[],inbox:[]};
-      allRecords.forEach(item=>horizons[recordHorizon(item,day)].push(item));
+      allThoughts.forEach(entry=>horizons[recordHorizon(entry.item,day)].push(entry));
       const actions=D.nodes('action').filter(n=>n.status==='active'&&!n.archived);
       const actionGroups={now:[],soon:[],long:[],inbox:[]};
       actions.forEach(node=>actionGroups[actionHorizon(node,day)].push(node));
@@ -262,7 +280,7 @@
       const goals=D.nodes('goal').filter(n=>!['done','dropped'].includes(n.status)).sort(overviewSort);
       const recent=events(day);
       const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(parseISO(day));
-      const currentItems=[...horizons.now.map(item=>({kind:'record',item})),...actionGroups.now.map(item=>({kind:'action',item}))];
+      const currentItems=[...horizons.now.map(entry=>({kind:entry.kind,item:entry.item})),...actionGroups.now.map(item=>({kind:'action',item}))];
       currentItems.sort((a,b)=>{
         const byPriority=overviewPriority(b.item.id)-overviewPriority(a.item.id);
         if(byPriority)return byPriority;
@@ -270,13 +288,13 @@
         const bDate=b.kind==='record'?recordDate(b.item):(b.item.due||day);
         return bDate.localeCompare(aDate)||(a.kind===b.kind?0:a.kind==='record'?-1:1);
       });
-      const currentHtml=currentItems.slice(0,6).map(x=>x.kind==='record'?ovRecordCard(x.item,day):ovActionCard(x.item,day)).join('')||empty('Сейчас нет элементов с высокой актуальностью. Запишите мысль или переместите сюда важный элемент.');
+      const currentHtml=currentItems.slice(0,6).map(x=>x.kind==='action'?ovActionCard(x.item,day):ovThoughtCard(x,day)).join('')||empty('Сейчас нет элементов с высокой актуальностью. Запишите мысль или переместите сюда важный элемент.');
       const upcomingHtml=[...actionGroups.soon.slice(0,5).map(n=>ovActionCard(n,day)),
-        ...horizons.soon.slice(0,3).map(x=>ovRecordCard(x,day))].join('')||empty('Ближайших планов пока нет.');
+        ...horizons.soon.slice(0,3).map(x=>ovThoughtCard(x,day))].join('')||empty('Ближайших планов пока нет.');
       const longIdeas=[...actionGroups.long.slice(0,2).map(n=>ovActionCard(n,day)),
-        ...horizons.long.slice(0,2).map(x=>ovRecordCard(x,day))].join('');
+        ...horizons.long.slice(0,2).map(x=>ovThoughtCard(x,day))].join('');
       const goalHtml=goals.slice(0,4).map(g=>ovGoalCard(g,day)).join('')||empty('Пока нет открытых целей.');
-      const inboxHtml=horizons.inbox.slice(0,5).map(x=>ovRecordCard(x,day)).join('')||empty('Входящих мыслей нет.');
+      const inboxHtml=horizons.inbox.slice(0,5).map(x=>ovThoughtCard(x,day)).join('')||empty('Входящих мыслей нет.');
       const habitRows=plan.habits.slice(0,3).map(n=>plan.row(n)).join('');
       const activitySummary=ts.length?'Выполнено '+done+' из '+ts.length+' запланированных отметок и действий.':'На сегодня нет запланированных отметок и действий.';
       return '<div class="ov-dashboard ov-dashboard-intentions">'+
