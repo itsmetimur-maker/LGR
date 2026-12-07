@@ -177,8 +177,8 @@
   const actionHorizon=(node,day)=>{
     const selected=overviewMeta(node.id).horizon;
     if(['now','soon','inbox'].includes(selected))return selected;
-    if(!node.due||node.due<=day)return 'now';
-    return node.due<=addDays(day,30)?'soon':'inbox';
+    if(node.due&&node.due<=day)return 'now';
+    return 'soon';
   };
   const prioritySelect=(id)=>{
     const value=overviewPriority(id);
