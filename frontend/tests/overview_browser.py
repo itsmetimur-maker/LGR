@@ -504,6 +504,8 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".lg-result")).to_contain_text("Личный вывод без ИИ")
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
             assert any(x["text"]=="Личный вывод без ИИ" for x in api("state")["discoveries"])
+            page.locator('#navItems [data-v="overview"]').click()
+            expect(page.locator('.ov-now-card .ov-discovery-card')).to_contain_text("Личный вывод без ИИ")
             page.reload()
             expect(page.locator(".lg-result")).to_contain_text("Личный вывод без ИИ")
             page.locator('#navItems [data-v="development"]').click()
