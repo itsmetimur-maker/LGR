@@ -220,3 +220,11 @@ const AuthGate = {
 };
 
 AuthGate.installFetch();
+
+// Browser back/forward cache must not restore an already-unlocked view.
+window.addEventListener('pagehide', event => {
+  if (event.persisted && AuthGate.enabled && AuthGate.token) AuthGate.lock();
+});
+window.addEventListener('pageshow', event => {
+  if (event.persisted && AuthGate.enabled) AuthGate.forceLock();
+});
