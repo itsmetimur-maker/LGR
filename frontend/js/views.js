@@ -67,17 +67,17 @@ function compactEditButton(act,attr){
 }
 function recordRow(x){
   const type=recordType(x.type), attr=`data-id="${esc(x.id)}"`;
-  return `<article class="entry personal-record compact-record" data-record-id="${esc(x.id)}">${recordGlyph(type)}<select class="inp sm record-category" data-ch="recordCategory" ${attr} aria-label="Категория записи" title="${esc(JOURNAL_TYPES[type])}">${recordOptions(type)}</select><button type="button" class="record-text" data-act="inboxEdit" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</button><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'inboxEdit',attr,'recordUnlink')}${compactEditButton('inboxEdit',attr)}</article>`;
+  return `<article class="entry personal-record compact-record" data-record-id="${esc(x.id)}">${recordGlyph(type)}<select class="inp sm record-category" data-ch="recordCategory" ${attr} aria-label="Категория записи" title="${esc(JOURNAL_TYPES[type])}">${recordOptions(type)}</select><span role="button" tabindex="0" class="record-text" data-act="inboxEdit" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</span><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'inboxEdit',attr,'recordUnlink')}${compactEditButton('inboxEdit',attr)}</article>`;
 }
 const recordsForDay=date=>(D.s.inbox||[]).filter(x=>recordDate(x)===date).sort((a,b)=>b.t-a.t||b.id.localeCompare(a.id));
 const recordDayList=date=>unifiedJournalFeed('', '', date, false);
 function legacyJournalRow(date,x){
   const attr=`data-d="${esc(date)}"`, type=recordType(x.type);
-  return `<article class="entry compact-record legacy-record">${recordGlyph(type)}<span class="record-category record-static-category" title="Прежняя запись дня · ${esc(JOURNAL_TYPES[type])}">${esc(JOURNAL_TYPES[type])}</span><button type="button" class="record-text" data-act="journalOpen" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</button><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'journalNodes',attr)}${compactEditButton('journalOpen',attr)}</article>`;
+  return `<article class="entry compact-record legacy-record">${recordGlyph(type)}<span class="record-category record-static-category" title="Прежняя запись дня · ${esc(JOURNAL_TYPES[type])}">${esc(JOURNAL_TYPES[type])}</span><span role="button" tabindex="0" class="record-text" data-act="journalOpen" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</span><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'journalNodes',attr)}${compactEditButton('journalOpen',attr)}</article>`;
 }
 function compactDiscoveryRow(x){
   const attr=`data-id="${esc(x.id)}"`;
-  return `<article class="entry compact-record discovery-record">${recordGlyph('discovery')}<span class="record-category record-static-category" title="Что сегодня узнал нового">Открытие</span><button type="button" class="record-text" data-act="discoveryEdit" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</button><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'discoveryEdit',attr)}${compactEditButton('discoveryEdit',attr)}</article>`;
+  return `<article class="entry compact-record discovery-record">${recordGlyph('discovery')}<span class="record-category record-static-category" title="Что сегодня узнал нового">Открытие</span><span role="button" tabindex="0" class="record-text" data-act="discoveryEdit" ${attr} title="${esc(x.text)}">${esc(recordPreview(x))}</span><time class="small muted record-time">${esc(recordTime(x))}</time>${compactRecordLinks(x,'discoveryEdit',attr)}${compactEditButton('discoveryEdit',attr)}</article>`;
 }
 function unifiedJournalFeed(q,filter,day=null,group=true){
   const list=[
