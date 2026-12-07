@@ -147,34 +147,161 @@
       </article>`;
     }).join('')}</div>`;
   }
+
+  // Display-only placement/priority for Overview. Kept in settings, separate from node.importance.
+  const overviewMeta=id=>(D.s.settings.overviewItems||{})[id]||{};
+  const overviewPriority=id=>{
+    const value=Number(overviewMeta(id).priority||0);
+    return Number.isInteger(value)&&value>=1&&value<=3?value:0;
+  };
+  const setOverviewMeta=(id,field,value)=>{
+    if(!id||!['horizon','priority'].includes(field))return;
+    Store.change('Изменена организация элемента на обзоре',s=>{
+      s.settings=s.settings||{};
+      s.settings.overviewItems=s.settings.overviewItems||{};
+      const all=s.settings.overviewItems, meta={...(all[id]||{})};
+      if(field==='priority'){
+        const n=Number(value);
+        if(Number.isInteger(n)&&n>=1&&n<=3)meta.priority=n;
+        else delete meta.priority;
+      }else if(['now','soon','long','inbox'].includes(value))meta.horizon=value;
+      else delete meta.horizon;
+      if(Object.keys(meta).length)all[id]=meta;else delete all[id];
+    },{kind:'overview'});
+  };
+  const recordHorizon=(item,day)=>{
+    const selected=overviewMeta(item.id).horizon;
+    if(['now','soon','long','inbox'].includes(selected))return selected;
+    return diffDays(recordDate(item),day)<=2?'now':'inbox';
+  };
+  const actionHorizon=(node,day)=>{
+    const selected=overviewMeta(node.id).horizon;
+    if(['now','soon','inbox'].includes(selected))return selected;
+    if(!node.due||node.due<=day)return 'now';
+    return node.due<=addDays(day,30)?'soon':'inbox';
+  };
+  const prioritySelect=(id)=>{
+    const value=overviewPriority(id);
+    return '<select class="ov-meta-select" data-ov-field="priority" data-ov-id="'+esc(id)+'" aria-label="Личный приоритет">'+
+      '<option value="" '+(!value?'selected':'')+'>Обычный</option>'+
+      '<option value="1" '+(value===1?'selected':'')+'>Низкий</option>'+
+      '<option value="2" '+(value===2?'selected':'')+'>Повышенный</option>'+
+      '<option value="3" '+(value===3?'selected':'')+'>Высокий</option></select>';
+  };
+  const horizonSelect=(id,value)=>{
+    return '<select class="ov-meta-select" data-ov-field="horizon" data-ov-id="'+esc(id)+'" aria-label="Временной горизонт">'+
+      '<option value="" '+(!overviewMeta(id).horizon?'selected':'')+'>Авто</option>'+
+      '<option value="now" '+(value==='now'?'selected':'')+'>Сейчас</option>'+
+      '<option value="soon" '+(value==='soon'?'selected':'')+'>Ближайшие</option>'+
+      '<option value="long" '+(value==='long'?'selected':'')+'>Перспектива</option>'+
+      '<option value="inbox" '+(value==='inbox'?'selected':'')+'>Входящие</option></select>';
+  };
+  const ovRecordCard=(item,day)=>{
+    const type=recordType(item.type), horizon=recordHorizon(item,day);
+    const nodes=(item.nodeIds||[]).map(id=>D.node(id)).filter(Boolean);
+    const attr='data-id="'+esc(item.id)+'"';
+    const linked=typeof compactRecordLinks==='function'?compactRecordLinks(item,'inboxEdit',attr,'recordUnlink'):'';
+    return '<article class="ov-intention-card ov-record-card">'+
+      '<div class="ov-intention-meta"><span>'+esc(JOURNAL_TYPES[type]||'запись')+'</span><time>'+esc(dateLabel(recordDate(item)))+'</time></div>'+
+      '<button class="ov-intention-title" data-act="inboxEdit" '+attr+' title="'+esc(item.text)+'">'+esc(short(item.text,190))+'</button>'+
+      '<div class="ov-intention-footer">'+linked+
+      '<span class="ov-linked-count">'+(nodes.length?nodes.length+' связей':'')+'</span>'+
+      '<div class="ov-item-controls">'+horizonSelect(item.id,horizon)+prioritySelect(item.id)+'</div></div></article>';
+  };
+  const ovActionCard=(node,day)=>{
+    const late=node.due&&node.due<day;
+    const dueLabel=!node.due?'Без срока':late?'Просрочено · '+fmtDate(node.due):node.due===day?'Сегодня':fmtDate(node.due);
+    const checked=D.check(day,node.id)?.result==='done'||node.doneDate===day;
+    const parent=D.parent(node.id);
+    return '<article class="ov-intention-card ov-action-card">'+
+      '<div class="ov-action-main"><button class="tick '+(checked?'done':'')+'" data-act="check" data-d="'+esc(day)+'" data-id="'+esc(node.id)+'" data-r="'+(checked?'':'done')+'" title="Отметить выполненным">'+(checked?'✓':'')+'</button>'+
+      '<div class="ov-action-info">'+itemLink(node)+'<small class="'+(late?'ov-due':'')+'">'+esc(dueLabel)+(parent&&parent.type==='goal'?' · '+esc(parent.title):'')+'</small></div></div>'+
+      '<div class="ov-item-controls">'+prioritySelect(node.id)+'</div></article>';
+  };
+  const ovGoalCard=(goal,day)=>{
+    const progress=Analytics.progress(goal.id);
+    const state=goal.status==='paused'?' · на паузе':goal.status==='idea'?' · идея':'';
+    return '<article class="ov-goal-item"><div class="ov-goal-title-row">'+itemLink(goal)+
+      '<span class="ov-goal-status">'+esc(state)+'</span></div>'+
+      '<div class="ov-goal-deadline">'+goalDeadlineHtml(goal,day)+'</div>'+
+      '<div class="ov-goal-progress">'+(progress?
+        '<span class="bar" title="'+pct(progress.value)+'"><i style="width:'+Math.round((progress.value||0)*100)+'%;background:'+D.color(goal.id)+'"></i></span><span class="small muted">'+pct(progress.value)+'</span>':
+        '<span class="small muted">Прогресс не рассчитывается</span>')+
+      prioritySelect(goal.id)+'</div></article>';
+  };
+  const overviewSort=(a,b)=>
+    overviewPriority(b.id)-overviewPriority(a.id)||
+    (a.due||a.deadline||'9999-12-31').localeCompare(b.due||b.deadline||'9999-12-31')||
+    a.title.localeCompare(b.title,'ru');
+  const ovRecordSort=(a,b)=>overviewPriority(b.id)-overviewPriority(a.id)||
+    recordDate(b).localeCompare(recordDate(a))||(b.t||0)-(a.t||0);
+  const ovEvent=(item)=>{
+    const act=item.kind==='journal'?'journalOpen':item.kind==='discovery'?'discoveryEdit':
+      item.kind==='record'?'inboxEdit':['change','deadline'].includes(item.kind)?'overviewHistory':'sel';
+    const attr=item.kind==='journal'?'data-d="'+esc(item.id)+'"':'data-id="'+esc(item.id)+'"';
+    const kind=({journal:'Журнал',discovery:'Открытие',record:'Запись',change:'Изменение',deadline:'Срок изменён',done:'Выполнено'})[item.kind]||'Событие';
+    return '<div class="ov-event"><time>'+esc(dateLabel(item.date))+'</time><div><span class="ov-eyebrow">'+kind+'</span>'+
+      '<button class="ov-text" data-act="'+act+'" '+attr+' title="'+esc(item.title)+'">'+esc(short(item.title,100))+'</button></div></div>';
+  };
   Views.overview={
     title:'Обзор',
-    toolbar(){return `<div class="ov-toolbar">${link('today','День подробнее')}${link('tree','Цели и навыки')}${link('metrics','Метрики')}${link('journal','Журнал')}</div>`;},
+    toolbar(){return '<div class="ov-toolbar">'+link('today','День подробнее')+link('tree','Цели и навыки')+link('metrics','Метрики')+link('journal','Журнал')+'</div>';},
     render(){
-      const day=todayISO(), ts=tasks(day), done=ts.filter(x=>x.done).length;
-      const overdue=ts.filter(x=>!x.done&&x.n.type==='action'&&x.n.due&&x.n.due<day);
-      const goals=D.nodes('goal').filter(n=>!['done','dropped'].includes(n.status)).sort(priority);
+      const day=todayISO(), plan=dayPlanData(day), ts=tasks(day), done=ts.filter(x=>x.done).length;
+      const allRecords=[...(D.s.inbox||[])].sort(ovRecordSort);
+      const horizons={now:[],soon:[],long:[],inbox:[]};
+      allRecords.forEach(item=>horizons[recordHorizon(item,day)].push(item));
+      const actions=D.nodes('action').filter(n=>n.status==='active'&&!n.archived);
+      const actionGroups={now:[],soon:[],inbox:[]};
+      actions.forEach(node=>actionGroups[actionHorizon(node,day)].push(node));
+      Object.values(actionGroups).forEach(items=>items.sort(overviewSort));
+      const goals=D.nodes('goal').filter(n=>!['done','dropped'].includes(n.status)).sort(overviewSort);
       const recent=events(day);
       const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(parseISO(day));
-      const summary=overdue.length?`Есть просроченные действия: ${overdue.length}.`:
-        ts.length?`Выполнено ${done} из ${ts.length} запланированных отметок и действий.`:
-        'На сегодня нет запланированных действий и привычек.';
-      const goalLate=goals.filter(g=>g.deadline&&g.deadline<day);
-      return `<div class="ov-dashboard">
-        <header class="ov-hero"><div><h2 class="ov-date">${esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\s*г\.?$/,''))}</h2><p>Общая картина · главное сейчас. ${esc(summary)}${goalLate.length?` Срок прошёл у ${goalLate.length} незавершённых целей.`:''}</p></div><div class="ov-hero-side"><button class="btn sm" id="overviewQuick">Быстрая запись</button><br>${Store.memoryOnly?'Тестовый режим':Store.server?'Локальная база':'Хранилище браузера'}<br>${link('analytics','Анализ периода')}</div></header>
-        <div class="ov-layout"><div class="ov-col ov-left">
-        ${journalDayCard(day,'ov-card ov-day-detail')}
-        </div><div class="ov-col ov-right">
-        <section class="ov-card ov-events"><div class="ov-head"><h3 data-lg-icon="events">Ключевые события</h3>${link('journal','Журнал')}</div>
-          <div class="ov-caption">Последние записи и зафиксированные изменения · 30 дней</div>
-          <div class="ov-timeline">${recent.slice(0,2).map(x=>`<div class="ov-event"><time>${esc(dateLabel(x.date))}</time><i></i><div><span class="ov-eyebrow">${({journal:'Журнал',discovery:'Открытие',record:'Запись',change:'Изменение',deadline:'Срок изменён',done:'Выполнено'})[x.kind]}</span><button class="ov-text" data-act="${x.kind==='journal'?'journalOpen':x.kind==='discovery'?'discoveryEdit':x.kind==='record'?'inboxEdit':['change','deadline'].includes(x.kind)?'overviewHistory':'sel'}" ${x.kind==='journal'?`data-d="${esc(x.id)}"`:`data-id="${esc(x.id)}"`} title="${esc(x.title)}">${esc(short(x.title,110))}</button></div></div>`).join('')||empty('Пока нет записей за этот период.')}</div></section>
-        <section class="ov-card ov-goals-card"><div class="ov-head"><h3 data-lg-icon="goal">Цели <span class="sub">${goals.length} открытых</span></h3>${link('tree','Все цели')}</div>${goalsHtml(goals.slice(0,3),day)}${goals.length>3?`<div class="ov-list-more">Ещё ${goals.length-3} целей — полный список по ссылке выше</div>`:''}</section>
-        <section class="ov-card ov-map-card"><div class="ov-head"><h3 data-lg-icon="map">Карта жизни</h3><span class="ov-life-links">${link('settings','Настроить')}${link('graph','Открыть граф')}</span></div>${mapHtml(day)}</section>
-        </div></div></div>`;
+      const currentItems=[...horizons.now.map(item=>({kind:'record',item})),...actionGroups.now.map(item=>({kind:'action',item}))];
+      currentItems.sort((a,b)=>overviewPriority(b.item.id)-overviewPriority(a.item.id)||
+        (a.kind==='record'?-1:1));
+      const currentHtml=currentItems.slice(0,6).map(x=>x.kind==='record'?ovRecordCard(x.item,day):ovActionCard(x.item,day)).join('')||empty('Сейчас нет элементов с высокой актуальностью. Запишите мысль или переместите сюда важный элемент.');
+      const upcomingHtml=[...actionGroups.soon.slice(0,5).map(n=>ovActionCard(n,day)),
+        ...horizons.soon.slice(0,3).map(x=>ovRecordCard(x,day))].join('')||empty('Ближайших планов пока нет.');
+      const longIdeas=horizons.long.slice(0,2).map(x=>ovRecordCard(x,day)).join('');
+      const goalHtml=goals.slice(0,4).map(g=>ovGoalCard(g,day)).join('')||empty('Пока нет открытых целей.');
+      const inboxHtml=horizons.inbox.slice(0,5).map(x=>ovRecordCard(x,day)).join('')||empty('Входящих мыслей нет.');
+      const habitRows=plan.habits.slice(0,3).map(n=>plan.row(n)).join('');
+      const activitySummary=ts.length?'Выполнено '+done+' из '+ts.length+' запланированных отметок и действий.':'На сегодня нет запланированных отметок и действий.';
+      return '<div class="ov-dashboard ov-dashboard-intentions">'+
+        '<header class="ov-hero"><div><h2 class="ov-date">'+esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\s*г\.?$/,''))+'</h2>'+
+        '<p>Мысли, планы и цели — в одном месте. '+esc(activitySummary)+'</p></div>'+
+        '<div class="ov-hero-side">'+(Store.memoryOnly?'Тестовый режим':Store.server?'Локальная база':'Хранилище браузера')+'<br>'+link('analytics','Анализ периода')+'</div></header>'+
+        '<div class="ov-capture-row">'+
+          '<section class="ov-card ov-quick-entry"><div class="ov-head"><h3 data-lg-icon="journal">Быстрый ввод записи</h3></div>'+RecordComposer.html(day)+'</section>'+
+          '<section class="ov-card ov-rocket-panel"><div class="ov-head"><h3 data-lg-icon="action">Быстрое действие</h3></div>'+
+            '<div class="ov-rocket-content">'+dayCreateButton(day)+'<div><b>Создать действие</b><small>Shift + щелчок мышью — создать список действий</small></div></div></section>'+
+        '</div>'+
+        '<div class="ov-intentions-grid">'+
+          '<section class="ov-card ov-now-card"><div class="ov-head"><h3 data-lg-icon="quick">Сейчас</h3><span class="ov-count">'+currentItems.length+' элементов</span></div>'+
+            '<div class="ov-card-list">'+currentHtml+'</div></section>'+
+          '<section class="ov-card ov-upcoming-card"><div class="ov-head"><h3 data-lg-icon="today">Ближайшие планы</h3><span class="ov-count">'+(actionGroups.soon.length+horizons.soon.length)+' элементов</span></div>'+
+            '<div class="ov-card-list">'+upcomingHtml+'</div>'+
+            (habitRows?'<div class="ov-habit-block"><div class="ov-subhead">Привычки сегодня · '+plan.habits.length+'</div>'+habitRows+'</div>':'')+
+            '<div class="ov-card-link">'+link('today','Подробный план дня')+'</div></section>'+
+          '<section class="ov-card ov-long-card"><div class="ov-head"><h3 data-lg-icon="goal">Долгосрочные цели</h3><span class="ov-count">'+goals.length+' целей</span></div>'+
+            '<div class="ov-card-list">'+(longIdeas?'<div class="ov-subhead">Идеи на перспективу</div>'+longIdeas:'')+goalHtml+'</div>'+
+            '<div class="ov-card-link">'+link('tree','Все цели')+'</div></section>'+
+          '<section class="ov-card ov-inbox-card"><div class="ov-head"><h3 data-lg-icon="inbox">Входящие мысли</h3><span class="ov-count">'+horizons.inbox.length+' записей</span></div>'+
+            '<div class="ov-card-list">'+inboxHtml+'</div><div class="ov-card-link">'+link('knowledge','Все записи')+'</div></section>'+
+          '<section class="ov-card ov-events-card"><div class="ov-head"><h3 data-lg-icon="events">Последние события</h3><span class="ov-count">30 дней</span></div>'+
+            '<div class="ov-card-list ov-event-list">'+(recent.slice(0,3).map(ovEvent).join('')||empty('Пока нет событий.'))+'</div>'+
+            '<div class="ov-card-link">'+link('journal','Журнал')+'</div></section>'+
+          '<section class="ov-card ov-state-card"><div class="ov-head"><h3 data-lg-icon="map">Состояние сфер</h3><span class="ov-life-links">'+link('settings','Настроить')+link('graph','Граф')+'</span></div>'+
+            '<div class="ov-card-list ov-state-list">'+dailyIndicatorHtml(day)+mapHtml(day)+'</div></section>'+
+        '</div></div>';
     },
     after(){
       RecordComposer.bind();
-      const quick=$('#overviewQuick');if(quick)quick.onclick=()=>$('#journalBox')?.focus();
+      $$('#view [data-ov-field]').forEach(el=>{
+        el.onchange=()=>setOverviewMeta(el.dataset.ovId,el.dataset.ovField,el.value);
+      });
     }
   };
   Views.knowledge={
