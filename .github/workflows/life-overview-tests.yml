@@ -4,9 +4,11 @@ on:
     branches:
       - feature/life-overview
       - feat/goal-deadline-history-overview
+      - feature/overview-intentions-dashboard
   pull_request:
     branches:
       - fix/single-computer-stable
+      - fix/overview-no-unneeded-scroll
   workflow_dispatch:
 permissions:
   contents: read
