@@ -6,7 +6,26 @@ const AuthGate = {
   token: null,
   enabled: false,
   locked: false,
+  channel: null,
   nativeFetch: window.fetch.bind(window),
+
+  initChannel(){
+    if (this.channel || typeof BroadcastChannel === 'undefined') return;
+    this.channel = new BroadcastChannel('lifegraph-auth-control');
+    this.channel.addEventListener('message', event => {
+      const type = event.data?.type;
+      if (type === 'enable' || type === 'lock') {
+        this.enabled = true;
+        this.forceLock(false);
+      } else if (type === 'disabled') {
+        this.enabled = false;
+        this.token = null;
+        this.locked = false;
+        this.hideGate();
+        if (typeof App !== 'undefined' && !App.started) App.start();
+      }
+    });
+  },
 
   installFetch(){
     const original = this.nativeFetch;
@@ -33,6 +52,7 @@ const AuthGate = {
   },
 
   async bootstrap(){
+    this.initChannel();
     if (location.protocol === 'file:') return true;
     try {
       const response = await this.nativeFetch('api/auth/status', {cache:'no-store'});
@@ -102,6 +122,7 @@ const AuthGate = {
     this.token = result.token;
     this.enabled = true;
     this.locked = false;
+    this.channel?.postMessage({type:'enable'});
   },
 
   async changePassword(currentPassword, password, confirmation){
@@ -110,6 +131,7 @@ const AuthGate = {
     });
     this.token = result.token;
     this.enabled = true;
+    this.channel?.postMessage({type:'lock'});
   },
 
   async disable(password){
@@ -117,6 +139,7 @@ const AuthGate = {
     this.token = null;
     this.enabled = false;
     this.locked = false;
+    this.channel?.postMessage({type:'disabled'});
   },
 
   async lock(){
@@ -127,11 +150,12 @@ const AuthGate = {
     this.forceLock();
   },
 
-  forceLock(){
+  forceLock(broadcast = true){
     if (!this.enabled) return;
     this.token = null;
     this.locked = true;
     this.showGate();
+    if (broadcast) this.channel?.postMessage({type:'lock'});
   },
 
   showGate(){
