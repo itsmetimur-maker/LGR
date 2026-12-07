@@ -591,7 +591,7 @@ const Act = {
   knowledgeMode: d=>{if(!['inbox','discoveries'].includes(d.v))return;Views.knowledge.mode=d.v;Views.knowledge.q='';App.renderView();},
   overviewCheck: d=>Ops.setCheck(todayISO(),d.id,d.r||null),
   overviewPlan: ()=>{App.day=todayISO();UI.planDay();},
-  dayCreateNode: d=>UI.createDialog({type:'action',due:d.due||App.day}),
+  dayCreateNode: (d, t, e)=>e?.shiftKey?UI.planDay(d.due||App.day):UI.createDialog({type:'action',due:d.due||App.day}),
   overviewHistory: d=>{App.select(d.id);App.panelTab='hist';App.renderPanel();},
   view: d => App.setView(d.v), sel: d => App.select(d.id), selEdge: d => App.selectEdge(d.id), ptab: d => { App.panelTab = d.v; App.renderPanel(); },
   new: d => UI.createDialog({type: d.type || 'goal', parent: App.sel?.kind === 'node' && ['goal','sphere'].includes(D.node(App.sel.id)?.type) && d.type !== 'sphere' && d.type !== 'metric' ? App.sel.id : null, due: d.due}),
