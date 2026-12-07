@@ -403,7 +403,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#inboxEditSave').click()
             expect(page.locator(".ov-inbox-card .ov-record-card").filter(has_text="Свободная мысль")).to_contain_text("Работа")
             note_id=next(x["id"] for x in api("state")["inbox"] if x["text"]=="Свободная мысль <не разметка>")
-            note_card=page.locator(".ov-now-card .ov-record-card").filter(has_text="Свободная мысль")
+            note_card=page.locator(".ov-inbox-card .ov-record-card").filter(has_text="Свободная мысль")
             note_card.locator('select[data-ov-field="horizon"]').select_option("long")
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
             expect(page.locator(".ov-long-card .ov-record-card")).to_contain_text("Свободная мысль")
