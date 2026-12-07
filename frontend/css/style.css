@@ -658,7 +658,7 @@ html[data-ui-font-size="17"] #nav,html[data-ui-font-size="18"] #nav{overflow-y:a
 /* Raster extracted from the reference silhouette; transparent PNG, readable in both themes. */
 .day-create-rocket .day-rocket-raster{display:block;width:30.4px;height:30.4px;object-fit:contain;pointer-events:none;flex:none}
 .embedded-day-plan .day-create-rocket .day-rocket-raster{width:28.5px;height:28.5px}
-html[data-theme=dark] .day-rocket-raster{filter:invert(.72)}
+.day-create-rocket .day-rocket-raster{filter:drop-shadow(0 0 1px rgba(0,0,0,.65))}
 
 /* Bundled modules / finance. Shared theme tokens, no extra color palette. */
 #moduleItems{border-top:1px solid var(--border);margin-top:12px;padding-top:8px}
