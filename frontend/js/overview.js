@@ -189,12 +189,13 @@
       '<option value="3" '+(value===3?'selected':'')+'>Высокий</option></select>';
   };
   const horizonSelect=(id,value)=>{
+    const selected=overviewMeta(id).horizon||'';
     return '<select class="ov-meta-select" data-ov-field="horizon" data-ov-id="'+esc(id)+'" aria-label="Временной горизонт">'+
-      '<option value="" '+(!overviewMeta(id).horizon?'selected':'')+'>Авто</option>'+
-      '<option value="now" '+(value==='now'?'selected':'')+'>Сейчас</option>'+
-      '<option value="soon" '+(value==='soon'?'selected':'')+'>Ближайшие</option>'+
-      '<option value="long" '+(value==='long'?'selected':'')+'>Перспектива</option>'+
-      '<option value="inbox" '+(value==='inbox'?'selected':'')+'>Входящие</option></select>';
+      '<option value="" '+(!selected?'selected':'')+'>Авто</option>'+
+      '<option value="now" '+(selected==='now'?'selected':'')+'>Сейчас</option>'+
+      '<option value="soon" '+(selected==='soon'?'selected':'')+'>Ближайшие</option>'+
+      '<option value="long" '+(selected==='long'?'selected':'')+'>Перспектива</option>'+
+      '<option value="inbox" '+(selected==='inbox'?'selected':'')+'>Входящие</option></select>';
   };
   const ovRecordCard=(item,day)=>{
     const type=recordType(item.type), horizon=recordHorizon(item,day);
@@ -259,8 +260,13 @@
       const recent=events(day);
       const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(parseISO(day));
       const currentItems=[...horizons.now.map(item=>({kind:'record',item})),...actionGroups.now.map(item=>({kind:'action',item}))];
-      currentItems.sort((a,b)=>overviewPriority(b.item.id)-overviewPriority(a.item.id)||
-        (a.kind==='record'?-1:1));
+      currentItems.sort((a,b)=>{
+        const byPriority=overviewPriority(b.item.id)-overviewPriority(a.item.id);
+        if(byPriority)return byPriority;
+        const aDate=a.kind==='record'?recordDate(a.item):(a.item.due||day);
+        const bDate=b.kind==='record'?recordDate(b.item):(b.item.due||day);
+        return bDate.localeCompare(aDate)||(a.kind===b.kind?0:a.kind==='record'?-1:1);
+      });
       const currentHtml=currentItems.slice(0,6).map(x=>x.kind==='record'?ovRecordCard(x.item,day):ovActionCard(x.item,day)).join('')||empty('Сейчас нет элементов с высокой актуальностью. Запишите мысль или переместите сюда важный элемент.');
       const upcomingHtml=[...actionGroups.soon.slice(0,5).map(n=>ovActionCard(n,day)),
         ...horizons.soon.slice(0,3).map(x=>ovRecordCard(x,day))].join('')||empty('Ближайших планов пока нет.');
