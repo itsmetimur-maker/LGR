@@ -37,6 +37,12 @@ with tempfile.TemporaryDirectory() as work:
             {"id":"sphere","type":"sphere","title":"Работа"},
             {"id":"task","type":"action","title":"Проверить проект","status":"active","due":today},
             {"id":"goal","type":"goal","title":"Развитие проекта","status":"active","deadline":today},
+            {"id":"idea-goal","type":"goal","title":"Цель-идея","status":"idea"},
+            {"id":"paused-goal","type":"goal","title":"Цель на паузе","status":"paused","deadline":yesterday},
+            {"id":"future-goal","type":"goal","title":"Цель в будущем","status":"active","deadline":(datetime.date.today()+datetime.timedelta(days=1)).isoformat()},
+            {"id":"done-goal","type":"goal","title":"Достигнутая цель","status":"done"},
+            {"id":"dropped-goal","type":"goal","title":"Отменённая цель","status":"dropped"},
+            {"id":"archived-goal","type":"goal","title":"Архивная цель","status":"active","archived":True},
             {"id":"prod","type":"metric","title":"Продуктивность","kind":"scale","unit":"балл"},
             {"id":"health","type":"metric","title":"Самочувствие","kind":"scale","unit":"балл"}
         ]},"edges":{"upsert":[{"id":"e","source":"goal","target":"sphere","type":"part","weight":1}]},
@@ -54,6 +60,60 @@ with tempfile.TemporaryDirectory() as work:
             page.goto(URL)
             expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
             page.wait_for_function("() => !AI.checking", timeout=10000)
+            # Open goal list: active, idea and paused goals are visible; closed and archived are not.
+            goals_card=page.locator(".ov-goals-card")
+            expect(goals_card).to_contain_text("Развитие проекта")
+            expect(goals_card).to_contain_text("Цель-идея")
+            expect(goals_card).to_contain_text("Цель на паузе")
+            expect(goals_card).to_contain_text("Цель в будущем")
+            expect(goals_card).to_contain_text("Срок сегодня")
+            expect(goals_card).to_contain_text("Просрочена на 1 дн.")
+            expect(goals_card).to_contain_text("Срок не задан")
+            expect(goals_card).not_to_contain_text("Достигнутая цель")
+            expect(goals_card).not_to_contain_text("Отменённая цель")
+            expect(goals_card).not_to_contain_text("Архивная цель")
+
+            # A deadline change without a reason is rejected and leaves the goal unchanged.
+            goal_row=goals_card.locator(".ov-goal-row").filter(has_text="Развитие проекта")
+            goal_row.locator('[data-act="sel"]').click()
+            deadline=page.locator('#panel input[data-k="deadline"]')
+            expect(deadline).to_have_value(today)
+            deadline.fill((datetime.date.today()+datetime.timedelta(days=1)).isoformat())
+            deadline.dispatch_event("change")
+            expect(deadline).to_have_value(today)
+            assert next(n for n in api("state")["nodes"] if n["id"]=="goal").get("deadline")==today
+
+            # With a reason, moving and removing a deadline must be saved to history.
+            reason=page.locator("#goalDeadlineReason")
+            reason.fill("Пересмотрел реальный объём работ")
+            tomorrow=(datetime.date.today()+datetime.timedelta(days=1)).isoformat()
+            deadline.fill(tomorrow)
+            with page.expect_response(lambda r:r.url.endswith("/api/sync") and r.request.method=="POST") as sync_result:
+                deadline.dispatch_event("change")
+            assert sync_result.value.status==200, sync_result.value.text()
+            saved=next(n for n in api("state")["nodes"] if n["id"]=="goal")
+            assert saved["deadline"]==tomorrow
+            assert len(saved["deadlineHistory"])==1
+            assert saved["deadlineHistory"][0]["from"]==today and saved["deadlineHistory"][0]["to"]==tomorrow
+            assert saved["deadlineHistory"][0]["reason"]=="Пересмотрел реальный объём работ"
+            page.locator('#panel [data-act="ptab"][data-v="hist"]').click()
+            expect(page.locator("#panel")).to_contain_text("Срок перенесён")
+            expect(page.locator("#panel")).to_contain_text("Пересмотрел реальный объём работ")
+
+            page.locator('#panel [data-act="ptab"][data-v="props"]').click()
+            reason=page.locator("#goalDeadlineReason")
+            reason.fill("Цель переведена в режим без фиксированной даты")
+            deadline=page.locator('#panel input[data-k="deadline"]')
+            deadline.fill("")
+            with page.expect_response(lambda r:r.url.endswith("/api/sync") and r.request.method=="POST") as sync_result:
+                deadline.dispatch_event("change")
+            assert sync_result.value.status==200, sync_result.value.text()
+            saved=next(n for n in api("state")["nodes"] if n["id"]=="goal")
+            assert saved.get("deadline") in (None,"")
+            assert len(saved["deadlineHistory"])==2 and saved["deadlineHistory"][-1]["to"] is None
+            assert saved["deadlineHistory"][-1]["reason"]=="Цель переведена в режим без фиксированной даты"
+            page.locator('#panel [data-act="ptab"][data-v="hist"]').click()
+            expect(page.locator("#panel")).to_contain_text("Срок снят")
             # The assistant robot animates only while an AI request is being processed.
             page.evaluate("""() => {
                 window.__aiIndicatorSaved = {status:AI.status, llmBusy:AI.llmBusy};
