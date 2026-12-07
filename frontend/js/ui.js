@@ -677,7 +677,7 @@ const Act = {
     const confirmation = $('#authNewPasswordConfirm')?.value || '';
     try {
       await AuthGate.enable(password, confirmation);
-      toast('Защита паролем включена', null, true);
+      toast('Защита паролем включена');
       App.renderView();
     } catch(e) { toast(e.message, 'bad'); }
   },
@@ -686,7 +686,7 @@ const Act = {
     if (!await UI.confirm('Отключить запрос пароля при загрузке LifeGraph?', 'Отключить защиту')) return;
     try {
       await AuthGate.disable(password);
-      toast('Защита паролем отключена', null, true);
+      toast('Защита паролем отключена');
       App.renderView();
     } catch(e) { toast(e.message, 'bad'); }
   },
@@ -696,7 +696,7 @@ const Act = {
     const confirmation = $('#authChangeConfirm')?.value || '';
     try {
       await AuthGate.changePassword(current, password, confirmation);
-      toast('Пароль изменён', null, true);
+      toast('Пароль изменён');
       App.renderView();
     } catch(e) { toast(e.message, 'bad'); }
   },
