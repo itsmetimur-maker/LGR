@@ -656,7 +656,7 @@ html[data-ui-font-size="17"] #nav,html[data-ui-font-size="18"] #nav{overflow-y:a
 @media(max-width:900px){#globalSearchWrap{flex:1 1 140px}#globalSearchResults{right:auto;left:0;max-width:calc(100vw - 110px)}}
 
 /* Raster extracted from the reference silhouette; transparent PNG, readable in both themes. */
-.day-create-rocket .day-rocket-raster{display:block;width:30.4px;height:30.4px;object-fit:contain;pointer-events:none;flex:none}
+.day-create-rocket .day-rocket-raster{display:block;width:30.4px;height:30.4px;object-fit:contain;pointer-events:none;flex:none;color:var(--accent)}
 .embedded-day-plan .day-create-rocket .day-rocket-raster{width:28.5px;height:28.5px}
 .day-create-rocket .day-rocket-raster{filter:none}
 
