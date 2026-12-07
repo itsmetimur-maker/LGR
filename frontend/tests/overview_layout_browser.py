@@ -166,6 +166,14 @@ with tempfile.TemporaryDirectory() as work:
             expect(error_event.locator(".ov-event-kind")).to_have_text("Ошибка")
             expect(error_event.locator(".ov-event-title")).to_have_attribute("data-act", "inboxEdit")
             expect(error_event.locator(".ov-event-date")).to_have_attribute("datetime", today)
+            error_card = page.locator(".ov-inbox-card .ov-record-card").filter(
+                has_text="Тестовая запись с типом ошибки"
+            )
+            expect(error_card.locator(".ov-record-open")).to_have_count(1)
+            expect(error_card.locator("select, button:not(.ov-record-open), a, [data-ov-field]")).to_have_count(0)
+            error_card.locator(".ov-record-open").click()
+            expect(page.locator("#inboxEditText")).to_have_value("Тестовая запись с типом ошибки")
+            page.locator("#modal [data-close]").click()
             select_control = page.locator(".ov-now-card .ov-action-card .ov-meta-select").first
             expect(select_control).to_have_css("appearance", "none")
             assert select_control.evaluate("el => getComputedStyle(el).borderRadius") == "8px"
