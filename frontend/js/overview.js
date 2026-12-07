@@ -172,7 +172,8 @@
   const recordHorizon=(item,day)=>{
     const selected=overviewMeta(item.id).horizon;
     if(['now','soon','long'].includes(selected))return selected;
-    return diffDays(recordDate(item),day)<=2?'now':'inbox';
+    // A date alone does not establish relevance or intent: unclassified thoughts stay in Inbox.
+    return 'inbox';
   };
   const actionHorizon=(node,day)=>{
     const selected=overviewMeta(node.id).horizon;
