@@ -324,7 +324,7 @@ with tempfile.TemporaryDirectory() as work:
             listed=[n for n in api("state")["nodes"] if n["title"].startswith("Действие из списка")]
             assert len(listed)==2 and all(n["type"]=="action" and n["due"]==today for n in listed), listed
             # A user can move an action to a different display horizon without changing its due date.
-            listed_card=page.locator('.ov-upcoming-card .ov-action-card').filter(has_text="Действие из списка 1")
+            listed_card=page.locator('.ov-now-card .ov-action-card').filter(has_text="Действие из списка 1")
             listed_card.locator('select[data-ov-field="horizon"]').select_option("long")
             expect(page.locator('.ov-long-card .ov-action-card')).to_contain_text("Действие из списка 1")
             listed_id=listed[0]["id"]
