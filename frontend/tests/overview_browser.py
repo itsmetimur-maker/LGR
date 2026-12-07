@@ -245,6 +245,17 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#finOperations')).to_contain_text("В периоде")
             expect(page.locator('#finOperations')).not_to_contain_text("После периода")
             page.locator('#view [data-fin="clear-period"]').click()
+            # Date-filter fixtures are temporary; remove them so they do not
+            # alter the ledger balances and operation counts checked below.
+            period_ids={"period_before","period_inside","period_after"}
+            for item in api("modules/finance")["operations"]:
+                if item["id"] in period_ids:
+                    deleted=api("modules/finance/operations",{
+                        "id":item["id"],"revision":item["revision"],"delete":True,
+                    })
+            assert not period_ids.intersection(
+                x["id"] for x in api("modules/finance")["operations"]
+            )
             operation_state=api("modules/finance")["operations"]
             operation_state=next(x for x in operation_state if x["note"]=="Финансовая проверка")
             assert operation_state["amount"]==2510
