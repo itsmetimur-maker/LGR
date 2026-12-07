@@ -24,6 +24,12 @@
     for(const x of D.s.inbox||[])add(recordDate(x),x.text,'record',x.id,x.t);
     for(const n of D.nodes()){
       for(const h of n.semanticHistory||[]) add(h.date,`${n.title}: ${h.after}`,'change',n.id,h.t);
+      for(const h of n.deadlineHistory||[]) {
+        const date=h.changedOn||(h.changedAt?iso(new Date(h.changedAt)):'');
+        const from=h.from?fmtDateY(h.from):'не установлен';
+        const to=h.to?fmtDateY(h.to):'снят';
+        add(date,`${n.title}: срок ${from} → ${to}`,'deadline',n.id,h.changedAt||0);
+      }
       if(n.type==='action'&&n.doneDate)add(n.doneDate,n.title,'done',n.id,D.check(n.doneDate,n.id)?.t||0);
     }
     return out.sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t||a.title.localeCompare(b.title,'ru'));
@@ -121,13 +127,31 @@
     return `<div class="ov-indicator" data-indicator="${spec.key}">${header}<div class="ov-indicator-reading"><strong>${esc(display)}</strong><small>${esc(unit)}</small></div>${graph||'<div class="ov-indicator-no-plot">Нет данных за 7 дней</div>'}<small class="ov-indicator-caption">${hasToday?'Сегодня':latest?'Нет отметки сегодня · '+esc(fmtDate(latest[0]))+': '+esc(latest[1]):'Нет отметки сегодня'}${m.title!==spec.title?' · '+esc(m.title):''}</small></div>`;
   }
   const dailyIndicatorHtml=day=>`<div class="ov-daily-indicators" aria-label="Продуктивность и здоровье">${dailyIndicators.map(spec=>dailyIndicator(spec,day)).join('')}</div>`;
+  function goalDeadlineHtml(goal,day){
+    if(!goal.deadline)return '<span class="ov-goal-deadline no-date">Срок не задан</span>';
+    if(goal.deadline<day)return `<span class="ov-goal-deadline late">Просрочена на ${diffDays(goal.deadline,day)} дн. · ${esc(fmtDateY(goal.deadline))}</span>`;
+    if(goal.deadline===day)return '<span class="ov-goal-deadline today">Срок сегодня</span>';
+    return `<span class="ov-goal-deadline future">Срок: ${esc(fmtDateY(goal.deadline))}</span>`;
+  }
+  function goalsHtml(goals,day){
+    if(!goals.length)return empty('Пока нет открытых целей.');
+    return `<div class="ov-goal-list">${goals.map(g=>{
+      const p=Analytics.progress(g.id);
+      const state=g.status==='paused'?'<span class="ov-goal-state paused">На паузе</span>':g.status==='idea'?'<span class="ov-goal-state idea">Идея</span>':'';
+      return `<article class="ov-goal-row">
+        <div class="ov-goal-head">${itemLink(g)}${state}</div>
+        <div class="ov-goal-meta">${goalDeadlineHtml(g,day)}</div>
+        <div class="ov-goal-progress">${p?`<span class="bar" title="${pct(p.value)}"><i style="width:${Math.round((p.value||0)*100)}%;background:${D.color(g.id)}"></i></span><span class="small muted">${pct(p.value)}</span>`:'<span class="small muted">Прогресс не рассчитывается</span>'}</div>
+      </article>`;
+    }).join('')}</div>`;
+  }
   Views.overview={
     title:'Обзор',
     toolbar(){return `<div class="ov-toolbar">${link('today','День подробнее')}${link('tree','Цели и навыки')}${link('metrics','Метрики')}${link('journal','Журнал')}</div>`;},
     render(){
       const day=todayISO(), ts=tasks(day), done=ts.filter(x=>x.done).length;
       const overdue=ts.filter(x=>!x.done&&x.n.type==='action'&&x.n.due&&x.n.due<day);
-      const goals=D.nodes('goal').filter(n=>n.status==='active');
+      const goals=D.nodes('goal').filter(n=>!['done','dropped'].includes(n.status)).sort(priority);
       const recent=events(day);
       const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(parseISO(day));
       const summary=overdue.length?`Есть просроченные действия: ${overdue.length}.`:
@@ -135,13 +159,14 @@
         'На сегодня нет запланированных действий и привычек.';
       const goalLate=goals.filter(g=>g.deadline&&g.deadline<day);
       return `<div class="ov-dashboard">
-        <header class="ov-hero"><div><h2 class="ov-date">${esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\s*г\.?$/,''))}</h2><p>Общая картина · главное сейчас. ${esc(summary)}${goalLate.length?` Срок прошёл у ${goalLate.length} активных целей.`:''}</p></div><div class="ov-hero-side"><button class="btn sm" id="overviewQuick">Быстрая запись</button><br>${Store.memoryOnly?'Тестовый режим':Store.server?'Локальная база':'Хранилище браузера'}<br>${link('analytics','Анализ периода')}</div></header>
+        <header class="ov-hero"><div><h2 class="ov-date">${esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\s*г\.?$/,''))}</h2><p>Общая картина · главное сейчас. ${esc(summary)}${goalLate.length?` Срок прошёл у ${goalLate.length} незавершённых целей.`:''}</p></div><div class="ov-hero-side"><button class="btn sm" id="overviewQuick">Быстрая запись</button><br>${Store.memoryOnly?'Тестовый режим':Store.server?'Локальная база':'Хранилище браузера'}<br>${link('analytics','Анализ периода')}</div></header>
         <div class="ov-layout"><div class="ov-col ov-left">
         ${journalDayCard(day,'ov-card ov-day-detail')}
         </div><div class="ov-col ov-right">
         <section class="ov-card ov-events"><div class="ov-head"><h3 data-lg-icon="events">Ключевые события</h3>${link('journal','Журнал')}</div>
           <div class="ov-caption">Последние записи и зафиксированные изменения · 30 дней</div>
-          <div class="ov-timeline">${recent.slice(0,4).map(x=>`<div class="ov-event"><time>${esc(dateLabel(x.date))}</time><i></i><div><span class="ov-eyebrow">${({journal:'Журнал',discovery:'Открытие',record:'Запись',change:'Изменение',done:'Выполнено'})[x.kind]}</span><button class="ov-text" data-act="${x.kind==='journal'?'journalOpen':x.kind==='discovery'?'discoveryEdit':x.kind==='record'?'inboxEdit':x.kind==='change'?'overviewHistory':'sel'}" ${x.kind==='journal'?`data-d="${esc(x.id)}"`:`data-id="${esc(x.id)}"`} title="${esc(x.title)}">${esc(short(x.title,110))}</button></div></div>`).join('')||empty('Пока нет записей за этот период.')}</div></section>
+          <div class="ov-timeline">${recent.slice(0,4).map(x=>`<div class="ov-event"><time>${esc(dateLabel(x.date))}</time><i></i><div><span class="ov-eyebrow">${({journal:'Журнал',discovery:'Открытие',record:'Запись',change:'Изменение',deadline:'Срок изменён',done:'Выполнено'})[x.kind]}</span><button class="ov-text" data-act="${x.kind==='journal'?'journalOpen':x.kind==='discovery'?'discoveryEdit':x.kind==='record'?'inboxEdit':['change','deadline'].includes(x.kind)?'overviewHistory':'sel'}" ${x.kind==='journal'?`data-d="${esc(x.id)}"`:`data-id="${esc(x.id)}"`} title="${esc(x.title)}">${esc(short(x.title,110))}</button></div></div>`).join('')||empty('Пока нет записей за этот период.')}</div></section>
+        <section class="ov-card ov-goals-card"><div class="ov-head"><h3 data-lg-icon="goal">Цели <span class="sub">${goals.length} открытых</span></h3>${link('tree','Все цели')}</div>${goalsHtml(goals,day)}</section>
         <section class="ov-card ov-map-card"><div class="ov-head"><h3 data-lg-icon="map">Карта жизни</h3><span class="ov-life-links">${link('settings','Настроить')}${link('graph','Открыть граф')}</span></div>${mapHtml(day)}</section>
         </div></div></div>`;
     },
