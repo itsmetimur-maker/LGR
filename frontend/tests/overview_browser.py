@@ -122,21 +122,28 @@ with tempfile.TemporaryDirectory() as work:
                 AI.renderBar();
             }""")
             expect(page.locator('#chatAiStatus')).to_have_text('Обрабатываю запрос…')
+            expect(page.locator('#chatAiStatus')).to_be_visible()
             assert page.locator('#chat').evaluate("(el)=>el.classList.contains('ai-working')")
             assert page.locator('#chatAiBot .bot-antenna-tip').evaluate("(el)=>getComputedStyle(el).animationName") == "chat-ai-pulse"
-            page.evaluate("""() => {
+            indicator_state = page.evaluate("""() => {
                 AI.llmBusy = window.__aiIndicatorSaved.llmBusy;
                 AI.dailyBusy = window.__aiIndicatorSaved.dailyBusy;
                 AI.suggBusy = window.__aiIndicatorSaved.suggBusy;
                 AI.chatBusy = window.__aiIndicatorSaved.chatBusy;
                 AI.status = window.__aiIndicatorSaved.status;
                 AI.renderBar();
-                window.__aiIndicatorExpected = !!(AI.on && (AI.llmBusy || AI.dailyBusy || AI.suggBusy));
+                const expected = !!(AI.on && (AI.llmBusy || AI.dailyBusy || AI.suggBusy));
+                const status = document.querySelector('#chatAiStatus');
+                const result = {
+                    expected,
+                    hidden: status.hidden,
+                    working: document.querySelector('#chat').classList.contains('ai-working')
+                };
                 delete window.__aiIndicatorSaved;
+                return result;
             }""")
-            assert page.locator('#chat').evaluate("(el)=>el.classList.contains('ai-working')") == page.evaluate("window.__aiIndicatorExpected")
-            expect(page.locator('#chatAiStatus')).to_be_hidden() if not page.evaluate("window.__aiIndicatorExpected") else expect(page.locator('#chatAiStatus')).to_be_visible()
-            page.evaluate("delete window.__aiIndicatorExpected")
+            assert indicator_state["working"] == indicator_state["expected"], indicator_state
+            assert indicator_state["hidden"] == (not indicator_state["expected"]), indicator_state
             expect(page.locator("#navItems .nav-item")).to_have_count(5)
             # The first optional module, independent from the five core navigation entries.
             page.locator('#moduleItems [data-v="finance"]').click()
