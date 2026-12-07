@@ -271,7 +271,33 @@ const Ops = {
   },
   updateNode(id, patch, label){
     const n = D.node(id); if (!n) return;
-    Store.change(label || `Изменён узел «${n.title}»`, s => { const x = s.nodes.find(q => q.id === id); Object.assign(x, patch, {updated: Date.now()}); }, {ids:[id], kind: 'node'});
+    const changes = {...patch};
+    if (n.type === 'goal' && Object.hasOwn(changes, 'deadline')) {
+      const requested = changes.deadline === '' ? null : changes.deadline;
+      const oldDeadline = n.deadline || null;
+      const reason = typeof changes.deadlineReason === 'string' ? changes.deadlineReason.trim().slice(0, 4000) : '';
+      delete changes.deadlineReason;
+      if (requested !== null && (typeof requested !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(requested) || iso(parseISO(requested)) !== requested)) {
+        toast('Укажите корректную дату срока', 'bad');
+        return;
+      }
+      if (requested !== oldDeadline) {
+        const changedAt = Date.now();
+        const historyEntry = {id:uid('dlh'), changedAt, changedOn:todayISO(), from:oldDeadline, to:requested};
+        if (reason) historyEntry.reason = reason;
+        const historyLabel = oldDeadline
+          ? (requested ? `Перенесён срок цели «${n.title}»` : `Снят срок цели «${n.title}»`)
+          : `Установлен срок цели «${n.title}»`;
+        Store.change(label || historyLabel, s => {
+          const x = s.nodes.find(q => q.id === id);
+          Object.assign(x, changes, {deadline:requested, updated:changedAt});
+          x.deadlineHistory = [...(x.deadlineHistory || []), historyEntry];
+        }, {ids:[id], kind:'node'});
+        return;
+      }
+      if (!Object.keys(changes).length) return;
+    }
+    Store.change(label || `Изменён узел «${n.title}»`, s => { const x = s.nodes.find(q => q.id === id); Object.assign(x, changes, {updated: Date.now()}); }, {ids:[id], kind: 'node'});
   },
   recordSemanticChange(id, {date, after, reason='', journalDate=''}){
     const n = D.node(id);
