@@ -116,7 +116,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator("#panel")).to_contain_text("Срок снят")
             # The assistant robot animates only while an AI request is being processed.
             page.evaluate("""() => {
-                window.__aiIndicatorSaved = {status:AI.status, llmBusy:AI.llmBusy};
+                window.__aiIndicatorSaved = {status:AI.status, llmBusy:AI.llmBusy, dailyBusy:AI.dailyBusy, suggBusy:AI.suggBusy, chatBusy:AI.chatBusy};
                 AI.status = {...(AI.status || {}), enabled:true, model:'test-model'};
                 AI.llmBusy = true;
                 AI.renderBar();
@@ -125,7 +125,10 @@ with tempfile.TemporaryDirectory() as work:
             assert page.locator('#chat').evaluate("(el)=>el.classList.contains('ai-working')")
             assert page.locator('#chatAiBot .bot-antenna-tip').evaluate("(el)=>getComputedStyle(el).animationName") == "chat-ai-pulse"
             page.evaluate("""() => {
-                AI.llmBusy = false;
+                AI.llmBusy = window.__aiIndicatorSaved.llmBusy;
+                AI.dailyBusy = window.__aiIndicatorSaved.dailyBusy;
+                AI.suggBusy = window.__aiIndicatorSaved.suggBusy;
+                AI.chatBusy = window.__aiIndicatorSaved.chatBusy;
                 AI.status = window.__aiIndicatorSaved.status;
                 AI.renderBar();
                 delete window.__aiIndicatorSaved;
