@@ -1078,3 +1078,14 @@ a.auto-link{overflow-wrap:anywhere;text-decoration:underline;text-underline-offs
 
 .ov-action-checks{display:flex;align-items:center;gap:2px;flex:none}
 .ov-action-checks .btn{min-width:24px;padding:2px 5px}
+
+.ov-intention-card[data-priority="2"] .ov-intention-title,
+.ov-intention-card[data-priority="2"] .ov-action-info>.ov-text{font-weight:700}
+.ov-intention-card[data-priority="3"]{padding-top:10px;padding-bottom:10px}
+.ov-intention-card[data-priority="3"] .ov-intention-title,
+.ov-intention-card[data-priority="3"] .ov-action-info>.ov-text{font-size:1.04em;font-weight:750}
+.ov-goal-item[data-priority="2"] .ov-goal-title-row>.ov-text{font-weight:700}
+.ov-goal-item[data-priority="3"]{padding-top:9px;padding-bottom:9px}
+.ov-goal-item[data-priority="3"] .ov-goal-title-row>.ov-text{font-weight:750;font-size:1.02em}
+.ov-discovery-source,.ov-discovery-application{display:block;color:var(--muted);font-size:.73rem;line-height:1.25}
+.ov-discovery-links{display:flex;gap:4px;flex-wrap:wrap;min-width:0}
