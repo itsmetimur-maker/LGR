@@ -825,3 +825,136 @@ a.auto-link{overflow-wrap:anywhere;text-decoration:underline;text-underline-offs
   #app.overview-active .ov-goals-card>.ov-goal-list,
   #app.overview-active .ov-map-card>.ov-life-grid{overflow:visible}
 }
+
+
+/* Overview refinement: fit summary cards without nested scrollbars. */
+#app.overview-active .ov-events>.ov-timeline,
+#app.overview-active .ov-goals-card>.ov-goal-list,
+#app.overview-active .ov-map-card>.ov-life-grid{
+  min-height:0;
+  overflow:visible;
+  scrollbar-width:none;
+}
+#app.overview-active .ov-events>.ov-timeline{
+  display:flex;
+  flex:1 1 auto;
+  flex-direction:column;
+  gap:1px;
+  margin-top:3px;
+}
+#app.overview-active .ov-event{
+  grid-template-columns:54px 7px minmax(0,1fr);
+  gap:5px;
+  padding:2px 0;
+}
+#app.overview-active .ov-event time{font-size:.68rem;line-height:1.2}
+#app.overview-active .ov-event .ov-eyebrow{
+  display:inline;
+  margin-right:4px;
+  font-size:.68rem;
+  line-height:1.15;
+}
+#app.overview-active .ov-event .ov-text{
+  display:inline;
+  font-size:.78rem;
+  line-height:1.2;
+}
+#app.overview-active .ov-events .ov-caption{
+  margin-top:2px;
+  font-size:.7rem;
+  line-height:1.15;
+}
+#app.overview-active .ov-goal-row{padding:3px 0}
+#app.overview-active .ov-goal-head{gap:5px}
+#app.overview-active .ov-goal-head>.ov-text{
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:1;
+  overflow:hidden;
+  font-size:.82rem;
+  line-height:1.15;
+}
+#app.overview-active .ov-goal-state{font-size:.66rem;padding:1px 4px}
+#app.overview-active .ov-goal-meta{margin-top:1px;min-height:0}
+#app.overview-active .ov-goal-deadline{font-size:.68rem;line-height:1.1}
+#app.overview-active .ov-goal-progress{margin-top:2px;gap:5px}
+#app.overview-active .ov-goal-progress>.small{font-size:.66rem}
+#app.overview-active .ov-list-more{
+  flex:none;
+  padding-top:2px;
+  color:var(--muted);
+  font-size:.68rem;
+  line-height:1.15;
+}
+#app.overview-active .ov-life-grid{
+  flex:1 1 auto;
+  grid-auto-rows:minmax(0,1fr);
+  align-content:stretch;
+  gap:5px;
+}
+#app.overview-active .ov-life-card{
+  min-height:0;
+  overflow:hidden;
+  padding:5px 7px;
+  gap:2px;
+}
+#app.overview-active .ov-life-priority .ov-life-head>.ov-text{font-size:.86rem}
+#app.overview-active .ov-life-priority .ov-life-spark{height:19px}
+#app.overview-active .ov-life-priority .ov-life-progress{margin-top:2px}
+#app.overview-active .ov-life-card:not(.ov-life-priority) .ov-life-head{gap:5px}
+#app.overview-active .ov-life-card:not(.ov-life-priority) .ov-life-head>.ov-text{
+  font-size:.82rem;
+  line-height:1.15;
+}
+#app.overview-active .ov-life-card:not(.ov-life-priority) .ov-life-icon{
+  flex-basis:18px;
+  width:18px;
+  height:18px;
+}
+#app.overview-active .ov-life-card:not(.ov-life-priority) .ov-life-glyph{
+  width:18px;
+  height:18px;
+}
+#app.overview-active .ov-life-card:not(.ov-life-priority) .ov-life-spark{display:none}
+#app.overview-active .ov-life-card:not(.ov-life-priority) .ov-life-metrics{gap:4px}
+#app.overview-active .ov-life-card:not(.ov-life-priority) .ov-life-metric strong{
+  font-size:1.08rem;
+  line-height:1.05;
+}
+#app.overview-active .ov-life-card:not(.ov-life-priority) .ov-life-next{
+  flex-direction:row;
+  flex-wrap:wrap;
+  align-items:baseline;
+  gap:4px;
+}
+#app.overview-active .ov-life-card:not(.ov-life-priority) .ov-life-next>.ov-text,
+#app.overview-active .ov-life-card:not(.ov-life-priority) .ov-life-note{
+  font-size:.74rem;
+  line-height:1.15;
+}
+#app.overview-active .ov-life-card:not(.ov-life-priority) small{
+  font-size:.66rem;
+  line-height:1.15;
+}
+#app.overview-active .ov-life-note{
+  -webkit-line-clamp:1;
+  line-clamp:1;
+  line-height:1.15;
+  max-height:1.2em;
+}
+#app.overview-active .ov-life-more{
+  grid-column:1/-1;
+  align-self:center;
+  text-align:center;
+  font-size:.68rem;
+  line-height:1.15;
+  color:var(--muted);
+}
+#app.overview-active .ov-life-more a{color:var(--ov-accent)}
+@media(min-width:901px) and (max-height:780px){
+  #app.overview-active .ov-events .ov-caption{font-size:.66rem}
+  #app.overview-active .ov-event .ov-text{font-size:.72rem}
+  #app.overview-active .ov-goal-row{padding:2px 0}
+  #app.overview-active .ov-life-grid{gap:3px}
+  #app.overview-active .ov-life-card{padding:4px 5px}
+}
