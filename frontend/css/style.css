@@ -734,7 +734,4 @@ a.auto-link{overflow-wrap:anywhere;text-decoration:underline;text-underline-offs
 .compact-record>.record-expand[open]{flex:0 0 calc(100% - 24px);order:10;margin-left:24px}
 .compact-record>.record-expand>summary{color:var(--muted);cursor:pointer}
 .compact-record>.record-expand>summary:hover{color:var(--accent)}
-.compact-record .record-expand-open{display:none}
-.compact-record .record-expand[open] .record-expand-closed{display:none}
-.compact-record .record-expand[open] .record-expand-open{display:inline}
 .compact-record .record-expanded-text{min-width:0;max-width:100%;margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;color:var(--text)}
