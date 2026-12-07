@@ -46,6 +46,13 @@ def test_setup_rejects_short_or_mismatched_password(tmp_path):
     assert auth.enabled is False
 
 
+def test_four_character_password_is_accepted(tmp_path):
+    auth = make_auth(tmp_path)
+    token = auth.setup("1234", "1234")
+    assert auth.enabled is True
+    assert auth.is_authenticated(token) is True
+
+
 def test_login_lock_and_unlock_sessions(tmp_path):
     auth = make_auth(tmp_path)
     auth.setup(PASSWORD, PASSWORD)
