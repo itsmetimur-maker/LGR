@@ -327,7 +327,7 @@ with tempfile.TemporaryDirectory() as work:
             listed_card=page.locator('.ov-now-card .ov-action-card').filter(has_text="Действие из списка 1")
             listed_card.locator('select[data-ov-field="horizon"]').select_option("long")
             expect(page.locator('.ov-long-card .ov-action-card')).to_contain_text("Действие из списка 1")
-            listed_id=listed[0]["id"]
+            listed_id=listed_card.locator('[data-act="sel"]').get_attribute("data-id")
             assert api("state")["settings"]["overviewItems"][listed_id]["horizon"]=="long"
             expect(page.locator(".ov-events")).to_contain_text("Запись для обзора")
             expect(detail.locator('[data-lg-icon="metrics"]')).to_have_count(0)
