@@ -216,38 +216,31 @@
       '<option value="2" '+(value===2?'selected':'')+'>Повышенный</option>'+
       '<option value="3" '+(value===3?'selected':'')+'>Высокий</option></select>';
   };
-  const horizonSelect=(id,value)=>{
-    const selected=overviewMeta(id).horizon||'';
-    return '<select class="ov-meta-select" data-ov-field="horizon" data-ov-id="'+esc(id)+'" aria-label="Временной горизонт">'+
-      '<option value="" '+(!selected?'selected':'')+'>Авто</option>'+
-      '<option value="now" '+(selected==='now'?'selected':'')+'>Сейчас</option>'+
-      '<option value="soon" '+(selected==='soon'?'selected':'')+'>Ближайшие</option>'+
-      '<option value="long" '+(selected==='long'?'selected':'')+'>Перспектива</option>'+
-      '<option value="inbox" '+(selected==='inbox'?'selected':'')+'>Входящие</option></select>';
-  };
   const ovRecordCard=(item,day)=>{
-    const type=recordType(item.type), horizon=recordHorizon(item,day);
+    const type=recordType(item.type);
     const nodes=(item.nodeIds||[]).map(id=>D.node(id)).filter(Boolean);
     const attr='data-id="'+esc(item.id)+'"';
-    const linked=typeof compactRecordLinks==='function'?compactRecordLinks(item,'inboxEdit',attr,'recordUnlink'):'';
-    return '<article class="ov-intention-card ov-record-card" '+priorityAttr(item.id)+' >'+
-      '<div class="ov-intention-meta"><span>'+esc(JOURNAL_TYPES[type]||'запись')+'</span><time>'+esc(dateLabel(recordDate(item)))+'</time></div>'+
-      '<button class="ov-intention-title" data-act="inboxEdit" '+attr+' title="'+esc(item.text)+'">'+esc(short(item.text,190))+'</button>'+
-      '<div class="ov-intention-footer">'+linked+
-      '<span class="ov-linked-count">'+(nodes.length?nodes.length+' связей':'')+'</span>'+
-      '<div class="ov-item-controls">'+horizonSelect(item.id,horizon)+prioritySelect(item.id)+'</div></div></article>';
+    const linked=nodes.length
+      ? '<span class="ov-record-related"><span class="ov-record-related-label">Связано</span><span class="ov-record-related-names">'+nodes.map(n=>esc(n.title)).join(' · ')+'</span></span>'
+      : '';
+    return '<article class="ov-intention-card ov-record-card">'+
+      '<button type="button" class="ov-record-open" data-act="inboxEdit" '+attr+' title="'+esc(item.text)+'">'+
+      '<span class="ov-intention-meta"><span>'+esc(JOURNAL_TYPES[type]||'запись')+'</span><time>'+esc(dateLabel(recordDate(item)))+'</time></span>'+
+      '<span class="ov-record-text">'+esc(short(item.text,190))+'</span>'+linked+'</button></article>';
   };
   const ovDiscoveryCard=(item,day)=>{
     const nodes=(item.nodeIds||[]).map(id=>D.node(id)).filter(Boolean);
-    const attr='data-id="'+esc(item.id)+'"', horizon=recordHorizon(item,day);
-    return '<article class="ov-intention-card ov-record-card ov-discovery-card" '+priorityAttr(item.id)+' >'+
-      '<div class="ov-intention-meta"><span>Открытие / инсайт</span><time>'+esc(dateLabel(item.date))+'</time></div>'+
-      '<button class="ov-intention-title" data-act="discoveryEdit" '+attr+' title="'+esc(item.text)+'">'+esc(short(item.text,190))+'</button>'+
-      (item.source?'<small class="ov-discovery-source">Источник: '+esc(short(item.source,100))+'</small>':'')+
-      (item.application?'<small class="ov-discovery-application">Применение: '+esc(short(item.application,120))+'</small>':'')+
-      '<div class="ov-intention-footer"><span class="ov-discovery-links">'+nodes.map(n=>'<button class="btn sm ghost" data-act="sel" data-id="'+esc(n.id)+'">'+esc(n.title)+'</button>').join('')+
-      '<button class="btn sm ghost" data-act="discoveryEdit" '+attr+'>Изменить / связать</button></span>'+
-      '<div class="ov-item-controls">'+horizonSelect(item.id,horizon)+prioritySelect(item.id)+'</div></div></article>';
+    const attr='data-id="'+esc(item.id)+'"';
+    const linked=nodes.length
+      ? '<span class="ov-record-related"><span class="ov-record-related-label">Связано</span><span class="ov-record-related-names">'+nodes.map(n=>esc(n.title)).join(' · ')+'</span></span>'
+      : '';
+    return '<article class="ov-intention-card ov-record-card ov-discovery-card">'+
+      '<button type="button" class="ov-record-open" data-act="discoveryEdit" '+attr+' title="'+esc(item.text)+'">'+
+      '<span class="ov-intention-meta"><span>Открытие / инсайт</span><time>'+esc(dateLabel(item.date))+'</time></span>'+
+      '<span class="ov-record-text">'+esc(short(item.text,190))+'</span>'+
+      (item.source?'<span class="ov-record-detail">Источник: '+esc(short(item.source,100))+'</span>':'')+
+      (item.application?'<span class="ov-record-detail">Применение: '+esc(short(item.application,120))+'</span>':'')+
+      linked+'</button></article>';
   };
   const ovThoughtCard=(entry,day)=>entry.kind==='discovery'?ovDiscoveryCard(entry.item,day):ovRecordCard(entry.item,day);
 
