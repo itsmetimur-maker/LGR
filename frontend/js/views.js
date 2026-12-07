@@ -59,7 +59,7 @@ const recordPreview=x=>String(x.text||'').replace(/\s+/g,' ').trim();
 function recordExpandControl(text){
   const value=String(text||'');
   if(value.length<=60)return '';
-  return `<details class="record-expand"><summary title="Развернуть или свернуть запись" aria-label="Развернуть или свернуть запись"></summary><div class="record-expanded-text">${esc(value)}</div></details>`;
+  return `<details class="record-expand"><summary title="Развернуть или свернуть запись" aria-label="Развернуть или свернуть запись"></summary></details><div class="record-expanded-text">${esc(value)}</div>`;
 }
 const recordTime=x=>x.t?fmtTime(x.t):'—';
 function compactRecordLinks(x,editAct,attr,unlinkAct=''){
