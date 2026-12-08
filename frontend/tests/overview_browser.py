@@ -174,7 +174,7 @@ with tempfile.TemporaryDirectory() as work:
             operation_state=api("modules/finance")["operations"]
             operation_state=next(x for x in operation_state if x["note"]=="Финансовая проверка")
             assert operation_state["amount"]==2510
-            # Three earlier test expenses are now included in the chronological balance.
+            print("DEBUG finance operation state:", repr(operation_state), flush=True)
             assert operation_state["balance_after"]==67515
             assert operation_state["node_id"]=="goal"
             page.locator('[data-fin="reconcile"]').click()
