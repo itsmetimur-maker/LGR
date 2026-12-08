@@ -437,6 +437,9 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
             assert api("state")["inbox"][0]["text"]=="Свободная мысль <не разметка>"
             note_card=page.locator(".ov-inbox-card .ov-record-card").filter(has_text="Свободная мысль")
+            record_font=note_card.locator(".ov-record-text").evaluate("el => parseFloat(getComputedStyle(el).fontSize)")
+            root_font=page.locator("html").evaluate("el => parseFloat(getComputedStyle(el).fontSize)")
+            assert record_font >= root_font - 0.1, (record_font,root_font)
             note_card.locator(".ov-record-open").click()
             expect(page.locator("#inboxEditText")).to_have_value("Свободная мысль <не разметка>")
             page.locator('#recordNodeOptions input[value="sphere"]').check()
