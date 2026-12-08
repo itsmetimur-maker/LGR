@@ -617,7 +617,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator("#journalBox")).to_be_visible()
             rocket=page.locator('#view .day-create-rocket')
             expect(rocket).to_be_visible()
-            expect(rocket.locator('img.day-rocket-raster')).to_be_visible()
+            expect(rocket.locator('svg.day-rocket-raster')).to_be_visible()
             assert rocket.evaluate("(el)=>{const r=el.getBoundingClientRect();return r.width===r.height&&r.width>=44}")
             rocket.click()
             expect(page.locator('#modal .dlg')).to_be_visible()
