@@ -66,6 +66,16 @@ with tempfile.TemporaryDirectory() as work:
         with urllib.request.urlopen(created, timeout=5) as response:
             assert response.status == 200
 
+        # Avoid the first-run welcome modal so browser interactions hit the
+        # actual interface controls under test.
+        api("sync", {
+            "nodes": {"upsert": [{
+                "id": "finance_i18n_test_sphere",
+                "type": "sphere",
+                "title": "Тестовая сфера",
+            }]}
+        })
+
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             page = browser.new_page(viewport={"width": 1440, "height": 900})
