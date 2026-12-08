@@ -275,9 +275,9 @@
   // capture 9×4, quick action 5×4, goals 14×8, inbox 10×12.
   const overviewBlockIds=['quick-entry','quick-action','goals','inbox'];
   const overviewBlockSizes={
-    'quick-entry':[9,4],
-    'quick-action':[5,4],
-    goals:[14,8],
+    'quick-entry':[9,3],
+    'quick-action':[5,3],
+    goals:[14,9],
     inbox:[10,12]
   };
   const overviewBlockOrder=()=>{
