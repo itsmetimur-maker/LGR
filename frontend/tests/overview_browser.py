@@ -268,9 +268,9 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#finSave').click()
             expect(page.locator('.fin-summary .fin-total')).to_contain_text("12\u00a0345,67", timeout=10000)
             finance_operations = api("modules/finance")["operations"]
-            assert len(finance_operations)==2
             assert any(x["id"]=="pending_account_operation" for x in finance_operations)
             assert any(x["note"]=="Финансовая проверка" for x in finance_operations)
+            assert not period_ids.intersection(x["id"] for x in finance_operations)
             assert api("modules/finance")["reconciliations"][0]["amount"]==1234567
             page.locator('[data-fin="new-op"][data-kind="expense"]').click()
             page.locator('#finDate').fill(today)
