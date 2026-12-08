@@ -1368,7 +1368,6 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
     padding:9px 11px;
   }
   .ov-goals-card{flex:1 1 auto}
-  .ov-inbox-card{height:100%}
   .ov-goals-card>.ov-card-list,.ov-inbox-card>.ov-card-list{
     flex:1 1 auto;
     min-height:0;
