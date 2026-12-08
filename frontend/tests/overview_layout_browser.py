@@ -133,6 +133,24 @@ with tempfile.TemporaryDirectory() as work:
                             "updated": int(time.time() * 1000),
                             "nodeIds": [],
                         },
+                        {
+                            "id": "old-now",
+                            "text": "Мысль из прежнего блока Сейчас",
+                            "date": today,
+                            "type": "thought",
+                            "t": int(time.time() * 1000) + 120,
+                            "updated": int(time.time() * 1000) + 120,
+                            "nodeIds": [],
+                        },
+                        {
+                            "id": "old-soon",
+                            "text": "Мысль из прежнего блока Ближайшие планы",
+                            "date": today,
+                            "type": "thought",
+                            "t": int(time.time() * 1000) + 110,
+                            "updated": int(time.time() * 1000) + 110,
+                            "nodeIds": [],
+                        },
                         *[
                             {
                                 "id": f"inbox-{index}",
@@ -154,7 +172,13 @@ with tempfile.TemporaryDirectory() as work:
                         ["health", yesterday, 7],
                     ]
                 },
-                "settings": {"theme": "dark"},
+                "settings": {
+                    "theme": "dark",
+                    "overviewItems": {
+                        "old-now": {"horizon": "now"},
+                        "old-soon": {"horizon": "soon"},
+                    },
+                },
             },
         )
 
@@ -192,8 +216,10 @@ with tempfile.TemporaryDirectory() as work:
             expect(goals_card.locator(".ov-count")).to_have_text("10 целей")
             expect(inbox_card).to_contain_text("Тестовая запись с типом ошибки")
             expect(inbox_card).to_contain_text("Входящая мысль 10")
+            expect(inbox_card).to_contain_text("Мысль из прежнего блока Сейчас")
+            expect(inbox_card).to_contain_text("Мысль из прежнего блока Ближайшие планы")
             expect(inbox_card.locator(".ov-record-card")).to_have_count(8)
-            expect(inbox_card.locator(".ov-count")).to_have_text("11 записей")
+            expect(inbox_card.locator(".ov-count")).to_have_text("13 записей")
 
             error_card = inbox_card.locator(".ov-record-card").filter(
                 has_text="Тестовая запись с типом ошибки"
