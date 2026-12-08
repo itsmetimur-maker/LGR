@@ -124,7 +124,7 @@ with tempfile.TemporaryDirectory() as work:
             page.keyboard.press("Escape")
             expect(trigger).to_have_attribute("aria-expanded", "false")
             trigger.click()
-            page.locator('#finNote').click()
+            page.locator('#finAmount').click()
             expect(page.locator('#modal .fin-category-menu')).to_be_hidden()
             trigger.click()
             page.locator('#modal [data-fin-category-option="rule_exp_pitanie"]').click()
