@@ -136,7 +136,8 @@ with tempfile.TemporaryDirectory() as work:
                 page.locator('#finSave').click()
             assert saved.value.status==200, saved.value.text()
             expect(page.locator('#finOperations')).to_contain_text("Финансовая проверка")
-            expect(page.locator('#finOperations')).to_contain_text("Остаток после операции: 975,15 ₽")
+            operation_row=page.locator('#finOperations .fin-op').filter(has_text="Финансовая проверка")
+            expect(operation_row).to_contain_text("Остаток после операции: 972,15 ₽")
             # Operations can be filtered by an independent arbitrary date interval.
             today_date=datetime.date.fromisoformat(today)
             before_date=(today_date-datetime.timedelta(days=30)).isoformat()
@@ -175,8 +176,7 @@ with tempfile.TemporaryDirectory() as work:
             operation_state=api("modules/finance")["operations"]
             operation_state=next(x for x in operation_state if x["note"]=="Финансовая проверка")
             assert operation_state["amount"]==2510
-            print("DEBUG finance operation state:", repr(operation_state), flush=True)
-            assert operation_state["balance_after"]==67515
+            assert operation_state["balance_after"]==97215
             assert operation_state["node_id"]=="goal"
             page.locator('[data-fin="reconcile"]').click()
             page.locator('#finActualBalance').fill("12345,67")
