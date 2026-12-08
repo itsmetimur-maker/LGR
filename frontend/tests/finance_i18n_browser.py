@@ -81,6 +81,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator("#viewTitle")).to_contain_text("Settings & data")
             expect(page.locator("html")).to_have_attribute("lang", "en")
             expect(page.locator('#navItems [data-v="overview"]')).to_contain_text("Overview")
+            expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере", timeout=10000)
             state = api("state")
             assert state["settings"]["language"] == "en", state["settings"]
             page.reload()
@@ -97,7 +98,7 @@ with tempfile.TemporaryDirectory() as work:
             assert options.evaluate_all(
                 "els => els.every(el => !!el.querySelector('svg.fin-category-icon'))"
             ), "A finance category option has no SVG pictogram"
-            page.locator("body").click(position={"x": 12, "y": 12})
+            page.keyboard.press("Escape")
 
             # Income has no category field and is stored with category_id=NULL.
             page.locator('[data-fin="new-op"][data-kind="income"]').click()
