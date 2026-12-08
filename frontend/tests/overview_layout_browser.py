@@ -168,12 +168,12 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
             page.wait_for_function("() => !AI.checking", timeout=10000)
 
-            # Page structure and content: quick capture + action launcher + six cards.
+            # Only the quick-entry pair, long-term goals and inbox remain.
             expect(page.locator("#navItems .nav-item")).to_have_count(5)
             expect(page.locator("#viewTitle svg[data-icon=overview]")).to_be_visible()
-            expect(page.locator(".ov-card")).to_have_count(8)
-            expect(page.locator(".ov-card .ov-head h3[data-lg-icon]")).to_have_count(8)
-            expect(page.locator(".ov-today,.ov-opening")).to_have_count(0)
+            expect(page.locator(".ov-card")).to_have_count(4)
+            expect(page.locator(".ov-card .ov-head h3[data-lg-icon]")).to_have_count(4)
+            expect(page.locator(".ov-today,.ov-opening,.ov-now-card,.ov-upcoming-card,.ov-events-card,.ov-state-card")).to_have_count(0)
 
             capture = page.locator(".ov-capture-row")
             quick_entry = page.locator(".ov-quick-entry")
@@ -184,17 +184,18 @@ with tempfile.TemporaryDirectory() as work:
             expect(rocket_panel.locator(".day-create-rocket")).to_have_count(1)
             expect(rocket_panel).to_contain_text("Shift + щелчок мышью")
 
-            expect(page.locator(".ov-now-card .ov-action-card")).to_contain_text(
-                "Проверить проект"
-            )
-            expect(page.locator(".ov-goals-card")).to_contain_text("Развитие проекта")
-            expect(page.locator(".ov-events")).to_contain_text("Запись для обзора")
-            error_event = page.locator(".ov-events-card .ov-event-tone-error")
-            expect(error_event).to_have_count(1)
-            expect(error_event.locator(".ov-event-kind")).to_have_text("Ошибка")
-            expect(error_event.locator(".ov-event-title")).to_have_attribute("data-act", "inboxEdit")
-            expect(error_event.locator(".ov-event-date")).to_have_attribute("datetime", today)
-            error_card = page.locator(".ov-inbox-card .ov-record-card").filter(
+            goals_card = page.locator(".ov-goals-card")
+            inbox_card = page.locator(".ov-inbox-card")
+            expect(goals_card).to_contain_text("Развитие проекта")
+            expect(goals_card).to_contain_text("Долгосрочная цель 10")
+            expect(goals_card.locator(".ov-goal-item")).to_have_count(7)
+            expect(goals_card.locator(".ov-count")).to_have_text("10 целей")
+            expect(inbox_card).to_contain_text("Тестовая запись с типом ошибки")
+            expect(inbox_card).to_contain_text("Входящая мысль 10")
+            expect(inbox_card.locator(".ov-record-card")).to_have_count(7)
+            expect(inbox_card.locator(".ov-count")).to_have_text("11 записей")
+
+            error_card = inbox_card.locator(".ov-record-card").filter(
                 has_text="Тестовая запись с типом ошибки"
             )
             expect(error_card.locator(".ov-record-open")).to_have_count(1)
@@ -202,42 +203,36 @@ with tempfile.TemporaryDirectory() as work:
             error_card.locator(".ov-record-open").click()
             expect(page.locator("#inboxEditText")).to_have_value("Тестовая запись с типом ошибки")
             page.locator("#modal [data-close]").click()
-            action_card = page.locator(".ov-now-card .ov-action-card").filter(
-                has_text="Проверить проект"
-            )
-            expect(action_card.locator("select, [data-act='check'], [data-ov-field], button:not(.ov-node-open)")).to_have_count(0)
-            action_card.locator(".ov-action-open").click()
-            expect(page.locator('#panel input[data-ch="title"]')).to_have_value("Проверить проект")
+
+            goal_row = goals_card.locator(".ov-goal-item").filter(has_text="Развитие проекта")
+            expect(goal_row.locator("select, [data-ov-field], button:not(.ov-node-open)")).to_have_count(0)
+            expect(goal_row.locator(".ov-goal-progress")).to_be_visible()
+            goal_row.locator(".ov-goal-open").click()
+            expect(page.locator('#panel input[data-ch="title"]')).to_have_value("Развитие проекта")
             page.locator('#panel [data-act="panelClose"]').click()
 
-            habit_row = page.locator(".ov-habit-block .ov-habit-readonly").filter(
-                has_text="Читать по 10 минут"
-            )
-            expect(habit_row).to_be_visible()
-            expect(habit_row.locator("select, [data-act='check'], button:not(.ov-habit-readonly)")).to_have_count(0)
-            habit_row.click()
-            expect(page.locator('#panel input[data-ch="title"]')).to_have_value("Читать по 10 минут")
-            page.locator('#panel [data-act="panelClose"]').click()
-            expect(page.locator(".ov-life-card")).to_contain_text("Работа")
-            expect(page.locator(".ov-state-card")).to_be_visible()
-
+            # The input/action pair uses the former "Сейчас" column width.
             grid = page.locator(".ov-intentions-grid")
-            expect(grid.locator(":scope > .ov-card")).to_have_count(6)
             assert grid.evaluate(
                 """el => {
-                    const now = el.querySelector(".ov-now-card").getBoundingClientRect();
-                    const near = el.querySelector(".ov-upcoming-card").getBoundingClientRect();
-                    const goals = el.querySelector(".ov-long-card").getBoundingClientRect();
-                    const state = el.querySelector(".ov-state-card").getBoundingClientRect();
                     const bounds = el.getBoundingClientRect();
-                    return now.width > near.width
-                        && now.height > goals.height
-                        && Math.abs(state.bottom - bounds.bottom) < 3;
+                    const left = el.querySelector(".ov-main-column").getBoundingClientRect();
+                    const capture = el.querySelector(".ov-capture-row").getBoundingClientRect();
+                    const goals = el.querySelector(".ov-goals-card").getBoundingClientRect();
+                    const inbox = el.querySelector(".ov-inbox-card").getBoundingClientRect();
+                    return Math.abs(capture.width - left.width) < 2
+                        && left.width / bounds.width > .55
+                        && left.width / bounds.width < .57
+                        && capture.top <= goals.top
+                        && goals.top >= capture.bottom - 1
+                        && Math.abs(goals.bottom - left.bottom) < 3
+                        && Math.abs(inbox.top - bounds.top) < 3
+                        && Math.abs(inbox.bottom - bounds.bottom) < 3;
                 }"""
-            ), "Desktop card hierarchy or grid alignment is incorrect"
+            ), "Capture width or two-column dashboard geometry is incorrect"
 
-            # Three common desktop sizes: the full dashboard should fit without
-            # page-level scrolling, with the capture row above the intentions grid.
+            # Common desktop sizes: no page scroll, no nested list scrolling,
+            # and all visible records stay within their cards.
             for width, height in [(1440, 900), (1366, 768), (1600, 790)]:
                 page.set_viewport_size({"width": width, "height": height})
                 assert page.locator("#view").evaluate(
@@ -246,10 +241,12 @@ with tempfile.TemporaryDirectory() as work:
                 assert capture.evaluate(
                     """el => {
                         const row = el.getBoundingClientRect();
-                        const grid = document.querySelector(".ov-intentions-grid").getBoundingClientRect();
-                        return row.bottom <= grid.top + 3;
+                        const left = document.querySelector(".ov-main-column").getBoundingClientRect();
+                        return Math.abs(row.width - left.width) < 2
+                            && row.top >= left.top - 2
+                            && row.bottom < document.querySelector(".ov-goals-card").getBoundingClientRect().top + 2;
                     }"""
-                ), (width, height, "capture row must precede the cards")
+                ), (width, height, "capture pair must fit the former Сейчас column")
                 assert page.locator(".ov-dashboard").evaluate(
                     """el => {
                         const bounds = document.querySelector("#view").getBoundingClientRect();
@@ -261,9 +258,15 @@ with tempfile.TemporaryDirectory() as work:
                         });
                     }"""
                 ), (width, height, "a dashboard card is outside the visible workspace")
+                assert page.locator(".ov-card-list").evaluate_all(
+                    """els => els.every(list => getComputedStyle(list).overflowY === "visible"
+                        && [...list.children].every(child =>
+                            child.getBoundingClientRect().bottom
+                            <= list.parentElement.getBoundingClientRect().bottom + 2))"""
+                ), (width, height, "record lists must fit without inner scrolling")
 
             # Tablet and mobile layouts: no horizontal overflow and no nested
-            # card-list scroll areas; content should flow vertically.
+            # list scroll areas; narrow content flows vertically.
             for width in (800, 390):
                 page.set_viewport_size({"width": width, "height": 900})
                 assert page.locator(".ov-dashboard").evaluate(
@@ -272,15 +275,12 @@ with tempfile.TemporaryDirectory() as work:
                 assert grid.evaluate(
                     "el => el.scrollWidth <= el.clientWidth + 2"
                 ), (width, "intentions grid horizontal overflow")
-                assert page.locator(".ov-capture-row").evaluate(
+                assert capture.evaluate(
                     "el => el.scrollWidth <= el.clientWidth + 2"
                 ), (width, "capture row horizontal overflow")
-                assert page.locator(".ov-card-list").first.evaluate(
-                    "el => getComputedStyle(el).overflowY === 'visible'"
-                ), (width, "card list should not create a nested vertical scroller")
-                assert page.locator(".ov-intentions-grid > .ov-card").evaluate_all(
+                assert page.locator(".ov-card-list").evaluate_all(
                     "els => els.every(el => getComputedStyle(el).overflowY === 'visible')"
-                ), (width, "intentions cards should not create nested vertical scrollers")
+                ), (width, "card list should not create a nested vertical scroller")
 
             assert not errors, errors
             browser.close()
