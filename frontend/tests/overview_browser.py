@@ -102,6 +102,8 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#finSource').select_option(main_account_id)
             page.locator('#finAmount').fill("25,10")
             expect(page.locator("#finCat option:not([value=''])")).to_have_count(19)
+            expect(page.locator("#finCat option[value='rule_exp_pitanie']")).to_have_text("🍽️ Питание")
+            expect(page.locator("#finCategory option[value='rule_exp_pitanie']")).to_have_text("🍽️ Питание")
             page.locator('#finCat').select_option("rule_exp_pitanie")
             page.locator('#finNote').fill("Финансовая проверка")
             page.locator('#finNode').select_option("goal")
