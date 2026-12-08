@@ -207,6 +207,9 @@ with tempfile.TemporaryDirectory() as work:
             assert category_picker.locator('.fin-category-menu [data-fin-category-option]').evaluate_all(
                 "els => els.every(el => !!el.querySelector('svg.fin-category-icon'))"
             )
+            assert category_picker.locator('.fin-category-menu svg.fin-category-icon').evaluate_all(
+                "els => els.every(el => { const r = el.getBoundingClientRect(); return Math.round(r.width) === 20 && Math.round(r.height) === 20; })"
+            ), "Finance category icons must render at 20x20 px"
             category_picker.locator('[data-fin-category-option="rule_exp_pitanie"]').click()
             page.locator('#finNote').fill("Финансовая проверка")
             page.locator('#finNode').select_option("goal")
