@@ -104,7 +104,13 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator("#finCat option:not([value=''])")).to_have_count(19)
             expect(page.locator("#finCat option[value='rule_exp_pitanie']")).to_have_text("Питание")
             expect(page.locator("#finCategory option[value='rule_exp_pitanie']")).to_have_text("Питание")
+            expected_icons=sorted(["food","child","parents","fuel","home","building","power","clothing","medical","paw","wrench","package","gift","book","phone","tools","cashout","wallet","adjust"])
+            expect(page.locator('#view .fin-category-option')).to_have_count(19)
+            filter_icons=page.locator('#view .fin-category-option svg').evaluate_all("(els)=>els.map(el=>el.dataset.icon).sort()")
+            assert filter_icons==expected_icons, filter_icons
             expect(page.locator('#modal .fin-category-option')).to_have_count(19)
+            modal_icons=page.locator('#modal .fin-category-option svg').evaluate_all("(els)=>els.map(el=>el.dataset.icon).sort()")
+            assert modal_icons==expected_icons, modal_icons
             expect(page.locator('#modal .fin-category-option[data-fin-category-option="rule_exp_pitanie"] svg')).to_have_attribute("data-icon", "food")
             trigger=page.locator('#modal [data-fin-category-toggle]')
             trigger.focus()
