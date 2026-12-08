@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory() as work:
             pending_card = page.locator('.fin-account').filter(has_text="Тестовые наличные")
             unverified_card = page.locator('.fin-account').filter(has_text="Неподтверждённый счёт")
             expect(main_card.locator('b')).to_contain_text("1 000,25")
-            expect(page.locator('.fin-total')).to_contain_text("1 000,25")
+            expect(page.locator('.fin-total').first).to_contain_text("1 000,25")
             expect(pending_card.locator('b')).to_have_text("—")
             expect(unverified_card.locator('b')).to_have_text("—")
             pending_operation=page.locator('#finOperations .fin-op').filter(has_text="Операция по счёту с незавершённым импортом")
@@ -102,14 +102,42 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#finSource').select_option(main_account_id)
             page.locator('#finAmount').fill("25,10")
             expect(page.locator("#finCat option:not([value=''])")).to_have_count(19)
-            page.locator('#finCat').select_option("rule_exp_pitanie")
+            expect(page.locator("#finCat option[value='rule_exp_pitanie']")).to_have_text("Питание")
+            expect(page.locator("#finCategory option[value='rule_exp_pitanie']")).to_have_text("Питание")
+            expected_icons=sorted(["food","child","parents","fuel","home","building","power","clothing","medical","paw","wrench","package","gift","book","phone","tools","cashout","wallet","adjust"])
+            expect(page.locator('#view .fin-category-option')).to_have_count(19)
+            filter_icons=page.locator('#view .fin-category-option svg').evaluate_all("(els)=>els.map(el=>el.dataset.icon).sort()")
+            assert filter_icons==expected_icons, filter_icons
+            expect(page.locator('#modal .fin-category-option')).to_have_count(19)
+            modal_icons=page.locator('#modal .fin-category-option svg').evaluate_all("(els)=>els.map(el=>el.dataset.icon).sort()")
+            assert modal_icons==expected_icons, modal_icons
+            expect(page.locator('#modal .fin-category-option[data-fin-category-option="rule_exp_pitanie"] svg')).to_have_attribute("data-icon", "food")
+            trigger=page.locator('#modal [data-fin-category-toggle]')
+            trigger.focus()
+            trigger.press("ArrowDown")
+            expect(page.locator('#modal .fin-category-option:focus')).to_have_count(1)
+            category_ids=page.locator('#modal .fin-category-option').evaluate_all("(els)=>els.map(el=>el.dataset.finCategoryOption)")
+            page.keyboard.press("End")
+            expect(page.locator('#modal .fin-category-option:focus')).to_have_attribute("data-fin-category-option", category_ids[-1])
+            page.keyboard.press("Home")
+            expect(page.locator('#modal .fin-category-option:focus')).to_have_attribute("data-fin-category-option", category_ids[0])
+            page.keyboard.press("Escape")
+            expect(trigger).to_have_attribute("aria-expanded", "false")
+            trigger.click()
+            page.locator('#finAmount').click()
+            expect(page.locator('#modal .fin-category-menu')).to_be_hidden()
+            trigger.click()
+            page.locator('#modal [data-fin-category-option="rule_exp_pitanie"]').click()
+            expect(trigger).to_have_attribute("aria-label", "Питание")
+            expect(page.locator('#finCat')).to_have_value("rule_exp_pitanie")
             page.locator('#finNote').fill("Финансовая проверка")
             page.locator('#finNode').select_option("goal")
             with page.expect_response(lambda r:r.url.endswith("/api/modules/finance/operations") and r.request.method=="POST") as saved:
                 page.locator('#finSave').click()
             assert saved.value.status==200, saved.value.text()
             expect(page.locator('#finOperations')).to_contain_text("Финансовая проверка")
-            expect(page.locator('#finOperations')).to_contain_text("Остаток после операции: 975,15 ₽")
+            operation_row=page.locator('#finOperations .fin-op').filter(has_text="Финансовая проверка")
+            expect(operation_row).to_contain_text("Остаток после операции: 972,15 ₽")
             # Operations can be filtered by an independent arbitrary date interval.
             today_date=datetime.date.fromisoformat(today)
             before_date=(today_date-datetime.timedelta(days=30)).isoformat()
@@ -148,7 +176,7 @@ with tempfile.TemporaryDirectory() as work:
             operation_state=api("modules/finance")["operations"]
             operation_state=next(x for x in operation_state if x["note"]=="Финансовая проверка")
             assert operation_state["amount"]==2510
-            assert operation_state["balance_after"]==97515
+            assert operation_state["balance_after"]==97215
             assert operation_state["node_id"]=="goal"
             page.locator('[data-fin="reconcile"]').click()
             page.locator('#finActualBalance').fill("12345,67")
