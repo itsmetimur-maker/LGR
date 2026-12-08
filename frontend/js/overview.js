@@ -288,7 +288,7 @@
 
       // Match the amount of visible content to the available desktop height.
       // No nested scroll areas are used on this page.
-      const visibleLimit=window.innerHeight<810?6:window.innerHeight<980?8:10;
+      const visibleLimit=8;
       const longIdeas=[
         ...longActions.slice(0,2).map(item=>({kind:'action',item})),
         ...horizons.long.slice(0,2).map(entry=>({kind:entry.kind,item:entry.item}))
