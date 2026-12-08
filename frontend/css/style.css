@@ -1295,3 +1295,134 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 }
 .ov-record-related-label{color:var(--faint)}
 .ov-record-related-names{overflow-wrap:anywhere}
+
+
+/* ---------- Overview compact layout: capture + long-term goals + inbox ---------- */
+@media (min-width:901px){
+  #app.overview-active #view{overflow:hidden}
+  #app.overview-active .ov-dashboard-intentions{
+    display:flex;
+    flex-direction:column;
+    height:100%;
+    min-height:0;
+    overflow:hidden;
+    gap:0;
+  }
+  .ov-dashboard-intentions>.ov-hero{
+    flex:none;
+    margin:0 0 8px;
+    padding:1px 0 5px;
+  }
+  .ov-dashboard-intentions>.ov-hero h2{margin:0 0 3px}
+  .ov-dashboard-intentions>.ov-hero p{font-size:.78rem;line-height:1.2}
+  .ov-intentions-grid{
+    display:grid;
+    grid-template-columns:minmax(0,1.16fr) minmax(0,.92fr);
+    grid-template-rows:minmax(0,1fr);
+    align-items:stretch;
+    gap:10px;
+    flex:1 1 auto;
+    min-height:0;
+    margin:0;
+  }
+  .ov-main-column{
+    display:flex;
+    flex-direction:column;
+    gap:8px;
+    min-width:0;
+    min-height:0;
+  }
+  .ov-capture-row{
+    display:grid;
+    grid-template-columns:minmax(0,1.55fr) minmax(160px,.8fr);
+    gap:8px;
+    width:100%;
+    flex:none;
+    min-width:0;
+  }
+  .ov-capture-row>.ov-card{
+    min-width:0;
+    padding:8px 10px;
+  }
+  .ov-quick-entry .ov-head,.ov-rocket-panel .ov-head{margin-bottom:4px}
+  .ov-quick-entry .record-composer{margin:0;gap:4px}
+  .ov-quick-entry .record-composer textarea{
+    min-height:42px;
+    max-height:50px;
+    resize:none;
+    line-height:1.25;
+  }
+  .ov-quick-entry .record-composer>.row{gap:6px;align-items:center}
+  .ov-quick-entry .record-composer>.row select{min-width:0;flex:1}
+  .ov-quick-entry .record-composer>.row .btn{margin-left:auto}
+  .ov-rocket-content{min-height:60px;gap:8px}
+  .ov-rocket-content .day-create-rocket{width:50px;height:50px}
+  .ov-rocket-content>div{gap:3px}
+  .ov-rocket-content small{font-size:.72rem;line-height:1.25}
+  .ov-goals-card,.ov-inbox-card{
+    display:flex;
+    flex-direction:column;
+    min-width:0;
+    min-height:0;
+    overflow:hidden;
+    padding:9px 11px;
+  }
+  .ov-goals-card{flex:1 1 auto}
+  .ov-inbox-card{height:100%}
+  .ov-goals-card>.ov-card-list,.ov-inbox-card>.ov-card-list{
+    flex:1 1 auto;
+    min-height:0;
+    overflow:visible;
+    padding:0;
+  }
+  .ov-intention-card{padding:4px 0;gap:3px}
+  .ov-record-open{gap:3px}
+  .ov-record-text{
+    display:-webkit-box;
+    -webkit-box-orient:vertical;
+    -webkit-line-clamp:2;
+    overflow:hidden;
+    line-height:1.25;
+    font-size:.81rem;
+  }
+  .ov-record-detail{
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+  }
+  .ov-record-related{font-size:.67rem;line-height:1.2}
+  .ov-goal-item{padding:4px 0}
+  .ov-goal-deadline{margin:1px 0;font-size:.7rem}
+  .ov-goal-progress{gap:5px}
+  .ov-subhead{margin:3px 0 1px}
+  .ov-card-link{padding-top:4px}
+}
+@media (min-width:901px) and (max-height:800px){
+  .ov-dashboard-intentions>.ov-hero{margin-bottom:5px;padding-bottom:3px}
+  .ov-intentions-grid{gap:7px}
+  .ov-main-column{gap:6px}
+  .ov-capture-row{gap:6px}
+  .ov-capture-row>.ov-card{padding:6px 8px}
+  .ov-quick-entry .record-composer textarea{min-height:36px;max-height:42px}
+  .ov-rocket-content{min-height:49px}
+  .ov-rocket-content .day-create-rocket{width:43px;height:43px}
+  .ov-goals-card,.ov-inbox-card{padding:7px 9px}
+  .ov-intention-card,.ov-goal-item{padding:3px 0}
+  .ov-record-text{font-size:.77rem;line-height:1.2}
+  .ov-record-detail{font-size:.68rem}
+}
+@media (max-width:900px){
+  #app.overview-active #view{overflow:auto}
+  .ov-dashboard-intentions{height:auto;min-height:100%;overflow:visible}
+  .ov-intentions-grid{display:grid;grid-template-columns:1fr;grid-template-rows:auto;flex:none;gap:9px;margin:0}
+  .ov-main-column{display:flex;flex-direction:column;gap:9px;min-width:0}
+  .ov-capture-row{grid-template-columns:minmax(0,1.55fr) minmax(170px,.8fr);width:100%;gap:8px}
+  .ov-goals-card,.ov-inbox-card{min-height:220px;overflow:visible}
+  .ov-card-list{overflow:visible}
+}
+@media (max-width:520px){
+  .ov-capture-row{grid-template-columns:1fr}
+  .ov-rocket-content{min-height:52px}
+  .ov-rocket-content .day-create-rocket{width:46px;height:46px}
+  .ov-goals-card,.ov-inbox-card{min-height:0}
+}
