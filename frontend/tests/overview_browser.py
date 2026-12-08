@@ -266,7 +266,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('[data-fin="reconcile"]').click()
             page.locator('#finActualBalance').fill("12345,67")
             page.locator('#finSave').click()
-            expect(page.locator('.fin-total')).to_contain_text("12\u00a0345,67", timeout=10000)
+            expect(page.locator('.fin-summary .fin-total')).to_contain_text("12\u00a0345,67", timeout=10000)
             assert len(api("modules/finance")["operations"])==1
             assert api("modules/finance")["reconciliations"][0]["amount"]==1234567
             page.locator('[data-fin="new-op"][data-kind="expense"]').click()
@@ -274,7 +274,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#finAmount').fill("10")
             page.locator('#finCat').select_option("rule_exp_pitanie")
             page.locator('#finSave').click()
-            expect(page.locator('.fin-total')).to_contain_text("12\u00a0335,67",timeout=10000)
+            expect(page.locator('.fin-summary .fin-total')).to_contain_text("12\u00a0335,67",timeout=10000)
             page.locator('#globalSearch').fill("Финансовая проверка")
             expect(page.locator('#globalSearchResults .global-search-result').filter(has_text="Финансы")).to_be_visible()
             page.locator('#globalSearch').press("Escape")
