@@ -305,7 +305,12 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".fin-setting-category:not(.archived)")).to_have_count(19)
             page.locator('[data-module-toggle="finance"]').uncheck()
             expect(page.locator('#moduleItems [data-v="finance"]')).to_have_count(0)
-            assert len(api("modules/finance")["operations"])==2
+            remaining_operations = api("modules/finance")["operations"]
+            assert any(x["id"]=="pending_account_operation" for x in remaining_operations)
+            assert any(x["note"]=="Финансовая проверка" for x in remaining_operations)
+            assert any(x["kind"]=="expense" and x["amount"]==1000 and
+                       x["date"]==today and x["account_id"]==main_account_id
+                       for x in remaining_operations)
             page.reload()
             expect(page.locator('[data-module-toggle="finance"]')).not_to_be_checked()
             page.locator('[data-module-toggle="finance"]').check()
