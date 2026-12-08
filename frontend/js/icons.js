@@ -3,6 +3,26 @@
 const LGRIcons = (()=>{
   // Monochrome outline pictograms: semantic title matching, no emoji or external assets.
   const LIFE_ICONS={
+    // Finance category pictograms use the same monochrome outline language as section icons.
+    food:'<path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M17 3v18m0-18c3 3 3 7 0 9"/>',
+    child:'<circle cx="12" cy="6" r="3"/><path d="M7 21v-4a5 5 0 0 1 10 0v4M9 13l-3 3m9-3 3 3"/>',
+    parents:'<circle cx="8" cy="7" r="3"/><circle cx="17" cy="8" r="2.5"/><path d="M2 21v-3a6 6 0 0 1 12 0v3m1-5a4 4 0 0 1 7 2v3"/>',
+    fuel:'<path d="M5 21V4a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v17M4 21h13M8 6h5v5H8zM16 8h2l2 3v6a2 2 0 0 0 4 0v-5"/>',
+    home:'<path d="m3 11 9-8 9 8v10H3zM9 21v-7h6v7M17 5l3 3"/>',
+    building:'<path d="M3 21h18M6 21V8l6-5 6 5v13M9 11h2m2 0h2m-6 4h2m2 0h2m-5 6v-4h4v4"/>',
+    power:'<path d="M13 2 5 13h6l-1 9 9-12h-6z"/>',
+    clothing:'<path d="m8 4 4-2 4 2 5 4-3 4-3-2v12H9V10l-3 2-3-4z"/>',
+    medical:'<path d="M12 3v18M3 12h18"/><rect x="3" y="3" width="18" height="18" rx="4"/>',
+    paw:'<ellipse cx="12" cy="16" rx="5" ry="4"/><circle cx="5" cy="9" r="2"/><circle cx="10" cy="5" r="2"/><circle cx="16" cy="5" r="2"/><circle cx="20" cy="9" r="2"/>',
+    wrench:'<path d="M14 6a5 5 0 0 0-6 6L3 17a2 2 0 0 0 3 3l5-5a5 5 0 0 0 6-6l-3 3-3-3z"/>',
+    package:'<path d="m3 7 9-4 9 4-9 4zM3 7v10l9 4 9-4V7M12 11v10M7.5 5 16 9"/>',
+    gift:'<rect x="3" y="9" width="18" height="12" rx="1"/><path d="M2 6h20v4H2zM12 6v15M12 6H8a2 2 0 1 1 2-2c0 1 2 2 2 2Zm0 0h4a2 2 0 1 0-2-2c0 1-2 2-2 2Z"/>',
+    book:'<path d="M4 4h6a3 3 0 0 1 3 3v14a3 3 0 0 0-3-3H4zM20 4h-4a3 3 0 0 0-3 3v14a3 3 0 0 1 3-3h4z"/>',
+    phone:'<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 5h4m-3 14h2"/>',
+    tools:'<path d="m14 7 3-3 4 4-3 3M4 20l9-9m-4-7a5 5 0 0 0 6 6l-8 8a2 2 0 0 1-3-3l8-8a5 5 0 0 0-3-3Z"/>',
+    cashout:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 8v8m-3-3 3 3 3-3"/>',
+    wallet:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18m-5 5h2"/>',
+    adjust:'<path d="M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 13-3l2 2M4 15l2 2a8 8 0 0 0 13-3"/>',
     health:'<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8Z"/><path d="M3 12h5l2-4 3 8 2-4h6"/>',
     work:'<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12a20 20 0 0 0 18 0M12 12v3"/>',
     family:'<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 21v-7h6v7"/>',
