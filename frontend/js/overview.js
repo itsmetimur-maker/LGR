@@ -280,8 +280,12 @@
         ...generalDiscoveries().map(item=>({kind:'discovery',item}))
       ].sort((a,b)=>recordDate(b.item).localeCompare(recordDate(a.item))||
         (b.item.t||0)-(a.item.t||0));
-      const horizons={now:[],soon:[],long:[],inbox:[]};
-      allThoughts.forEach(entry=>horizons[recordHorizon(entry.item,day)].push(entry));
+      const horizons={long:[],inbox:[]};
+      allThoughts.forEach(entry=>{
+        // The removed "Now" and "Upcoming" sections are folded into Inbox.
+        const horizon=overviewMeta(entry.item.id).horizon==='long'?'long':'inbox';
+        horizons[horizon].push(entry);
+      });
       const actions=D.nodes('action').filter(n=>n.status==='active'&&!n.archived);
       const longActions=actions.filter(node=>actionHorizon(node,day)==='long').sort(overviewSort);
       const goals=D.nodes('goal').filter(n=>!['done','dropped'].includes(n.status)).sort(overviewSort);
