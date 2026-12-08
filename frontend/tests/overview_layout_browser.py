@@ -84,6 +84,16 @@ with tempfile.TemporaryDirectory() as work:
                             "status": "active",
                             "deadline": today,
                         },
+                        *[
+                            {
+                                "id": f"goal-{index}",
+                                "type": "goal",
+                                "title": f"Долгосрочная цель {index}",
+                                "status": "active",
+                                "deadline": today,
+                            }
+                            for index in range(2, 11)
+                        ],
                         {
                             "id": "prod",
                             "type": "metric",
@@ -119,10 +129,22 @@ with tempfile.TemporaryDirectory() as work:
                             "text": "Тестовая запись с типом ошибки",
                             "date": today,
                             "type": "error",
-                            "t": int(time.time() * 1000),
+                            "t": int(time.time() * 1000) + 100,
                             "updated": int(time.time() * 1000),
                             "nodeIds": [],
-                        }
+                        },
+                        *[
+                            {
+                                "id": f"inbox-{index}",
+                                "text": f"Входящая мысль {index}: проверить и уточнить содержание",
+                                "date": today,
+                                "type": "thought",
+                                "t": int(time.time() * 1000) + index,
+                                "updated": int(time.time() * 1000) + index,
+                                "nodeIds": [],
+                            }
+                            for index in range(1, 11)
+                        ]
                     ]
                 },
                 "metricValues": {
