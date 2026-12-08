@@ -190,10 +190,10 @@ def test_three_way_merge_keeps_local_graph_and_cloud_app_settings(tmp_path):
     (base, local, incoming), _ = _settings_merge_triplet(tmp_path)
     with sqlite3.connect(local) as conn:
         conn.execute(
-            "INSERT INTO nodes (id, type, title) VALUES ('local-a', 'sphere', 'Локальная сфера')"
+            "INSERT INTO nodes (id, type, title) VALUES ('local-a', 'goal', 'Локальная цель')"
         )
         conn.execute(
-            "INSERT INTO nodes (id, type, title) VALUES ('local-b', 'goal', 'Локальная цель')"
+            "INSERT INTO nodes (id, type, title) VALUES ('local-b', 'sphere', 'Локальная сфера')"
         )
         conn.execute(
             "INSERT INTO edges (id, source, target, type) VALUES ('local-edge', 'local-a', 'local-b', 'part')"
