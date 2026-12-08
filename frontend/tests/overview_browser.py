@@ -281,6 +281,8 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#globalSearch').fill("Финансовая проверка")
             expect(page.locator('#globalSearchResults .global-search-result').filter(has_text="Финансы")).to_be_visible()
             page.locator('#globalSearch').press("Escape")
+            if page.locator('#panel [data-act="panelClose"]').count():
+                page.locator('#panel [data-act="panelClose"]').click()
             page.locator('[data-v="settings"].nav-item').click()
             expect(page.locator(".fin-setting-category:not(.archived)")).to_have_count(19)
             page.locator('[data-fin-setting="add-category"]').click()
