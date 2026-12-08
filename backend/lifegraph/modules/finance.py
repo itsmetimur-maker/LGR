@@ -276,6 +276,8 @@ def mutate(conn, kind, payload):
             if target == account["id"]:
                 error("Для перевода нужны два разных счёта")
         elif k == "expense":
+            if not payload.get("category_id"):
+                error("Для расхода выберите категорию")
             c=reference(conn,TABLES[1],payload.get("category_id"),previous.get("category_id"))
             category=c["id"]
         else:
