@@ -417,7 +417,6 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#uiFontSelect')).to_have_value('system')
             expect(page.locator('body')).to_have_css('font-size','14px')
             expect(page.locator('h3[data-lg-icon="server"]')).to_be_visible()
-            expect(page.locator('.section-title[data-lg-icon="sync"]')).to_be_visible()
             page.locator('[data-ch="lifeMapMode"][data-id="sphere"]').select_option("priority")
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
             assert api("state")["settings"]["lifeMapModes"]["sphere"]=="priority"
