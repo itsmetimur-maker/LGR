@@ -119,7 +119,7 @@ const I18n = (() => {
     const source = language() === 'en' ? EN[key] : null;
     let value = source || fallback || key;
     if (values && typeof values === 'object') {
-      value = String(value).replace(/\\{([A-Za-z0-9_]+)\\}/g, (match, name) =>
+      value = String(value).replace(/\{([A-Za-z0-9_]+)\}/g, (match, name) =>
         Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : match);
     }
     return value;
@@ -131,7 +131,7 @@ const I18n = (() => {
   };
   const formatDate = (value, options={day:'numeric',month:'short',year:undefined}) => {
     if (!value) return '—';
-    const match = String(value).match(/^(\\d{4})-(\\d{2})-(\\d{2})$/);
+    const match = String(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
     const date = match ? new Date(Number(match[1]),Number(match[2])-1,Number(match[3])) : new Date(value);
     return Number.isNaN(date.getTime()) ? String(value) : new Intl.DateTimeFormat(locale(),options).format(date);
   };
