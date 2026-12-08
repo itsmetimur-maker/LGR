@@ -1,7 +1,8 @@
 'use strict';
 /* Finance is deliberately separate from Store/graph undo/AI prompt context. */
 const Finance = (() => {
-  const KIND={expense:I18n.t('finance.kind.expense','Расход'),income:I18n.t('finance.kind.income','Доход'),transfer:I18n.t('finance.kind.transfer','Перевод')};
+  const KIND={expense:'Расход',income:'Доход',transfer:'Перевод'};
+  const kindLabel=kind=>I18n.t('finance.kind.'+kind,KIND[kind]||String(kind||''));
   const ACCOUNT_TYPE={cash:'Наличные',bank:'Банковский счёт',deposit:'Вклад',investment:'Инвестиции',property:'Имущество',other:'Другое'};
   const accountTypeLabel=type=>I18n.t('finance.account.'+type,ACCOUNT_TYPE[type]||ACCOUNT_TYPE.other);
   const integer=x=>BigInt(x||0);
@@ -80,7 +81,7 @@ const Finance = (() => {
           rows.map(item=>option(item,item.id,I18n.categoryLabel(item.name),this.categoryIcon(item))).join('')+
         '</div></div>';
     },
-    title(x){return x.kind==='transfer'?this.accountName(x.account_id)+' → '+this.accountName(x.target_id):x.kind==='income'&&!x.category_id?KIND.income:this.categoryName(x.category_id);},
+    title(x){return x.kind==='transfer'?this.accountName(x.account_id)+' → '+this.accountName(x.target_id):x.kind==='income'&&!x.category_id?kindLabel('income'):this.categoryName(x.category_id);},
     monthRows(){return this.data.operations.filter(x=>x.date.startsWith(this.month+'-'));},
     filtered(){
       if(this.dateFrom&&this.dateTo&&this.dateFrom>this.dateTo)return [];
