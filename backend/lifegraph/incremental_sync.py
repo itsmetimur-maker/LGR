@@ -239,6 +239,45 @@ def _legacy_base(cfg, folder: Path, password: str, baseline: dict | None,
     return None
 
 
+def _retained_legacy_anchor_matches(folder: Path, password: str, baseline: dict,
+                                    legacy_head: str, checkpoint_state: Path,
+                                    checkpoint_hash: str, work: Path) -> bool:
+    """Accept a retained migration archive when the old .lgrsync chain was cleaned up.
+
+    The archive must authenticate the same legacy head and exact local baseline,
+    and its shared payload must equal the incremental checkpoint. The local
+    baseline database is still independently verified by _legacy_base().
+    """
+    baseline_entry = [baseline.get("id"), baseline.get("hash")]
+    checkpoint_schema = sync.fingerprint(checkpoint_state)[1]
+
+    for index, retained in enumerate(sorted(folder.glob("lifegraph-legacy-*.lgrlegacy"))):
+        archived, _, cipher, _ = single_sync.read_current(retained, password)
+        meta = archived["meta"]
+        ancestors = meta.get("ancestors") or []
+        if meta.get("legacyHead") != legacy_head:
+            continue
+        if baseline_entry not in ancestors:
+            continue
+        if not any(
+            isinstance(item, list) and len(item) == 2 and item[0] == legacy_head
+            for item in ancestors
+        ):
+            continue
+
+        raw = work / f"retained-legacy-anchor-{index}.db"
+        shared = work / f"retained-legacy-anchor-shared-{index}.db"
+        sync.load_payload(archived, cipher, raw)
+        shared_hash, shared_schema = sync_payload.shared_snapshot(raw, shared)
+        if shared_hash != checkpoint_hash or shared_schema != checkpoint_schema:
+            raise sync.SyncError(
+                "Сохранённый архив старой истории не совпадает с контрольной копией "
+                "инкрементального журнала. Обе базы оставлены без изменений."
+            )
+        return True
+    return False
+
+
 def _register_legacy_client(cfg, folder: Path, password: str, actor: str,
                              batches: list[dict], remote_state: Path, remote_shared_state: Path,
                              local_state: Path, checkpoint_state: Path,
@@ -282,7 +321,9 @@ def _register_legacy_client(cfg, folder: Path, password: str, actor: str,
             raise sync.SyncError("Старая история не завершена. Нельзя выполнить безопасное слияние.")
         if not legacy_head and len(legacy_heads) != 1:
             raise sync.SyncError("В старой истории обнаружено несколько ветвей.")
-    elif legacy_head:
+    elif legacy_head and not _retained_legacy_anchor_matches(
+        folder, password, baseline, legacy_head, checkpoint_state, checkpoint_hash, work
+    ):
         raise sync.SyncError("Не найдена старая история, необходимая для подключения этого компьютера.")
 
     base = _legacy_base(cfg, folder, password, baseline, legacy_versions,
