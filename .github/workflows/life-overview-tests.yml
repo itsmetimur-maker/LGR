@@ -38,3 +38,4 @@ jobs:
       - run: python -m pip install -r requirements.txt playwright
       - run: python -m playwright install --with-deps chromium
       - run: python frontend/tests/overview_browser.py
+      - run: python frontend/tests/overview_layout_browser.py
