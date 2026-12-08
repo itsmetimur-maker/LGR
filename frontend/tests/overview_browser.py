@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory() as work:
             pending_card = page.locator('.fin-account').filter(has_text="Тестовые наличные")
             unverified_card = page.locator('.fin-account').filter(has_text="Неподтверждённый счёт")
             expect(main_card.locator('b')).to_contain_text("1 000,25")
-            expect(page.locator('.fin-total')).to_contain_text("1 000,25")
+            expect(page.locator('.fin-total').first).to_contain_text("1 000,25")
             expect(pending_card.locator('b')).to_have_text("—")
             expect(unverified_card.locator('b')).to_have_text("—")
             pending_operation=page.locator('#finOperations .fin-op').filter(has_text="Операция по счёту с незавершённым импортом")
