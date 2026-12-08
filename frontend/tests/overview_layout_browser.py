@@ -288,7 +288,7 @@ with tempfile.TemporaryDirectory() as work:
                     """els => els.every(list => getComputedStyle(list).overflowY === "visible"
                         && [...list.children].every(child =>
                             child.getBoundingClientRect().bottom
-                            <= list.parentElement.getBoundingClientRect().bottom + 2))"""
+                            <= list.getBoundingClientRect().bottom + 2))"""
                 ), (width, height, "record lists must fit without inner scrolling")
 
             # Tablet and mobile layouts: no horizontal overflow and no nested
