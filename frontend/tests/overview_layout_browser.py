@@ -302,6 +302,7 @@ with tempfile.TemporaryDirectory() as work:
             )
             reordered = grid.get_attribute("data-order").split(",")
             assert len(reordered) == 4 and len(set(reordered)) == 4, reordered
+            expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере", timeout=10000)
             state = api("state")
             assert state["settings"]["overviewLayout"] == reordered, state["settings"]
             page.reload()
