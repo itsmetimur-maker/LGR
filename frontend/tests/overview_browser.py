@@ -542,6 +542,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator("#discEditText")).to_have_value("Личный вывод без ИИ")
             page.locator('#modal [data-close]').click()
             page.reload()
+            page.locator('#navItems [data-v="reflection"]').click()
             expect(page.locator(".lg-result")).to_contain_text("Личный вывод без ИИ")
             page.locator('#navItems [data-v="development"]').click()
             expect(page.locator(".lg-main")).to_contain_text("Создайте первый навык")
