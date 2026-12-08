@@ -253,12 +253,12 @@ with tempfile.TemporaryDirectory() as work:
                     const ratio = r => r.width / bounds.width;
                     return Math.abs(input.top - action.top) < 3
                         && Math.abs(input.bottom - action.bottom) < 3
-                        && Math.abs(input.right - action.left) < 3
+                        && Math.abs((action.left - input.right) - parseFloat(getComputedStyle(el).columnGap)) < 3
                         && ratio(input) > .35 && ratio(input) < .40
                         && ratio(action) > .18 && ratio(action) < .23
                         && Math.abs(goals.left - bounds.left) < 3
                         && goals.top > input.bottom
-                        && Math.abs(goals.right - inbox.left) < 3
+                        && Math.abs((inbox.left - goals.right) - parseFloat(getComputedStyle(el).columnGap)) < 3
                         && Math.abs(inbox.top - bounds.top) < 3
                         && Math.abs(inbox.bottom - bounds.bottom) < 3
                         && Math.abs(goals.bottom - inbox.bottom) < 3;

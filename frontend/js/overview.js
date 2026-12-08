@@ -434,10 +434,10 @@
     });
     applyOverviewGridLayout(container);
   }
-  const overviewBlockHead=(icon,title)=>`<div class="ov-head"><div class="ov-block-heading">
+  const overviewBlockHead=(icon,title,count='')=>`<div class="ov-head"><div class="ov-block-heading">
     <button class="ov-drag-handle" type="button" draggable="true" title="Перетащить блок"
       aria-label="Переместить блок «${esc(title)}»"><span aria-hidden="true">⠿</span></button>
-    <h3 data-lg-icon="${icon}">${esc(title)}</h3></div></div>`;
+    <h3 data-lg-icon="${icon}">${esc(title)}</h3></div>${count?'<span class="ov-count">'+esc(count)+'</span>':''}</div>`;
   Views.overview={
     title:'Обзор',
     toolbar(){return '<div class="ov-toolbar">'+link('today','День подробнее')+link('tree','Цели и навыки')+link('metrics','Метрики')+link('journal','Журнал')+'</div>';},
@@ -478,11 +478,11 @@
           '<div class="ov-rocket-content">'+dayCreateButton(day)+
           '<div><b>Создать действие</b><small>Shift + щелчок мышью — создать список</small></div></div></section>',
         goals:'<section class="ov-card ov-grid-block ov-long-card ov-goals-card" data-ov-block="goals">'+
-          overviewBlockHead('goal','Долгосрочные цели')+
+          overviewBlockHead('goal','Долгосрочные цели',goals.length+' целей')+
           '<div class="ov-card-list">'+(longIdeas.length?'<div class="ov-subhead">Идеи на перспективу</div>':'')+goalHtml+'</div>'+
           '<div class="ov-card-link">'+link('tree','Все цели')+'</div></section>',
         inbox:'<section class="ov-card ov-grid-block ov-inbox-card" data-ov-block="inbox">'+
-          overviewBlockHead('inbox','Входящие мысли')+
+          overviewBlockHead('inbox','Входящие мысли',horizons.inbox.length+' записей')+
           '<div class="ov-card-list">'+inboxHtml+'</div>'+
           '<div class="ov-card-link">'+link('knowledge','Все записи')+'</div></section>'
       };
