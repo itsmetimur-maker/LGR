@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import re
+import threading
+import weakref
 from pathlib import Path
 from typing import Callable
 
@@ -20,8 +23,9 @@ from .. import db, device, repo
 from ..catalog import EDGE_TYPES, ELEMENT_NATURES, JOURNAL_TYPES, NODE_TYPES, STATUSES
 from ..config import Config
 from . import kb, memory, web
-from .ollama import Ollama, OllamaError
+from .ollama import Ollama, OllamaCancelled, OllamaError
 
+log = logging.getLogger(__name__)
 PROMPTS = Path(__file__).parent / "prompts"
 TYPE_RU = {"sphere": "сфера", "goal": "цель", "action": "действие", "habit": "привычка", "skill": "навык",
            "metric": "метрика", "barrier": "барьер", "resource": "ресурс", "element": "элемент"}
@@ -123,6 +127,9 @@ class Assistant:
         self.cfg = cfg
         self._factory = client_factory or (lambda s: Ollama(s["url"], s["timeout"]))
         self._today = today or dt.date.today
+        self._clients = weakref.WeakSet()
+        self._clients_lock = threading.Lock()
+        self._cancel_event = threading.Event()
 
     # ------------------------------------------------------------ состояние
     def settings(self) -> dict:
@@ -146,7 +153,27 @@ class Assistant:
         return memory.fingerprint(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str))
 
     def client(self) -> Ollama:
-        return self._factory(self.settings())
+        client = self._factory(self.settings())
+        if hasattr(client, "_cancel_event"):
+            client._cancel_event = self._cancel_event
+        with self._clients_lock:
+            self._clients.add(client)
+        return client
+
+    def cancel(self) -> bool:
+        """Cancel active Ollama requests belonging to the current assistant instance."""
+        self._cancel_event.set()
+        with self._clients_lock:
+            clients = list(self._clients)
+        cancelled = True
+        for client in clients:
+            stop = getattr(client, "cancel_active", None)
+            if callable(stop):
+                try:
+                    cancelled = bool(stop()) or cancelled
+                except Exception:
+                    log.exception("Не удалось прервать запрос Ollama")
+        return cancelled
 
     def status(self) -> dict:
         s = self.settings()
@@ -177,6 +204,8 @@ class Assistant:
             out["models"] = [m.get("name", "") for m in c.models()]
             out["loaded"] = [{"name": m.get("name"), "vram": m.get("size_vram", 0), "size": m.get("size", 0)} for m in c.loaded()]
             out["reachable"] = True
+        except OllamaCancelled:
+            raise
         except OllamaError as e:
             out["error"] = str(e)
             return out
@@ -500,6 +529,8 @@ class Assistant:
         try:
             self.refresh_index(limit=64)
             qv = self.client().embed(st["embedModel"], [text], cpu=st.get("embedOnCpu", True))[0]
+        except OllamaCancelled:
+            raise
         except (OllamaError, IndexError):
             return []
         with db.reader(self.cfg) as conn:
@@ -522,6 +553,8 @@ class Assistant:
         try:
             self.refresh_index(limit=2000)
             vecs = self.client().embed(st["embedModel"], queries, cpu=st.get("embedOnCpu", True))
+        except OllamaCancelled:
+            raise
         except OllamaError:
             return []
         found: dict[str, float] = {}
@@ -619,7 +652,6 @@ class Assistant:
             w += dt.timedelta(days=7)
         return made
 
-    # ------------------------------------------------------------ главный вход
     # ------------------------------------------------------------ короткий ежедневный анализ
     def daily_insight(self, analytics: dict | None = None) -> dict:
         """Накопительный фоновый разбор новых записей за текущие сутки."""
@@ -728,7 +760,17 @@ class Assistant:
         } | {"model": s["model"]}}
 
     # ------------------------------------------------------------ главный вход
-    def chat(self, mode: str, text: str, analytics: dict | None = None, focus: str | None = None, days: int | None = None, save: bool = True,
+    def chat(self, mode: str, text: str, analytics: dict | None = None, focus: str | None = None,
+             days: int | None = None, save: bool = True, web_queries: list[str] | None = None,
+             use_library: bool | None = None) -> dict:
+        """Run one user request with a fresh, request-scoped cancellation signal."""
+        self._cancel_event.clear()
+        try:
+            return self._chat_impl(mode, text, analytics, focus, days, save, web_queries, use_library)
+        finally:
+            self._cancel_event.clear()
+
+    def _chat_impl(self, mode: str, text: str, analytics: dict | None = None, focus: str | None = None, days: int | None = None, save: bool = True,
              web_queries: list[str] | None = None, use_library: bool | None = None) -> dict:
         if mode not in MODES:
             raise ValueError(f"Неизвестный режим: {mode}")

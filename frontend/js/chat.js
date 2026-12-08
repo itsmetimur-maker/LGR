@@ -142,9 +142,13 @@ const Chat = {
         done(this.renderAI(await AI.ask(mode, text, wq)));
       }
       catch(e) {
-        const fb = mode === 'assistant' ? '<br><span class="faint small">Ответ по шаблонам:</span><br>' + this.interpret(text) : '';
-        done(`<span style="color:var(--bad)">ИИ не ответил: ${esc(e.message)}</span>${fb}`);
-        AI.refresh();
+        if (e.status === 409 && e.message.includes('Запрос отменён')) {
+          done('<span class="faint">Запрос отменён. Ответ не будет сформирован.</span>');
+        } else {
+          const fb = mode === 'assistant' ? '<br><span class="faint small">Ответ по шаблонам:</span><br>' + this.interpret(text) : '';
+          done(`<span style="color:var(--bad)">ИИ не ответил: ${esc(e.message)}</span>${fb}`);
+          AI.refresh();
+        }
       }
       return;
     }

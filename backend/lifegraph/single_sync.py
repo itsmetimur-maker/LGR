@@ -183,51 +183,56 @@ def validate_provider_conflict_copies(folder, current, salt, cipher):
     return handled
 
 
+def build_ancestors(prior, legacy_head):
+    """Keep the original legacy head pinned while bounding recent ancestry."""
+    if not prior:
+        return []
+    lineage = [*prior.get("ancestors", []), [prior["id"], prior["hash"]]]
+    if not legacy_head:
+        return lineage[-MAX_ANCESTORS:]
+    pinned = next((item for item in lineage if item[0] == legacy_head), None)
+    if pinned is None:
+        raise s.SyncError("Не найдена подтверждённая исходная версия старой облачной истории.")
+    recent = [item for item in lineage if item != pinned]
+    return [pinned, *recent[-(MAX_ANCESTORS - 1):]]
+
 def publish(folder, source, logical, schema, prior, salt, cipher, device,
             expected=None, legacy_head=None):
-    """Create a new immutable snapshot; never replace an existing cloud file."""
-    parent = prior.get("id") if prior else None
+    """Atomically replace the one permanent encrypted cloud snapshot.
+
+    The expected digest prevents replacing a file that changed after it was read.
+    The local cloud client may briefly observe the temporary sibling, which is
+    removed after os.replace completes.
+    """
+    path = folder / NAME
+    ancestors = build_ancestors(prior, legacy_head)
     payload = source.read_bytes()
     meta = {
         "id": uuid.uuid4().hex,
-        "parent": parent,
+        "parent": None,
+        "single": 1,
         "hash": logical,
         "schema": schema,
         "payload": hashlib.sha256(payload).hexdigest(),
         "created": dt.datetime.now(dt.timezone.utc).isoformat(),
         "device": device,
-        "immutableVersion": 2,
+        "ancestors": ancestors,
+        "legacyHead": legacy_head,
     }
     encoded = s._encode(cipher, salt, meta, payload)
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / (meta["id"] + s.EXT)
-    tmp = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".tmp")
+    if digest(path) != expected:
+        raise s.SyncError("Облачный файл изменился во время обмена. Повторите синхронизацию.")
     try:
-        with tmp.open("xb") as stream:
-            stream.write(encoded)
-            stream.flush()
-            os.fsync(stream.fileno())
-        # Install only after the complete file has been flushed. On Windows,
-        # rename refuses to replace an existing destination; on POSIX, a hard
-        # link provides the same no-overwrite property.
-        if os.name == "nt":
-            os.rename(tmp, path)
-        else:
-            os.link(tmp, path)
-    except FileExistsError as exc:
-        raise s.SyncError("Идентификатор нового снимка уже существует. Повторите синхронизацию.") from exc
+        s.atomic_bytes(path, encoded, replace=expected is not None)
     except OSError as exc:
         raise s.SyncError(
-            "Не удалось безопасно опубликовать новый снимок без перезаписи файла. "
-            "Проверьте файловую систему облачной папки."
+            "Не удалось атомарно обновить lifegraph.lgrsync. "
+            "Прежний облачный файл сохранён; проверьте доступность папки."
         ) from exc
-    finally:
-        tmp.unlink(missing_ok=True)
     return meta
 
-
 def scan_history(folder, password):
-    """Read the active immutable chain while retaining old legacy snapshots."""
+    """Validate the permanent file and its retained predecessor history."""
     current_path = folder / NAME
     if not current_path.exists():
         versions, heads, salt, cipher = s.scan(folder, password)
@@ -235,65 +240,38 @@ def scan_history(folder, password):
 
     current, salt, cipher, stamp = read_current(current_path, password)
     handled_conflicts = validate_provider_conflict_copies(folder, current, salt, cipher)
-    immutable_names = set()
-    legacy_names = set()
 
-    for path in sorted(folder.glob("*" + s.EXT)):
-        if path == current_path or path.name in handled_conflicts:
-            continue
-        file_salt, token, _ = s._header(path)
-        if file_salt != salt:
-            raise s.SyncError("В папке несколько независимых историй шифрования. Снимки не заменяются.")
-        try:
-            meta = json.loads(cipher.decrypt(token))
-        except Exception as exc:
-            raise s.SyncError(f"Не удалось проверить снимок «{path.name}». Данные не изменены.") from exc
-        if not isinstance(meta, dict):
-            raise s.SyncError(f"Некорректные метаданные снимка «{path.name}».")
-        if meta.get("immutableVersion") == 2:
-            immutable_names.add(path.name)
-        else:
-            legacy_names.add(path.name)
+    # All other .lgrsync files are the retained, read-only predecessor chain.
+    # This includes both legacy snapshots and the former immutableVersion=2
+    # format. Their chain must be complete and must end at legacyHead.
+    legacy, legacy_heads, old_salt, _ = s.scan(
+        folder, password, legacy_only=True, exclude_names=handled_conflicts,
+    )
+    if legacy and old_salt != salt:
+        raise s.SyncError("Старые и актуальный снимки используют разные истории шифрования.")
 
-    legacy = {}
-    legacy_heads = []
-    if legacy_names:
-        legacy, legacy_heads, old_salt, _ = s.scan(
-            folder, password, legacy_only=True,
-            exclude_names=immutable_names | handled_conflicts,
-        )
-        if old_salt != salt:
-            raise s.SyncError("Старые и новые снимки используют разные истории шифрования.")
     expected_legacy_head = current["meta"].get("legacyHead")
     if expected_legacy_head:
-        if legacy_heads != [expected_legacy_head]:
-            # The old fixed-name format could retain the last legacy head only
-            # as an authenticated ID/hash pair in its ancestry metadata. When
-            # no separate legacy files remain, that embedded first ancestor is
-            # enough to recognize the root. A merge that needs its old payload
-            # still requires a verified local base backup below.
-            lineage = current["meta"].get("ancestors", [])
-            embedded_legacy_root = (
-                not legacy_names
-                and not legacy_heads
-                and current["meta"].get("single") == 1
-                and bool(lineage)
-                and lineage[0][0] == expected_legacy_head
-            )
-            if not embedded_legacy_root:
-                raise s.SyncError("Старая облачная история загружена не полностью или содержит другую ветвь.")
+        if legacy_heads == [expected_legacy_head]:
+            pass
+        elif not legacy and any(
+            isinstance(item, list) and len(item) == 2 and item[0] == expected_legacy_head
+            for item in current["meta"].get("ancestors", [])
+        ):
+            # Older snapshots may be removed only after every device has
+            # accepted this permanent file. Its authenticated ancestry remains.
+            pass
+        else:
+            raise s.SyncError("Старая облачная история загружена не полностью или содержит другую ветвь.")
     elif legacy_heads:
         raise s.SyncError("Обнаружена дополнительная облачная ветвь. Все снимки сохранены.")
 
-    versions, heads, active_salt, cipher = s.scan(
-        folder, password, exclude_names=legacy_names | handled_conflicts,
-    )
-    if active_salt != salt or current["meta"]["id"] not in versions:
-        raise s.SyncError("Не удалось подтвердить исходный снимок облачной истории.")
     if digest(current_path) != stamp:
         raise s.SyncError("Облачный файл изменился во время чтения. Повторите обмен.")
-    return versions, heads, salt, cipher, legacy
 
+    current["stamp"] = stamp
+    ident = current["meta"]["id"]
+    return {ident: current}, [ident], salt, cipher, legacy
 
 def is_ancestor(versions, legacy, ancestor_id, ancestor_hash, head_id):
     """Confirm that a baseline belongs to the selected immutable history."""
@@ -665,17 +643,28 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
     baseline=s.read_json(s.baseline_path(cfg))
     versions,heads,salt,cipher,legacy=scan_history(folder,password)
     current_path=folder/NAME
-    if baseline.get("single") and not current_path.exists():
-        raise s.SyncError("Актуальный файл отсутствует. Дождитесь загрузки облака.")
-    if len(heads)>1:
-        raise s.SyncError(
-            "В облаке обнаружены параллельные ветви снимков. Все версии сохранены; "
-            "автоматическая перезапись и выбор одной из ветвей запрещены. "
-            "Требуется согласование обеих баз."
-        )
-    version=versions[heads[0]] if heads else None
-    m=version["meta"] if version else None
+    current=current_path.exists()
+    if current:
+        if len(heads)!=1:
+            raise s.SyncError("Не удалось однозначно определить актуальный облачный файл.")
+        version=versions[heads[0]]
+        stamp=version["stamp"]
+        m=version["meta"]
+        legacy_head=m.get("legacyHead")
+    else:
+        if len(heads)>1:
+            raise s.SyncError(
+                "В облаке обнаружены параллельные ветви снимков. Все версии сохранены; "
+                "автоматическая перезапись и выбор одной из ветвей запрещены. "
+                "Требуется согласование обеих баз."
+            )
+        version=versions[heads[0]] if heads else None
+        stamp=None
+        m=version["meta"] if version else None
+        legacy_head=m["id"] if m else None
 
+    if baseline.get("single") and not current:
+        raise s.SyncError("Актуальный файл отсутствует. Дождитесь загрузки облака.")
     if publish_only and (initialize or adopt or not baseline or not cfg.db_path.is_file()):
         raise s.SyncError("Отправка доступна только для подключённой локальной базы.")
     if initialize and (m or baseline):
@@ -699,21 +688,21 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         if not m:
             if baseline or not initialize or logical is None:
                 raise s.SyncError("Нет общей истории. Проверьте папку или создайте её на основном ПК.")
-            new=publish(folder,local,logical,schema,None,salt,cipher,device)
+            new=publish(folder,local,logical,schema,None,salt,cipher,device,stamp,None)
             remember(cfg,new,local)
-            return "Создан первый неизменяемый снимок общей истории."
+            return "Создан актуальный файл lifegraph.lgrsync."
 
         s.load_payload(version,cipher,incoming)
+        if current and digest(current_path)!=stamp:
+            raise s.SyncError("Облачный файл изменился во время чтения. Повторите обмен.")
+
         if logical is not None and schema>m["schema"] and logical!=m["hash"]:
-            # Allow schema upgrade when the local baseline is the selected head.
             if not baseline or baseline.get("id")!=m["id"]:
                 raise s.SyncError("Облачная база старее по схеме. Автоматическое понижение версии запрещено.")
 
-        ancestor = False
         if baseline:
             bid,bhash=baseline.get("id"),baseline.get("hash")
-            ancestor=is_ancestor(versions,legacy,bid,bhash,m["id"])
-            if not ancestor:
+            if not is_ancestor(versions,legacy,bid,bhash,m["id"]):
                 raise s.SyncError(
                     "Локальная исходная версия отсутствует в текущей облачной истории. "
                     "Возможно, Dropbox показывает неполный или устаревший набор файлов. "
@@ -721,20 +710,26 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
                 )
 
         if logical==m["hash"]:
-            remember(cfg,m,incoming)
-            return "Данные совпадают. Актуальный неизменяемый снимок проверен."
+            new=m if current else publish(
+                folder,incoming,m["hash"],m["schema"],m,salt,cipher,device,stamp,legacy_head
+            )
+            remember(cfg,new,incoming)
+            return "Данные совпадают. Актуальный файл lifegraph.lgrsync проверен."
 
         if baseline and baseline.get("id")==m["id"]:
-            new=publish(folder,local,logical,schema,m,salt,cipher,device)
+            new=publish(folder,local,logical,schema,m,salt,cipher,device,stamp,legacy_head)
             remember(cfg,new,local)
-            return "Изменения сохранены в новый неизменяемый снимок."
+            return "Актуальный файл lifegraph.lgrsync обновлён."
 
         clean=baseline and logical==baseline.get("hash")
         if logical is None or clean or (adopt and not baseline):
             if publish_only:
-                raise s.SyncError("В облаке более новая версия. Завершите работу и запустите LGR с синхронизацией для её получения. Локальная база не заменена.")
+                raise s.SyncError("В облаке более новая версия. Завершите работу и запустите LGR с синхронизацией. Локальная база не заменена.")
             receive(cfg,incoming,m["hash"],local,logical)
-            remember(cfg,m,incoming)
+            new=m if current else publish(
+                folder,incoming,m["hash"],m["schema"],m,salt,cipher,device,stamp,legacy_head
+            )
+            remember(cfg,new,incoming)
             return "Облачная версия получена."
 
         if publish_only:
@@ -758,7 +753,6 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
                 raise s.SyncError("Не найдена проверенная исходная база для слияния. Обе версии сохранены.")
             merged_hash,merged_schema=merge(base,local,incoming,output)
 
-        # Preserve both inputs before publishing the merged result as a new child.
         remote_backup=s.recover(cfg,incoming)
         if decisions:
             local_backup=s.recover(cfg,local)
@@ -768,10 +762,11 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         if s.fingerprint(cfg.db_path)[0]!=logical:
             raise s.SyncError("Локальная база изменилась во время обмена. Повторите синхронизацию.")
 
-        new=publish(folder,output,merged_hash,merged_schema,m,salt,cipher,device)
+        new=publish(folder,output,merged_hash,merged_schema,m,salt,cipher,device,stamp,legacy_head)
         receive(cfg,output,merged_hash,local,logical)
         remember(cfg,new,output)
-        result="Записи с обоих компьютеров объединены. Создан новый неизменяемый снимок."
+        result="Записи с обоих компьютеров объединены. Актуальный файл lifegraph.lgrsync обновлён."
         if decisions:
             result+=f" Разрешено расхождений связей и настроек: {len(decisions)}. Исходные варианты и отчёт сохранены в sync-recovery."
         return result
+

@@ -71,8 +71,8 @@ def read_json(path: Path) -> dict:
         raise SyncError(f"Не удалось прочитать локальный файл {path.name}. Не изменяем данные.") from e
 
 
-def atomic_bytes(path: Path, data: bytes):
-    """Publish a complete file, not a partially written snapshot."""
+def atomic_bytes(path: Path, data: bytes, *, replace: bool = True):
+    """Atomically install complete bytes; optionally refuse an existing destination."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".tmp")
     try:
@@ -80,7 +80,14 @@ def atomic_bytes(path: Path, data: bytes):
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        if replace:
+            os.replace(tmp, path)
+        elif os.name == "nt":
+            # Windows rename is atomic and refuses to replace an existing target.
+            os.rename(tmp, path)
+        else:
+            # A hard link atomically creates the target only if it does not exist.
+            os.link(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

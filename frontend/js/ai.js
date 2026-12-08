@@ -4,7 +4,7 @@
    Если ИИ на этом компьютере выключен или недоступен — чат работает на шаблонах (chat.js),
    а тяжёлые запросы можно поставить в очередь «сделать дома». */
 const AI = {
-  status: null, mode: 'assistant', days: 30, checking: false, modelWatchInstalled: false, reviewTimer: null, dailyBusy: false, dailyPending: false, llmBusy: false, llmTail: Promise.resolve(),
+  status: null, mode: 'assistant', days: 30, checking: false, modelWatchInstalled: false, reviewTimer: null, dailyBusy: false, dailyPending: false, llmBusy: false, chatBusy: false, cancelRequested: false, llmTail: Promise.resolve(),
 
   get on(){ return !!(Store.server && this.status && this.status.enabled); },
 
@@ -59,8 +59,23 @@ const AI = {
   async post(url, body){
     const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    if (!r.ok) { const e = new Error(j.error || ('HTTP ' + r.status)); e.status = r.status; throw e; }
     return j;
+  },
+  async cancel(){
+    if (!this.chatBusy || this.cancelRequested) return false;
+    this.cancelRequested = true; this.renderBar();
+    try {
+      const r = await fetch('api/ai/cancel', {method:'POST'});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { const e = new Error(j.error || ('HTTP ' + r.status)); e.status = r.status; throw e; }
+      if (!j.cancelled) this.cancelRequested = false;
+      this.renderBar();
+      return !!j.cancelled;
+    } catch(e) {
+      this.cancelRequested = false; this.renderBar();
+      throw e;
+    }
   },
   async withLLM(task){
     const previous = this.llmTail;
@@ -69,12 +84,15 @@ const AI = {
     await previous;
     this.llmBusy = true; this.renderBar();
     try { return await task(); }
-    finally { this.llmBusy = false; this.renderBar(); release(); }
+    finally { this.llmBusy = false; this.cancelRequested = false; this.renderBar(); release(); }
   },
   ask(mode, text, webQueries, focus=App.sel?.kind === 'node' ? App.sel.id : null){
     const period = mode === 'assistant' ? 30 : this.days;
-    return this.withLLM(() => this.post('api/ai/chat', {mode, text, analytics: this.snapshot(period), focus,
-      days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null}));
+    return this.withLLM(() => {
+      this.chatBusy = true; this.renderBar();
+      return this.post('api/ai/chat', {mode, text, analytics: this.snapshot(period), focus,
+        days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null});
+    }).finally(() => { this.chatBusy = false; this.cancelRequested = false; this.renderBar(); });
   },
 
   /** Короткий фоновый разбор новых записей; повторные вызовы сворачиваются backend-отпечатком. */
@@ -105,7 +123,7 @@ const AI = {
 
   /* ---------- интернет: запросы всегда показываются перед отправкой ---------- */
   async confirmWeb(text){
-    let qs; try { qs = (await this.withLLM(() => this.post('api/ai/web/plan', {text: text || '', analytics: this.snapshot()}))).queries; } catch(e) { toast('Не удалось составить запрос: ' + e.message, 'bad'); return null; }
+    let qs; try { qs = (await this.withLLM(() => this.post('api/ai/web/plan', {text: text || '', analytics: this.snapshot()}))).queries; } catch(e) { if (e.status === 409 && e.message.includes('Запрос отменён')) throw e; toast('Не удалось составить запрос: ' + e.message, 'bad'); return null; }
     if (!qs.length) return null;
     return new Promise(res => {
       UI.open(`<h3>Поиск в интернете</h3>
@@ -242,6 +260,13 @@ const AI = {
     if (activity) {
       activity.hidden = !working;
       activity.textContent = working ? 'Обрабатываю запрос…' : '';
+    }
+    const cancelButton = $('#chatAiCancel');
+    if (cancelButton) {
+      cancelButton.hidden = !this.chatBusy;
+      cancelButton.disabled = !!this.cancelRequested;
+      cancelButton.textContent = this.cancelRequested ? 'Отмена…' : 'Прервать';
+      cancelButton.title = this.cancelRequested ? 'Останавливаю генерацию на сервере' : 'Прервать текущий запрос к ИИ';
     }
   },
 };
