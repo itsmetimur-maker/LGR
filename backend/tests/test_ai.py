@@ -1050,6 +1050,7 @@ def test_finance_context_is_opt_in_and_read_only_for_assistant(env):
     included_context = fake.calls[-1]["messages"][1]["content"]
     assert "ФИНАНСОВЫЙ КОНТЕКСТ" in included_context
     assert "Основная карта" in included_context
-    assert "income_minor" in included_context
+    assert '"month":"2026-11"' in included_context
+    assert '"income_minor":125000' in included_context
     assert "Содержимое личной банковской заметки" not in included_context
     assert c.get(finance_url).json() == before
