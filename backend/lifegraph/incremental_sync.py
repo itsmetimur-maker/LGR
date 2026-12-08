@@ -937,14 +937,11 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
                 for version in legacy.values():
                     sync.load_payload(version, legacy_cipher, legacy_check)
                     legacy_check.unlink(missing_ok=True)
-            elif legacy_head:
-                raise sync.SyncError(
-                    "Не найдена старая история, указанная в checkpoint. Файлы не удалены."
-                )
 
             legacy_single = sorted(folder.glob("lifegraph-legacy-*.lgrlegacy"))
             expected_legacy_salt = legacy_salt if legacy else None
             legacy_single_check = work / "legacy-single-check.db"
+            archived_legacy_anchor_found = False
             for old_path in legacy_single:
                 old, old_salt, old_cipher, _ = single_sync.read_current(old_path, password)
                 if old_path.name != f"lifegraph-legacy-{old['meta']['id']}.lgrlegacy":
@@ -957,6 +954,12 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
                     raise sync.SyncError(
                         f"Резервная копия «{old_path.name}» указывает на другую старую историю."
                     )
+                archived_ancestors = old["meta"].get("ancestors") or []
+                if legacy_head and any(
+                    isinstance(item, list) and len(item) == 2 and item[0] == legacy_head
+                    for item in archived_ancestors
+                ):
+                    archived_legacy_anchor_found = True
                 if expected_legacy_salt is None:
                     expected_legacy_salt = old_salt
                 elif old_salt != expected_legacy_salt:
@@ -965,6 +968,16 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
                     )
                 sync.load_payload(old, old_cipher, legacy_single_check)
                 legacy_single_check.unlink(missing_ok=True)
+
+            # A migration archive may be the only retained proof of the old
+            # chain. Accept it only when its authenticated ancestry includes
+            # the checkpoint's legacyHead and its payload has been verified
+            # against the new checkpoint above.
+            if legacy_head and not legacy and not archived_legacy_anchor_found:
+                raise sync.SyncError(
+                    "Не найдена старая история или её проверенный архив, указанный в checkpoint. "
+                    "Файлы не удалены."
+                )
 
             # Only include authenticated immutable-chain members and the
             # fixed-name backup that was decrypted and validated above.
