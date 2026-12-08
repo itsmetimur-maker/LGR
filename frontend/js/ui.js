@@ -53,7 +53,7 @@ const App = {
     root.style.setProperty('--ui-font-scale',String(size/14));
   },
   onChange(kind){
-    if (kind === 'reset') { this.applyTheme(); Graph.restyle(); if (this.sel && !(this.sel.kind === 'node' ? D.node(this.sel.id) : D.s.edges.find(e => e.id === this.sel.id))) this.sel = null; if (typeof Chat !== 'undefined') Chat.renderPrompts(); }
+    if (kind === 'reset') { this.applyTheme(); $('#navItems').innerHTML = PRIMARY_VIEWS.map((v,i)=>{const label=I18n.t('nav.'+v,NAV[v][1]);return `<button class="nav-item" data-act="view" data-v="${v}" title="${esc(label)}"><span class="ic" aria-hidden="true">${LGRIcons.glyph(v)}</span><span class="lbl">${esc(label)}</span><span class="kbd">${i+1}</span></button>`;}).join(''); Graph.restyle(); if (this.sel && !(this.sel.kind === 'node' ? D.node(this.sel.id) : D.s.edges.find(e => e.id === this.sel.id))) this.sel = null; if (typeof Chat !== 'undefined') Chat.renderPrompts(); }
     Modules.renderNav();
     if(Modules.items.has(this.view)&&!Modules.enabled(this.view))this.setView('overview');
     Graph.sync();
