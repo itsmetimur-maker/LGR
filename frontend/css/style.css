@@ -1368,7 +1368,7 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
   .ov-record-open{gap:3px}
   .ov-record-text{
     display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
-    overflow:hidden;line-height:1.25;font-size:.81rem
+    overflow:hidden;line-height:1.25;font-size:1rem
   }
   .ov-record-related{font-size:.67rem;line-height:1.2}
   .ov-goal-item{padding:4px 0}
@@ -1388,7 +1388,7 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
   .ov-rocket-content{min-height:48px}
   .ov-rocket-content .day-create-rocket{width:43px;height:43px}
   .ov-intention-card,.ov-goal-item{padding:3px 0}
-  .ov-record-text{font-size:.77rem;line-height:1.2}
+  .ov-record-text{font-size:1rem;line-height:1.2}
 }
 @media (max-width:900px){
   #app.overview-active #view{overflow:auto}
