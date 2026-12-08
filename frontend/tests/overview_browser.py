@@ -490,7 +490,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator("#knowledgeSearch").fill("несуществующий")
             expect(page.locator("#knowledgeItems")).to_contain_text("Записи не найдены")
             page.locator("#knowledgeSearch").fill("")
-            page.locator('#knowledgeItems .record-edit').click()
+            page.locator('#knowledgeItems .record-text').click()
             page.locator("#inboxEditText").fill("Уточнённая мысль")
             page.locator("#inboxEditSave").click()
             expect(page.locator("#knowledgeItems")).to_contain_text("Уточнённая мысль")
