@@ -86,9 +86,12 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator("#viewTitle")).to_contain_text("Settings & data", timeout=15000)
             expect(page.locator('#moduleItems [data-v="finance"]')).to_contain_text("Finance")
 
-            # Both category dropdowns use semantic SVG pictograms.
-            page.locator('#moduleItems [data-v="finance"]').click()
+            # Open the module view directly so the test is independent of
+            # navigation overlay state after changing the settings form.
+            page.goto(URL + "#finance")
             expect(page.locator(".fin-workspace")).to_be_visible(timeout=15000)
+
+            # Both category dropdowns use semantic SVG pictograms.
             filter_picker = page.locator('.fin-category-picker[data-fin-category-field="filterCategory"]')
             filter_picker.locator("[data-fin-category-toggle]").click()
             options = filter_picker.locator(".fin-category-menu [data-fin-category-option]")
