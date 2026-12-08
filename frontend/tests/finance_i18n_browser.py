@@ -71,12 +71,10 @@ with tempfile.TemporaryDirectory() as work:
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
-            page.goto(URL)
-            expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
+            page.goto(URL + "#settings")
+            expect(page.locator("#languageSelect")).to_be_visible(timeout=15000)
 
             # The language preference is stored in settings and survives reload.
-            page.locator('#nav [data-v="settings"]').click()
-            expect(page.locator("#languageSelect")).to_be_visible()
             page.locator("#languageSelect").select_option("en")
             expect(page.locator("#viewTitle")).to_contain_text("Settings & data")
             expect(page.locator("html")).to_have_attribute("lang", "en")
