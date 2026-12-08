@@ -30,7 +30,7 @@ const App = {
     try { await Store.load(); }
     catch(e){ document.body.innerHTML = `<div class="empty" style="padding:60px">Не удалось загрузить данные с сервера: ${esc(e.message)}.<br>Проверьте, что окно сервера LifeGraph открыто, и обновите страницу (F5).</div>`; return; }
     this.applyTheme();
-    $('#navItems').innerHTML = PRIMARY_VIEWS.map((v, i) => `<button class="nav-item" data-act="view" data-v="${v}" title="${NAV[v][1]}"><span class="ic" aria-hidden="true">${LGRIcons.glyph(v)}</span><span class="lbl">${NAV[v][1]}</span><span class="kbd">${i+1}</span></button>`).join('');
+    $('#navItems').innerHTML = PRIMARY_VIEWS.map((v, i) => {const label=I18n.t('nav.'+v,NAV[v][1]);return `<button class="nav-item" data-act="view" data-v="${v}" title="${esc(label)}"><span class="ic" aria-hidden="true">${LGRIcons.glyph(v)}</span><span class="lbl">${esc(label)}</span><span class="kbd">${i+1}</span></button>`;}).join('');
     Modules.init();
     Graph.init();
     Store.on(kind => this.onChange(kind));
@@ -73,7 +73,7 @@ const App = {
   },
   renderView(){
     const V = Views[this.view];
-    $('#viewTitle').innerHTML = LGRIcons.glyph(this.view)+'<span>'+esc(V.title)+'</span>'; $('#toolbar').innerHTML = V.toolbar ? V.toolbar() : '';
+    $('#viewTitle').innerHTML = LGRIcons.glyph(this.view)+'<span>'+esc(I18n.t('view.'+this.view,V.title))+'</span>'; $('#toolbar').innerHTML = V.toolbar ? V.toolbar() : '';
     if (this.view === 'graph') { Views.graph.after?.(); this.bindGraphSearch(); return; }
     const sc = $('#view').scrollTop;
     const active=document.activeElement, restoreId=this.view==='overview'&&active?.id==='journalBox'?active.id:null;
@@ -834,6 +834,7 @@ const Ch = {
     Store.change('Настроена карта жизни',s=>{s.settings.lifeMapModes={...(s.settings.lifeMapModes||{}),[n.id]:mode};});
   },
   recordCategory: t=>{const x=D.s.inbox.find(x=>x.id===t.dataset.id);if(x&&recordType(x.type)!==t.value)Ops.saveInbox(x.text,x.id,{type:t.value});},
+  language: t=>{const language=t.value==='en'?'en':'ru';if(language!==D.s.settings.language)Store.change('Язык интерфейса',s=>{s.settings.language=language;},{kind:'reset'});},
   uiFont: t=>{
     const key=uiFontKey(t.value);
     if(key!==D.s.settings.uiFont)Store.change('Шрифт интерфейса',s=>{s.settings.uiFont=key;},{kind:'reset'});
