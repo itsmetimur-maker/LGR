@@ -201,8 +201,13 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#finDate').fill(today)
             page.locator('#finSource').select_option(main_account_id)
             page.locator('#finAmount').fill("25,10")
-            expect(page.locator("#finCat option:not([value=''])")).to_have_count(19)
-            page.locator('#finCat').select_option("rule_exp_pitanie")
+            category_picker=page.locator('#modal .fin-category-picker[data-fin-category-field="operationCategory"]')
+            category_picker.locator('[data-fin-category-toggle]').click()
+            expect(category_picker.locator('.fin-category-menu [data-fin-category-option]')).to_have_count(20)
+            assert category_picker.locator('.fin-category-menu [data-fin-category-option]').evaluate_all(
+                "els => els.every(el => !!el.querySelector('svg.fin-category-icon'))"
+            )
+            category_picker.locator('[data-fin-category-option="rule_exp_pitanie"]').click()
             page.locator('#finNote').fill("Финансовая проверка")
             page.locator('#finNode').select_option("goal")
             with page.expect_response(lambda r:r.url.endswith("/api/modules/finance/operations") and r.request.method=="POST") as saved:
@@ -273,7 +278,9 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('[data-fin="new-op"][data-kind="expense"]').click()
             page.locator('#finDate').fill(today)
             page.locator('#finAmount').fill("10")
-            page.locator('#finCat').select_option("rule_exp_pitanie")
+            category_picker=page.locator('#modal .fin-category-picker[data-fin-category-field="operationCategory"]')
+            category_picker.locator('[data-fin-category-toggle]').click()
+            category_picker.locator('[data-fin-category-option="rule_exp_pitanie"]').click()
             page.locator('#finSave').click()
             expect(page.locator('.fin-summary .fin-total')).to_contain_text("12\u00a0335,67",timeout=10000)
             page.locator('#globalSearch').fill("Финансовая проверка")
