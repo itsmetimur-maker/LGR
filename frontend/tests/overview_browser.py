@@ -348,7 +348,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#modal [data-close]').click()
             overview_rocket.click(modifiers=["Shift"])
             expect(page.locator('#dayPlanText')).to_be_visible()
-            page.locator('#dayPlanText').fill("Действие из списка 1\\nДействие из списка 2")
+            page.locator('#dayPlanText').fill("Действие из списка 1\nДействие из списка 2")
             page.locator('#dayPlanSave').click()
             expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
             listed=[n for n in api("state")["nodes"] if n["title"].startswith("Действие из списка")]
