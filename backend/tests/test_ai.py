@@ -1019,3 +1019,37 @@ def test_life_system_neutral_element_in_ai_context(env):
     fake.replies = [json.dumps({"reply": "Предлагаю связь", "commands": [{"op": "link", "source": k, "target": node_key(call, "Выносливость"), "edge_type": "relates"}]}, ensure_ascii=False)]
     result = c.post("/api/ai/chat", json={"text": "Свяжи элементы"}).json()
     assert result["commands"] == [{"op": "link", "source": "interest", "target": "end", "type": "relates", "weight": 1.0}]
+
+
+
+def test_finance_context_is_opt_in_and_read_only_for_assistant(env):
+    c, fake, _ = env
+    finance_url = "/api/modules/finance"
+    assert c.post(finance_url + "/accounts", json={
+        "id": "ai_private_account", "name": "Основная карта", "opening": 250000,
+        "account_type": "bank", "archived": False,
+    }).status_code == 200
+    assert c.post(finance_url + "/operations", json={
+        "id": "ai_private_income", "date": "2026-11-05", "kind": "income",
+        "amount": 125000, "account_id": "ai_private_account",
+        "note": "Содержимое личной банковской заметки",
+    }).status_code == 200
+
+    fake.replies = ['{"reply":"Без финансового контекста.","commands":[]}']
+    assert c.post("/api/ai/chat", json={"text": "Привет", "library": False}).status_code == 200
+    default_context = "\\n".join(item["content"] for item in fake.calls[-1]["messages"])
+    assert "ФИНАНСОВЫЙ КОНТЕКСТ" not in default_context
+    assert "Содержимое личной банковской заметки" not in default_context
+
+    fake.replies = ['{"reply":"Показываю финансовую сводку.","commands":[]}']
+    before = c.get(finance_url).json()
+    response = c.post("/api/ai/chat", json={
+        "text": "Объясни мой денежный поток", "library": False, "includeFinance": True,
+    })
+    assert response.status_code == 200, response.text
+    included_context = "\\n".join(item["content"] for item in fake.calls[-1]["messages"])
+    assert "ФИНАНСОВЫЙ КОНТЕКСТ" in included_context
+    assert "Основная карта" in included_context
+    assert "income_minor" in included_context
+    assert "Содержимое личной банковской заметки" not in included_context
+    assert c.get(finance_url).json() == before
