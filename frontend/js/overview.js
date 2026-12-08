@@ -270,6 +270,174 @@
       (time?'<time class="ov-event-time">'+esc(time)+'</time>':'')+'</div>'+
       '<button class="ov-event-title" data-act="'+act+'" '+attr+' title="'+esc(item.title)+'">'+esc(short(item.title,116))+'</button></div></article>';
   };
+
+  // Compact 24×12 dashboard grid. The four cards occupy the entire grid:
+  // capture 9×4, quick action 5×4, goals 14×8, inbox 10×12.
+  const overviewBlockIds=['quick-entry','quick-action','goals','inbox'];
+  const overviewBlockSizes={
+    'quick-entry':[9,4],
+    'quick-action':[5,4],
+    goals:[14,8],
+    inbox:[10,12]
+  };
+  const overviewBlockOrder=()=>{
+    const saved=Array.isArray(D.s.settings.overviewLayout)?D.s.settings.overviewLayout:[];
+    const valid=saved.filter((id,i)=>overviewBlockIds.includes(id)&&saved.indexOf(id)===i);
+    return [...valid,...overviewBlockIds.filter(id=>!valid.includes(id))];
+  };
+  function overviewGridPlacement(order){
+    const occupied=Array(12).fill(0), placed={};
+    function place(index){
+      if(index===order.length)return true;
+      const id=order[index], size=overviewBlockSizes[id];
+      if(!size)return false;
+      const [width,height]=size, baseMask=(1<<width)-1;
+      for(let y=0;y<=12-height;y++){
+        for(let x=0;x<=24-width;x++){
+          const mask=baseMask<<x;
+          let free=true;
+          for(let row=y;row<y+height;row++){
+            if(occupied[row]&mask){free=false;break;}
+          }
+          if(!free)continue;
+          for(let row=y;row<y+height;row++)occupied[row]|=mask;
+          placed[id]={x,y,width,height};
+          if(place(index+1))return true;
+          for(let row=y;row<y+height;row++)occupied[row]&=~mask;
+          delete placed[id];
+        }
+      }
+      return false;
+    }
+    return place(0)?placed:null;
+  }
+  function applyOverviewGridLayout(container){
+    const blocks=[...container.children].filter(el=>el.classList.contains('ov-grid-block'));
+    const order=blocks.map(el=>el.dataset.ovBlock);
+    const placement=overviewGridPlacement(order);
+    if(!placement)return false;
+    for(const block of blocks){
+      const p=placement[block.dataset.ovBlock];
+      block.style.gridColumn=`${p.x+1} / span ${p.width}`;
+      block.style.gridRow=`${p.y+1} / span ${p.height}`;
+    }
+    container.dataset.order=order.join(',');
+    return true;
+  }
+  function animateOverviewGrid(container,mutate){
+    const before=new Map([...container.children].filter(el=>el.classList.contains('ov-grid-block'))
+      .map(el=>[el,el.getBoundingClientRect()]));
+    mutate();
+    applyOverviewGridLayout(container);
+    const moved=[];
+    for(const [el,oldRect] of before){
+      if(!el.isConnected)continue;
+      const next=el.getBoundingClientRect();
+      const dx=oldRect.left-next.left,dy=oldRect.top-next.top;
+      if(Math.abs(dx)<1&&Math.abs(dy)<1)continue;
+      el.style.transition='none';
+      el.style.transform=`translate3d(${dx}px,${dy}px,0)`;
+      moved.push(el);
+    }
+    if(!moved.length)return;
+    container.getBoundingClientRect();
+    requestAnimationFrame(()=>{
+      for(const el of moved){
+        el.style.transition='transform 190ms cubic-bezier(.2,.8,.2,1)';
+        el.style.transform='translate3d(0,0,0)';
+      }
+      setTimeout(()=>moved.forEach(el=>{
+        el.style.transition='';
+        el.style.transform='';
+      }),230);
+    });
+  }
+  function bindOverviewGrid(){
+    const container=$('#ovBlockGrid');
+    if(!container||container.dataset.dragBound==='true')return;
+    container.dataset.dragBound='true';
+    let dragged=null, originalOrder=null, lastSlot='';
+    const blocks=()=>[...container.querySelectorAll(':scope > .ov-grid-block')];
+    const clearMarks=()=>{
+      for(const block of blocks()){
+        block.classList.remove('is-drop-target');
+        delete block.dataset.dropSide;
+      }
+    };
+    container.addEventListener('dragstart',event=>{
+      const handle=event.target.closest?.('.ov-drag-handle');
+      if(!handle)return;
+      dragged=handle.closest('.ov-grid-block');
+      if(!dragged)return;
+      originalOrder=blocks().map(block=>block.dataset.ovBlock);
+      lastSlot='';
+      dragged.classList.add('is-dragging');
+      container.classList.add('is-dragging');
+      if(event.dataTransfer){
+        event.dataTransfer.effectAllowed='move';
+        event.dataTransfer.setData('text/plain',dragged.dataset.ovBlock);
+        event.dataTransfer.setDragImage(dragged,Math.min(50,dragged.offsetWidth/2),24);
+      }
+    });
+    container.addEventListener('dragover',event=>{
+      if(!dragged)return;
+      const target=event.target.closest?.('.ov-grid-block');
+      if(!target||target===dragged)return;
+      event.preventDefault();
+      if(event.dataTransfer)event.dataTransfer.dropEffect='move';
+      const rect=target.getBoundingClientRect();
+      const cx=rect.left+rect.width/2,cy=rect.top+rect.height/2;
+      const dx=Math.abs((event.clientX-cx)/Math.max(1,rect.width));
+      const dy=Math.abs((event.clientY-cy)/Math.max(1,rect.height));
+      const before=dx>dy?event.clientX<cx:event.clientY<cy;
+      const slot=target.dataset.ovBlock+':'+(before?'before':'after');
+      clearMarks();
+      target.classList.add('is-drop-target');
+      target.dataset.dropSide=before?'before':'after';
+      if(slot===lastSlot)return;
+      lastSlot=slot;
+      if(before&&dragged.nextElementSibling===target)return;
+      if(!before&&target.nextElementSibling===dragged)return;
+      const insertAt=before?target:target.nextElementSibling;
+      if(insertAt===dragged)return;
+      animateOverviewGrid(container,()=>container.insertBefore(dragged,insertAt));
+    });
+    container.addEventListener('drop',event=>{
+      if(!dragged)return;
+      event.preventDefault();
+      clearMarks();
+      const nextOrder=blocks().map(block=>block.dataset.ovBlock);
+      const changed=JSON.stringify(nextOrder)!==JSON.stringify(originalOrder);
+      dragged.classList.remove('is-dragging');
+      container.classList.remove('is-dragging');
+      dragged=null;
+      lastSlot='';
+      originalOrder=null;
+      if(changed){
+        Store.change('Расположение блоков Обзора',state=>{
+          state.settings.overviewLayout=nextOrder;
+        },{kind:'settings'});
+        toast('Расположение блоков сохранено');
+      }
+    });
+    container.addEventListener('dragend',()=>{
+      if(dragged&&originalOrder){
+        const byId=new Map(blocks().map(block=>[block.dataset.ovBlock,block]));
+        originalOrder.forEach(id=>{const block=byId.get(id);if(block)container.appendChild(block);});
+        applyOverviewGridLayout(container);
+      }
+      blocks().forEach(block=>block.classList.remove('is-dragging','is-drop-target'));
+      container.classList.remove('is-dragging');
+      dragged=null;
+      originalOrder=null;
+      lastSlot='';
+    });
+    applyOverviewGridLayout(container);
+  }
+  const overviewBlockHead=(icon,title)=>`<div class="ov-head"><div class="ov-block-heading">
+    <button class="ov-drag-handle" type="button" draggable="true" title="Перетащить блок"
+      aria-label="Переместить блок «${esc(title)}»"><span aria-hidden="true">⠿</span></button>
+    <h3 data-lg-icon="${icon}">${esc(title)}</h3></div></div>`;
   Views.overview={
     title:'Обзор',
     toolbar(){return '<div class="ov-toolbar">'+link('today','День подробнее')+link('tree','Цели и навыки')+link('metrics','Метрики')+link('journal','Журнал')+'</div>';},
@@ -282,16 +450,12 @@
         (b.item.t||0)-(a.item.t||0));
       const horizons={long:[],inbox:[]};
       allThoughts.forEach(entry=>{
-        // The removed "Now" and "Upcoming" sections are folded into Inbox.
         const horizon=overviewMeta(entry.item.id).horizon==='long'?'long':'inbox';
         horizons[horizon].push(entry);
       });
       const actions=D.nodes('action').filter(n=>n.status==='active'&&!n.archived);
       const longActions=actions.filter(node=>actionHorizon(node,day)==='long').sort(overviewSort);
       const goals=D.nodes('goal').filter(n=>!['done','dropped'].includes(n.status)).sort(overviewSort);
-
-      // Match the amount of visible content to the available desktop height.
-      // No nested scroll areas are used on this page.
       const visibleLimit=8;
       const longIdeas=[
         ...longActions.slice(0,2).map(item=>({kind:'action',item})),
@@ -306,34 +470,34 @@
         .map(entry=>ovThoughtCard(entry,day)).join('')||empty('Входящих мыслей нет.');
       const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'})
         .format(parseISO(day));
+      const blockHtml={
+        'quick-entry':'<section class="ov-card ov-grid-block ov-quick-entry" data-ov-block="quick-entry">'+
+          overviewBlockHead('journal','Быстрый ввод записи')+RecordComposer.html(day)+'</section>',
+        'quick-action':'<section class="ov-card ov-grid-block ov-rocket-panel" data-ov-block="quick-action">'+
+          overviewBlockHead('action','Быстрое действие')+
+          '<div class="ov-rocket-content">'+dayCreateButton(day)+
+          '<div><b>Создать действие</b><small>Shift + щелчок мышью — создать список</small></div></div></section>',
+        goals:'<section class="ov-card ov-grid-block ov-long-card ov-goals-card" data-ov-block="goals">'+
+          overviewBlockHead('goal','Долгосрочные цели')+
+          '<div class="ov-card-list">'+(longIdeas.length?'<div class="ov-subhead">Идеи на перспективу</div>':'')+goalHtml+'</div>'+
+          '<div class="ov-card-link">'+link('tree','Все цели')+'</div></section>',
+        inbox:'<section class="ov-card ov-grid-block ov-inbox-card" data-ov-block="inbox">'+
+          overviewBlockHead('inbox','Входящие мысли')+
+          '<div class="ov-card-list">'+inboxHtml+'</div>'+
+          '<div class="ov-card-link">'+link('knowledge','Все записи')+'</div></section>'
+      };
+      const order=overviewBlockOrder();
       return '<div class="ov-dashboard ov-dashboard-intentions">'+
         '<header class="ov-hero"><div><h2 class="ov-date">'+
         esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\s*г\.?$/,''))+'</h2>'+
         '<p>Долгосрочные ориентиры и мысли, к которым стоит вернуться.</p></div>'+
         '<div class="ov-hero-side">'+(Store.memoryOnly?'Тестовый режим':Store.server?'Локальная база':'Хранилище браузера')+'</div></header>'+
-        '<div class="ov-intentions-grid ov-layout">'+
-          '<div class="ov-main-column">'+
-            '<div class="ov-capture-row">'+
-              '<section class="ov-card ov-quick-entry"><div class="ov-head"><h3 data-lg-icon="journal">Быстрый ввод записи</h3></div>'+
-                RecordComposer.html(day)+'</section>'+
-              '<section class="ov-card ov-rocket-panel"><div class="ov-head"><h3 data-lg-icon="action">Быстрое действие</h3></div>'+
-                '<div class="ov-rocket-content">'+dayCreateButton(day)+
-                '<div><b>Создать действие</b><small>Shift + щелчок мышью — создать список</small></div></div></section>'+
-            '</div>'+
-            '<section class="ov-card ov-long-card ov-goals-card"><div class="ov-head">'+
-              '<h3 data-lg-icon="goal">Долгосрочные цели</h3><span class="ov-count">'+goals.length+' целей</span></div>'+
-              '<div class="ov-card-list">'+(longIdeas.length?'<div class="ov-subhead">Идеи на перспективу</div>':'')+
-              goalHtml+'</div>'+
-              '<div class="ov-card-link">'+link('tree','Все цели')+'</div></section>'+
-          '</div>'+
-          '<section class="ov-card ov-inbox-card"><div class="ov-head">'+
-            '<h3 data-lg-icon="inbox">Входящие мысли</h3><span class="ov-count">'+horizons.inbox.length+' записей</span></div>'+
-            '<div class="ov-card-list">'+inboxHtml+'</div>'+
-            '<div class="ov-card-link">'+link('knowledge','Все записи')+'</div></section>'+
-        '</div></div>';
+        '<div class="ov-intentions-grid ov-layout" id="ovBlockGrid" style="--ov-grid-rows:12" data-order="'+order.join(',')+'">'+
+        order.map(id=>blockHtml[id]).join('')+'</div></div>';
     },
     after(){
       RecordComposer.bind();
+      bindOverviewGrid();
     }
   };
   Views.knowledge={

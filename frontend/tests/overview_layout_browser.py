@@ -199,7 +199,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".ov-card .ov-head h3[data-lg-icon]")).to_have_count(4)
             expect(page.locator(".ov-today,.ov-opening,.ov-now-card,.ov-upcoming-card,.ov-events-card,.ov-state-card")).to_have_count(0)
 
-            capture = page.locator(".ov-capture-row")
+            grid = page.locator(".ov-intentions-grid")
             quick_entry = page.locator(".ov-quick-entry")
             rocket_panel = page.locator(".ov-rocket-panel")
             expect(quick_entry.locator("h3[data-lg-icon=journal]")).to_be_visible()
@@ -237,25 +237,29 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#panel input[data-ch="title"]')).to_have_value("Развитие проекта")
             page.locator('#panel [data-act="panelClose"]').click()
 
-            # The input/action pair uses the former "Сейчас" column width.
-            grid = page.locator(".ov-intentions-grid")
+            # The starting layout keeps the input/action pair in the left zone,
+            # goals below them, and Inbox as a full-height right column.
+            expect(grid.locator(".ov-grid-block")).to_have_count(4)
             assert grid.evaluate(
                 """el => {
                     const bounds = el.getBoundingClientRect();
-                    const left = el.querySelector(".ov-main-column").getBoundingClientRect();
-                    const capture = el.querySelector(".ov-capture-row").getBoundingClientRect();
-                    const goals = el.querySelector(".ov-goals-card").getBoundingClientRect();
-                    const inbox = el.querySelector(".ov-inbox-card").getBoundingClientRect();
-                    return Math.abs(capture.width - left.width) < 2
-                        && left.width / bounds.width > .55
-                        && left.width / bounds.width < .57
-                        && capture.top <= goals.top
-                        && goals.top >= capture.bottom - 1
-                        && Math.abs(goals.bottom - left.bottom) < 3
+                    const get = id => el.querySelector('[data-ov-block="' + id + '"]').getBoundingClientRect();
+                    const input = get("quick-entry"), action = get("quick-action");
+                    const goals = get("goals"), inbox = get("inbox");
+                    const ratio = r => r.width / bounds.width;
+                    return Math.abs(input.top - action.top) < 3
+                        && Math.abs(input.bottom - action.bottom) < 3
+                        && Math.abs(input.right - action.left) < 3
+                        && ratio(input) > .35 && ratio(input) < .40
+                        && ratio(action) > .18 && ratio(action) < .23
+                        && Math.abs(goals.left - bounds.left) < 3
+                        && goals.top > input.bottom
+                        && Math.abs(goals.right - inbox.left) < 3
                         && Math.abs(inbox.top - bounds.top) < 3
-                        && Math.abs(inbox.bottom - bounds.bottom) < 3;
+                        && Math.abs(inbox.bottom - bounds.bottom) < 3
+                        && Math.abs(goals.bottom - inbox.bottom) < 3;
                 }"""
-            ), "Capture width or two-column dashboard geometry is incorrect"
+            ), "Initial magnetic-grid placement is incorrect"
 
             # Common desktop sizes: no page scroll, no nested list scrolling,
             # and all visible records stay within their cards.
@@ -264,15 +268,6 @@ with tempfile.TemporaryDirectory() as work:
                 assert page.locator("#view").evaluate(
                     "el => el.scrollHeight <= el.clientHeight + 2"
                 ), (width, height, "unexpected page-level vertical scrolling")
-                assert capture.evaluate(
-                    """el => {
-                        const row = el.getBoundingClientRect();
-                        const left = document.querySelector(".ov-main-column").getBoundingClientRect();
-                        return Math.abs(row.width - left.width) < 2
-                            && row.top >= left.top - 2
-                            && row.bottom < document.querySelector(".ov-goals-card").getBoundingClientRect().top + 2;
-                    }"""
-                ), (width, height, "capture pair must fit the former Сейчас column")
                 assert page.locator(".ov-dashboard").evaluate(
                     """el => {
                         const bounds = document.querySelector("#view").getBoundingClientRect();
@@ -291,6 +286,28 @@ with tempfile.TemporaryDirectory() as work:
                             <= list.getBoundingClientRect().bottom + 2))"""
                 ), (width, height, "record lists must fit without inner scrolling")
 
+            # Drag a block by its dedicated handle. The layout snaps to the
+            # grid, repacks the remaining cards, and persists the new order.
+            initial_order = grid.get_attribute("data-order")
+            page.locator(".ov-quick-entry .ov-drag-handle").drag_to(
+                page.locator(".ov-goals-card")
+            )
+            page.wait_for_function(
+                """initial => {
+                    const grid = document.querySelector("#ovBlockGrid");
+                    return grid && grid.dataset.order !== initial;
+                }""",
+                arg=initial_order,
+                timeout=5000,
+            )
+            reordered = grid.get_attribute("data-order").split(",")
+            assert len(reordered) == 4 and len(set(reordered)) == 4, reordered
+            state = api("state")
+            assert state["settings"]["overviewLayout"] == reordered, state["settings"]
+            page.reload()
+            expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
+            expect(page.locator("#ovBlockGrid")).to_have_attribute("data-order", ",".join(reordered))
+
             # Tablet and mobile layouts: no horizontal overflow and no nested
             # list scroll areas; narrow content flows vertically.
             for width in (800, 390):
@@ -301,9 +318,12 @@ with tempfile.TemporaryDirectory() as work:
                 assert grid.evaluate(
                     "el => el.scrollWidth <= el.clientWidth + 2"
                 ), (width, "intentions grid horizontal overflow")
-                assert capture.evaluate(
-                    "el => el.scrollWidth <= el.clientWidth + 2"
-                ), (width, "capture row horizontal overflow")
+                assert grid.locator(".ov-grid-block").evaluate_all(
+                    """els => {
+                        const width = document.querySelector("#ovBlockGrid").getBoundingClientRect().width;
+                        return els.every(el => el.getBoundingClientRect().width <= width + 2);
+                    }"""
+                ), (width, "a dashboard block exceeds the responsive grid")
                 assert page.locator(".ov-card-list").evaluate_all(
                     "els => els.every(el => getComputedStyle(el).overflowY === 'visible')"
                 ), (width, "card list should not create a nested vertical scroller")

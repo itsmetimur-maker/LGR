@@ -351,19 +351,18 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#journalBox')).to_have_count(1)
             detail.locator("#journalBox").focus()
             expect(page.locator('#journalBox')).to_be_focused()
-            expect(page.locator(".ov-intentions-grid > .ov-card")).to_have_count(1)
-            expect(page.locator(".ov-main-column")).to_have_count(1)
-            expect(page.locator(".ov-orient")).to_have_count(0)
+            expect(page.locator(".ov-intentions-grid > .ov-grid-block")).to_have_count(4)
+            expect(page.locator(".ov-main-column,.ov-capture-row,.ov-orient")).to_have_count(0)
+            expect(page.locator(".ov-grid-block .ov-drag-handle")).to_have_count(4)
             assert page.locator(".ov-intentions-grid").evaluate("""el=>{
                 const bounds=el.getBoundingClientRect();
-                const left=el.querySelector(".ov-main-column").getBoundingClientRect();
-                const capture=el.querySelector(".ov-capture-row").getBoundingClientRect();
-                const goals=el.querySelector(".ov-goals-card").getBoundingClientRect();
-                const inbox=el.querySelector(".ov-inbox-card").getBoundingClientRect();
-                return Math.abs(capture.width-left.width)<2
-                    && left.width/bounds.width>.55 && left.width/bounds.width<.57
-                    && goals.top>=capture.bottom-1
-                    && Math.abs(goals.bottom-left.bottom)<3
+                const get=id=>el.querySelector('[data-ov-block="'+id+'"]').getBoundingClientRect();
+                const input=get("quick-entry"),action=get("quick-action"),goals=get("goals"),inbox=get("inbox");
+                return Math.abs(input.top-action.top)<3
+                    && Math.abs(input.right-action.left)<3
+                    && goals.top>input.bottom
+                    && Math.abs(goals.right-inbox.left)<3
+                    && Math.abs(inbox.top-bounds.top)<3
                     && Math.abs(inbox.bottom-bounds.bottom)<3;
             }""")
             expect(page.locator(".ov-hero h2")).not_to_contain_text("Моя жизнь")
@@ -372,10 +371,13 @@ with tempfile.TemporaryDirectory() as work:
             for width,height in [(1440,900),(1366,768),(1600,790)]:
                 page.set_viewport_size({"width":width,"height":height})
                 assert page.locator("#view").evaluate("(el)=>el.scrollHeight <= el.clientHeight+2"), (width,height)
-                assert page.locator(".ov-capture-row").evaluate("""el=>{
-                    const row=el.getBoundingClientRect(),left=document.querySelector('.ov-main-column').getBoundingClientRect();
-                    return Math.abs(row.width-left.width)<2 && row.top>=left.top-2
-                        && row.bottom<document.querySelector('.ov-goals-card').getBoundingClientRect().top+2;
+                assert page.locator(".ov-intentions-grid").evaluate("""el=>{
+                    const bounds=el.getBoundingClientRect();
+                    return [...el.querySelectorAll('.ov-grid-block')].every(c=>{
+                        const r=c.getBoundingClientRect();
+                        return r.height>0 && r.left>=bounds.left-2 && r.right<=bounds.right+2
+                            && r.top>=bounds.top-2 && r.bottom<=bounds.bottom+2;
+                    });
                 }"""), (width,height)
                 assert page.locator(".ov-dashboard").evaluate("""el=>{
                     const bounds=document.querySelector('#view').getBoundingClientRect();
