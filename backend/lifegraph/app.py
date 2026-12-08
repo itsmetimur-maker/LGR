@@ -366,7 +366,8 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
             raise HTTPException(400, "Ожидался объект запроса")
         wq = d.get("webQueries") if isinstance(d.get("webQueries"), list) else None
         return ok(await ai_call(ai.chat, d.get("mode", "assistant"), d.get("text", ""), d.get("analytics"), d.get("focus"), d.get("days"),
-                                web_queries=wq, use_library=d.get("library")))
+                                web_queries=wq, use_library=d.get("library"),
+                                include_finance=d.get("includeFinance") is True))
 
     async def ai_daily(request):
         d = await body(request)
