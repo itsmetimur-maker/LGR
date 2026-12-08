@@ -1002,8 +1002,6 @@ a.auto-link{overflow-wrap:anywhere;text-decoration:underline;text-underline-offs
 .ov-action-state.skip{color:var(--muted)}
 .ov-goal-item{padding:6px 0;border-bottom:1px solid var(--ov-border,var(--border))}
 .ov-goal-item:last-child{border-bottom:0}
-.ov-goal-title-row{display:flex;align-items:center;gap:7px;min-width:0}
-.ov-goal-title-row{display:flex;align-items:center;gap:7px;min-width:0}
 .ov-goal-title-row>.ov-node-title{flex:1;min-width:0}
 .ov-goal-status{color:var(--muted);font-size:.72rem;white-space:nowrap}
 .ov-goal-deadline{font-size:.73rem;color:var(--muted);margin:2px 0}
@@ -1065,8 +1063,7 @@ a.auto-link{overflow-wrap:anywhere;text-decoration:underline;text-underline-offs
 }
 @media(max-width:520px){
   .ov-capture-row>.ov-card,.ov-intentions-grid>.ov-card{padding:9px 10px}
-  .ov-item-controls{width:100%;margin-left:0}
-  .ov-state-list .ov-daily-indicators{grid-template-columns:1fr 1fr}
+    .ov-state-list .ov-daily-indicators{grid-template-columns:1fr 1fr}
 }
 
 .ov-node-open{
@@ -1151,21 +1148,6 @@ a.auto-link{overflow-wrap:anywhere;text-decoration:underline;text-underline-offs
 html[data-theme=dark] .ov-dashboard-intentions select{color-scheme:dark}
 html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .ov-dashboard-intentions select:disabled{opacity:.55;cursor:default}
-.ov-meta-select{
-  min-width:92px;
-  max-width:142px;
-  height:30px;
-  padding:4px 27px 4px 9px;
-  border-radius:8px;
-  font-size:.75rem;
-  line-height:1.2;
-  color:var(--muted);
-  font-weight:550;
-  background-color:var(--surface);
-  white-space:nowrap;
-}
-.ov-meta-select:hover,.ov-meta-select:focus-visible{color:var(--text)}
-.ov-item-controls{gap:6px}
 .ov-events-card .ov-card-list{padding:1px 3px 2px}
 .ov-event-list{display:flex;flex-direction:column;gap:0}
 .ov-event-list .ov-event{
@@ -1253,11 +1235,9 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
   background:var(--bad-weak);
 }
 @media(max-width:900px){
-  .ov-meta-select{max-width:100%}
   .ov-event-list .ov-event{grid-template-columns:74px 25px minmax(0,1fr)}
 }
 @media(max-width:520px){
-  .ov-item-controls{gap:6px}
   .ov-event-list .ov-event{grid-template-columns:68px 23px minmax(0,1fr);gap:7px}
   .ov-event-mark{width:22px;height:22px}
 }
