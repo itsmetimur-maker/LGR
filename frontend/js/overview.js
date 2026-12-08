@@ -304,7 +304,7 @@
         .format(parseISO(day));
       return '<div class="ov-dashboard ov-dashboard-intentions">'+
         '<header class="ov-hero"><div><h2 class="ov-date">'+
-        esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\\s*г\\.?$/,''))+'</h2>'+
+        esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\s*г\.?$/,''))+'</h2>'+
         '<p>Долгосрочные ориентиры и мысли, к которым стоит вернуться.</p></div>'+
         '<div class="ov-hero-side">'+(Store.memoryOnly?'Тестовый режим':Store.server?'Локальная база':'Хранилище браузера')+'</div></header>'+
         '<div class="ov-intentions-grid ov-layout">'+
