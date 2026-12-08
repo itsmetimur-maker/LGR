@@ -143,7 +143,8 @@ function migrate(s){
   s.nodes = s.nodes || []; s.edges = s.edges || [];
   s.checks = s.checks || {}; s.metricValues = s.metricValues || {}; s.journal = s.journal || {};
   s.log = s.log || []; s.reviews = s.reviews || {};
-  s.settings = Object.assign({theme:'light', uiFont:'system', uiFontSize:14, wipLimit:7, abandonDays:14, imbalancePp:15, bottleneckShare:30, focusDepth:1}, s.settings || {});
+  s.settings = Object.assign({theme:'light', uiFont:'system', uiFontSize:14, language:'ru', wipLimit:7, abandonDays:14, imbalancePp:15, bottleneckShare:30, focusDepth:1}, s.settings || {});
+  s.settings.language = s.settings.language === 'en' ? 'en' : 'ru';
   s.settings.overviewItems = s.settings.overviewItems && typeof s.settings.overviewItems === 'object' && !Array.isArray(s.settings.overviewItems) ? s.settings.overviewItems : {};
   s.settings.uiFont=uiFontKey(s.settings.uiFont);
   s.settings.uiFontSize=uiFontSize(s.settings.uiFontSize);
