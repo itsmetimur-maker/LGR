@@ -46,6 +46,7 @@ const App = {
   applyTheme(){
     const root=document.documentElement,s=D.s.settings;
     const size=uiFontSize(s.uiFontSize);
+    I18n.apply(document);
     root.dataset.theme=s.theme||'light';
     root.dataset.uiFontSize=String(size);
     root.style.setProperty('--font',uiFontFamily(s));
