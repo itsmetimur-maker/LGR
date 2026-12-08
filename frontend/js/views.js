@@ -391,9 +391,9 @@ const Views = {
       return `<div class="grid2">
         <div class="card"><h3>Защита доступа</h3><div id="authInfo" class="small muted">Загрузка настроек защиты…</div></div>
         <div class="card"><h3 data-lg-icon="appearance">Внешний вид</h3>
-          <div class="section-title" data-lg-icon="info">'+I18n.t('settings.language.title','Язык интерфейса')+'</div>
-          <label class="fld"><span>'+I18n.t('settings.language.label','Язык')+'</span><select class="inp" id="languageSelect" data-ch="language"><option value="ru" ${s.language==='ru'?'selected':''}>'+I18n.t('language.ru','Русский')+'</option><option value="en" ${s.language==='en'?'selected':''}>'+I18n.t('language.en','English')+'</option></select></label>
-          <div class="small muted">'+I18n.t('settings.language.help','Язык сохраняется в настройках LifeGraph и синхронизируется вместе с ними. Ваши записи, названия целей и пользовательские категории не переписываются.')+'</div>
+          <div class="section-title" data-lg-icon="info">${I18n.t('settings.language.title','Язык интерфейса')}</div>
+          <label class="fld"><span>${I18n.t('settings.language.label','Язык')}</span><select class="inp" id="languageSelect" data-ch="language"><option value="ru" ${s.language==='ru'?'selected':''}>${I18n.t('language.ru','Русский')}</option><option value="en" ${s.language==='en'?'selected':''}>${I18n.t('language.en','English')}</option></select></label>
+          <div class="small muted">${I18n.t('settings.language.help','Язык сохраняется в настройках LifeGraph и синхронизируется вместе с ними. Ваши записи, названия целей и пользовательские категории не переписываются.')}</div>
           <div class="row"><span>Тема</span><div class="seg" style="margin-left:auto"><button class="${s.theme==='light'?'on':''}" data-act="theme" data-v="light">Светлая</button><button class="${s.theme==='dark'?'on':''}" data-act="theme" data-v="dark">Тёмная</button></div></div>
           <div class="ui-font-settings">
             <label class="fld"><span>Шрифт интерфейса</span><select class="inp" id="uiFontSelect" data-ch="uiFont">${Object.entries(UI_FONTS).map(([k,f])=>`<option value="${k}" ${uiFontKey(s.uiFont)===k?'selected':''}>${esc(f.label)}</option>`).join('')}</select></label>
