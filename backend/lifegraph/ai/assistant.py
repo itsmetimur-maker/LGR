@@ -806,7 +806,7 @@ class Assistant:
                         "", "АНАЛИТИКА:", self._analytics_text(analytics, key_of)]
                 if include_finance:
                     try:
-                        finance_data = finance.ai_context(conn)
+                        finance_data = finance.ai_context(conn, today.strftime("%Y-%m"))
                         finance_json = json.dumps(finance_data, ensure_ascii=False, separators=(",", ":"))
                         base.append(self._bounded_context_block(
                             "ФИНАНСОВЫЙ КОНТЕКСТ (read-only; суммы в копейках, 100 копеек = 1 рубль):",
