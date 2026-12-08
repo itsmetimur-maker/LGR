@@ -163,6 +163,114 @@ def state(conn):
     return {"accounts":accounts,"categories":categories,"category_catalog":categories,
             "operations":ordered,"imports":imports,"reconciliations":reconciliations,"budgets":budgets}
 
+def ai_context(conn, period=None):
+    """Build a compact, read-only financial summary for an explicitly requested AI analysis.
+
+    Amounts are returned as integer kopecks. Raw operation notes and import payloads
+    are deliberately excluded; all account balances use ledger_calculations via state().
+    """
+    today = dt.date.today()
+    period = period or today.strftime("%Y-%m")
+    if not isinstance(period, str) or not re.fullmatch(r"\\d{4}-(0[1-9]|1[0-2])", period):
+        raise ValueError("Период должен иметь формат ГГГГ-ММ")
+    year, month = (int(part) for part in period.split("-"))
+    start = dt.date(year, month, 1)
+    next_month = dt.date(year + (month == 12), 1 if month == 12 else month + 1, 1)
+    end = next_month - dt.timedelta(days=1)
+
+    snapshot = state(conn)
+    active_accounts = [item for item in snapshot["accounts"] if not item["archived"]]
+    operations = [
+        item for item in snapshot["operations"]
+        if start.isoformat() <= item["date"] <= end.isoformat()
+    ]
+    income = sum(int(item["amount"]) for item in operations if item["kind"] == "income")
+    expenses = sum(int(item["amount"]) for item in operations if item["kind"] == "expense")
+    categories = {item["id"]: item["name"] for item in snapshot["categories"]}
+
+    expense_totals = {}
+    for item in operations:
+        if item["kind"] != "expense":
+            continue
+        category_id = item.get("category_id")
+        key = category_id or ""
+        expense_totals[key] = expense_totals.get(key, 0) + int(item["amount"])
+    expenses_by_category = [
+        {"category": categories.get(key, "Без категории"), "amount_minor": value}
+        for key, value in sorted(expense_totals.items(), key=lambda pair: (-pair[1], pair[0]))
+    ]
+
+    account_rows = [
+        {
+            "name": item["name"],
+            "account_type": item["account_type"],
+            "balance_minor": item["current_balance"],
+            "balance_confirmed": item["current_balance"] is not None,
+        }
+        for item in active_accounts
+    ]
+    cash_accounts = [item for item in account_rows if item["account_type"] in ("cash", "bank")]
+    confirmed_cash = sum(
+        int(item["balance_minor"]) for item in cash_accounts if item["balance_minor"] is not None
+    )
+    budgets = []
+    for item in snapshot["budgets"]:
+        if item["period"] != period:
+            continue
+        actual = sum(
+            int(operation["amount"])
+            for operation in operations
+            if operation["kind"] == "expense" and operation.get("category_id") == item["category_id"]
+        )
+        planned = int(item["amount"])
+        budgets.append({
+            "category": categories.get(item["category_id"], "Неизвестная категория"),
+            "planned_minor": planned,
+            "actual_minor": actual,
+            "remaining_minor": planned - actual,
+        })
+
+    pending_imports = sum(
+        1 for item in snapshot["imports"]
+        if item["operation_id"] is None
+        and item["reason"]
+        and not item["reason"].startswith("Исключено: ")
+    )
+    return {
+        "source": "finance_module",
+        "module_version": MANIFEST["version"],
+        "as_of": today.isoformat(),
+        "period": {"month": period, "from": start.isoformat(), "to": end.isoformat()},
+        "currency": "RUB",
+        "amount_unit": "kopecks; 100 kopecks = 1 RUB",
+        "cash_and_bank": {
+            "confirmed_amount_minor": confirmed_cash,
+            "account_count": len(cash_accounts),
+            "complete": all(item["balance_confirmed"] for item in cash_accounts),
+        },
+        "accounts": account_rows,
+        "period_flow": {
+            "income_minor": income,
+            "expenses_minor": expenses,
+            "net_flow_minor": income - expenses,
+            "transfers_excluded": True,
+        },
+        "expenses_by_category": expenses_by_category,
+        "budgets": budgets,
+        "data_quality": {
+            "unconfirmed_active_accounts": sum(
+                1 for item in account_rows if not item["balance_confirmed"]
+            ),
+            "pending_imports": pending_imports,
+        },
+        "limitations": [
+            "Долговые обязательства в текущем финансовом модуле не учитываются.",
+            "Рыночная стоимость имущества и инвестиций не оценивается.",
+            "Эти данные не являются расчётом чистого капитала или полной платёжеспособности.",
+        ],
+    }
+
+
 def reference(conn, table, value, old=None):
     item = row(conn, table, ident(value))
     if item is None or (item["archived"] and old != value):
