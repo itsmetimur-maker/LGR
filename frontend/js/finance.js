@@ -183,17 +183,19 @@ const Finance = (() => {
         '<div class="fin-columns"><div class="card"><h3 data-lg-icon="finance">Счета <button class="btn sm" style="margin-left:auto" data-fin="account">+ Счёт</button></h3>'+accountRows+'<div class="muted small" style="margin:12px 0">Категории редактируются в разделе «Настройки» → «Учёт финансов».</div><div class="section-title">Расходы по категориям</div>'+ (expBy.map(x=>'<div class="fin-breakdown"><div class="row"><span>'+esc(x.cat.name)+'</span><b>'+money(x.amount)+'</b></div><div class="bar"><i style="width:'+Number(x.amount*1000n/expenses)/10+'%;background:var(--bad)"></i></div></div>').join('')||'<div class="muted small">Расходов нет</div>')+'</div>'+
         '<div class="card"><h3 data-lg-icon="history">Операции</h3><div class="fin-filters"><input class="inp" id="finQuery" placeholder="Поиск по операциям" value="'+esc(this.query)+'"><select class="inp sm" id="finAccount" aria-label="Счёт">'+options(a,this.account,'Все счета')+'</select><select class="inp sm" id="finKind" aria-label="Вид операции"><option value="">Все виды</option>'+Object.entries(KIND).map(([k,n])=>'<option value="'+k+'" '+(this.kind===k?'selected':'')+'>'+n+'</option>').join('')+'</select>'+categorySelect('finCategory',c.filter(x=>!x.archived||x.id===this.category),this.category,'Все категории')+'</div><div class="fin-period-filter"><label class="fld"><span>Дата с</span><input class="inp sm" type="date" id="finDateFrom" value="'+esc(this.dateFrom)+'"></label><label class="fld"><span>Дата по</span><input class="inp sm" type="date" id="finDateTo" value="'+esc(this.dateTo)+'"></label><button type="button" class="btn sm" data-fin="clear-period" '+(!this.dateFrom&&!this.dateTo?'disabled':'')+'>Сбросить период</button></div><div id="finOperations">'+this.rows()+'</div></div></div>'+this.budgetHtml()+this.analyticsHtml()+review+'</div>';
     },
+    categoryPickerClick(e){
+      const toggle=e.target.closest('[data-fin-category-toggle]');
+      if(toggle){const picker=toggle.closest('[data-fin-category-picker]'),menu=picker.querySelector('.fin-category-menu'),open=menu.hidden;picker.parentElement.querySelectorAll('.fin-category-menu').forEach(x=>{x.hidden=true;});picker.parentElement.querySelectorAll('[data-fin-category-toggle]').forEach(x=>x.setAttribute('aria-expanded','false'));menu.hidden=!open;toggle.setAttribute('aria-expanded',String(open));return true;}
+      const option=e.target.closest('[data-fin-category-option]');
+      if(option){const picker=option.closest('[data-fin-category-picker]'),select=picker.querySelector('select'),value=option.dataset.finCategoryOption;select.value=value;picker.querySelectorAll('[data-fin-category-option]').forEach(x=>x.setAttribute('aria-selected',String(x===option)));const trigger=picker.querySelector('[data-fin-category-toggle]');trigger.querySelector('span').textContent=option.querySelector('span').textContent;trigger.querySelector('.fin-category-icon').outerHTML=option.querySelector('svg').outerHTML;picker.querySelector('.fin-category-menu').hidden=true;trigger.setAttribute('aria-expanded','false');select.dispatchEvent(new Event('change',{bubbles:true}));return true;}
+      return false;
+    },
     bind(){
       const root=$('#view');if(!root)return;
+      // The operation dialog is outside #view, so bind its picker independently.
+      const dlg=$('#modal .dlg');if(dlg)dlg.onclick=e=>this.categoryPickerClick(e);
       // Use a single delegate on the persistent view, gated by the module.
-      root.onclick=e=>{
-        if(App.view!=='finance')return;
-        const toggle=e.target.closest('[data-fin-category-toggle]');
-        if(toggle){const picker=toggle.closest('[data-fin-category-picker]'),menu=picker.querySelector('.fin-category-menu'),open=menu.hidden;root.querySelectorAll('.fin-category-menu').forEach(x=>{x.hidden=true;});root.querySelectorAll('[data-fin-category-toggle]').forEach(x=>x.setAttribute('aria-expanded','false'));menu.hidden=!open;toggle.setAttribute('aria-expanded',String(open));return;}
-        const option=e.target.closest('[data-fin-category-option]');
-        if(option){const picker=option.closest('[data-fin-category-picker]'),select=picker.querySelector('select'),value=option.dataset.finCategoryOption;select.value=value;picker.querySelectorAll('[data-fin-category-option]').forEach(x=>x.setAttribute('aria-selected',String(x===option)));const trigger=picker.querySelector('[data-fin-category-toggle]');trigger.querySelector('span').textContent=option.querySelector('span').textContent;trigger.querySelector('.fin-category-icon').outerHTML=option.querySelector('svg').outerHTML;picker.querySelector('.fin-category-menu').hidden=true;trigger.setAttribute('aria-expanded','false');select.dispatchEvent(new Event('change',{bubbles:true}));return;}
-        const el=e.target.closest('[data-fin]');if(!el)return;this.handle(el.dataset);
-      };
+      root.onclick=e=>{if(App.view!=='finance')return;if(this.categoryPickerClick(e))return;const el=e.target.closest('[data-fin]');if(!el)return;this.handle(el.dataset);};
       const controls={finMonth:'month',finAccount:'account',finKind:'kind',finCategory:'category',finDateFrom:'dateFrom',finDateTo:'dateTo'};
       for(const [key,field] of Object.entries(controls)){const el=$('#'+key);if(el)el.onchange=()=>{if(field==='month'&&!el.value)return;this[field]=el.value;App.renderView();};}
       const main=$('#finMainAccount');if(main)main.onchange=()=>{if(main.value){this.setMain(main.value);App.renderView();}};
