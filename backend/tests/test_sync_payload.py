@@ -189,7 +189,7 @@ def test_legacy_schema_is_upgraded_before_shared_projection_without_touching_sou
     fingerprint, schema = shared_snapshot(legacy, projected)
 
     assert before_version == 15
-    assert schema == 16
+    assert schema == 17
     assert fingerprint == shared_fingerprint(cfg.db_path)[0]
     with sqlite3.connect(projected) as conn:
         assert conn.execute("SELECT title FROM nodes WHERE id='legacy-node'").fetchone()[0] == "Legacy shared row"
