@@ -8,6 +8,7 @@ from starlette.testclient import TestClient
 from lifegraph.app import create_app
 from lifegraph.config import Config
 from lifegraph.modules import finance
+from lifegraph import db
 
 def account(key,name,opening=0):
     return {"id":key,"name":name,"opening":opening,"archived":False}
@@ -402,3 +403,48 @@ def test_balance_reconciliation_preserves_ledger(tmp_path):
         assert after_new["accounts"][0]["current_balance"]==123256
         assert c.post(url+"/reconcile",json=payload).status_code==400
         assert c.post(url+"/reconcile",json={**payload,"revision":check["revision"],"amount":123256}).status_code==200
+
+
+
+def test_ai_context_is_read_only_and_contains_only_aggregated_finance_data(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        assert client.post(url+"/accounts",json=account("ai_account","Основная карта",10000)).status_code==200
+        assert client.post(url+"/operations",json={
+            "id":"ai_expense","date":"2026-12-03","kind":"expense","amount":1500,
+            "account_id":"ai_account","category_id":"rule_exp_pitanie","note":"Личная заметка не должна попасть в AI-контекст",
+        }).status_code==200
+        assert client.post(url+"/operations",json={
+            "id":"ai_income","date":"2026-12-05","kind":"income","amount":5000,
+            "account_id":"ai_account","note":"Заработная плата",
+        }).status_code==200
+        assert client.post(url+"/budgets",json={
+            "id":"ai_food_budget","period":"2026-12","category_id":"rule_exp_pitanie","amount":2000,
+        }).status_code==200
+
+        with db.reader(cfg) as conn:
+            before=conn.total_changes
+            context=finance.ai_context(conn,"2026-12")
+            after=conn.total_changes
+
+    assert before==after
+    assert context["source"]=="finance_module"
+    assert context["currency"]=="RUB"
+    assert context["period_flow"]=={
+        "income_minor":5000,"expenses_minor":1500,"net_flow_minor":3500,"transfers_excluded":True,
+    }
+    assert context["cash_and_bank"]=={
+        "confirmed_amount_minor":13500,"account_count":1,"complete":True,
+    }
+    assert context["expenses_by_category"]==[{"category":"Питание","amount_minor":1500}]
+    assert context["budgets"]==[{
+        "category":"Питание","planned_minor":2000,"actual_minor":1500,"remaining_minor":500,
+    }]
+    assert "Личная заметка" not in repr(context)
+    assert "чистого капитала" in " ".join(context["limitations"])
+
+
+def test_ai_context_rejects_invalid_period():
+    with pytest.raises(ValueError,match="ГГГГ-ММ"):
+        finance.ai_context(None,"2026-13")
