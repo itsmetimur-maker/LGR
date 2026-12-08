@@ -18,19 +18,37 @@
   function events(day){
     const out=[];
     const cutoff=addDays(day,-29);
-    const add=(date,title,kind,id,t=0)=>{if(date>=cutoff&&date<=day&&title)out.push({date,title,kind,id,t});};
-    for(const [date,j] of Object.entries(D.s.journal||{}))add(date,j.text,'journal',date,j.t);
-    for(const x of generalDiscoveries())add(x.date,x.text,'discovery',x.id,x.t);
-    for(const x of D.s.inbox||[])add(recordDate(x),x.text,'record',x.id,x.t);
+    const validDate=date=>typeof date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(date)&&iso(parseISO(date))===date;
+    const add=(date,title,kind,id,t=0,meta={})=>{
+      if(!validDate(date)||date<cutoff||date>day||typeof title!=='string'||!title.trim())return;
+      const stamp=Number(t);
+      out.push({date,title,kind,id,t:Number.isFinite(stamp)?stamp:0,...meta});
+    };
+    for(const [date,j] of Object.entries(D.s.journal||{}))
+      add(date,j?.text,'journal',date,j?.t,{label:'Запись в журнале',icon:'journal'});
+    for(const x of generalDiscoveries())
+      add(x.date,x.text,'discovery',x.id,x.t,{label:'Открытие',icon:'discovery'});
+    for(const x of D.s.inbox||[]){
+      const type=recordType(x.type);
+      const label=JOURNAL_TYPES[type]||JOURNAL_TYPES.entry;
+      add(recordDate(x),x.text,'record',x.id,x.t,{
+        label:label.charAt(0).toLocaleUpperCase('ru-RU')+label.slice(1),
+        icon:RECORD_ICONS[type]||'inbox',
+        tone:type==='error'?'error':''
+      });
+    }
     for(const n of D.nodes()){
-      for(const h of n.semanticHistory||[]) add(h.date,`${n.title}: ${h.after}`,'change',n.id,h.t);
-      for(const h of n.deadlineHistory||[]) {
+      for(const h of n.semanticHistory||[])
+        add(h.date,`${n.title}: ${h.after}`,'change',n.id,h.t,{label:'Смысловое изменение',icon:'history'});
+      for(const h of n.deadlineHistory||[]){
         const date=h.changedOn||(h.changedAt?iso(new Date(h.changedAt)):'');
         const from=h.from?fmtDateY(h.from):'не установлен';
         const to=h.to?fmtDateY(h.to):'снят';
-        add(date,`${n.title}: срок ${from} → ${to}`,'deadline',n.id,h.changedAt||0);
+        const label=!h.from?'Срок установлен':!h.to?'Срок снят':'Срок перенесён';
+        add(date,`${n.title}: ${from} → ${to}`,'deadline',n.id,h.changedAt||0,{label,icon:'goal'});
       }
-      if(n.type==='action'&&n.doneDate)add(n.doneDate,n.title,'done',n.id,D.check(n.doneDate,n.id)?.t||0);
+      if(n.type==='action'&&n.doneDate)
+        add(n.doneDate,n.title,'done',n.id,D.check(n.doneDate,n.id)?.t||0,{label:'Выполнено',icon:'action'});
     }
     return out.sort((a,b)=>b.date.localeCompare(a.date)||b.t-a.t||a.title.localeCompare(b.title,'ru'));
   }
@@ -147,34 +165,339 @@
       </article>`;
     }).join('')}</div>`;
   }
+
+  // Display-only placement metadata from earlier versions is still respected.
+  const overviewMeta=id=>(D.s.settings.overviewItems||{})[id]||{};
+  const recordHorizon=(item,day)=>{
+    const selected=overviewMeta(item.id).horizon;
+    if(['now','soon','long'].includes(selected))return selected;
+    // A date alone does not establish relevance or intent: unclassified thoughts stay in Inbox.
+    return 'inbox';
+  };
+  const actionHorizon=(node,day)=>{
+    const selected=overviewMeta(node.id).horizon;
+    if(['now','soon','long','inbox'].includes(selected))return selected;
+    if(node.due&&node.due<=day)return 'now';
+    return 'soon';
+  };
+  const ovHabitRow=(node,day)=>{
+    const result=D.check(day,node.id)?.result||'';
+    const state=result==='done'?'✓':result==='partial'?'½':result==='skip'?'×':'○';
+    const stateClass=result==='done'?'done':result==='partial'?'partial':result==='skip'?'skip':'pending';
+    const label=result==='done'?'Отмечено':result==='partial'?'Частично':result==='skip'?'Пропущено':'Пока без отметки';
+    const adherence=Analytics.adherence(node.id,28,day);
+    const details=[];
+    if(adherence)details.push('Регулярность '+pct(adherence.rate));
+    if(adherence?.streak>1)details.push('серия '+adherence.streak);
+    if(node.schedule?.mode==='perWeek'){
+      let count=0;
+      const weekStart=addDays(day,-(weekday(day)-1));
+      for(let i=0;i<7;i++)if(D.check(addDays(weekStart,i),node.id)?.result==='done')count++;
+      details.push(count+' из '+node.schedule.n+' за неделю');
+    }
+    return '<button type="button" class="ov-habit-readonly" data-act="sel" data-id="'+esc(node.id)+'" title="Открыть свойства">'+
+      '<span class="ov-habit-state '+stateClass+'" aria-hidden="true">'+state+'</span>'+
+      '<span class="ov-habit-info"><b>'+esc(node.title)+'</b><small>'+esc(details.join(' · ')||label)+'</small></span></button>';
+  };
+  const ovRecordCard=(item,day)=>{
+    const type=recordType(item.type);
+    const nodes=(item.nodeIds||[]).map(id=>D.node(id)).filter(Boolean);
+    const attr='data-id="'+esc(item.id)+'"';
+    const linked=nodes.length
+      ? '<span class="ov-record-related"><span class="ov-record-related-label">Связано</span><span class="ov-record-related-names">'+nodes.map(n=>esc(n.title)).join(' · ')+'</span></span>'
+      : '';
+    return '<article class="ov-intention-card ov-record-card">'+
+      '<button type="button" class="ov-record-open" data-act="inboxEdit" '+attr+' title="'+esc(item.text)+'">'+
+      '<span class="ov-intention-meta"><span>'+esc(JOURNAL_TYPES[type]||'запись')+'</span><time>'+esc(dateLabel(recordDate(item)))+'</time></span>'+
+      '<span class="ov-record-text">'+esc(short(item.text,190))+'</span>'+linked+'</button></article>';
+  };
+  const ovDiscoveryCard=(item,day)=>{
+    const nodes=(item.nodeIds||[]).map(id=>D.node(id)).filter(Boolean);
+    const attr='data-id="'+esc(item.id)+'"';
+    const linked=nodes.length
+      ? '<span class="ov-record-related"><span class="ov-record-related-label">Связано</span><span class="ov-record-related-names">'+nodes.map(n=>esc(n.title)).join(' · ')+'</span></span>'
+      : '';
+    return '<article class="ov-intention-card ov-record-card ov-discovery-card">'+
+      '<button type="button" class="ov-record-open" data-act="discoveryEdit" '+attr+' title="'+esc(item.text)+'">'+
+      '<span class="ov-intention-meta"><span>Открытие / инсайт</span><time>'+esc(dateLabel(item.date))+'</time></span>'+
+      '<span class="ov-record-text">'+esc(short(item.text,190))+'</span>'+
+      (item.source?'<span class="ov-record-detail">Источник: '+esc(short(item.source,100))+'</span>':'')+
+      (item.application?'<span class="ov-record-detail">Применение: '+esc(short(item.application,120))+'</span>':'')+
+      linked+'</button></article>';
+  };
+  const ovThoughtCard=(entry,day)=>entry.kind==='discovery'?ovDiscoveryCard(entry.item,day):ovRecordCard(entry.item,day);
+
+  const ovActionCard=(node,day)=>{
+    const late=node.due&&node.due<day;
+    const dueLabel=!node.due?'Без срока':late?'Просрочено · '+fmtDate(node.due):node.due===day?'Сегодня':fmtDate(node.due);
+    const result=D.check(day,node.id)?.result||(node.doneDate===day?'done':'');
+    const stateLabel=result==='done'?'Выполнено':result==='partial'?'Частично':result==='skip'?'Пропущено':'';
+    const state=stateLabel?'<span class="ov-action-state '+esc(result)+'">'+esc(stateLabel)+'</span>':'';
+    const parent=D.parent(node.id);
+    return '<article class="ov-intention-card ov-action-card">'+
+      '<button type="button" class="ov-node-open ov-action-open" data-act="sel" data-id="'+esc(node.id)+'" title="Открыть запись">'+
+      '<span class="ov-action-info"><span class="ov-node-title">'+esc(node.title)+'</span>'+
+      '<small class="'+(late?'ov-due':'')+'">'+esc(dueLabel)+(parent&&parent.type==='goal'?' · '+esc(parent.title):'')+'</small></span>'+state+
+      '</button></article>';
+  };
+  const ovGoalCard=(goal,day)=>{
+    const progress=Analytics.progress(goal.id);
+    const state=goal.status==='paused'?'На паузе':goal.status==='idea'?'Идея':'';
+    const progressHtml=progress?
+      '<span class="bar" title="'+pct(progress.value)+'"><i style="width:'+Math.round((progress.value||0)*100)+'%;background:'+D.color(goal.id)+'"></i></span><span class="small muted">'+pct(progress.value)+'</span>':
+      '<span class="small muted">Прогресс не рассчитывается</span>';
+    return '<article class="ov-goal-row ov-goal-item">'+
+      '<button type="button" class="ov-node-open ov-goal-open" data-act="sel" data-id="'+esc(goal.id)+'" title="Открыть запись">'+
+      '<span class="ov-goal-title-row"><span class="ov-node-title">'+esc(goal.title)+'</span>'+
+      (state?'<span class="ov-goal-status">'+esc(state)+'</span>':'')+'</span>'+
+      '<span class="ov-goal-meta ov-goal-deadline">'+goalDeadlineHtml(goal,day)+'</span>'+
+      '<span class="ov-goal-progress">'+progressHtml+'</span></button></article>';
+  };
+  const overviewSort=(a,b)=>
+    (a.due||a.deadline||'9999-12-31').localeCompare(b.due||b.deadline||'9999-12-31')||
+    a.title.localeCompare(b.title,'ru');
+  const ovEvent=(item)=>{
+    const act=item.kind==='journal'?'journalOpen':item.kind==='discovery'?'discoveryEdit':
+      item.kind==='record'?'inboxEdit':['change','deadline'].includes(item.kind)?'overviewHistory':'sel';
+    const attr=item.kind==='journal'?'data-d="'+esc(item.id)+'"':'data-id="'+esc(item.id)+'"';
+    const label=item.label||'Событие';
+    const icon=item.icon||'events';
+    const time=Number(item.t)>0?fmtTime(item.t):'';
+    return '<article class="ov-event ov-event-'+esc(item.kind)+(item.tone?' ov-event-tone-'+esc(item.tone):'')+'">'+
+      '<time class="ov-event-date" datetime="'+esc(item.date)+'">'+esc(dateLabel(item.date))+'</time>'+
+      '<span class="ov-event-mark">'+LGRIcons.glyph(icon,'ov-event-glyph')+'</span>'+
+      '<div class="ov-event-main"><div class="ov-event-meta"><span class="ov-event-kind">'+esc(label)+'</span>'+
+      (time?'<time class="ov-event-time">'+esc(time)+'</time>':'')+'</div>'+
+      '<button class="ov-event-title" data-act="'+act+'" '+attr+' title="'+esc(item.title)+'">'+esc(short(item.title,116))+'</button></div></article>';
+  };
+
+  // Compact 24×12 dashboard grid. The four cards occupy the entire grid:
+  // capture 9×4, quick action 5×4, goals 14×8, inbox 10×12.
+  const overviewBlockIds=['quick-entry','quick-action','goals','inbox'];
+  const overviewBlockSizes={
+    'quick-entry':[9,3],
+    'quick-action':[5,3],
+    goals:[14,9],
+    inbox:[10,12]
+  };
+  const overviewBlockOrder=()=>{
+    const saved=Array.isArray(D.s.settings.overviewLayout)?D.s.settings.overviewLayout:[];
+    const valid=saved.filter((id,i)=>overviewBlockIds.includes(id)&&saved.indexOf(id)===i);
+    return [...valid,...overviewBlockIds.filter(id=>!valid.includes(id))];
+  };
+  function overviewGridPlacement(order){
+    const occupied=Array(12).fill(0), placed={};
+    function place(index){
+      if(index===order.length)return true;
+      const id=order[index], size=overviewBlockSizes[id];
+      if(!size)return false;
+      const [width,height]=size, baseMask=(1<<width)-1;
+      for(let y=0;y<=12-height;y++){
+        for(let x=0;x<=24-width;x++){
+          const mask=baseMask<<x;
+          let free=true;
+          for(let row=y;row<y+height;row++){
+            if(occupied[row]&mask){free=false;break;}
+          }
+          if(!free)continue;
+          for(let row=y;row<y+height;row++)occupied[row]|=mask;
+          placed[id]={x,y,width,height};
+          if(place(index+1))return true;
+          for(let row=y;row<y+height;row++)occupied[row]&=~mask;
+          delete placed[id];
+        }
+      }
+      return false;
+    }
+    return place(0)?placed:null;
+  }
+  function applyOverviewGridLayout(container){
+    const blocks=[...container.children].filter(el=>el.classList.contains('ov-grid-block'));
+    const order=blocks.map(el=>el.dataset.ovBlock);
+    const placement=overviewGridPlacement(order);
+    if(!placement)return false;
+    for(const block of blocks){
+      const p=placement[block.dataset.ovBlock];
+      block.style.gridColumn=`${p.x+1} / span ${p.width}`;
+      block.style.gridRow=`${p.y+1} / span ${p.height}`;
+    }
+    container.dataset.order=order.join(',');
+    return true;
+  }
+  function animateOverviewGrid(container,mutate){
+    const before=new Map([...container.children].filter(el=>el.classList.contains('ov-grid-block'))
+      .map(el=>[el,el.getBoundingClientRect()]));
+    mutate();
+    applyOverviewGridLayout(container);
+    const moved=[];
+    for(const [el,oldRect] of before){
+      if(!el.isConnected)continue;
+      const next=el.getBoundingClientRect();
+      const dx=oldRect.left-next.left,dy=oldRect.top-next.top;
+      if(Math.abs(dx)<1&&Math.abs(dy)<1)continue;
+      el.style.transition='none';
+      el.style.transform=`translate3d(${dx}px,${dy}px,0)`;
+      moved.push(el);
+    }
+    if(!moved.length)return;
+    container.getBoundingClientRect();
+    requestAnimationFrame(()=>{
+      for(const el of moved){
+        el.style.transition='transform 190ms cubic-bezier(.2,.8,.2,1)';
+        el.style.transform='translate3d(0,0,0)';
+      }
+      setTimeout(()=>moved.forEach(el=>{
+        el.style.transition='';
+        el.style.transform='';
+      }),230);
+    });
+  }
+  function bindOverviewGrid(){
+    const container=$('#ovBlockGrid');
+    if(!container||container.dataset.dragBound==='true')return;
+    container.dataset.dragBound='true';
+    let dragged=null, originalOrder=null, lastSlot='';
+    const blocks=()=>[...container.querySelectorAll(':scope > .ov-grid-block')];
+    const clearMarks=()=>{
+      for(const block of blocks()){
+        block.classList.remove('is-drop-target');
+        delete block.dataset.dropSide;
+      }
+    };
+    container.addEventListener('dragstart',event=>{
+      const handle=event.target.closest?.('.ov-drag-handle');
+      if(!handle)return;
+      dragged=handle.closest('.ov-grid-block');
+      if(!dragged)return;
+      originalOrder=blocks().map(block=>block.dataset.ovBlock);
+      lastSlot='';
+      dragged.classList.add('is-dragging');
+      container.classList.add('is-dragging');
+      if(event.dataTransfer){
+        event.dataTransfer.effectAllowed='move';
+        event.dataTransfer.setData('text/plain',dragged.dataset.ovBlock);
+        event.dataTransfer.setDragImage(dragged,Math.min(50,dragged.offsetWidth/2),24);
+      }
+    });
+    container.addEventListener('dragover',event=>{
+      if(!dragged)return;
+      const target=event.target.closest?.('.ov-grid-block');
+      if(!target||target===dragged)return;
+      event.preventDefault();
+      if(event.dataTransfer)event.dataTransfer.dropEffect='move';
+      const rect=target.getBoundingClientRect();
+      const cx=rect.left+rect.width/2,cy=rect.top+rect.height/2;
+      const dx=Math.abs((event.clientX-cx)/Math.max(1,rect.width));
+      const dy=Math.abs((event.clientY-cy)/Math.max(1,rect.height));
+      const before=dx>dy?event.clientX<cx:event.clientY<cy;
+      const slot=target.dataset.ovBlock+':'+(before?'before':'after');
+      clearMarks();
+      target.classList.add('is-drop-target');
+      target.dataset.dropSide=before?'before':'after';
+      if(slot===lastSlot)return;
+      lastSlot=slot;
+      if(before&&dragged.nextElementSibling===target)return;
+      if(!before&&target.nextElementSibling===dragged)return;
+      const insertAt=before?target:target.nextElementSibling;
+      if(insertAt===dragged)return;
+      animateOverviewGrid(container,()=>container.insertBefore(dragged,insertAt));
+    });
+    container.addEventListener('drop',event=>{
+      if(!dragged)return;
+      event.preventDefault();
+      clearMarks();
+      const nextOrder=blocks().map(block=>block.dataset.ovBlock);
+      const changed=JSON.stringify(nextOrder)!==JSON.stringify(originalOrder);
+      dragged.classList.remove('is-dragging');
+      container.classList.remove('is-dragging');
+      dragged=null;
+      lastSlot='';
+      originalOrder=null;
+      if(changed){
+        Store.change('Расположение блоков Обзора',state=>{
+          state.settings.overviewLayout=nextOrder;
+        },{kind:'settings'});
+        toast('Расположение блоков сохранено');
+      }
+    });
+    container.addEventListener('dragend',()=>{
+      if(dragged&&originalOrder){
+        const byId=new Map(blocks().map(block=>[block.dataset.ovBlock,block]));
+        originalOrder.forEach(id=>{const block=byId.get(id);if(block)container.appendChild(block);});
+        applyOverviewGridLayout(container);
+      }
+      blocks().forEach(block=>block.classList.remove('is-dragging','is-drop-target'));
+      container.classList.remove('is-dragging');
+      dragged=null;
+      originalOrder=null;
+      lastSlot='';
+    });
+    applyOverviewGridLayout(container);
+  }
+  const overviewBlockHead=(icon,title,count='')=>`<div class="ov-head"><div class="ov-block-heading">
+    <button class="ov-drag-handle" type="button" draggable="true" title="Перетащить блок"
+      aria-label="Переместить блок «${esc(title)}»"><span aria-hidden="true">⠿</span></button>
+    <h3 data-lg-icon="${icon}">${esc(title)}</h3></div>${count?'<span class="ov-count">'+esc(count)+'</span>':''}</div>`;
   Views.overview={
     title:'Обзор',
-    toolbar(){return `<div class="ov-toolbar">${link('today','День подробнее')}${link('tree','Цели и навыки')}${link('metrics','Метрики')}${link('journal','Журнал')}</div>`;},
+    toolbar(){return '<div class="ov-toolbar">'+link('today','День подробнее')+link('tree','Цели и навыки')+link('metrics','Метрики')+link('journal','Журнал')+'</div>';},
     render(){
-      const day=todayISO(), ts=tasks(day), done=ts.filter(x=>x.done).length;
-      const overdue=ts.filter(x=>!x.done&&x.n.type==='action'&&x.n.due&&x.n.due<day);
-      const goals=D.nodes('goal').filter(n=>!['done','dropped'].includes(n.status)).sort(priority);
-      const recent=events(day);
-      const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(parseISO(day));
-      const summary=overdue.length?`Есть просроченные действия: ${overdue.length}.`:
-        ts.length?`Выполнено ${done} из ${ts.length} запланированных отметок и действий.`:
-        'На сегодня нет запланированных действий и привычек.';
-      const goalLate=goals.filter(g=>g.deadline&&g.deadline<day);
-      return `<div class="ov-dashboard">
-        <header class="ov-hero"><div><h2 class="ov-date">${esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\s*г\.?$/,''))}</h2><p>Общая картина · главное сейчас. ${esc(summary)}${goalLate.length?` Срок прошёл у ${goalLate.length} незавершённых целей.`:''}</p></div><div class="ov-hero-side"><button class="btn sm" id="overviewQuick">Быстрая запись</button><br>${Store.memoryOnly?'Тестовый режим':Store.server?'Локальная база':'Хранилище браузера'}<br>${link('analytics','Анализ периода')}</div></header>
-        <div class="ov-layout"><div class="ov-col ov-left">
-        ${journalDayCard(day,'ov-card ov-day-detail')}
-        </div><div class="ov-col ov-right">
-        <section class="ov-card ov-events"><div class="ov-head"><h3 data-lg-icon="events">Ключевые события</h3>${link('journal','Журнал')}</div>
-          <div class="ov-caption">Последние записи и зафиксированные изменения · 30 дней</div>
-          <div class="ov-timeline">${recent.slice(0,2).map(x=>`<div class="ov-event"><time>${esc(dateLabel(x.date))}</time><i></i><div><span class="ov-eyebrow">${({journal:'Журнал',discovery:'Открытие',record:'Запись',change:'Изменение',deadline:'Срок изменён',done:'Выполнено'})[x.kind]}</span><button class="ov-text" data-act="${x.kind==='journal'?'journalOpen':x.kind==='discovery'?'discoveryEdit':x.kind==='record'?'inboxEdit':['change','deadline'].includes(x.kind)?'overviewHistory':'sel'}" ${x.kind==='journal'?`data-d="${esc(x.id)}"`:`data-id="${esc(x.id)}"`} title="${esc(x.title)}">${esc(short(x.title,110))}</button></div></div>`).join('')||empty('Пока нет записей за этот период.')}</div></section>
-        <section class="ov-card ov-goals-card"><div class="ov-head"><h3 data-lg-icon="goal">Цели <span class="sub">${goals.length} открытых</span></h3>${link('tree','Все цели')}</div>${goalsHtml(goals.slice(0,3),day)}${goals.length>3?`<div class="ov-list-more">Ещё ${goals.length-3} целей — полный список по ссылке выше</div>`:''}</section>
-        <section class="ov-card ov-map-card"><div class="ov-head"><h3 data-lg-icon="map">Карта жизни</h3><span class="ov-life-links">${link('settings','Настроить')}${link('graph','Открыть граф')}</span></div>${mapHtml(day)}</section>
-        </div></div></div>`;
+      const day=todayISO();
+      const allThoughts=[
+        ...(D.s.inbox||[]).map(item=>({kind:'record',item})),
+        ...generalDiscoveries().map(item=>({kind:'discovery',item}))
+      ].sort((a,b)=>recordDate(b.item).localeCompare(recordDate(a.item))||
+        (b.item.t||0)-(a.item.t||0));
+      const horizons={long:[],inbox:[]};
+      allThoughts.forEach(entry=>{
+        const horizon=overviewMeta(entry.item.id).horizon==='long'?'long':'inbox';
+        horizons[horizon].push(entry);
+      });
+      const actions=D.nodes('action').filter(n=>n.status==='active'&&!n.archived);
+      const longActions=actions.filter(node=>actionHorizon(node,day)==='long').sort(overviewSort);
+      const goals=D.nodes('goal').filter(n=>!['done','dropped'].includes(n.status)).sort(overviewSort);
+      const visibleLimit=8;
+      const longIdeas=[
+        ...longActions.slice(0,2).map(item=>({kind:'action',item})),
+        ...horizons.long.slice(0,2).map(entry=>({kind:entry.kind,item:entry.item}))
+      ];
+      const goalItems=[
+        ...longIdeas.map(entry=>entry.kind==='action'?ovActionCard(entry.item,day):ovThoughtCard(entry,day)),
+        ...goals.slice(0,Math.max(0,visibleLimit-longIdeas.length)).map(goal=>ovGoalCard(goal,day))
+      ];
+      const goalHtml=goalItems.join('')||empty('Пока нет долгосрочных целей.');
+      const inboxHtml=horizons.inbox.slice(0,visibleLimit)
+        .map(entry=>ovThoughtCard(entry,day)).join('')||empty('Входящих мыслей нет.');
+      const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'})
+        .format(parseISO(day));
+      const blockHtml={
+        'quick-entry':'<section class="ov-card ov-grid-block ov-quick-entry" data-ov-block="quick-entry">'+
+          overviewBlockHead('journal',I18n.t('overview.quickEntry','Быстрый ввод записи'))+RecordComposer.html(day)+'</section>',
+        'quick-action':'<section class="ov-card ov-grid-block ov-rocket-panel" data-ov-block="quick-action">'+
+          overviewBlockHead('action',I18n.t('overview.quickAction','Быстрое действие'))+
+          '<div class="ov-rocket-content">'+dayCreateButton(day)+
+          '<div><b>Создать действие</b><small>Shift + щелчок мышью — создать список</small></div></div></section>',
+        goals:'<section class="ov-card ov-grid-block ov-long-card ov-goals-card" data-ov-block="goals">'+
+          overviewBlockHead('goal',I18n.t('overview.goals','Долгосрочные цели'),goals.length+' целей')+
+          '<div class="ov-card-list">'+(longIdeas.length?'<div class="ov-subhead">Идеи на перспективу</div>':'')+goalHtml+'</div>'+
+          '<div class="ov-card-link">'+link('tree','Все цели')+'</div></section>',
+        inbox:'<section class="ov-card ov-grid-block ov-inbox-card" data-ov-block="inbox">'+
+          overviewBlockHead('inbox',I18n.t('overview.inbox','Входящие мысли'),horizons.inbox.length+' записей')+
+          '<div class="ov-card-list">'+inboxHtml+'</div>'+
+          '<div class="ov-card-link">'+link('knowledge','Все записи')+'</div></section>'
+      };
+      const order=overviewBlockOrder();
+      return '<div class="ov-dashboard ov-dashboard-intentions">'+
+        '<header class="ov-hero"><div><h2 class="ov-date">'+
+        esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\s*г\.?$/,''))+'</h2>'+
+        '<p>'+I18n.t('overview.inboxDescription','Долгосрочные ориентиры и мысли, к которым стоит вернуться.')+'</p></div>'+
+        '<div class="ov-hero-side">'+(Store.memoryOnly?'Тестовый режим':Store.server?'Локальная база':'Хранилище браузера')+'</div></header>'+
+        '<div class="ov-intentions-grid ov-layout" id="ovBlockGrid" style="--ov-grid-rows:12" data-order="'+order.join(',')+'">'+
+        order.map(id=>blockHtml[id]).join('')+'</div></div>';
     },
     after(){
       RecordComposer.bind();
-      const quick=$('#overviewQuick');if(quick)quick.onclick=()=>$('#journalBox')?.focus();
+      bindOverviewGrid();
     }
   };
   Views.knowledge={

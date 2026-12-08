@@ -308,16 +308,28 @@ def test_stale_legacy_device_merges_its_changes_after_incremental_migration(tmp_
     head_filtered = tmp_path / "head-filtered.db"
     head_hash, head_schema = sync_payload.shared_snapshot(home.db_path, head_filtered)
     fixed = folder / "lifegraph.lgrsync"
-    single_sync.publish(
+    middle = single_sync.publish(
         folder, head_filtered, head_hash, head_schema, root,
         salt, cipher, "home", expected=single_sync.digest(fixed), legacy_head=None,
+    )
+    # Pin a non-root legacy head, as happens after the old snapshot chain has
+    # advanced. The permanent archive retains both this pointer and the work
+    # device's older baseline even when predecessor .lgrsync files are absent.
+    single_sync.publish(
+        folder, head_filtered, head_hash, head_schema, middle,
+        salt, cipher, "home", expected=single_sync.digest(fixed),
+        legacy_head=middle["id"],
     )
 
     # Home converts its verified shared snapshot to the incremental file.
     result = incremental_sync.migrate(home, folder, PASSWORD, "home")
     assert "инкрементальный" in result
     assert fixed.read_bytes().startswith(incremental_log.MAGIC)
-    assert any(folder.glob("lifegraph-legacy-*.lgrlegacy"))
+    retained = next(folder.glob("lifegraph-legacy-*.lgrlegacy"))
+    archived, _, _, _ = single_sync.read_current(retained, PASSWORD)
+    assert archived["meta"]["legacyHead"] == middle["id"]
+    assert [root["id"], root["hash"]] in archived["meta"]["ancestors"]
+    assert not [p for p in folder.glob("*.lgrsync") if p.name != fixed.name]
 
     # Work catches up from its baseline and contributes the independent entry.
     catch_up = incremental_sync.exchange(work, folder, PASSWORD, "work")

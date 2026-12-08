@@ -275,9 +275,18 @@ def mutate(conn, kind, payload):
             target=reference(conn,TABLES[0],payload.get("target_id"),previous.get("target_id"))["id"]
             if target == account["id"]:
                 error("Для перевода нужны два разных счёта")
-        else:
+        elif k == "expense":
+            if not payload.get("category_id"):
+                error("Для расхода выберите категорию")
             c=reference(conn,TABLES[1],payload.get("category_id"),previous.get("category_id"))
             category=c["id"]
+        else:
+            # Income does not need a category. Existing categorized income
+            # remains editable for backward compatibility, but new UI entries
+            # deliberately store category_id=NULL.
+            category_id=payload.get("category_id")
+            if category_id:
+                category=reference(conn,TABLES[1],category_id,previous.get("category_id"))["id"]
         node=payload.get("node_id") or None
         if node is not None and not conn.execute("SELECT 1 FROM nodes WHERE id=?", (ident(node),)).fetchone():
             error("Связанный элемент графа не найден")
@@ -416,8 +425,13 @@ def import_batch(conn, payload):
         op_id=None
         if op is not None:
             # Whitelist properties, resolve foreign IDs from the validated dictionaries.
-            if op.get("account_id") not in amap or (op.get("kind")!="transfer" and op.get("category_id") not in cmap) or (op.get("kind")=="transfer" and op.get("target_id") not in amap):
-                error(f"Исходная строка {number}: нет счёта или категории")
+            operation_kind = op.get("kind")
+            missing_account = op.get("account_id") not in amap
+            missing_expense_category = operation_kind == "expense" and op.get("category_id") not in cmap
+            invalid_income_category = operation_kind == "income" and op.get("category_id") is not None and op.get("category_id") not in cmap
+            missing_transfer_target = operation_kind == "transfer" and op.get("target_id") not in amap
+            if missing_account or missing_expense_category or invalid_income_category or missing_transfer_target:
+                error(f"Исходная строка {number}: нет счёта, категории расхода или счёта перевода")
             op_id=stable("fop_",key)
             if row(conn,KINDS["operations"],op_id):
                 error("Идентификатор импортируемой операции уже занят")
@@ -530,31 +544,8 @@ def resolve_income_batch(conn, payload):
             )
             continue
 
-        category_name = str(raw.get("category", "")).strip()
-        if not category_name:
-            skipped += 1
-            label = "(категория не указана)"
-            skipped_by_category[label] = skipped_by_category.get(label, 0) + 1
-            continue
-        category_key = category_name.casefold()
-        matches = [dict(r) for r in conn.execute("SELECT * FROM finance_categories")
-                   if r["name"].strip().casefold() == category_key]
-        if len(matches) > 1:
-            skipped += 1
-            skipped_by_category[category_name] = skipped_by_category.get(category_name, 0) + 1
-            continue
-        if matches:
-            category = matches[0]
-            if category["archived"]:
-                skipped += 1
-                skipped_by_category[category_name] = skipped_by_category.get(category_name, 0) + 1
-                continue
-        else:
-            category_id = stable("fic_", "category:" + category_key)
-            category = mutate(conn, "categories", {
-                "id": category_id, "name": category_name,
-                "archived": False,
-            })
+        # Income is tracked by amount, date and account. A source category
+        # such as "Корректировка" is not meaningful for the income ledger.
         operation_id = stable("fop_", item["id"])
         if row(conn, TABLES[2], operation_id):
             skipped += 1
@@ -562,7 +553,7 @@ def resolve_income_batch(conn, payload):
         mutate(conn, "operations", {
             "id": operation_id, "date": raw["date"], "kind": "income",
             "amount": raw["amount"], "account_id": account_id,
-            "category_id": category["id"], "note": raw.get("note", ""),
+            "category_id": None, "note": raw.get("note", ""),
         })
         conn.execute(
             "UPDATE finance_import_rows SET operation_id=?,reason='' WHERE id=?",

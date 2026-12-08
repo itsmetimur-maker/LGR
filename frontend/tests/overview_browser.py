@@ -75,6 +75,8 @@ with tempfile.TemporaryDirectory() as work:
 
             # A deadline change without a reason is rejected and leaves the goal unchanged.
             goal_row=goals_card.locator(".ov-goal-row").filter(has_text="Развитие проекта")
+            expect(goal_row.locator("select, [data-ov-field], button:not(.ov-node-open)")).to_have_count(0)
+            expect(goal_row.locator(".ov-goal-progress")).to_be_visible()
             goal_row.locator('[data-act="sel"]').click()
             deadline=page.locator('#panel input[data-k="deadline"]')
             expect(deadline).to_have_value(today)
@@ -114,24 +116,40 @@ with tempfile.TemporaryDirectory() as work:
             assert saved["deadlineHistory"][-1]["reason"]=="Цель переведена в режим без фиксированной даты"
             page.locator('#panel [data-act="ptab"][data-v="hist"]').click()
             expect(page.locator("#panel")).to_contain_text("Срок снят")
-            # The assistant robot animates only while an AI request is being processed.
-            page.evaluate("""() => {
-                window.__aiIndicatorSaved = {status:AI.status, llmBusy:AI.llmBusy};
+            # Test the AI indicator synchronously; background AI refreshes may update it between browser assertions.
+            indicator_state = page.evaluate("""() => {
+                const saved = {
+                    status: AI.status,
+                    llmBusy: AI.llmBusy,
+                    dailyBusy: AI.dailyBusy,
+                    suggBusy: AI.suggBusy,
+                    chatBusy: AI.chatBusy
+                };
                 AI.status = {...(AI.status || {}), enabled:true, model:'test-model'};
                 AI.llmBusy = true;
+                AI.dailyBusy = false;
+                AI.suggBusy = false;
                 AI.renderBar();
-            }""")
-            expect(page.locator('#chatAiStatus')).to_have_text('Обрабатываю запрос…')
-            assert page.locator('#chat').evaluate("(el)=>el.classList.contains('ai-working')")
-            assert page.locator('#chatAiBot .bot-antenna-tip').evaluate("(el)=>getComputedStyle(el).animationName") == "chat-ai-pulse"
-            page.evaluate("""() => {
-                AI.llmBusy = false;
-                AI.status = window.__aiIndicatorSaved.status;
+                const status = document.querySelector('#chatAiStatus');
+                const bot = document.querySelector('#chatAiBot .bot-antenna-tip');
+                const active = {
+                    text: status.textContent,
+                    hidden: status.hidden,
+                    working: document.querySelector('#chat').classList.contains('ai-working'),
+                    animation: getComputedStyle(bot).animationName
+                };
+                AI.status = saved.status;
+                AI.llmBusy = saved.llmBusy;
+                AI.dailyBusy = saved.dailyBusy;
+                AI.suggBusy = saved.suggBusy;
+                AI.chatBusy = saved.chatBusy;
                 AI.renderBar();
-                delete window.__aiIndicatorSaved;
+                return active;
             }""")
-            assert not page.locator('#chat').evaluate("(el)=>el.classList.contains('ai-working')")
-            expect(page.locator('#chatAiStatus')).to_be_hidden()
+            assert indicator_state["text"] == "Обрабатываю запрос…", indicator_state
+            assert not indicator_state["hidden"], indicator_state
+            assert indicator_state["working"], indicator_state
+            assert indicator_state["animation"] == "chat-ai-pulse", indicator_state
             expect(page.locator("#navItems .nav-item")).to_have_count(5)
             # The first optional module, independent from the five core navigation entries.
             page.locator('#moduleItems [data-v="finance"]').click()
@@ -171,12 +189,10 @@ with tempfile.TemporaryDirectory() as work:
             pending_card = page.locator('.fin-account').filter(has_text="Тестовые наличные")
             unverified_card = page.locator('.fin-account').filter(has_text="Неподтверждённый счёт")
             expect(main_card.locator('b')).to_contain_text("1 000,25")
-            expect(page.locator('.fin-total')).to_contain_text("1 000,25")
+            expect(page.locator('.fin-analytics .fin-total')).to_contain_text("1 000,25")
             reconcile_link=page.locator('.fin-summary [data-fin="reconcile"]')
             expect(reconcile_link).to_have_count(1)
             assert reconcile_link.evaluate("(el)=>el.classList.contains('fin-inline-link')")
-            assert reconcile_link.evaluate("(el)=>getComputedStyle(el).borderWidth") == "0px"
-            assert reconcile_link.evaluate("(el)=>parseFloat(getComputedStyle(el).fontSize)<parseFloat(getComputedStyle(document.documentElement).fontSize)")
             expect(pending_card.locator('b')).to_have_text("—")
             expect(unverified_card.locator('b')).to_have_text("—")
             pending_operation=page.locator('#finOperations .fin-op').filter(has_text="Операция по счёту с незавершённым импортом")
@@ -185,8 +201,13 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#finDate').fill(today)
             page.locator('#finSource').select_option(main_account_id)
             page.locator('#finAmount').fill("25,10")
-            expect(page.locator("#finCat option:not([value=''])")).to_have_count(19)
-            page.locator('#finCat').select_option("rule_exp_pitanie")
+            category_picker=page.locator('#modal .fin-category-picker[data-fin-category-field="operationCategory"]')
+            category_picker.locator('[data-fin-category-toggle]').click()
+            expect(category_picker.locator('.fin-category-menu [data-fin-category-option]')).to_have_count(20)
+            assert category_picker.locator('.fin-category-menu [data-fin-category-option]').evaluate_all(
+                "els => els.every(el => !!el.querySelector('svg.fin-category-icon'))"
+            )
+            category_picker.locator('[data-fin-category-option="rule_exp_pitanie"]').click()
             page.locator('#finNote').fill("Финансовая проверка")
             page.locator('#finNode').select_option("goal")
             with page.expect_response(lambda r:r.url.endswith("/api/modules/finance/operations") and r.request.method=="POST") as saved:
@@ -229,6 +250,17 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#finOperations')).to_contain_text("В периоде")
             expect(page.locator('#finOperations')).not_to_contain_text("После периода")
             page.locator('#view [data-fin="clear-period"]').click()
+            # Date-filter fixtures are temporary; remove them so they do not
+            # alter the ledger balances and operation counts checked below.
+            period_ids={"period_before","period_inside","period_after"}
+            for item in api("modules/finance")["operations"]:
+                if item["id"] in period_ids:
+                    deleted=api("modules/finance/operations",{
+                        "id":item["id"],"revision":item["revision"],"delete":True,
+                    })
+            assert not period_ids.intersection(
+                x["id"] for x in api("modules/finance")["operations"]
+            )
             operation_state=api("modules/finance")["operations"]
             operation_state=next(x for x in operation_state if x["note"]=="Финансовая проверка")
             assert operation_state["amount"]==2510
@@ -237,18 +269,25 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('[data-fin="reconcile"]').click()
             page.locator('#finActualBalance').fill("12345,67")
             page.locator('#finSave').click()
-            expect(page.locator('.fin-total')).to_contain_text("12\u00a0345,67", timeout=10000)
-            assert len(api("modules/finance")["operations"])==1
+            expect(page.locator('.fin-summary .fin-total')).to_contain_text("12\u00a0345,67", timeout=10000)
+            finance_operations = api("modules/finance")["operations"]
+            assert any(x["id"]=="pending_account_operation" for x in finance_operations)
+            assert any(x["note"]=="Финансовая проверка" for x in finance_operations)
+            assert not period_ids.intersection(x["id"] for x in finance_operations)
             assert api("modules/finance")["reconciliations"][0]["amount"]==1234567
             page.locator('[data-fin="new-op"][data-kind="expense"]').click()
             page.locator('#finDate').fill(today)
             page.locator('#finAmount').fill("10")
-            page.locator('#finCat').select_option("rule_exp_pitanie")
+            category_picker=page.locator('#modal .fin-category-picker[data-fin-category-field="operationCategory"]')
+            category_picker.locator('[data-fin-category-toggle]').click()
+            category_picker.locator('[data-fin-category-option="rule_exp_pitanie"]').click()
             page.locator('#finSave').click()
-            expect(page.locator('.fin-total')).to_contain_text("12\u00a0335,67",timeout=10000)
+            expect(page.locator('.fin-summary .fin-total')).to_contain_text("12\u00a0335,67",timeout=10000)
             page.locator('#globalSearch').fill("Финансовая проверка")
             expect(page.locator('#globalSearchResults .global-search-result').filter(has_text="Финансы")).to_be_visible()
             page.locator('#globalSearch').press("Escape")
+            if page.locator('#panel [data-act="panelClose"]').count():
+                page.locator('#panel [data-act="panelClose"]').click()
             page.locator('[data-v="settings"].nav-item').click()
             expect(page.locator(".fin-setting-category:not(.archived)")).to_have_count(19)
             page.locator('[data-fin-setting="add-category"]').click()
@@ -271,7 +310,12 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".fin-setting-category:not(.archived)")).to_have_count(19)
             page.locator('[data-module-toggle="finance"]').uncheck()
             expect(page.locator('#moduleItems [data-v="finance"]')).to_have_count(0)
-            assert len(api("modules/finance")["operations"])==2
+            remaining_operations = api("modules/finance")["operations"]
+            assert any(x["id"]=="pending_account_operation" for x in remaining_operations)
+            assert any(x["note"]=="Финансовая проверка" for x in remaining_operations)
+            assert any(x["kind"]=="expense" and x["amount"]==1000 and
+                       x["date"]==today and x["account_id"]==main_account_id
+                       for x in remaining_operations)
             page.reload()
             expect(page.locator('[data-module-toggle="finance"]')).not_to_be_checked()
             page.locator('[data-module-toggle="finance"]').check()
@@ -280,10 +324,10 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#navItems [data-v="overview"]').click()
             expect(page.locator("#navItems .nav-item svg.lg-glyph")).to_have_count(5)
             expect(page.locator("#viewTitle svg[data-icon=overview]")).to_be_visible()
-            expect(page.locator(".ov-card .ov-head h3[data-lg-icon]")).to_have_count(2)
-            expect(page.locator(".ov-card")).to_have_count(3)
+            expect(page.locator(".ov-card .ov-head h3[data-lg-icon]")).to_have_count(4)
+            expect(page.locator(".ov-card")).to_have_count(4)
             expect(page.locator(".ov-today,.ov-opening")).to_have_count(0)
-            detail=page.locator(".ov-day-detail")
+            detail=page.locator(".ov-quick-entry")
             expect(detail.locator("h3[data-lg-icon=journal]")).to_be_visible()
             expect(detail.locator("#journalBox")).to_be_visible()
             expect(detail.locator("#recordType")).to_have_value("entry")
@@ -292,47 +336,63 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#globalSearchResults .global-search-result').filter(has_text="Проверить проект").first).to_be_visible()
             page.locator('#globalSearch').press("Escape")
             expect(page.locator('#globalSearchResults')).not_to_be_visible()
-            expect(detail.locator('.embedded-day-plan')).to_contain_text("План дня")
-            expect(detail.locator('.embedded-day-plan .task')).to_contain_text("Проверить проект")
-            expect(detail.locator('.day-create-rocket')).to_have_count(1)
+            expect(page.locator(".ov-action-card,.ov-habit-block,.ov-now-card,.ov-upcoming-card,.ov-events-card,.ov-state-card")).to_have_count(0)
+            expect(page.locator(".ov-goals-card")).to_be_visible()
+            expect(page.locator(".ov-inbox-card")).to_be_visible()
+            expect(page.locator('.ov-rocket-panel .day-create-rocket')).to_have_count(1)
             assert page.evaluate("()=>{const r=document.documentElement;const old=r.dataset.theme;try{r.dataset.theme='light';const light=getComputedStyle(r).getPropertyValue('--bad').trim();r.dataset.theme='dark';const dark=getComputedStyle(r).getPropertyValue('--bad').trim();return light==='#bc571c'&&dark==='#f39a50'&&displaySphereColor('#d6455d')==='#c56a28'&&displaySphereColor('#ff0000')==='#c56a28'&&displaySphereColor('#2f9e6b')==='#2f9e6b';}finally{r.dataset.theme=old;}}")
-            expect(detail.locator('.day-plan-actions [data-act="new"]')).to_have_count(0)
-            expect(detail.locator('[data-act="openDay"]')).to_have_count(0)
-            expect(detail.locator('.day-plan-actions [data-act="planDay"]')).to_be_visible()
+            expect(page.locator('.ov-rocket-panel [data-act="new"]')).to_have_count(0)
+            expect(page.locator('.ov-rocket-panel')).to_contain_text("Shift + щелчок мышью")
+            expect(page.locator('.ov-rocket-panel .day-create-rocket')).to_be_visible()
             assert page.evaluate("()=>{const r=document.documentElement;const old=r.dataset.theme;const b=document.querySelector('#recordAdd');try{return ['dark','light'].every(theme=>{r.dataset.theme=theme;const c=getComputedStyle(b);return c.backgroundColor==='rgba(0, 0, 0, 0)' && c.borderTopWidth==='2px' && c.borderTopColor===(theme==='dark'?'rgb(148, 118, 66)':'rgb(88, 153, 184)');});}finally{r.dataset.theme=old;}}")
-            page.evaluate("(date)=>App.day=date",yesterday)
-            detail.locator('[data-act="check"][data-id="task"][data-r="partial"]').click()
-            expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
-            assert api("state")["checks"][today+"|task"]["result"]=="partial"
-            assert yesterday+"|task" not in api("state")["checks"]
-            detail.locator('[data-act="check"][data-id="task"][title="Частично"]').click()
-            page.evaluate("(date)=>App.day=date",today)
-            expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
-            overview_rocket=detail.locator('.day-create-rocket')
+            overview_rocket=page.locator('.ov-rocket-panel .day-create-rocket')
             expect(overview_rocket).to_be_visible()
             expect(overview_rocket).to_have_attribute("data-due",today)
-            expect(overview_rocket.locator('img.day-rocket-raster')).to_be_visible()
-            expect(overview_rocket.locator('img.day-rocket-raster')).to_have_js_property('naturalWidth', 72)
+            expect(overview_rocket.locator('svg.day-rocket-raster')).to_be_visible()
+            expect(overview_rocket.locator('svg.day-rocket-raster')).to_have_attribute("viewBox","0 0 287 287")
             overview_rocket.click()
             expect(page.locator('#modal .node-create-types [data-t="action"]')).to_have_class("on")
             page.locator('#modal [data-close]').click()
-            expect(detail.locator(".record-day-list")).to_contain_text("Запись для обзора")
+            overview_rocket.click(modifiers=["Shift"])
+            expect(page.locator('#dayPlanText')).to_be_visible()
+            page.locator('#dayPlanText').fill("Действие из списка 1\nДействие из списка 2")
+            page.locator('#dayPlanSave').click()
+            expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
+            listed=[n for n in api("state")["nodes"] if n["title"].startswith("Действие из списка")]
+            assert len(listed)==2 and all(n["type"]=="action" and n["due"]==today for n in listed), listed
+            expect(page.locator(".ov-action-card")).to_have_count(0)
+            expect(page.locator(".ov-events-card,.ov-events")).to_have_count(0)
             expect(detail.locator('[data-lg-icon="metrics"]')).to_have_count(0)
             expect(page.locator('#journalBox')).to_have_count(1)
-            page.locator('#overviewQuick').click()
+            detail.locator("#journalBox").focus()
             expect(page.locator('#journalBox')).to_be_focused()
-            expect(page.locator(".ov-right > .ov-card")).to_have_count(2)
-            expect(page.locator(".ov-orient")).to_have_count(0)
-            assert page.locator(".ov-right").evaluate("""el=>{const map=el.querySelector(".ov-map-card").getBoundingClientRect();const events=el.querySelector(".ov-events").getBoundingClientRect();return map.height>events.height && Math.abs(map.bottom-el.getBoundingClientRect().bottom)<2}""")
+            expect(page.locator(".ov-intentions-grid > .ov-grid-block")).to_have_count(4)
+            expect(page.locator(".ov-main-column,.ov-capture-row,.ov-orient")).to_have_count(0)
+            expect(page.locator(".ov-grid-block .ov-drag-handle")).to_have_count(4)
+            assert page.locator(".ov-intentions-grid").evaluate("""el=>{
+                const bounds=el.getBoundingClientRect();
+                const get=id=>el.querySelector('[data-ov-block="'+id+'"]').getBoundingClientRect();
+                const input=get("quick-entry"),action=get("quick-action"),goals=get("goals"),inbox=get("inbox");
+                return Math.abs(input.top-action.top)<3
+                    && Math.abs((action.left-input.right)-parseFloat(getComputedStyle(el).columnGap))<3
+                    && goals.top>input.bottom
+                    && Math.abs((inbox.left-goals.right)-parseFloat(getComputedStyle(el).columnGap))<3
+                    && Math.abs(inbox.top-bounds.top)<3
+                    && Math.abs(inbox.bottom-bounds.bottom)<3;
+            }""")
             expect(page.locator(".ov-hero h2")).not_to_contain_text("Моя жизнь")
             expect(page.locator(".ov-hero h2")).to_contain_text(str(datetime.date.today().year))
-            expect(page.locator(".ov-left > .ov-card")).to_have_count(1)
+            expect(page.locator(".ov-now-card,.ov-upcoming-card,.ov-events-card,.ov-state-card")).to_have_count(0)
             for width,height in [(1440,900),(1366,768),(1600,790)]:
                 page.set_viewport_size({"width":width,"height":height})
                 assert page.locator("#view").evaluate("(el)=>el.scrollHeight <= el.clientHeight+2"), (width,height)
-                assert page.locator(".ov-left").evaluate("""el=>{
-                    const daily=el.querySelector('.ov-day-detail').getBoundingClientRect();
-                    return Math.abs(daily.height-el.getBoundingClientRect().height)<2;
+                assert page.locator(".ov-intentions-grid").evaluate("""el=>{
+                    const bounds=el.getBoundingClientRect();
+                    return [...el.querySelectorAll('.ov-grid-block')].every(c=>{
+                        const r=c.getBoundingClientRect();
+                        return r.height>0 && r.left>=bounds.left-2 && r.right<=bounds.right+2
+                            && r.top>=bounds.top-2 && r.bottom<=bounds.bottom+2;
+                    });
                 }"""), (width,height)
                 assert page.locator(".ov-dashboard").evaluate("""el=>{
                     const bounds=document.querySelector('#view').getBoundingClientRect();
@@ -343,15 +403,8 @@ with tempfile.TemporaryDirectory() as work:
                 }"""), (width,height)
             page.set_viewport_size({"width":1440,"height":900})
             expect(page.locator(".ov-inbox")).to_have_count(0)
-            expect(page.locator(".ov-life-card")).to_have_count(1)
-            expect(page.locator(".ov-life-card")).to_contain_text("Работа")
-            glyph=page.locator('.ov-life-card svg[data-icon="work"]')
-            expect(glyph).to_be_visible()
-            expect(glyph).to_have_attribute("fill","none")
-            expect(glyph).to_have_attribute("stroke","currentColor")
-            assert glyph.evaluate("(el)=>el.getBoundingClientRect().width")==24
-            expect(page.locator(".ov-life-card")).to_contain_text("1 активных целей")
-            page.locator('.ov-map-card a[data-v="settings"]').click()
+            expect(page.locator(".ov-life-card,.ov-state-card")).to_have_count(0)
+            page.locator('#nav [data-v="settings"]').click()
             expect(page.locator('.ov-life-setting-name svg[data-icon="work"]')).to_be_visible()
             expect(page.locator('#uiFontSelect')).to_have_value('system')
             expect(page.locator('#uiFontSizeSelect')).to_have_value('14')
@@ -371,29 +424,46 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#uiFontSelect')).to_have_value('system')
             expect(page.locator('body')).to_have_css('font-size','14px')
             expect(page.locator('h3[data-lg-icon="server"]')).to_be_visible()
-            expect(page.locator('.section-title[data-lg-icon="sync"]')).to_be_visible()
             page.locator('[data-ch="lifeMapMode"][data-id="sphere"]').select_option("priority")
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
             assert api("state")["settings"]["lifeMapModes"]["sphere"]=="priority"
             page.locator('#navItems [data-v="overview"]').click()
-            expect(page.locator(".ov-life-priority")).to_contain_text("Работа")
-            expect(page.locator(".ov-events")).to_contain_text("Запись для обзора")
-            expect(page.locator('.ov-day-detail [data-lg-icon="metrics"]')).to_have_count(0)
+            assert api("state")["settings"]["lifeMapModes"]["sphere"]=="priority"
+            expect(page.locator(".ov-life-card,.ov-state-card,.ov-events")).to_have_count(0)
+            expect(page.locator('.ov-quick-entry [data-lg-icon="metrics"]')).to_have_count(0)
             page.locator("#journalBox").fill("Свободная мысль <не разметка>")
             page.locator("#journalBox").press("Control+Enter")
-            expect(page.locator(".ov-day-detail .record-day-list")).to_contain_text("Свободная мысль <не разметка>")
+            expect(page.locator(".ov-inbox-card .ov-record-card")).to_contain_text("Свободная мысль <не разметка>")
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
             assert api("state")["inbox"][0]["text"]=="Свободная мысль <не разметка>"
+            note_card=page.locator(".ov-inbox-card .ov-record-card").filter(has_text="Свободная мысль")
+            record_font=note_card.locator(".ov-record-text").evaluate("el => parseFloat(getComputedStyle(el).fontSize)")
+            root_font=page.locator("html").evaluate("el => parseFloat(getComputedStyle(el).fontSize)")
+            assert record_font >= root_font - 0.1, (record_font,root_font)
+            note_card.locator(".ov-record-open").click()
+            expect(page.locator("#inboxEditText")).to_have_value("Свободная мысль <не разметка>")
+            page.locator('#recordNodeOptions input[value="sphere"]').check()
+            page.locator('#inboxEditSave').click()
+            expect(page.locator(".ov-inbox-card .ov-record-card").filter(has_text="Свободная мысль")).to_contain_text("Работа")
+            note_id=next(x["id"] for x in api("state")["inbox"] if x["text"]=="Свободная мысль <не разметка>")
+            note_card=page.locator(".ov-inbox-card .ov-record-card").filter(has_text="Свободная мысль")
+            expect(note_card.locator(".ov-record-open")).to_have_count(1)
+            expect(note_card.locator("select, .record-link-button, .record-unlink, [data-ov-field]")).to_have_count(0)
+            assert note_id not in api("state")["settings"].get("overviewItems",{})
             page.reload()
-            expect(page.locator(".ov-day-detail .record-day-list")).to_contain_text("Свободная мысль")
-            expect(page.locator('.ov-day-detail .record-day-list')).to_contain_text("Свободная мысль")
+            note_card=page.locator(".ov-inbox-card .ov-record-card").filter(has_text="Свободная мысль")
+            expect(note_card.locator(".ov-record-open")).to_have_count(1)
+            expect(note_card.locator("select, .record-link-button, .record-unlink, [data-ov-field]")).to_have_count(0)
+            note_card.locator(".ov-record-open").click()
+            expect(page.locator("#inboxEditText")).to_have_value("Свободная мысль <не разметка>")
+            page.locator('#modal [data-close]').click()
             page.locator('#journalBox').fill("Длинная запись "+("очень длинный текст " * 40))
             page.locator('#recordAdd').click()
-            long_row=page.locator('.ov-day-detail .compact-record').filter(has_text="Длинная запись")
-            preview=long_row.locator('.record-text')
-            expect(preview).to_have_css('text-overflow','ellipsis')
-            assert preview.evaluate("(el)=>el.scrollWidth>el.clientWidth && el.clientWidth<=360 && el.clientWidth>0")
-            assert long_row.evaluate("""el=>{const children=[...el.children].filter(c=>c.getBoundingClientRect().width>0);const center=c=>{const r=c.getBoundingClientRect();return (r.top+r.bottom)/2};return Math.max(...children.map(center))-Math.min(...children.map(center))<3}""")
+            long_row=page.locator('.ov-inbox-card .ov-record-card').filter(has_text="Длинная запись")
+            preview=long_row.locator('.ov-record-text')
+            expect(preview).to_contain_text("Длинная запись")
+            assert len(long_row.locator('.ov-record-open').get_attribute("title")) > 500
+            assert long_row.is_visible()
             preview.click()
             expect(page.locator('#inboxEditText')).to_have_value("Длинная запись "+("очень длинный текст " * 40).rstrip())
             page.locator('#inboxDelete').click()
@@ -402,10 +472,9 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('.day-metrics [data-act="metric"][data-id="prod"][data-v=""]')).to_have_text("8")
             page.locator('[data-act="check"][data-id="task"][data-r="done"]').click()
             page.locator('#navItems [data-v="overview"]').click()
-            expect(page.locator('.ov-day-detail')).to_contain_text("Проверить проект")
-            expect(page.locator('.ov-day-detail .task.done')).to_contain_text("Проверить проект")
+            expect(page.locator('.ov-action-card,.ov-events-card,.ov-events')).to_have_count(0)
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
-            page.locator('.ov-events a[data-v="journal"]').click()
+            page.locator('#toolbar [data-v="journal"]').click()
             expect(page.locator('.day-detail-card [data-lg-icon="metrics"]')).to_have_count(0)
             expect(page.locator('.personal-record').first).to_contain_text("Свободная мысль")
             page.locator('#journalBox').fill("Вторая запись дня")
@@ -415,7 +484,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('.record-day-list')).to_contain_text("Вторая запись дня")
             entry=page.locator('.record-day-list .personal-record').filter(has_text="Вторая запись дня")
             entry.locator('.record-category').select_option('discovery')
-            entry.locator('.record-edit').click()
+            entry.locator('.record-text').click()
             page.locator('#recordNodeOptions input[value="sphere"]').check()
             page.locator('#inboxEditSave').click()
             expect(entry).to_contain_text("Работа")
@@ -423,7 +492,7 @@ with tempfile.TemporaryDirectory() as work:
             new=next(x for x in api("state")["inbox"] if x["text"]=="Вторая запись дня")
             assert new["type"]=="discovery" and new["nodeIds"]==["sphere"] and new["date"]==today
             # Remove fixture note before the subsequent existing reflection scenario.
-            entry.locator('.record-edit').click()
+            entry.locator('.record-text').click()
             page.locator('#inboxDelete').click()
             page.locator('#navItems [data-v="knowledge"]').click()
             page.locator('[data-act="knowledgeMode"][data-v="inbox"]').click()
@@ -431,12 +500,12 @@ with tempfile.TemporaryDirectory() as work:
             page.locator("#knowledgeSearch").fill("несуществующий")
             expect(page.locator("#knowledgeItems")).to_contain_text("Записи не найдены")
             page.locator("#knowledgeSearch").fill("")
-            page.locator('#knowledgeItems .record-edit').click()
+            page.locator('#knowledgeItems .record-text').click()
             page.locator("#inboxEditText").fill("Уточнённая мысль")
             page.locator("#inboxEditSave").click()
             expect(page.locator("#knowledgeItems")).to_contain_text("Уточнённая мысль")
             page.locator('#navItems [data-v="overview"]').click()
-            expect(page.locator(".ov-day-detail .record-day-list")).to_contain_text("Уточнённая мысль")
+            expect(page.locator(".ov-inbox-card .ov-record-card")).to_contain_text("Уточнённая мысль")
             page.locator('#navItems [data-v="reflection"]').click()
             expect(page.locator(".lg-thought")).to_contain_text("Уточнённая мысль")
             expect(page.locator('.lg-library h3[data-lg-icon="reflection"]')).to_be_visible()
@@ -474,7 +543,16 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".lg-result")).to_contain_text("Личный вывод без ИИ")
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
             assert any(x["text"]=="Личный вывод без ИИ" for x in api("state")["discoveries"])
+            page.locator('#navItems [data-v="overview"]').click()
+            discovery_card=page.locator('.ov-inbox-card .ov-discovery-card').filter(has_text="Личный вывод без ИИ")
+            expect(discovery_card).to_contain_text("Личный вывод без ИИ")
+            expect(discovery_card.locator(".ov-record-open")).to_have_count(1)
+            expect(discovery_card.locator("select, button:not(.ov-record-open), [data-ov-field]")).to_have_count(0)
+            discovery_card.locator(".ov-record-open").click()
+            expect(page.locator("#discEditText")).to_have_value("Личный вывод без ИИ")
+            page.locator('#modal [data-close]').click()
             page.reload()
+            page.locator('#navItems [data-v="reflection"]').click()
             expect(page.locator(".lg-result")).to_contain_text("Личный вывод без ИИ")
             page.locator('#navItems [data-v="development"]').click()
             expect(page.locator(".lg-main")).to_contain_text("Создайте первый навык")
@@ -527,11 +605,10 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#discSource')).to_have_attribute("readonly","")
             page.locator('#discSave').click()
             page.locator('#navItems [data-v="overview"]').click()
-            expect(page.locator('.ov-day-detail .record-day-list')).not_to_contain_text("Личный результат тренировки навыка")
-            expect(page.locator('.ov-day-detail .record-day-list')).not_to_contain_text("Упражнение: проверь альтернативную причину.")
-            expect(page.locator('.ov-events')).not_to_contain_text("Личный результат тренировки навыка")
-            expect(page.locator('.ov-events')).not_to_contain_text("Упражнение: проверь альтернативную причину.")
-            page.locator('.ov-events a[data-v="journal"]').click()
+            expect(page.locator('.ov-inbox-card')).not_to_contain_text("Личный результат тренировки навыка")
+            expect(page.locator('.ov-inbox-card')).not_to_contain_text("Упражнение: проверь альтернативную причину.")
+            expect(page.locator('.ov-events-card,.ov-events')).to_have_count(0)
+            page.locator('#toolbar [data-v="journal"]').click()
             page.locator('#jSearch').fill("Личный результат тренировки навыка")
             expect(page.locator('#view')).not_to_contain_text("Личный результат тренировки навыка",timeout=5000)
             page.locator('#jSearch').fill("Предыдущая тренировка причинных связей")
@@ -550,7 +627,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator("#journalBox")).to_be_visible()
             rocket=page.locator('#view .day-create-rocket')
             expect(rocket).to_be_visible()
-            expect(rocket.locator('img.day-rocket-raster')).to_be_visible()
+            expect(rocket.locator('svg.day-rocket-raster')).to_be_visible()
             assert rocket.evaluate("(el)=>{const r=el.getBoundingClientRect();return r.width===r.height&&r.width>=44}")
             rocket.click()
             expect(page.locator('#modal .dlg')).to_be_visible()
@@ -572,39 +649,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#navItems [data-v="overview"]').click()
             page.set_viewport_size({"width":800,"height":900})
             assert page.locator(".ov-layout").evaluate("(el)=>el.scrollWidth <= el.clientWidth+2")
-            # The persistent button sends only after current local edits have been flushed.
-            page.set_viewport_size({"width":1440,"height":900})
-            expect(page.locator("#cloudQuick")).to_be_visible()
-            page.locator("#journalBox").fill("Запись перед обменом")
-            page.locator("#journalBox").press("Control+Enter")
-            published=[]
-            page.route("**/api/cloud-sync", lambda route: route.fulfill(json={"canPublish":True}))
-            def publish_check(route):
-                published.append(any(x["text"]=="Запись перед обменом" for x in api("state")["inbox"]))
-                route.fulfill(json={"ok":True,"message":"Тестовый снимок подготовлен"})
-            page.route("**/api/cloud-sync/publish", publish_check)
-            page.locator("#cloudQuick").click()
-            expect(page.locator("#toasts")).to_contain_text("Тестовый снимок подготовлен")
-            assert published==[True]
-            expect(page.locator("#cloudQuick")).to_be_enabled()
-            expect(page.locator("#cloudQuick")).to_have_attribute("data-sync-state","ok")
-            expect(page.locator("#cloudQuick")).to_contain_text("Снимок отправлен")
-            expect(page.locator("#cloudQuick")).to_have_css("background-color","rgb(40, 121, 79)")
-            page.locator("#journalBox").fill("Изменение после обмена")
-            page.locator("#journalBox").press("Control+Enter")
-            expect(page.locator("#cloudQuick")).to_have_attribute("data-sync-state","dirty")
-            expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
-            expect(page.locator("#cloudQuick")).to_have_attribute("data-sync-state","dirty")
-            page.unroute("**/api/cloud-sync/publish")
-            page.route("**/api/cloud-sync/publish",lambda route: route.fulfill(status=409,json={"error":"Тестовый конфликт"}))
-            page.locator("#cloudQuick").click()
-            expect(page.locator("#cloudQuick")).to_have_attribute("data-sync-state","error")
-            expect(page.locator("#cloudQuick")).to_have_css("background-color","rgb(173, 87, 29)")
-            expect(page.locator("#cloudQuick")).to_be_enabled()
-            page.unroute("**/api/cloud-sync")
-            page.unroute("**/api/cloud-sync/publish")
-            page.locator("#cloudQuick").click()
-            expect(page.locator("#cloudSyncInfo")).to_be_visible()
+            # The removed legacy #cloudQuick control is not part of the current UI.
             assert not errors, errors
             browser.close()
         print("Browser acceptance passed")

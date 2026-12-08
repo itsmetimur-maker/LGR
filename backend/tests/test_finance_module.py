@@ -15,6 +15,39 @@ def account(key,name,opening=0):
 def expense(key, cents=150):
     return {"id":key,"date":"2026-12-03","kind":"expense","amount":cents,"account_id":"a","category_id":"rule_exp_pitanie","note":"Хлеб"}
 
+def test_income_operations_do_not_require_a_category(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        assert client.post(url+"/accounts",json=account("income_account","Основной счёт")).status_code==200
+        income={
+            "id":"uncategorized_income","date":"2026-12-08","kind":"income",
+            "amount":125000,"account_id":"income_account","note":"Заработная плата",
+        }
+        saved=client.post(url+"/operations",json=income)
+        assert saved.status_code==200,saved.text
+        assert saved.json()["category_id"] is None
+
+        expense_without_category={
+            "id":"expense_without_category","date":"2026-12-08","kind":"expense",
+            "amount":2500,"account_id":"income_account","note":"Покупка",
+        }
+        rejected=client.post(url+"/operations",json=expense_without_category)
+        assert rejected.status_code==400
+        assert "категори" in rejected.json()["error"].lower()
+
+        expense_with_category={
+            **expense_without_category,"id":"expense_with_category",
+            "category_id":"rule_exp_pitanie",
+        }
+        accepted=client.post(url+"/operations",json=expense_with_category)
+        assert accepted.status_code==200,accepted.text
+        state=client.get(url).json()
+        operations={item["id"]:item for item in state["operations"]}
+        assert operations["uncategorized_income"]["category_id"] is None
+        assert operations["expense_with_category"]["category_id"]=="rule_exp_pitanie"
+
+
 def test_category_catalog_migration_merges_duplicates_and_preserves_links(tmp_path):
     database=tmp_path/"category-migration.db"
     conn=sqlite3.connect(database)
@@ -248,12 +281,12 @@ def test_imported_income_rows_are_posted_from_source_type(tmp_path):
         url="/api/modules/finance"
         assert client.post(url+"/accounts",json=account("alpha","Альфа")).status_code==200
         rows=[]
-        for number,date,amount,note in (
-            (1,"2026-03-01",125000,"Поступление"),
-            (2,"2026-03-02",75000,"Корректировка остатка"),
+        for number,date,amount,note,category in (
+            (1,"2026-03-01",125000,"Поступление",""),
+            (2,"2026-03-02",75000,"Корректировка остатка","Корректировка"),
         ):
             rows.append({"raw":{
-                "row":number,"date":date,"category":"Корректировка",
+                "row":number,"date":date,"category":category,
                 "note":note,"amount":amount,"type":"Доход","account":"Карта 3",
             },"operation":None,"reason":"Исходная строка помечена как доход"})
         rows.append({"raw":{
@@ -287,6 +320,9 @@ def test_imported_income_rows_are_posted_from_source_type(tmp_path):
         assert sum(x["amount"] for x in state["operations"])==300000
         assert all(x["kind"]=="income" for x in state["operations"])
         assert {x["note"] for x in state["operations"]}=={"ЗП","Поступление","Корректировка остатка"}
+        posted={x["note"]:x for x in state["operations"]}
+        assert posted["Поступление"]["category_id"] is None
+        assert posted["Корректировка остатка"]["category_id"] is None
         category=next(x for x in state["categories"] if x["name"]=="Корректировка")
         assert category["kind"] in ("income","expense")
         assert state["accounts"][0]["current_balance"]==300000

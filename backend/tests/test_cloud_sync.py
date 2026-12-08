@@ -161,6 +161,110 @@ def test_concurrent_edits_preserve_branches(pair):
     assert len(before)==1
 
 
+def _settings_merge_triplet(tmp_path):
+    import json
+
+    seed = Config(tmp_path / "settings-seed")
+    db.migrate(seed)
+    initial = {
+        "theme": "light",
+        "uiFont": "system",
+        "graphLayouts": {"sphere": {"map": {"x": 1, "y": 2}}},
+        "overviewItems": {},
+    }
+    with db.session(seed) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('app', ?)",
+            (json.dumps(initial, ensure_ascii=False),),
+        )
+    paths = [tmp_path / name for name in ("settings-base.db", "settings-local.db", "settings-cloud.db")]
+    for path in paths:
+        sync.snapshot(seed.db_path, path)
+    return paths, initial
+
+
+def test_three_way_merge_keeps_local_graph_and_cloud_app_settings(tmp_path):
+    import json
+    from lifegraph import single_sync
+
+    (base, local, incoming), _ = _settings_merge_triplet(tmp_path)
+    with sqlite3.connect(local) as conn:
+        conn.execute(
+            "INSERT INTO nodes (id, type, title) VALUES ('local-a', 'goal', 'Локальная цель')"
+        )
+        conn.execute(
+            "INSERT INTO nodes (id, type, title) VALUES ('local-b', 'sphere', 'Локальная сфера')"
+        )
+        conn.execute(
+            "INSERT INTO edges (id, source, target, type) VALUES ('local-edge', 'local-a', 'local-b', 'part')"
+        )
+    with sqlite3.connect(incoming) as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()
+        app = json.loads(row[0])
+        app.update({
+            "graphActiveSphere": "cloud-sphere",
+            "overviewItems": {"inbox_horizon": {"horizon": "now"}},
+        })
+        app["graphLayouts"]["cloud-sphere"] = {"map": {"x": 56, "y": 56.5}}
+        conn.execute(
+            "UPDATE settings SET value=? WHERE key='app'",
+            (json.dumps(app, ensure_ascii=False),),
+        )
+
+    output = tmp_path / "settings-merged.db"
+    single_sync.merge(base, local, incoming, output)
+
+    with sqlite3.connect(output) as conn:
+        assert {row[0] for row in conn.execute("SELECT id FROM nodes")} == {"local-a", "local-b"}
+        assert conn.execute("SELECT id FROM edges").fetchone()[0] == "local-edge"
+        merged = json.loads(conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()[0])
+    assert merged["graphActiveSphere"] == "cloud-sphere"
+    assert merged["graphLayouts"]["cloud-sphere"]["map"] == {"x": 56, "y": 56.5}
+    assert merged["overviewItems"]["inbox_horizon"]["horizon"] == "now"
+
+
+def test_three_way_merge_combines_independent_nested_app_properties(tmp_path):
+    import json
+    from lifegraph import single_sync
+
+    (base, local, incoming), _ = _settings_merge_triplet(tmp_path)
+    with sqlite3.connect(local) as conn:
+        app = json.loads(conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()[0])
+        app["uiFont"] = "serif"
+        app["graphLayouts"]["sphere"]["map"]["x"] = 10
+        conn.execute("UPDATE settings SET value=? WHERE key='app'", (json.dumps(app),))
+    with sqlite3.connect(incoming) as conn:
+        app = json.loads(conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()[0])
+        app["graphActiveSphere"] = "cloud-sphere"
+        app["graphLayouts"]["sphere"]["map"]["y"] = 20
+        conn.execute("UPDATE settings SET value=? WHERE key='app'", (json.dumps(app),))
+
+    output = tmp_path / "settings-merged.db"
+    single_sync.merge(base, local, incoming, output)
+    with sqlite3.connect(output) as conn:
+        merged = json.loads(conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()[0])
+    assert merged["uiFont"] == "serif"
+    assert merged["graphActiveSphere"] == "cloud-sphere"
+    assert merged["graphLayouts"]["sphere"]["map"] == {"x": 10, "y": 20}
+
+
+def test_three_way_merge_rejects_conflicting_app_property(tmp_path):
+    import json
+    from lifegraph import single_sync
+
+    (base, local, incoming), _ = _settings_merge_triplet(tmp_path)
+    for path, theme in ((local, "dark"), (incoming, "system")):
+        with sqlite3.connect(path) as conn:
+            app = json.loads(conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()[0])
+            app["theme"] = theme
+            conn.execute("UPDATE settings SET value=? WHERE key='app'", (json.dumps(app),))
+
+    output = tmp_path / "settings-merged.db"
+    with pytest.raises(sync.SyncError, match="Конфликт настройки"):
+        single_sync.merge(base, local, incoming, output)
+    assert not output.exists()
+
+
 def test_same_day_records_merge_both_directions(pair):
     from lifegraph import repo
     a,b,folder=pair

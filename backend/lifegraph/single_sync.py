@@ -26,7 +26,7 @@ RECORDS = {"inbox": ("id", "inbox_nodes", "inbox_id"),
            "discoveries": ("id", "discovery_nodes", "discovery_id"),
            "journal": ("date", "journal_nodes", "date")}
 SPECIAL = set(RECORDS) | {v[1] for v in RECORDS.values()} | {
-    "checks", "change_log", "sqlite_sequence",
+    "checks", "change_log", "settings", "sqlite_sequence",
     "sync_local_meta", "sync_events", "sync_applied", "ai_suggestions",
     "ai_messages", "ai_summaries", "ai_queue",
 }
@@ -320,6 +320,82 @@ def other_data(conn):
             for name,sql in tables(conn).items() if name not in SPECIAL and name not in modules.MERGE_TABLES}
 
 
+def _merge_atomic_value(base, local, incoming, label):
+    if local == incoming:
+        return local
+    if local == base:
+        return incoming
+    if incoming == base:
+        return local
+    raise s.SyncError(
+        f"Конфликт настройки «{label}». Обе базы сохранены; автоматическое объединение остановлено."
+    )
+
+
+def _merge_json_value(base, local, incoming, label):
+    """Three-way merge JSON objects by property, preserving independent edits."""
+    if local == incoming:
+        return local
+    if local == base:
+        return incoming
+    if incoming == base:
+        return local
+    if all(value is MISSING or isinstance(value, dict)
+           for value in (base, local, incoming)):
+        base_map = {} if base is MISSING else base
+        local_map = {} if local is MISSING else local
+        incoming_map = {} if incoming is MISSING else incoming
+        merged = {}
+        for key in sorted(set(base_map) | set(local_map) | set(incoming_map)):
+            value = _merge_json_value(
+                base_map.get(key, MISSING),
+                local_map.get(key, MISSING),
+                incoming_map.get(key, MISSING),
+                f"{label}.{key}",
+            )
+            if value is not MISSING:
+                merged[key] = value
+        return merged
+    return _merge_atomic_value(base, local, incoming, label)
+
+
+def merge_settings(base_conn, local_conn, incoming_conn):
+    """Merge settings rows independently; merge the app JSON recursively."""
+    snapshots = [
+        dict(conn.execute("SELECT key, value FROM settings"))
+        for conn in (base_conn, local_conn, incoming_conn)
+    ]
+    base, local, incoming = snapshots
+    merged = {}
+    for key in sorted(set(base) | set(local) | set(incoming)):
+        values = [snapshot.get(key, MISSING) for snapshot in snapshots]
+        if key == "app":
+            decoded = []
+            all_objects = True
+            for value in values:
+                if value is MISSING:
+                    decoded.append(MISSING)
+                    continue
+                try:
+                    parsed = json.loads(value)
+                except (TypeError, ValueError):
+                    all_objects = False
+                    break
+                if not isinstance(parsed, dict):
+                    all_objects = False
+                    break
+                decoded.append(parsed)
+            if all_objects:
+                value = _merge_json_value(*decoded, "settings.app")
+                if value is not MISSING:
+                    merged[key] = json.dumps(value, ensure_ascii=False)
+                continue
+        value = _merge_atomic_value(*values, f"settings.{key}")
+        if value is not MISSING:
+            merged[key] = value
+    return merged
+
+
 def record_map(conn, table, spec):
     key, links, foreign = spec
     idx = next(i for i,row in enumerate(conn.execute("PRAGMA table_info("+quote(table)+")")) if row[1]==key)
@@ -440,6 +516,7 @@ def merge(base, local, incoming, output):
             source = incoming
         else:
             raise s.SyncError("Оба компьютера изменили данные вне записей. Обе базы сохранены; требуется согласование.")
+        settings = merge_settings(*conns)
         records = {t:merged_records(*(record_map(x,t,spec) for x in conns),t)
                    for t,spec in RECORDS.items()}
         checks=merge_checks(*(check_map(x) for x in conns))
@@ -470,6 +547,11 @@ def merge(base, local, incoming, output):
                     for table,rows in module_rows.items():
                         for row in rows.values():
                             out.execute("INSERT INTO "+quote(table)+" VALUES ("+",".join("?" for _ in row)+")",row)
+                    out.execute("DELETE FROM settings")
+                    out.executemany(
+                        "INSERT INTO settings (key, value) VALUES (?, ?)",
+                        sorted(settings.items()),
+                    )
                     out.execute("DELETE FROM checks")
                     out.executemany("INSERT INTO checks(date,node_id,result,t) VALUES (?,?,?,?)",[checks[k] for k in sorted(checks)])
                     out.execute("DELETE FROM change_log")

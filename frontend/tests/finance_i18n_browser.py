@@ -1,0 +1,150 @@
+"""Browser acceptance for finance category icons, uncategorized income and i18n."""
+import json
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright, expect
+
+
+ROOT = Path(__file__).resolve().parents[2]
+URL = "http://127.0.0.1:8897/"
+
+
+def api(path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(
+        URL + "api/" + path,
+        data=data,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=5) as response:
+        return json.load(response)
+
+
+with tempfile.TemporaryDirectory() as work:
+    server = subprocess.Popen(
+        [
+            sys.executable,
+            str(ROOT / "backend/run.py"),
+            "--data",
+            work,
+            "--port",
+            "8897",
+            "--no-browser",
+        ],
+        cwd=ROOT,
+    )
+    try:
+        for _ in range(80):
+            if server.poll() is not None:
+                raise RuntimeError("LifeGraph server exited before becoming ready")
+            try:
+                api("health")
+                break
+            except OSError:
+                time.sleep(0.2)
+        else:
+            raise RuntimeError("LifeGraph server did not become ready")
+
+        account = {
+            "id": "browser_main_account",
+            "name": "Основной счёт",
+            "opening": 0,
+            "opening_verified": True,
+            "account_type": "bank",
+            "archived": False,
+        }
+        created = urllib.request.Request(
+            URL + "api/modules/finance/accounts",
+            data=json.dumps(account).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(created, timeout=5) as response:
+            assert response.status == 200
+
+        # Avoid the first-run welcome modal so browser interactions hit the
+        # actual interface controls under test.
+        api("sync", {
+            "nodes": {"upsert": [{
+                "id": "finance_i18n_test_sphere",
+                "type": "sphere",
+                "title": "Тестовая сфера",
+            }]}
+        })
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(URL + "#settings")
+            expect(page.locator("#languageSelect")).to_be_visible(timeout=15000)
+
+            # The language preference is stored in settings and survives reload.
+            page.locator("#languageSelect").select_option("en")
+            expect(page.locator("#viewTitle")).to_contain_text("Settings & data")
+            expect(page.locator("html")).to_have_attribute("lang", "en")
+            expect(page.locator('#navItems [data-v="overview"]')).to_contain_text("Overview")
+            expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере", timeout=10000)
+            state = api("state")
+            assert state["settings"]["language"] == "en", state["settings"]
+            page.reload()
+            expect(page.locator("#viewTitle")).to_contain_text("Settings & data", timeout=15000)
+            expect(page.locator('#moduleItems [data-v="finance"]')).to_contain_text("Finance")
+
+            # Open the module view directly so the test is independent of
+            # navigation overlay state after changing the settings form.
+            page.goto(URL + "?test=finance#finance")
+            expect(page.locator(".fin-workspace")).to_be_visible(timeout=15000)
+
+            # Both category dropdowns use semantic SVG pictograms.
+            filter_picker = page.locator('.fin-category-picker[data-fin-category-field="filterCategory"]')
+            filter_picker.locator("[data-fin-category-toggle]").click()
+            options = filter_picker.locator(".fin-category-menu [data-fin-category-option]")
+            assert options.count() >= 10, options.count()
+            assert options.evaluate_all(
+                "els => els.every(el => !!el.querySelector('svg.fin-category-icon'))"
+            ), "A finance category option has no SVG pictogram"
+            page.keyboard.press("Escape")
+
+            # Income has no category field and is stored with category_id=NULL.
+            page.locator('[data-fin="new-op"][data-kind="income"]').click()
+            expect(page.locator("#finAmount")).to_be_visible()
+            assert page.locator("#finCat").count() == 0
+            expect(page.locator(".fin-income-no-category")).to_contain_text("Categories are not used for income.")
+            page.locator("#finAmount").fill("1234.56")
+            page.locator("#finDate").fill("2026-12-08")
+            page.locator("#finSource").select_option("browser_main_account")
+            page.locator("#finSave").click()
+            expect(page.locator("#modal")).to_be_hidden(timeout=10000)
+            state = api("modules/finance")
+            income = next(x for x in state["operations"] if x["kind"] == "income")
+            assert income["amount"] == 123456 and income["category_id"] is None, income
+
+            # Expenses still require a category and can be assigned from the icon picker.
+            page.locator('[data-fin="new-op"][data-kind="expense"]').click()
+            picker = page.locator('#modal .fin-category-picker[data-fin-category-field="operationCategory"]')
+            picker.locator("[data-fin-category-toggle]").click()
+            expect(picker.locator(".fin-category-menu")).to_be_visible()
+            category = picker.locator('[data-fin-category-option="rule_exp_pitanie"]')
+            expect(category.locator("svg.fin-category-icon")).to_be_visible()
+            category.click()
+            page.locator("#finAmount").fill("125.00")
+            page.locator("#finDate").fill("2026-12-08")
+            page.locator("#finSource").select_option("browser_main_account")
+            page.locator("#finSave").click()
+            expect(page.locator("#modal")).to_be_hidden(timeout=10000)
+            state = api("modules/finance")
+            expense = next(x for x in state["operations"] if x["kind"] == "expense")
+            assert expense["amount"] == 12500 and expense["category_id"] == "rule_exp_pitanie", expense
+            assert not errors, errors
+            browser.close()
+
+        print("Finance and localization browser acceptance passed")
+    finally:
+        server.terminate()
+        server.wait(timeout=15)

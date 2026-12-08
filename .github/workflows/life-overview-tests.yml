@@ -4,9 +4,11 @@ on:
     branches:
       - feature/life-overview
       - feat/goal-deadline-history-overview
+      - feature/overview-intentions-dashboard
   pull_request:
     branches:
       - fix/single-computer-stable
+      - fix/overview-no-unneeded-scroll
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,4 +37,6 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt playwright
       - run: python -m playwright install --with-deps chromium
+      - run: python frontend/tests/overview_layout_browser.py
       - run: python frontend/tests/overview_browser.py
+      - run: python frontend/tests/finance_i18n_browser.py
