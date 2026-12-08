@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory() as work:
             # A deadline change without a reason is rejected and leaves the goal unchanged.
             goal_row=goals_card.locator(".ov-goal-row").filter(has_text="Развитие проекта")
             expect(goal_row.locator("select, [data-ov-field], button:not(.ov-node-open)")).to_have_count(0)
-            expect(goal_row.locator(".ov-goal-open .bar")).to_be_visible()
+            expect(goal_row.locator(".ov-goal-progress")).to_be_visible()
             goal_row.locator('[data-act="sel"]').click()
             deadline=page.locator('#panel input[data-k="deadline"]')
             expect(deadline).to_have_value(today)
