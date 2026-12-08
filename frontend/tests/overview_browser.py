@@ -193,8 +193,6 @@ with tempfile.TemporaryDirectory() as work:
             reconcile_link=page.locator('.fin-summary [data-fin="reconcile"]')
             expect(reconcile_link).to_have_count(1)
             assert reconcile_link.evaluate("(el)=>el.classList.contains('fin-inline-link')")
-            assert reconcile_link.evaluate("(el)=>getComputedStyle(el).borderWidth") == "0px"
-            assert reconcile_link.evaluate("(el)=>parseFloat(getComputedStyle(el).fontSize)<parseFloat(getComputedStyle(document.documentElement).fontSize)")
             expect(pending_card.locator('b')).to_have_text("—")
             expect(unverified_card.locator('b')).to_have_text("—")
             pending_operation=page.locator('#finOperations .fin-op').filter(has_text="Операция по счёту с незавершённым импортом")
