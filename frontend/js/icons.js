@@ -52,7 +52,22 @@ const LGRIcons = (()=>{
     rocket:'<path d="M12 16l-4-4c2-5 7-9 13-9 0 6-4 11-9 13ZM8 12H4l-2 5 7-1m3 0 1 7 5-2v-7M6 18l-3 3m5-2-2 2"/><circle cx="16" cy="8" r="2"/>',
     quick:'<path d="M12 3 4 13h7l-1 8 10-12h-8l1-6Z"/>',
     balance:'<path d="M12 3v18M6 21h12M3 7h18M6 7l-4 8h8L6 7Zm12 0-4 8h8l-4-8Z"/>',
-    queue:'<path d="M4 6h16M4 12h16M4 18h16M4 6h.01"/>'
+    queue:'<path d="M4 6h16M4 12h16M4 18h16M4 6h.01"/>',
+    food:'<path d="M4 3v7a3 3 0 0 0 6 0V3M7 3v18M17 3v18M17 3c3 2 3 7 0 9"/>',
+    fuel:'<path d="M5 21V4a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v17M3 21h15M8 6h5v5H8zM16 7h2l3 3v7a2 2 0 0 1-4 0v-4"/>',
+    construction:'<path d="M3 21h18M5 21V8l7-5 7 5v13M9 21v-7h6v7M8 10h2m4 0h2"/>',
+    utilities:'<path d="M13 2 5 13h6l-1 9 9-12h-6l1-8Z"/>',
+    clothing:'<path d="m8 4 4 2 4-2 5 4-3 4-2-2v11H8V10l-2 2-3-4 5-4Z"/>',
+    pets:'<circle cx="7" cy="8" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="17" cy="8" r="2"/><path d="M5 16c0-3 3-5 7-5s7 2 7 5c0 3-3 5-7 5s-7-2-7-5Z"/>',
+    car:'<path d="m5 11 2-5h10l2 5M3 11h18l-1 8H4l-1-8ZM6 15h.01M18 15h.01M7 19v2m10-2v2"/>',
+    package:'<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 5v8l9 5 9-5V8M12 13v8"/>',
+    gift:'<path d="M3 10h18v11H3zM2 6h20v4H2zM12 6v15M12 6H7a2.5 2.5 0 1 1 2.5-2.5C9.5 5 12 6 12 6Zm0 0h5a2.5 2.5 0 1 0-2.5-2.5C14.5 5 12 6 12 6Z"/>',
+    wifi:'<path d="M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0m-11 4a6 6 0 0 1 8 0m-4 4h.01"/>',
+    services:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2M8 3l-2 3m10-3 2 3"/>',
+    cash:'<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M5 9h.01M19 15h.01"/>',
+    wallet:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 8h18M16 14h5"/>',
+    tag:'<path d="M20 13 13 20 3 10V4h6l11 9Z"/><circle cx="7.5" cy="7.5" r="1"/>'
+
   };
   const SPHERE_ICON_RULES=[
     [/финанс|деньг|бюджет|доход|капитал|инвест|finance|money/i,'finance'],
