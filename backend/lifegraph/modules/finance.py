@@ -171,7 +171,7 @@ def ai_context(conn, period=None):
     """
     today = dt.date.today()
     period = period or today.strftime("%Y-%m")
-    if not isinstance(period, str) or not re.fullmatch(r"\\d{4}-(0[1-9]|1[0-2])", period):
+    if not isinstance(period, str) or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period):
         raise ValueError("Период должен иметь формат ГГГГ-ММ")
     year, month = (int(part) for part in period.split("-"))
     start = dt.date(year, month, 1)
