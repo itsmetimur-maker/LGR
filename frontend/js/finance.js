@@ -23,8 +23,8 @@ const Finance = (() => {
   const categoryIcon=name=>CATEGORY_ICONS[String(name||'').trim().toLocaleLowerCase('ru-RU')]||'element';
   const categoryOptions=(rows,selected,placeholder='Выберите')=>'<option value="">'+esc(placeholder)+'</option>'+rows.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===selected?'selected':'')+'>'+esc(x.name)+(x.archived?' · архив':'')+'</option>').join('');
   const categorySelect=(id,rows,selected,placeholder='Выберите категорию')=>{
-    const current=rows.find(x=>x.id===selected),label=current?current.name:placeholder,icon=current?categoryIcon(current.name):'element';
-    return '<div class="fin-category-picker" data-fin-category-picker><select class="fin-category-native" id="'+esc(id)+'" aria-hidden="true" tabindex="-1">'+categoryOptions(rows,selected,placeholder)+'</select><button type="button" class="fin-category-trigger" data-fin-category-toggle aria-haspopup="listbox" aria-expanded="false">'+LGRIcons.glyph(icon,'lg-glyph fin-category-icon')+'<span>'+esc(label)+'</span>'+LGRIcons.glyph('element','lg-glyph fin-category-chevron')+'</button><div class="fin-category-menu" role="listbox" hidden>'+rows.map(x=>'<button type="button" class="fin-category-option" role="option" aria-selected="'+(x.id===selected)+'" data-fin-category-option="'+esc(x.id)+'">'+LGRIcons.glyph(categoryIcon(x.name),'lg-glyph fin-category-icon')+'<span>'+esc(x.name)+(x.archived?' · архив':'')+'</span></button>').join('')+'</div></div>';
+    const current=rows.find(x=>x.id===selected),label=current?current.name:placeholder,icon=current?categoryIcon(current.name):'element',menuId=id+'Options';
+    return '<div class="fin-category-picker" data-fin-category-picker><select class="fin-category-native" id="'+esc(id)+'" aria-hidden="true" tabindex="-1">'+categoryOptions(rows,selected,placeholder)+'</select><button type="button" class="fin-category-trigger" data-fin-category-toggle aria-haspopup="listbox" aria-controls="'+esc(menuId)+'" aria-label="'+esc(placeholder)+'" aria-expanded="false">'+LGRIcons.glyph(icon,'lg-glyph fin-category-icon')+'<span>'+esc(label)+'</span>'+LGRIcons.glyph('element','lg-glyph fin-category-chevron')+'</button><div class="fin-category-menu" id="'+esc(menuId)+'" role="listbox" aria-label="Категории" tabindex="-1" hidden>'+rows.map(x=>'<button type="button" class="fin-category-option" role="option" tabindex="-1" aria-selected="'+(x.id===selected)+'" data-fin-category-option="'+esc(x.id)+'">'+LGRIcons.glyph(categoryIcon(x.name),'lg-glyph fin-category-icon')+'<span>'+esc(x.name)+(x.archived?' · архив':'')+'</span></button>').join('')+'</div></div>';
   };
 
   const api=async(path='',payload)=>{
@@ -184,18 +184,44 @@ const Finance = (() => {
         '<div class="card"><h3 data-lg-icon="history">Операции</h3><div class="fin-filters"><input class="inp" id="finQuery" placeholder="Поиск по операциям" value="'+esc(this.query)+'"><select class="inp sm" id="finAccount" aria-label="Счёт">'+options(a,this.account,'Все счета')+'</select><select class="inp sm" id="finKind" aria-label="Вид операции"><option value="">Все виды</option>'+Object.entries(KIND).map(([k,n])=>'<option value="'+k+'" '+(this.kind===k?'selected':'')+'>'+n+'</option>').join('')+'</select>'+categorySelect('finCategory',c.filter(x=>!x.archived||x.id===this.category),this.category,'Все категории')+'</div><div class="fin-period-filter"><label class="fld"><span>Дата с</span><input class="inp sm" type="date" id="finDateFrom" value="'+esc(this.dateFrom)+'"></label><label class="fld"><span>Дата по</span><input class="inp sm" type="date" id="finDateTo" value="'+esc(this.dateTo)+'"></label><button type="button" class="btn sm" data-fin="clear-period" '+(!this.dateFrom&&!this.dateTo?'disabled':'')+'>Сбросить период</button></div><div id="finOperations">'+this.rows()+'</div></div></div>'+this.budgetHtml()+this.analyticsHtml()+review+'</div>';
     },
     categoryPickerClick(e){
+      const scope=e.currentTarget,picker=e.target.closest('[data-fin-category-picker]');
+      if(!picker){scope.querySelectorAll('[data-fin-category-picker]').forEach(x=>{x.querySelector('.fin-category-menu').hidden=true;x.querySelector('[data-fin-category-toggle]').setAttribute('aria-expanded','false');});return false;}
       const toggle=e.target.closest('[data-fin-category-toggle]');
-      if(toggle){const picker=toggle.closest('[data-fin-category-picker]'),menu=picker.querySelector('.fin-category-menu'),open=menu.hidden;picker.parentElement.querySelectorAll('.fin-category-menu').forEach(x=>{x.hidden=true;});picker.parentElement.querySelectorAll('[data-fin-category-toggle]').forEach(x=>x.setAttribute('aria-expanded','false'));menu.hidden=!open;toggle.setAttribute('aria-expanded',String(open));return true;}
+      if(toggle){const menu=picker.querySelector('.fin-category-menu'),open=menu.hidden;scope.querySelectorAll('[data-fin-category-picker]').forEach(x=>{x.querySelector('.fin-category-menu').hidden=true;x.querySelector('[data-fin-category-toggle]').setAttribute('aria-expanded','false');});menu.hidden=!open;toggle.setAttribute('aria-expanded',String(open));if(open)(menu.querySelector('[aria-selected="true"]')||menu.querySelector('[data-fin-category-option]'))?.focus();return true;}
       const option=e.target.closest('[data-fin-category-option]');
-      if(option){const picker=option.closest('[data-fin-category-picker]'),select=picker.querySelector('select'),value=option.dataset.finCategoryOption;select.value=value;picker.querySelectorAll('[data-fin-category-option]').forEach(x=>x.setAttribute('aria-selected',String(x===option)));const trigger=picker.querySelector('[data-fin-category-toggle]');trigger.querySelector('span').textContent=option.querySelector('span').textContent;trigger.querySelector('.fin-category-icon').outerHTML=option.querySelector('svg').outerHTML;picker.querySelector('.fin-category-menu').hidden=true;trigger.setAttribute('aria-expanded','false');select.dispatchEvent(new Event('change',{bubbles:true}));return true;}
+      if(option){const select=picker.querySelector('select'),value=option.dataset.finCategoryOption;select.value=value;picker.querySelectorAll('[data-fin-category-option]').forEach(x=>x.setAttribute('aria-selected',String(x===option)));const trigger=picker.querySelector('[data-fin-category-toggle]');trigger.querySelector('span').textContent=option.querySelector('span').textContent;trigger.querySelector('.fin-category-icon').outerHTML=option.querySelector('svg').outerHTML;picker.querySelector('.fin-category-menu').hidden=true;trigger.setAttribute('aria-expanded','false');select.dispatchEvent(new Event('change',{bubbles:true}));trigger.focus();return true;}
       return false;
+    },
+    categoryPickerKeydown(e){
+      const trigger=e.target.closest('[data-fin-category-toggle]'),option=e.target.closest('[data-fin-category-option]');
+      if(!trigger&&!option)return false;
+      const picker=e.target.closest('[data-fin-category-picker]'),menu=picker.querySelector('.fin-category-menu'),toggle=picker.querySelector('[data-fin-category-toggle]'),items=[...menu.querySelectorAll('[data-fin-category-option]')];
+      const focusAt=index=>{if(!items.length)return;items[Math.max(0,Math.min(items.length-1,index))].focus();};
+      if(trigger){
+        if(!['ArrowDown','ArrowUp','Enter',' '].includes(e.key))return false;
+        e.preventDefault();
+        if(menu.hidden){menu.hidden=false;toggle.setAttribute('aria-expanded','true');const selected=items.findIndex(x=>x.getAttribute('aria-selected')==='true');focusAt(selected>=0?selected:(e.key==='ArrowUp'?items.length-1:0));}
+        else focusAt(items.findIndex(x=>x.getAttribute('aria-selected')==='true')>=0?items.findIndex(x=>x.getAttribute('aria-selected')==='true'):0);
+        return true;
+      }
+      const index=items.indexOf(option);
+      if(e.key==='ArrowDown'){e.preventDefault();focusAt(index+1);}
+      else if(e.key==='ArrowUp'){e.preventDefault();focusAt(index-1);}
+      else if(e.key==='Home'){e.preventDefault();focusAt(0);}
+      else if(e.key==='End'){e.preventDefault();focusAt(items.length-1);}
+      else if(e.key==='Escape'){e.preventDefault();menu.hidden=true;toggle.setAttribute('aria-expanded','false');toggle.focus();}
+      else if(e.key==='Enter'||e.key===' '){e.preventDefault();option.click();}
+      else if(e.key==='Tab'){menu.hidden=true;toggle.setAttribute('aria-expanded','false');}
+      else return false;
+      return true;
     },
     bind(){
       const root=$('#view');if(!root)return;
       // The operation dialog is outside #view, so bind its picker independently.
-      const dlg=$('#modal .dlg');if(dlg)dlg.onclick=e=>this.categoryPickerClick(e);
+      const dlg=$('#modal .dlg');if(dlg){dlg.onclick=e=>this.categoryPickerClick(e);dlg.onkeydown=e=>this.categoryPickerKeydown(e);}
       // Use a single delegate on the persistent view, gated by the module.
       root.onclick=e=>{if(App.view!=='finance')return;if(this.categoryPickerClick(e))return;const el=e.target.closest('[data-fin]');if(!el)return;this.handle(el.dataset);};
+      root.onkeydown=e=>this.categoryPickerKeydown(e);
       const controls={finMonth:'month',finAccount:'account',finKind:'kind',finCategory:'category',finDateFrom:'dateFrom',finDateTo:'dateTo'};
       for(const [key,field] of Object.entries(controls)){const el=$('#'+key);if(el)el.onchange=()=>{if(field==='month'&&!el.value)return;this[field]=el.value;App.renderView();};}
       const main=$('#finMainAccount');if(main)main.onchange=()=>{if(main.value){this.setMain(main.value);App.renderView();}};
@@ -209,7 +235,7 @@ const Finance = (() => {
     },
     modal(title,body,save,remove=null){
       UI.open('<h3 data-lg-icon="finance">'+esc(title)+'</h3>'+body+'<div id="finError" class="small fin-negative" role="alert"></div><div class="actions">'+(remove?'<button class="btn danger" id="finDelete">Удалить</button><span style="flex:1"></span>':'')+'<button class="btn" data-close>Отмена</button><button class="btn primary" id="finSave">Сохранить</button></div>');
-      const dlg=$('#modal .dlg');if(dlg)dlg.onclick=e=>this.categoryPickerClick(e);
+      const dlg=$('#modal .dlg');if(dlg){dlg.onclick=e=>this.categoryPickerClick(e);dlg.onkeydown=e=>this.categoryPickerKeydown(e);}
       const button=$('#finSave'),err=$('#finError');button.onclick=()=>{try{save(button,err);}catch(e){err.textContent=e.message;}};if(remove)$('#finDelete').onclick=()=>remove(button,err);
     },
     editBalance(item){
