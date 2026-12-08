@@ -1270,7 +1270,7 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .ov-record-text{
   display:block;
   color:var(--text);
-  font-size:.86rem;
+  font-size:1rem;
   font-weight:550;
   line-height:1.35;
   overflow-wrap:anywhere;
