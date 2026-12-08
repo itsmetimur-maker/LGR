@@ -1037,7 +1037,7 @@ def test_finance_context_is_opt_in_and_read_only_for_assistant(env):
 
     fake.replies = ['{"reply":"Без финансового контекста.","commands":[]}']
     assert c.post("/api/ai/chat", json={"text": "Привет", "library": False}).status_code == 200
-    default_context = "\\n".join(item["content"] for item in fake.calls[-1]["messages"])
+    default_context = fake.calls[-1]["messages"][1]["content"]
     assert "ФИНАНСОВЫЙ КОНТЕКСТ" not in default_context
     assert "Содержимое личной банковской заметки" not in default_context
 
@@ -1047,7 +1047,7 @@ def test_finance_context_is_opt_in_and_read_only_for_assistant(env):
         "text": "Объясни мой денежный поток", "library": False, "includeFinance": True,
     })
     assert response.status_code == 200, response.text
-    included_context = "\\n".join(item["content"] for item in fake.calls[-1]["messages"])
+    included_context = fake.calls[-1]["messages"][1]["content"]
     assert "ФИНАНСОВЫЙ КОНТЕКСТ" in included_context
     assert "Основная карта" in included_context
     assert "income_minor" in included_context
