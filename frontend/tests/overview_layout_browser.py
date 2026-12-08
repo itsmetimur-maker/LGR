@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory() as work:
                                 "type": "goal",
                                 "title": f"Долгосрочная цель {index}",
                                 "status": "active",
-                                "deadline": today,
+                                "deadline": (datetime.date.today() + datetime.timedelta(days=index)).isoformat(),
                             }
                             for index in range(2, 11)
                         ],
@@ -187,7 +187,7 @@ with tempfile.TemporaryDirectory() as work:
             goals_card = page.locator(".ov-goals-card")
             inbox_card = page.locator(".ov-inbox-card")
             expect(goals_card).to_contain_text("Развитие проекта")
-            expect(goals_card).to_contain_text("Долгосрочная цель 10")
+            expect(goals_card).to_contain_text("Долгосрочная цель 2")
             expect(goals_card.locator(".ov-goal-item")).to_have_count(7)
             expect(goals_card.locator(".ov-count")).to_have_text("10 целей")
             expect(inbox_card).to_contain_text("Тестовая запись с типом ошибки")
