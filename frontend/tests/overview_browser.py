@@ -128,6 +128,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#modal .fin-category-menu')).to_be_hidden()
             trigger.click()
             page.locator('#modal [data-fin-category-option="rule_exp_pitanie"]').click()
+            expect(trigger).to_have_attribute("aria-label", "Питание")
             expect(page.locator('#finCat')).to_have_value("rule_exp_pitanie")
             page.locator('#finNote').fill("Финансовая проверка")
             page.locator('#finNode').select_option("goal")
