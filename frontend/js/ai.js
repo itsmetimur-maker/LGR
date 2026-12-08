@@ -4,7 +4,7 @@
    Если ИИ на этом компьютере выключен или недоступен — чат работает на шаблонах (chat.js),
    а тяжёлые запросы можно поставить в очередь «сделать дома». */
 const AI = {
-  status: null, mode: 'assistant', days: 30, checking: false, modelWatchInstalled: false, reviewTimer: null, dailyBusy: false, dailyPending: false, llmBusy: false, chatBusy: false, cancelRequested: false, llmTail: Promise.resolve(),
+  status: null, mode: 'assistant', days: 30, includeFinance: false, checking: false, modelWatchInstalled: false, reviewTimer: null, dailyBusy: false, dailyPending: false, llmBusy: false, chatBusy: false, cancelRequested: false, llmTail: Promise.resolve(),
 
   get on(){ return !!(Store.server && this.status && this.status.enabled); },
 
@@ -91,7 +91,8 @@ const AI = {
     return this.withLLM(() => {
       this.chatBusy = true; this.renderBar();
       return this.post('api/ai/chat', {mode, text, analytics: this.snapshot(period), focus,
-        days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null});
+        days: mode === 'assistant' ? null : this.days, webQueries: webQueries || null,
+        includeFinance: mode === 'assistant' && this.includeFinance});
     }).finally(() => { this.chatBusy = false; this.cancelRequested = false; this.renderBar(); });
   },
 
@@ -245,6 +246,7 @@ const AI = {
     const q = s?.queue ? (this.on ? `<button class="btn sm" data-act="aiQueueRun">Очередь: ${s.queue} — выполнить</button>` : `<span class="pill warn" title="Выполнится на компьютере с ИИ">в очереди: ${s.queue}</span>`) : '';
     el.innerHTML = `<div class="seg">${modes.map(([k, l]) => `<button class="${this.mode === k ? 'on' : ''}" data-act="aiMode" data-v="${k}">${l}</button>`).join('')}</div>
       ${this.mode !== 'assistant' ? `<select class="inp sm" data-ch="aiDays" title="Период">${[[7, '7 дней'], [14, '14 дней'], [30, '30 дней'], [90, '90 дней']].map(([v, l]) => `<option value="${v}" ${this.days == v ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
+      ${this.on && this.mode === 'assistant' ? `<label class="chk small" title="Передать агрегированную сводку счетов, денежных потоков и бюджетов в текущий запрос к локальному ИИ. Список операций и личные заметки не передаются."><input type="checkbox" data-ch="aiFinance" ${this.includeFinance ? 'checked' : ''}> Финансы</label>` : ''}
       ${this.on && this.mode !== 'audit' ? `<label class="chk small" title="Искать ответы в загруженных книгах и статьях"><input type="checkbox" data-ch="aiSrc" data-k="library" ${s.library ? 'checked' : ''}> Библиотека${s.libraryDocs ? ' (' + s.libraryDocs + ')' : ''}</label>
         <label class="chk small" title="На вопросы — поиск в интернете. Запрос показывается перед отправкой"><input type="checkbox" data-ch="aiSrc" data-k="web" ${s.web ? 'checked' : ''}> Интернет</label>` : ''}
       <span style="flex:1"></span>${q}${badge}`;
