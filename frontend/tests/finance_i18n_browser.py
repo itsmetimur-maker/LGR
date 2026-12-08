@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
 
             # The language preference is stored in settings and survives reload.
-            page.locator('#navItems [data-v="settings"]').click()
+            page.locator('#nav [data-v="settings"]').click()
             expect(page.locator("#languageSelect")).to_be_visible()
             page.locator("#languageSelect").select_option("en")
             expect(page.locator("#viewTitle")).to_contain_text("Settings & data")
