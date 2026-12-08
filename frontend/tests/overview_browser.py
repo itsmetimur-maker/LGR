@@ -474,7 +474,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('.record-day-list')).to_contain_text("Вторая запись дня")
             entry=page.locator('.record-day-list .personal-record').filter(has_text="Вторая запись дня")
             entry.locator('.record-category').select_option('discovery')
-            entry.locator('.record-edit').click()
+            entry.locator('.record-text').click()
             page.locator('#recordNodeOptions input[value="sphere"]').check()
             page.locator('#inboxEditSave').click()
             expect(entry).to_contain_text("Работа")
@@ -482,7 +482,7 @@ with tempfile.TemporaryDirectory() as work:
             new=next(x for x in api("state")["inbox"] if x["text"]=="Вторая запись дня")
             assert new["type"]=="discovery" and new["nodeIds"]==["sphere"] and new["date"]==today
             # Remove fixture note before the subsequent existing reflection scenario.
-            entry.locator('.record-edit').click()
+            entry.locator('.record-text').click()
             page.locator('#inboxDelete').click()
             page.locator('#navItems [data-v="knowledge"]').click()
             page.locator('[data-act="knowledgeMode"][data-v="inbox"]').click()
