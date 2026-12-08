@@ -352,6 +352,45 @@ const Finance = (() => {
     download('\ufeff'+rows.map(row=>row.map(cell).join(';')).join('\r\n'),'lifegraph-finance-'+F.month+'.csv','text/csv');
   }
   document.addEventListener('click',e=>{
+    const pickerToggle=e.target.closest('[data-fin-category-toggle]');
+    if(pickerToggle){
+      const picker=pickerToggle.closest('.fin-category-picker');
+      const menu=picker?.querySelector('.fin-category-menu');
+      const opening=!!menu?.hidden;
+      document.querySelectorAll('.fin-category-menu').forEach(item=>{
+        item.hidden=true;
+        item.closest('.fin-category-picker')?.querySelector('[data-fin-category-toggle]')?.setAttribute('aria-expanded','false');
+      });
+      if(menu&&opening){menu.hidden=false;pickerToggle.setAttribute('aria-expanded','true');}
+      return;
+    }
+    const pickerOption=e.target.closest('[data-fin-category-option]');
+    if(pickerOption){
+      const picker=pickerOption.closest('.fin-category-picker');
+      const selected=picker?.querySelector('input[type="hidden"]');
+      const trigger=picker?.querySelector('[data-fin-category-toggle]');
+      if(!picker||!selected||!trigger)return;
+      selected.value=pickerOption.dataset.finCategoryOption||'';
+      const label=pickerOption.dataset.finCategoryLabel||'';
+      const icon=pickerOption.dataset.finCategoryIcon||'tag';
+      trigger.innerHTML=LGRIcons.glyph(icon,'fin-category-icon')+'<span>'+esc(label)+'</span><span class="fin-category-chevron" aria-hidden="true">▾</span>';
+      picker.querySelectorAll('[data-fin-category-option]').forEach(option=>{
+        option.setAttribute('aria-selected',option===pickerOption?'true':'false');
+      });
+      const menu=picker.querySelector('.fin-category-menu');if(menu)menu.hidden=true;
+      trigger.setAttribute('aria-expanded','false');
+      if(picker.dataset.finCategoryField==='filterCategory'){
+        Finance.category=selected.value;
+        App.renderView();
+      }
+      return;
+    }
+    if(!e.target.closest('.fin-category-picker')){
+      document.querySelectorAll('.fin-category-menu').forEach(item=>{
+        item.hidden=true;
+        item.closest('.fin-category-picker')?.querySelector('[data-fin-category-toggle]')?.setAttribute('aria-expanded','false');
+      });
+    }
     const setting=e.target.closest('[data-fin-setting]');
     if(setting){
       const item=get(F.data.categories,setting.dataset.id);
@@ -371,6 +410,19 @@ const Finance = (() => {
   return F;
 })();
 Modules.register({id:'finance',label:'Учёт финансов',icon:'finance',description:'Счета, доходы, расходы, переводы и категории',serverOnly:true,defaultEnabled:true,view:Finance.view,enter:()=>Finance.load(),settingsHtml:()=>Finance.settingsHtml(),search:q=>Finance.search(q)});
+document.addEventListener('keydown',e=>{
+  if(e.key==='ArrowDown'&&e.target.closest('[data-fin-category-toggle]')){
+    const picker=e.target.closest('.fin-category-picker');
+    const menu=picker?.querySelector('.fin-category-menu');
+    if(menu){menu.hidden=false;e.target.setAttribute('aria-expanded','true');menu.querySelector('[data-fin-category-option]')?.focus();e.preventDefault();}
+    return;
+  }
+  if(e.key!=='Escape')return;
+  const picker=document.activeElement?.closest?.('.fin-category-picker')||document.querySelector('.fin-category-menu:not([hidden])')?.closest('.fin-category-picker');
+  if(!picker)return;
+  const menu=picker.querySelector('.fin-category-menu');if(menu)menu.hidden=true;
+  const trigger=picker.querySelector('[data-fin-category-toggle]');trigger?.setAttribute('aria-expanded','false');trigger?.focus();
+});
 document.addEventListener('change',e=>{
   const accounts=e.target.closest('#finShowArchivedAccounts');
   if(!accounts)return;
