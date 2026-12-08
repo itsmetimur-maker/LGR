@@ -75,6 +75,8 @@ with tempfile.TemporaryDirectory() as work:
 
             # A deadline change without a reason is rejected and leaves the goal unchanged.
             goal_row=goals_card.locator(".ov-goal-row").filter(has_text="Развитие проекта")
+            expect(goal_row.locator("select, [data-ov-field], button:not(.ov-node-open)")).to_have_count(0)
+            expect(goal_row.locator(".ov-goal-open .bar")).to_be_visible()
             goal_row.locator('[data-act="sel"]').click()
             deadline=page.locator('#panel input[data-k="deadline"]')
             expect(deadline).to_have_value(today)
@@ -319,7 +321,13 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#globalSearchResults .global-search-result').filter(has_text="Проверить проект").first).to_be_visible()
             page.locator('#globalSearch').press("Escape")
             expect(page.locator('#globalSearchResults')).not_to_be_visible()
-            expect(page.locator(".ov-now-card .ov-action-card")).to_contain_text("Проверить проект")
+            action_card=page.locator(".ov-now-card .ov-action-card").filter(has_text="Проверить проект")
+            expect(action_card).to_contain_text("Проверить проект")
+            expect(action_card.locator("select, [data-act='check'], [data-ov-field], button:not(.ov-node-open)")).to_have_count(0)
+            expect(action_card.locator(".ov-node-open")).to_have_count(1)
+            action_card.locator(".ov-action-open").click()
+            expect(page.locator('#panel input[data-ch="title"]')).to_have_value("Проверить проект")
+            page.locator('#panel [data-act="panelClose"]').click()
             expect(page.locator(".ov-upcoming-card")).to_be_visible()
             expect(page.locator('.ov-rocket-panel .day-create-rocket')).to_have_count(1)
             assert page.evaluate("()=>{const r=document.documentElement;const old=r.dataset.theme;try{r.dataset.theme='light';const light=getComputedStyle(r).getPropertyValue('--bad').trim();r.dataset.theme='dark';const dark=getComputedStyle(r).getPropertyValue('--bad').trim();return light==='#bc571c'&&dark==='#f39a50'&&displaySphereColor('#d6455d')==='#c56a28'&&displaySphereColor('#ff0000')==='#c56a28'&&displaySphereColor('#2f9e6b')==='#2f9e6b';}finally{r.dataset.theme=old;}}")
@@ -327,14 +335,6 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('.ov-rocket-panel')).to_contain_text("Shift + щелчок мышью")
             expect(page.locator('.ov-rocket-panel .day-create-rocket')).to_be_visible()
             assert page.evaluate("()=>{const r=document.documentElement;const old=r.dataset.theme;const b=document.querySelector('#recordAdd');try{return ['dark','light'].every(theme=>{r.dataset.theme=theme;const c=getComputedStyle(b);return c.backgroundColor==='rgba(0, 0, 0, 0)' && c.borderTopWidth==='2px' && c.borderTopColor===(theme==='dark'?'rgb(148, 118, 66)':'rgb(88, 153, 184)');});}finally{r.dataset.theme=old;}}")
-            page.evaluate("(date)=>App.day=date",yesterday)
-            page.locator('.ov-now-card .ov-action-card [data-act="check"][data-id="task"][data-r="partial"]').click()
-            expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
-            assert api("state")["checks"][today+"|task"]["result"]=="partial"
-            assert yesterday+"|task" not in api("state")["checks"]
-            page.locator('.ov-now-card .ov-action-card [data-act="check"][data-id="task"][title="Частично"]').click()
-            page.evaluate("(date)=>App.day=date",today)
-            expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
             overview_rocket=page.locator('.ov-rocket-panel .day-create-rocket')
             expect(overview_rocket).to_be_visible()
             expect(overview_rocket).to_have_attribute("data-due",today)
@@ -350,12 +350,11 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
             listed=[n for n in api("state")["nodes"] if n["title"].startswith("Действие из списка")]
             assert len(listed)==2 and all(n["type"]=="action" and n["due"]==today for n in listed), listed
-            # A user can move an action to a different display horizon without changing its due date.
             listed_card=page.locator('.ov-now-card .ov-action-card').filter(has_text="Действие из списка 1")
-            listed_card.locator('select[data-ov-field="horizon"]').select_option("long")
-            expect(page.locator('.ov-long-card .ov-action-card')).to_contain_text("Действие из списка 1")
-            listed_id=listed_card.locator('[data-act="sel"]').get_attribute("data-id")
-            assert api("state")["settings"]["overviewItems"][listed_id]["horizon"]=="long"
+            expect(listed_card.locator("select, [data-act='check'], [data-ov-field], button:not(.ov-node-open)")).to_have_count(0)
+            listed_card.locator(".ov-action-open").click()
+            expect(page.locator('#panel input[data-ch="title"]')).to_have_value("Действие из списка 1")
+            page.locator('#panel [data-act="panelClose"]').click()
             expect(page.locator(".ov-events")).to_contain_text("Запись для обзора")
             expect(detail.locator('[data-lg-icon="metrics"]')).to_have_count(0)
             expect(page.locator('#journalBox')).to_have_count(1)
@@ -458,7 +457,9 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('[data-act="check"][data-id="task"][data-r="done"]').click()
             page.locator('#navItems [data-v="overview"]').click()
             expect(page.locator('.ov-events')).to_contain_text("Проверить проект")
-            expect(page.locator('.ov-now-card .ov-action-card').filter(has_text="Проверить проект").locator('.tick.done')).to_be_visible()
+            done_card=page.locator('.ov-now-card .ov-action-card').filter(has_text="Проверить проект")
+            expect(done_card.locator('.ov-action-state.done')).to_have_text("Выполнено")
+            expect(done_card.locator("[data-act='check'], select, [data-ov-field]")).to_have_count(0)
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
             page.locator('.ov-events a[data-v="journal"]').click()
             expect(page.locator('.day-detail-card [data-lg-icon="metrics"]')).to_have_count(0)
