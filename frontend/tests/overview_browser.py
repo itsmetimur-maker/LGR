@@ -321,14 +321,9 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#globalSearchResults .global-search-result').filter(has_text="Проверить проект").first).to_be_visible()
             page.locator('#globalSearch').press("Escape")
             expect(page.locator('#globalSearchResults')).not_to_be_visible()
-            action_card=page.locator(".ov-now-card .ov-action-card").filter(has_text="Проверить проект")
-            expect(action_card).to_contain_text("Проверить проект")
-            expect(action_card.locator("select, [data-act='check'], [data-ov-field], button:not(.ov-node-open)")).to_have_count(0)
-            expect(action_card.locator(".ov-node-open")).to_have_count(1)
-            action_card.locator(".ov-action-open").click()
-            expect(page.locator('#panel input[data-ch="title"]')).to_have_value("Проверить проект")
-            page.locator('#panel [data-act="panelClose"]').click()
-            expect(page.locator(".ov-upcoming-card")).to_be_visible()
+            expect(page.locator(".ov-action-card,.ov-habit-block,.ov-now-card,.ov-upcoming-card,.ov-events-card,.ov-state-card")).to_have_count(0)
+            expect(page.locator(".ov-goals-card")).to_be_visible()
+            expect(page.locator(".ov-inbox-card")).to_be_visible()
             expect(page.locator('.ov-rocket-panel .day-create-rocket')).to_have_count(1)
             assert page.evaluate("()=>{const r=document.documentElement;const old=r.dataset.theme;try{r.dataset.theme='light';const light=getComputedStyle(r).getPropertyValue('--bad').trim();r.dataset.theme='dark';const dark=getComputedStyle(r).getPropertyValue('--bad').trim();return light==='#bc571c'&&dark==='#f39a50'&&displaySphereColor('#d6455d')==='#c56a28'&&displaySphereColor('#ff0000')==='#c56a28'&&displaySphereColor('#2f9e6b')==='#2f9e6b';}finally{r.dataset.theme=old;}}")
             expect(page.locator('.ov-rocket-panel [data-act="new"]')).to_have_count(0)
@@ -350,28 +345,37 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#saveState')).to_contain_text("Сохранено на сервере",timeout=10000)
             listed=[n for n in api("state")["nodes"] if n["title"].startswith("Действие из списка")]
             assert len(listed)==2 and all(n["type"]=="action" and n["due"]==today for n in listed), listed
-            listed_card=page.locator('.ov-now-card .ov-action-card').filter(has_text="Действие из списка 1")
-            expect(listed_card.locator("select, [data-act='check'], [data-ov-field], button:not(.ov-node-open)")).to_have_count(0)
-            listed_card.locator(".ov-action-open").click()
-            expect(page.locator('#panel input[data-ch="title"]')).to_have_value("Действие из списка 1")
-            page.locator('#panel [data-act="panelClose"]').click()
-            expect(page.locator(".ov-events")).to_contain_text("Запись для обзора")
+            expect(page.locator(".ov-action-card")).to_have_count(0)
+            expect(page.locator(".ov-events-card,.ov-events")).to_have_count(0)
             expect(detail.locator('[data-lg-icon="metrics"]')).to_have_count(0)
             expect(page.locator('#journalBox')).to_have_count(1)
             detail.locator("#journalBox").focus()
             expect(page.locator('#journalBox')).to_be_focused()
-            expect(page.locator(".ov-intentions-grid > .ov-card")).to_have_count(6)
+            expect(page.locator(".ov-intentions-grid > .ov-card")).to_have_count(1)
+            expect(page.locator(".ov-main-column")).to_have_count(1)
             expect(page.locator(".ov-orient")).to_have_count(0)
-            assert page.locator(".ov-intentions-grid").evaluate("""el=>{const now=el.querySelector(".ov-now-card").getBoundingClientRect();const near=el.querySelector(".ov-upcoming-card").getBoundingClientRect();const goals=el.querySelector(".ov-long-card").getBoundingClientRect();const state=el.querySelector(".ov-state-card").getBoundingClientRect();const r=el.getBoundingClientRect();return now.width>near.width && now.height>goals.height && Math.abs(state.bottom-r.bottom)<3}""")
+            assert page.locator(".ov-intentions-grid").evaluate("""el=>{
+                const bounds=el.getBoundingClientRect();
+                const left=el.querySelector(".ov-main-column").getBoundingClientRect();
+                const capture=el.querySelector(".ov-capture-row").getBoundingClientRect();
+                const goals=el.querySelector(".ov-goals-card").getBoundingClientRect();
+                const inbox=el.querySelector(".ov-inbox-card").getBoundingClientRect();
+                return Math.abs(capture.width-left.width)<2
+                    && left.width/bounds.width>.55 && left.width/bounds.width<.57
+                    && goals.top>=capture.bottom-1
+                    && Math.abs(goals.bottom-left.bottom)<3
+                    && Math.abs(inbox.bottom-bounds.bottom)<3;
+            }""")
             expect(page.locator(".ov-hero h2")).not_to_contain_text("Моя жизнь")
             expect(page.locator(".ov-hero h2")).to_contain_text(str(datetime.date.today().year))
-            expect(page.locator(".ov-now-card")).to_have_count(1)
+            expect(page.locator(".ov-now-card,.ov-upcoming-card,.ov-events-card,.ov-state-card")).to_have_count(0)
             for width,height in [(1440,900),(1366,768),(1600,790)]:
                 page.set_viewport_size({"width":width,"height":height})
                 assert page.locator("#view").evaluate("(el)=>el.scrollHeight <= el.clientHeight+2"), (width,height)
                 assert page.locator(".ov-capture-row").evaluate("""el=>{
-                    const row=el.getBoundingClientRect(),grid=document.querySelector('.ov-intentions-grid').getBoundingClientRect();
-                    return row.bottom<=grid.top+3;
+                    const row=el.getBoundingClientRect(),left=document.querySelector('.ov-main-column').getBoundingClientRect();
+                    return Math.abs(row.width-left.width)<2 && row.top>=left.top-2
+                        && row.bottom<document.querySelector('.ov-goals-card').getBoundingClientRect().top+2;
                 }"""), (width,height)
                 assert page.locator(".ov-dashboard").evaluate("""el=>{
                     const bounds=document.querySelector('#view').getBoundingClientRect();
@@ -382,15 +386,8 @@ with tempfile.TemporaryDirectory() as work:
                 }"""), (width,height)
             page.set_viewport_size({"width":1440,"height":900})
             expect(page.locator(".ov-inbox")).to_have_count(0)
-            expect(page.locator(".ov-life-card")).to_have_count(1)
-            expect(page.locator(".ov-life-card")).to_contain_text("Работа")
-            glyph=page.locator('.ov-life-card svg[data-icon="work"]')
-            expect(glyph).to_be_visible()
-            expect(glyph).to_have_attribute("fill","none")
-            expect(glyph).to_have_attribute("stroke","currentColor")
-            assert glyph.evaluate("(el)=>el.getBoundingClientRect().width")==24
-            expect(page.locator(".ov-life-card")).to_contain_text("1 активных целей")
-            page.locator('.ov-map-card a[data-v="settings"]').click()
+            expect(page.locator(".ov-life-card,.ov-state-card")).to_have_count(0)
+            page.locator('#nav [data-v="settings"]').click()
             expect(page.locator('.ov-life-setting-name svg[data-icon="work"]')).to_be_visible()
             expect(page.locator('#uiFontSelect')).to_have_value('system')
             expect(page.locator('#uiFontSizeSelect')).to_have_value('14')
@@ -415,8 +412,8 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
             assert api("state")["settings"]["lifeMapModes"]["sphere"]=="priority"
             page.locator('#navItems [data-v="overview"]').click()
-            expect(page.locator(".ov-life-priority")).to_contain_text("Работа")
-            expect(page.locator(".ov-events")).to_contain_text("Запись для обзора")
+            assert api("state")["settings"]["lifeMapModes"]["sphere"]=="priority"
+            expect(page.locator(".ov-life-card,.ov-state-card,.ov-events")).to_have_count(0)
             expect(page.locator('.ov-quick-entry [data-lg-icon="metrics"]')).to_have_count(0)
             page.locator("#journalBox").fill("Свободная мысль <не разметка>")
             page.locator("#journalBox").press("Control+Enter")
@@ -456,12 +453,9 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('.day-metrics [data-act="metric"][data-id="prod"][data-v=""]')).to_have_text("8")
             page.locator('[data-act="check"][data-id="task"][data-r="done"]').click()
             page.locator('#navItems [data-v="overview"]').click()
-            expect(page.locator('.ov-events')).to_contain_text("Проверить проект")
-            done_card=page.locator('.ov-now-card .ov-action-card').filter(has_text="Проверить проект")
-            expect(done_card.locator('.ov-action-state.done')).to_have_text("Выполнено")
-            expect(done_card.locator("[data-act='check'], select, [data-ov-field]")).to_have_count(0)
+            expect(page.locator('.ov-action-card,.ov-events-card,.ov-events')).to_have_count(0)
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
-            page.locator('.ov-events a[data-v="journal"]').click()
+            page.locator('#toolbar [data-v="journal"]').click()
             expect(page.locator('.day-detail-card [data-lg-icon="metrics"]')).to_have_count(0)
             expect(page.locator('.personal-record').first).to_contain_text("Свободная мысль")
             page.locator('#journalBox').fill("Вторая запись дня")
@@ -593,9 +587,8 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#navItems [data-v="overview"]').click()
             expect(page.locator('.ov-inbox-card .ov-record-card')).not_to_contain_text("Личный результат тренировки навыка")
             expect(page.locator('.ov-inbox-card .ov-record-card')).not_to_contain_text("Упражнение: проверь альтернативную причину.")
-            expect(page.locator('.ov-events')).not_to_contain_text("Личный результат тренировки навыка")
-            expect(page.locator('.ov-events')).not_to_contain_text("Упражнение: проверь альтернативную причину.")
-            page.locator('.ov-events a[data-v="journal"]').click()
+            expect(page.locator('.ov-events-card,.ov-events')).to_have_count(0)
+            page.locator('#toolbar [data-v="journal"]').click()
             page.locator('#jSearch').fill("Личный результат тренировки навыка")
             expect(page.locator('#view')).not_to_contain_text("Личный результат тренировки навыка",timeout=5000)
             page.locator('#jSearch').fill("Предыдущая тренировка причинных связей")
