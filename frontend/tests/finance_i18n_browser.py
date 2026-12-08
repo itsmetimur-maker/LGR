@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as work:
 
             # Open the module view directly so the test is independent of
             # navigation overlay state after changing the settings form.
-            page.goto(URL + "#finance")
+            page.goto(URL + "?test=finance#finance")
             expect(page.locator(".fin-workspace")).to_be_visible(timeout=15000)
 
             # Both category dropdowns use semantic SVG pictograms.
