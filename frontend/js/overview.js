@@ -472,17 +472,17 @@
         .format(parseISO(day));
       const blockHtml={
         'quick-entry':'<section class="ov-card ov-grid-block ov-quick-entry" data-ov-block="quick-entry">'+
-          overviewBlockHead('journal','Быстрый ввод записи')+RecordComposer.html(day)+'</section>',
+          overviewBlockHead('journal',I18n.t('overview.quickEntry','Быстрый ввод записи'))+RecordComposer.html(day)+'</section>',
         'quick-action':'<section class="ov-card ov-grid-block ov-rocket-panel" data-ov-block="quick-action">'+
-          overviewBlockHead('action','Быстрое действие')+
+          overviewBlockHead('action',I18n.t('overview.quickAction','Быстрое действие'))+
           '<div class="ov-rocket-content">'+dayCreateButton(day)+
           '<div><b>Создать действие</b><small>Shift + щелчок мышью — создать список</small></div></div></section>',
         goals:'<section class="ov-card ov-grid-block ov-long-card ov-goals-card" data-ov-block="goals">'+
-          overviewBlockHead('goal','Долгосрочные цели',goals.length+' целей')+
+          overviewBlockHead('goal',I18n.t('overview.goals','Долгосрочные цели'),goals.length+' целей')+
           '<div class="ov-card-list">'+(longIdeas.length?'<div class="ov-subhead">Идеи на перспективу</div>':'')+goalHtml+'</div>'+
           '<div class="ov-card-link">'+link('tree','Все цели')+'</div></section>',
         inbox:'<section class="ov-card ov-grid-block ov-inbox-card" data-ov-block="inbox">'+
-          overviewBlockHead('inbox','Входящие мысли',horizons.inbox.length+' записей')+
+          overviewBlockHead('inbox',I18n.t('overview.inbox','Входящие мысли'),horizons.inbox.length+' записей')+
           '<div class="ov-card-list">'+inboxHtml+'</div>'+
           '<div class="ov-card-link">'+link('knowledge','Все записи')+'</div></section>'
       };
@@ -490,7 +490,7 @@
       return '<div class="ov-dashboard ov-dashboard-intentions">'+
         '<header class="ov-hero"><div><h2 class="ov-date">'+
         esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\s*г\.?$/,''))+'</h2>'+
-        '<p>Долгосрочные ориентиры и мысли, к которым стоит вернуться.</p></div>'+
+        '<p>'+I18n.t('overview.inboxDescription','Долгосрочные ориентиры и мысли, к которым стоит вернуться.')+'</p></div>'+
         '<div class="ov-hero-side">'+(Store.memoryOnly?'Тестовый режим':Store.server?'Локальная база':'Хранилище браузера')+'</div></header>'+
         '<div class="ov-intentions-grid ov-layout" id="ovBlockGrid" style="--ov-grid-rows:12" data-order="'+order.join(',')+'">'+
         order.map(id=>blockHtml[id]).join('')+'</div></div>';
