@@ -28,8 +28,12 @@ def api(path, body=None):
         data=data,
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=5) as response:
-        return json.load(response)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", errors="replace")
+        raise AssertionError(f"API {path} returned HTTP {error.code}: {detail}") from error
 
 
 with tempfile.TemporaryDirectory() as work:
@@ -130,7 +134,7 @@ with tempfile.TemporaryDirectory() as work:
                             "date": today,
                             "type": "error",
                             "t": int(time.time() * 1000) + 100,
-                            "updated": int(time.time() * 1000),
+                            "updated": int(time.time() * 1000) + 100,
                             "nodeIds": [],
                         },
                         {
