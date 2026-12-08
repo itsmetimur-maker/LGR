@@ -274,7 +274,7 @@
     title:'Обзор',
     toolbar(){return '<div class="ov-toolbar">'+link('today','День подробнее')+link('tree','Цели и навыки')+link('metrics','Метрики')+link('journal','Журнал')+'</div>';},
     render(){
-      const day=todayISO(), plan=dayPlanData(day), ts=tasks(day), done=ts.filter(x=>x.done).length;
+      const day=todayISO();
       const allThoughts=[
         ...(D.s.inbox||[]).map(item=>({kind:'record',item})),
         ...generalDiscoveries().map(item=>({kind:'discovery',item}))
@@ -283,53 +283,49 @@
       const horizons={now:[],soon:[],long:[],inbox:[]};
       allThoughts.forEach(entry=>horizons[recordHorizon(entry.item,day)].push(entry));
       const actions=D.nodes('action').filter(n=>n.status==='active'&&!n.archived);
-      const actionGroups={now:[],soon:[],long:[],inbox:[]};
-      actions.forEach(node=>actionGroups[actionHorizon(node,day)].push(node));
-      Object.values(actionGroups).forEach(items=>items.sort(overviewSort));
+      const longActions=actions.filter(node=>actionHorizon(node,day)==='long').sort(overviewSort);
       const goals=D.nodes('goal').filter(n=>!['done','dropped'].includes(n.status)).sort(overviewSort);
-      const recent=events(day);
-      const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(parseISO(day));
-      const currentItems=[...horizons.now.map(entry=>({kind:entry.kind,item:entry.item})),...actionGroups.now.map(item=>({kind:'action',item}))];
-      currentItems.sort((a,b)=>{
-        const aDate=a.kind==='record'?recordDate(a.item):(a.item.due||day);
-        const bDate=b.kind==='record'?recordDate(b.item):(b.item.due||day);
-        return bDate.localeCompare(aDate)||(a.kind===b.kind?0:a.kind==='record'?-1:1);
-      });
-      const currentHtml=currentItems.slice(0,6).map(x=>x.kind==='action'?ovActionCard(x.item,day):ovThoughtCard(x,day)).join('')||empty('Сейчас нет элементов с высокой актуальностью. Запишите мысль или переместите сюда важный элемент.');
-      const upcomingHtml=[...actionGroups.soon.slice(0,5).map(n=>ovActionCard(n,day)),
-        ...horizons.soon.slice(0,3).map(x=>ovThoughtCard(x,day))].join('')||empty('Ближайших планов пока нет.');
-      const longIdeas=[...actionGroups.long.slice(0,2).map(n=>ovActionCard(n,day)),
-        ...horizons.long.slice(0,2).map(x=>ovThoughtCard(x,day))].join('');
-      const goalHtml=goals.slice(0,4).map(g=>ovGoalCard(g,day)).join('')||empty('Пока нет открытых целей.');
-      const inboxHtml=horizons.inbox.slice(0,5).map(x=>ovThoughtCard(x,day)).join('')||empty('Входящих мыслей нет.');
-      const habitRows=plan.habits.slice(0,3).map(n=>ovHabitRow(n,day)).join('');
-      const activitySummary=ts.length?'Выполнено '+done+' из '+ts.length+' запланированных отметок и действий.':'На сегодня нет запланированных отметок и действий.';
+
+      // Match the amount of visible content to the available desktop height.
+      // No nested scroll areas are used on this page.
+      const visibleLimit=window.innerHeight<810?6:window.innerHeight<980?8:10;
+      const longIdeas=[
+        ...longActions.slice(0,2).map(item=>({kind:'action',item})),
+        ...horizons.long.slice(0,2).map(entry=>({kind:entry.kind,item:entry.item}))
+      ];
+      const goalItems=[
+        ...longIdeas.map(entry=>entry.kind==='action'?ovActionCard(entry.item,day):ovThoughtCard(entry,day)),
+        ...goals.slice(0,Math.max(0,visibleLimit-longIdeas.length)).map(goal=>ovGoalCard(goal,day))
+      ];
+      const goalHtml=goalItems.join('')||empty('Пока нет долгосрочных целей.');
+      const inboxHtml=horizons.inbox.slice(0,visibleLimit)
+        .map(entry=>ovThoughtCard(entry,day)).join('')||empty('Входящих мыслей нет.');
+      const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'})
+        .format(parseISO(day));
       return '<div class="ov-dashboard ov-dashboard-intentions">'+
-        '<header class="ov-hero"><div><h2 class="ov-date">'+esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\s*г\.?$/,''))+'</h2>'+
-        '<p>Мысли, планы и цели — в одном месте. '+esc(activitySummary)+'</p></div>'+
-        '<div class="ov-hero-side">'+(Store.memoryOnly?'Тестовый режим':Store.server?'Локальная база':'Хранилище браузера')+'<br>'+link('analytics','Анализ периода')+'</div></header>'+
-        '<div class="ov-capture-row">'+
-          '<section class="ov-card ov-quick-entry"><div class="ov-head"><h3 data-lg-icon="journal">Быстрый ввод записи</h3></div>'+RecordComposer.html(day)+'</section>'+
-          '<section class="ov-card ov-rocket-panel"><div class="ov-head"><h3 data-lg-icon="action">Быстрое действие</h3></div>'+
-            '<div class="ov-rocket-content">'+dayCreateButton(day)+'<div><b>Создать действие</b><small>Shift + щелчок мышью — создать список действий</small></div></div></section>'+
-        '</div>'+
+        '<header class="ov-hero"><div><h2 class="ov-date">'+
+        esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\\s*г\\.?$/,''))+'</h2>'+
+        '<p>Долгосрочные ориентиры и мысли, к которым стоит вернуться.</p></div>'+
+        '<div class="ov-hero-side">'+(Store.memoryOnly?'Тестовый режим':Store.server?'Локальная база':'Хранилище браузера')+'</div></header>'+
         '<div class="ov-intentions-grid ov-layout">'+
-          '<section class="ov-card ov-now-card"><div class="ov-head"><h3 data-lg-icon="quick">Сейчас</h3><span class="ov-count">'+currentItems.length+' элементов</span></div>'+
-            '<div class="ov-card-list">'+currentHtml+'</div></section>'+
-          '<section class="ov-card ov-upcoming-card"><div class="ov-head"><h3 data-lg-icon="today">Ближайшие планы</h3><span class="ov-count">'+(actionGroups.soon.length+horizons.soon.length)+' элементов</span></div>'+
-            '<div class="ov-card-list">'+upcomingHtml+'</div>'+
-            (habitRows?'<div class="ov-habit-block"><div class="ov-subhead">Привычки сегодня · '+plan.habits.length+'</div>'+habitRows+'</div>':'')+
-            '<div class="ov-card-link">'+link('today','Подробный план дня')+'</div></section>'+
-          '<section class="ov-card ov-long-card ov-goals-card"><div class="ov-head"><h3 data-lg-icon="goal">Долгосрочные цели</h3><span class="ov-count">'+goals.length+' целей</span></div>'+
-            '<div class="ov-card-list">'+(longIdeas?'<div class="ov-subhead">Идеи на перспективу</div>'+longIdeas:'')+goalHtml+'</div>'+
-            '<div class="ov-card-link">'+link('tree','Все цели')+'</div></section>'+
-          '<section class="ov-card ov-inbox-card"><div class="ov-head"><h3 data-lg-icon="inbox">Входящие мысли</h3><span class="ov-count">'+horizons.inbox.length+' записей</span></div>'+
-            '<div class="ov-card-list">'+inboxHtml+'</div><div class="ov-card-link">'+link('knowledge','Все записи')+'</div></section>'+
-          '<section class="ov-card ov-events ov-events-card"><div class="ov-head"><h3 data-lg-icon="events">Последние события</h3><span class="ov-count">30 дней</span></div>'+
-            '<div class="ov-card-list ov-event-list">'+(recent.slice(0,3).map(ovEvent).join('')||empty('Пока нет событий.'))+'</div>'+
-            '<div class="ov-card-link">'+link('journal','Журнал')+'</div></section>'+
-          '<section class="ov-card ov-state-card ov-map-card"><div class="ov-head"><h3 data-lg-icon="map">Состояние сфер</h3><span class="ov-life-links">'+link('settings','Настроить')+link('graph','Граф')+'</span></div>'+
-            '<div class="ov-card-list ov-state-list">'+dailyIndicatorHtml(day)+mapHtml(day)+'</div></section>'+
+          '<div class="ov-main-column">'+
+            '<div class="ov-capture-row">'+
+              '<section class="ov-card ov-quick-entry"><div class="ov-head"><h3 data-lg-icon="journal">Быстрый ввод записи</h3></div>'+
+                RecordComposer.html(day)+'</section>'+
+              '<section class="ov-card ov-rocket-panel"><div class="ov-head"><h3 data-lg-icon="action">Быстрое действие</h3></div>'+
+                '<div class="ov-rocket-content">'+dayCreateButton(day)+
+                '<div><b>Создать действие</b><small>Shift + щелчок мышью — создать список</small></div></div></section>'+
+            '</div>'+
+            '<section class="ov-card ov-long-card ov-goals-card"><div class="ov-head">'+
+              '<h3 data-lg-icon="goal">Долгосрочные цели</h3><span class="ov-count">'+goals.length+' целей</span></div>'+
+              '<div class="ov-card-list">'+(longIdeas.length?'<div class="ov-subhead">Идеи на перспективу</div>':'')+
+              goalHtml+'</div>'+
+              '<div class="ov-card-link">'+link('tree','Все цели')+'</div></section>'+
+          '</div>'+
+          '<section class="ov-card ov-inbox-card"><div class="ov-head">'+
+            '<h3 data-lg-icon="inbox">Входящие мысли</h3><span class="ov-count">'+horizons.inbox.length+' записей</span></div>'+
+            '<div class="ov-card-list">'+inboxHtml+'</div>'+
+            '<div class="ov-card-link">'+link('knowledge','Все записи')+'</div></section>'+
         '</div></div>';
     },
     after(){
