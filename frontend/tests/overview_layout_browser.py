@@ -72,6 +72,12 @@ with tempfile.TemporaryDirectory() as work:
                             "due": today,
                         },
                         {
+                            "id": "habit",
+                            "type": "habit",
+                            "title": "Читать по 10 минут",
+                            "status": "active",
+                        },
+                        {
                             "id": "goal",
                             "type": "goal",
                             "title": "Развитие проекта",
@@ -174,10 +180,22 @@ with tempfile.TemporaryDirectory() as work:
             error_card.locator(".ov-record-open").click()
             expect(page.locator("#inboxEditText")).to_have_value("Тестовая запись с типом ошибки")
             page.locator("#modal [data-close]").click()
-            select_control = page.locator(".ov-now-card .ov-action-card .ov-meta-select").first
-            expect(select_control).to_have_css("appearance", "none")
-            assert select_control.evaluate("el => getComputedStyle(el).borderRadius") == "8px"
-            assert select_control.evaluate("el => getComputedStyle(el).height") == "30px"
+            action_card = page.locator(".ov-now-card .ov-action-card").filter(
+                has_text="Проверить проект"
+            )
+            expect(action_card.locator("select, [data-act='check'], [data-ov-field], button:not(.ov-node-open)")).to_have_count(0)
+            action_card.locator(".ov-action-open").click()
+            expect(page.locator('#panel input[data-ch="title"]')).to_have_value("Проверить проект")
+            page.locator('#panel [data-act="panelClose"]').click()
+
+            habit_row = page.locator(".ov-habit-block .ov-habit-readonly").filter(
+                has_text="Читать по 10 минут"
+            )
+            expect(habit_row).to_be_visible()
+            expect(habit_row.locator("select, [data-act='check'], button:not(.ov-habit-readonly)")).to_have_count(0)
+            habit_row.click()
+            expect(page.locator('#panel input[data-ch="title"]')).to_have_value("Читать по 10 минут")
+            page.locator('#panel [data-act="panelClose"]').click()
             expect(page.locator(".ov-life-card")).to_contain_text("Работа")
             expect(page.locator(".ov-state-card")).to_be_visible()
 
