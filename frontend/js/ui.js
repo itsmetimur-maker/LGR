@@ -800,6 +800,7 @@ const Ch = {
   jMeta: (d, patch) => { const e = D.s.journal[d]; if (e) Ops.setJournal(d, e.text, patch); else { Views.today.pending[d] = {...(Views.today.pending[d] || {}), ...patch}; toast('Сохранится вместе с текстом записи'); } },
   jFilter: t => { Views.journal.ftype = t.value; App.renderView(); },
   aiDays: t => { AI.days = +t.value; },
+  aiFinance: t => { AI.includeFinance = !!t.checked; AI.renderBar(); },
   aiSrc: async t => { try { await AI.config({[t.dataset.k]: t.checked}); if (App.view === 'settings') App.renderView(); else AI.renderSuggestions(); } catch(e) { toast(e.message, 'bad'); } },
   kbUpload: async t => { const el = $('#kbInfo'); const meta = new URLSearchParams({sourceType: $('#kbSourceType')?.value || 'document', author: $('#kbAuthor')?.value || '', year: $('#kbYear')?.value || '', url: $('#kbUrl')?.value || '', notes: $('#kbNotes')?.value || '' });
     for (const f of t.files) { if (el) el.innerHTML = `Читаю и индексирую «${esc(f.name)}»… Для большой книги это может занять несколько минут.`;
