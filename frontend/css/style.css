@@ -1416,3 +1416,15 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 @media (prefers-reduced-motion:reduce){
   .ov-grid-block,.ov-intentions-grid.is-dragging .ov-grid-block{transition:none!important}
 }
+
+/* Tight vertical rhythm in the goals card: eight rows remain visible at 768px. */
+@media (min-width:901px){
+  .ov-goals-card .ov-goal-item{padding:2px 0}
+  .ov-goals-card .ov-goal-open{gap:1px}
+  .ov-goals-card .ov-goal-title-row{line-height:1.15}
+  .ov-goals-card .ov-goal-meta{margin-top:0;min-height:0}
+  .ov-goals-card .ov-goal-deadline{margin:0;font-size:.68rem;line-height:1.1}
+  .ov-goals-card .ov-goal-progress{margin-top:1px;gap:4px;line-height:1.1}
+  .ov-goals-card .ov-goal-progress .bar{height:3px;min-width:30px}
+  .ov-goals-card .ov-goal-progress .small{font-size:.64rem;line-height:1.1}
+}

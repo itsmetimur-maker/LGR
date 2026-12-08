@@ -283,12 +283,23 @@ with tempfile.TemporaryDirectory() as work:
                         });
                     }"""
                 ), (width, height, "a dashboard card is outside the visible workspace")
-                assert page.locator(".ov-card-list").evaluate_all(
-                    """els => els.every(list => getComputedStyle(list).overflowY === "visible"
-                        && [...list.children].every(child =>
-                            child.getBoundingClientRect().bottom
-                            <= list.getBoundingClientRect().bottom + 2))"""
-                ), (width, height, "record lists must fit without inner scrolling")
+                list_metrics = page.locator(".ov-card-list").evaluate_all(
+                    """els => els.map(list => {
+                        const bounds = list.getBoundingClientRect();
+                        const children = [...list.children].map(child => {
+                            const r = child.getBoundingClientRect();
+                            return {height: Math.round(r.height), bottom: Math.round(r.bottom),
+                                overflow: Math.round(r.bottom - bounds.bottom)};
+                        });
+                        return {block: list.closest(".ov-grid-block")?.dataset.ovBlock,
+                            overflowY: getComputedStyle(list).overflowY,
+                            height: Math.round(bounds.height), scrollHeight: list.scrollHeight,
+                            children};
+                    })"""
+                )
+                assert all(item["overflowY"] == "visible" and
+                           all(child["overflow"] <= 2 for child in item["children"])
+                           for item in list_metrics), (width, height, "record lists must fit without inner scrolling", list_metrics)
 
             # Drag a block by its dedicated handle. The layout snaps to the
             # grid, repacks the remaining cards, and persists the new order.
