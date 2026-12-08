@@ -166,27 +166,8 @@
     }).join('')}</div>`;
   }
 
-  // Display-only placement/priority for Overview. Kept in settings, separate from node.importance.
+  // Display-only placement metadata from earlier versions is still respected.
   const overviewMeta=id=>(D.s.settings.overviewItems||{})[id]||{};
-  const overviewPriority=id=>{
-    const value=Number(overviewMeta(id).priority||0);
-    return Number.isInteger(value)&&value>=1&&value<=3?value:0;
-  };
-  const setOverviewMeta=(id,field,value)=>{
-    if(!id||!['horizon','priority'].includes(field))return;
-    Store.change('Изменена организация элемента на обзоре',s=>{
-      s.settings=s.settings||{};
-      s.settings.overviewItems=s.settings.overviewItems||{};
-      const all=s.settings.overviewItems, meta={...(all[id]||{})};
-      if(field==='priority'){
-        const n=Number(value);
-        if(Number.isInteger(n)&&n>=1&&n<=3)meta.priority=n;
-        else delete meta.priority;
-      }else if(['now','soon','long','inbox'].includes(value))meta.horizon=value;
-      else delete meta.horizon;
-      if(Object.keys(meta).length)all[id]=meta;else delete all[id];
-    },{kind:'overview'});
-  };
   const recordHorizon=(item,day)=>{
     const selected=overviewMeta(item.id).horizon;
     if(['now','soon','long'].includes(selected))return selected;
@@ -199,22 +180,24 @@
     if(node.due&&node.due<=day)return 'now';
     return 'soon';
   };
-  const actionHorizonSelect=(id,value)=>{
-    const selected=overviewMeta(id).horizon||'';
-    return '<select class="ov-meta-select" data-ov-field="horizon" data-ov-id="'+esc(id)+'" aria-label="Временной горизонт действия">'+
-      '<option value="" '+(!selected?'selected':'')+'>Авто</option>'+
-      '<option value="now" '+(selected==='now'?'selected':'')+'>Сейчас</option>'+
-      '<option value="soon" '+(selected==='soon'?'selected':'')+'>Ближайшие</option>'+
-      '<option value="long" '+(selected==='long'?'selected':'')+'>Перспектива</option></select>';
-  };
-  const priorityAttr=id=>'data-priority="'+overviewPriority(id)+'"';
-  const prioritySelect=(id)=>{
-    const value=overviewPriority(id);
-    return '<select class="ov-meta-select" data-ov-field="priority" data-ov-id="'+esc(id)+'" aria-label="Личный приоритет">'+
-      '<option value="" '+(!value?'selected':'')+'>Обычный</option>'+
-      '<option value="1" '+(value===1?'selected':'')+'>Низкий</option>'+
-      '<option value="2" '+(value===2?'selected':'')+'>Повышенный</option>'+
-      '<option value="3" '+(value===3?'selected':'')+'>Высокий</option></select>';
+  const ovHabitRow=(node,day)=>{
+    const result=D.check(day,node.id)?.result||'';
+    const state=result==='done'?'✓':result==='partial'?'½':result==='skip'?'×':'○';
+    const stateClass=result==='done'?'done':result==='partial'?'partial':result==='skip'?'skip':'pending';
+    const label=result==='done'?'Отмечено':result==='partial'?'Частично':result==='skip'?'Пропущено':'Пока без отметки';
+    const adherence=Analytics.adherence(node.id,28,day);
+    const details=[];
+    if(adherence)details.push('Регулярность '+pct(adherence.rate));
+    if(adherence?.streak>1)details.push('серия '+adherence.streak);
+    if(node.schedule?.mode==='perWeek'){
+      let count=0;
+      const weekStart=addDays(day,-(weekday(day)-1));
+      for(let i=0;i<7;i++)if(D.check(addDays(weekStart,i),node.id)?.result==='done')count++;
+      details.push(count+' из '+node.schedule.n+' за неделю');
+    }
+    return '<button type="button" class="ov-habit-readonly" data-act="sel" data-id="'+esc(node.id)+'" title="Открыть свойства">'+
+      '<span class="ov-habit-state '+stateClass+'" aria-hidden="true">'+state+'</span>'+
+      '<span class="ov-habit-info"><b>'+esc(node.title)+'</b><small>'+esc(details.join(' · ')||label)+'</small></span></button>';
   };
   const ovRecordCard=(item,day)=>{
     const type=recordType(item.type);
@@ -248,28 +231,29 @@
     const late=node.due&&node.due<day;
     const dueLabel=!node.due?'Без срока':late?'Просрочено · '+fmtDate(node.due):node.due===day?'Сегодня':fmtDate(node.due);
     const result=D.check(day,node.id)?.result||(node.doneDate===day?'done':'');
-    const checked=result==='done';
+    const stateLabel=result==='done'?'Выполнено':result==='partial'?'Частично':result==='skip'?'Пропущено':'';
+    const state=stateLabel?'<span class="ov-action-state '+esc(result)+'">'+esc(stateLabel)+'</span>':'';
     const parent=D.parent(node.id);
-    return '<article class="ov-intention-card ov-action-card" '+priorityAttr(node.id)+' >'+
-      '<div class="ov-action-main"><button class="tick '+esc(result)+'" data-act="check" data-d="'+esc(day)+'" data-id="'+esc(node.id)+'" data-r="'+(checked?'':'done')+'" title="Отметить выполненным">'+(checked?'✓':result==='partial'?'½':result==='skip'?'×':'')+'</button>'+
-      '<div class="ov-action-info">'+itemLink(node)+'<small class="'+(late?'ov-due':'')+'">'+esc(dueLabel)+(parent&&parent.type==='goal'?' · '+esc(parent.title):'')+'</small></div></div>'+
-      '<div class="ov-action-checks"><button class="btn sm ghost" data-act="check" data-d="'+esc(day)+'" data-id="'+esc(node.id)+'" data-r="'+(result==='partial'?'':'partial')+'" title="Частично">½</button>'+
-      '<button class="btn sm ghost" data-act="check" data-d="'+esc(day)+'" data-id="'+esc(node.id)+'" data-r="'+(result==='skip'?'':'skip')+'" title="Пропущено">–</button></div>'+
-      '<div class="ov-item-controls">'+actionHorizonSelect(node.id,actionHorizon(node,day))+prioritySelect(node.id)+'</div></article>';
+    return '<article class="ov-intention-card ov-action-card">'+
+      '<button type="button" class="ov-node-open ov-action-open" data-act="sel" data-id="'+esc(node.id)+'" title="Открыть запись">'+
+      '<span class="ov-action-info"><span class="ov-node-title">'+esc(node.title)+'</span>'+
+      '<small class="'+(late?'ov-due':'')+'">'+esc(dueLabel)+(parent&&parent.type==='goal'?' · '+esc(parent.title):'')+'</small></span>'+state+
+      '</button></article>';
   };
   const ovGoalCard=(goal,day)=>{
     const progress=Analytics.progress(goal.id);
-    const state=goal.status==='paused'?' · на паузе':goal.status==='idea'?' · идея':'';
-    return '<article class="ov-goal-row ov-goal-item" '+priorityAttr(goal.id)+' ><div class="ov-goal-head ov-goal-title-row">'+itemLink(goal)+
-      '<span class="ov-goal-status">'+esc(state)+'</span></div>'+
-      '<div class="ov-goal-meta ov-goal-deadline">'+goalDeadlineHtml(goal,day)+'</div>'+
-      '<div class="ov-goal-progress">'+(progress?
-        '<span class="bar" title="'+pct(progress.value)+'"><i style="width:'+Math.round((progress.value||0)*100)+'%;background:'+D.color(goal.id)+'"></i></span><span class="small muted">'+pct(progress.value)+'</span>':
-        '<span class="small muted">Прогресс не рассчитывается</span>')+
-      prioritySelect(goal.id)+'</div></article>';
+    const state=goal.status==='paused'?'На паузе':goal.status==='idea'?'Идея':'';
+    const progressHtml=progress?
+      '<span class="bar" title="'+pct(progress.value)+'"><i style="width:'+Math.round((progress.value||0)*100)+'%;background:'+D.color(goal.id)+'"></i></span><span class="small muted">'+pct(progress.value)+'</span>':
+      '<span class="small muted">Прогресс не рассчитывается</span>';
+    return '<article class="ov-goal-row ov-goal-item">'+
+      '<button type="button" class="ov-node-open ov-goal-open" data-act="sel" data-id="'+esc(goal.id)+'" title="Открыть запись">'+
+      '<span class="ov-goal-title-row"><span class="ov-node-title">'+esc(goal.title)+'</span>'+
+      (state?'<span class="ov-goal-status">'+esc(state)+'</span>':'')+'</span>'+
+      '<span class="ov-goal-meta ov-goal-deadline">'+goalDeadlineHtml(goal,day)+'</span>'+
+      '<span class="ov-goal-progress">'+progressHtml+'</span></button></article>';
   };
   const overviewSort=(a,b)=>
-    overviewPriority(b.id)-overviewPriority(a.id)||
     (a.due||a.deadline||'9999-12-31').localeCompare(b.due||b.deadline||'9999-12-31')||
     a.title.localeCompare(b.title,'ru');
   const ovEvent=(item)=>{
@@ -307,9 +291,6 @@
       const date=new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(parseISO(day));
       const currentItems=[...horizons.now.map(entry=>({kind:entry.kind,item:entry.item})),...actionGroups.now.map(item=>({kind:'action',item}))];
       currentItems.sort((a,b)=>{
-        const aPriority=a.kind==='action'?overviewPriority(a.item.id):0;
-        const bPriority=b.kind==='action'?overviewPriority(b.item.id):0;
-        if(bPriority!==aPriority)return bPriority-aPriority;
         const aDate=a.kind==='record'?recordDate(a.item):(a.item.due||day);
         const bDate=b.kind==='record'?recordDate(b.item):(b.item.due||day);
         return bDate.localeCompare(aDate)||(a.kind===b.kind?0:a.kind==='record'?-1:1);
@@ -321,7 +302,7 @@
         ...horizons.long.slice(0,2).map(x=>ovThoughtCard(x,day))].join('');
       const goalHtml=goals.slice(0,4).map(g=>ovGoalCard(g,day)).join('')||empty('Пока нет открытых целей.');
       const inboxHtml=horizons.inbox.slice(0,5).map(x=>ovThoughtCard(x,day)).join('')||empty('Входящих мыслей нет.');
-      const habitRows=plan.habits.slice(0,3).map(n=>plan.row(n)).join('');
+      const habitRows=plan.habits.slice(0,3).map(n=>ovHabitRow(n,day)).join('');
       const activitySummary=ts.length?'Выполнено '+done+' из '+ts.length+' запланированных отметок и действий.':'На сегодня нет запланированных отметок и действий.';
       return '<div class="ov-dashboard ov-dashboard-intentions">'+
         '<header class="ov-hero"><div><h2 class="ov-date">'+esc(date.replace(/^./,c=>c.toUpperCase()).replace(/\s*г\.?$/,''))+'</h2>'+
@@ -353,9 +334,6 @@
     },
     after(){
       RecordComposer.bind();
-      $$('#view [data-ov-field]').forEach(el=>{
-        el.onchange=()=>setOverviewMeta(el.dataset.ovId,el.dataset.ovField,el.value);
-      });
     }
   };
   Views.knowledge={
