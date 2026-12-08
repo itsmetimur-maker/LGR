@@ -209,7 +209,7 @@ const Finance = (() => {
       else if(e.key==='ArrowUp'){e.preventDefault();focusAt(index-1);}
       else if(e.key==='Home'){e.preventDefault();focusAt(0);}
       else if(e.key==='End'){e.preventDefault();focusAt(items.length-1);}
-      else if(e.key==='Escape'){e.preventDefault();menu.hidden=true;toggle.setAttribute('aria-expanded','false');toggle.focus();}
+      else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();menu.hidden=true;toggle.setAttribute('aria-expanded','false');toggle.focus();}
       else if(e.key==='Enter'||e.key===' '){e.preventDefault();option.click();}
       else if(e.key==='Tab'){menu.hidden=true;toggle.setAttribute('aria-expanded','false');}
       else return false;
