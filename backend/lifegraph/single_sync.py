@@ -375,6 +375,8 @@ def merge_app_settings_value(base, local, incoming):
         if not isinstance(parsed, dict):
             all_objects = False
             break
+        # Overview block order is device-local and must never cross the cloud boundary.
+        parsed.pop("overviewLayout", None)
         decoded.append(parsed)
     if all_objects:
         value = _merge_json_value(*decoded, "settings.app")
@@ -615,6 +617,7 @@ def initial_settings(local, remote):
     for key in LOCAL_APPEARANCE:
         if key in a:
             result[key]=a[key]
+    result.pop("overviewLayout", None)
     return (remote[0],json.dumps(result,ensure_ascii=False,sort_keys=True))
 
 
