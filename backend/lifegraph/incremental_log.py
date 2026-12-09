@@ -1,8 +1,8 @@
-"""Encrypted append-only log for incremental LifeGraph synchronization.
+"""Encrypted checkpoint and immutable per-device segments for incremental sync.
 
-The file contains one filtered SQLite checkpoint followed by encrypted, compressed
-row-change frames. Appending preserves all earlier bytes, allowing the cloud client
-to transfer only the newly added logical frame when its block sync supports it.
+The checkpoint is the shared epoch anchor. Each device publishes independent,
+encrypted event/ack segment files named with that checkpoint ID; publishers never
+rewrite a shared append-only journal. Legacy chained journals remain readable.
 """
 from __future__ import annotations
 
@@ -133,7 +133,11 @@ def read_log(path: Path, password: str) -> dict:
                 raise sync.SyncError(f"Не удалось прочитать сегмент {segment_path.name}.") from exc
         frames[1:] = sorted(
             frames[1:],
-            key=lambda item: (item["meta"].get("created", ""), item["meta"].get("id", "")),
+            key=lambda item: (
+                item["meta"].get("created", ""),
+                0 if item["meta"].get("kind") == "events" else 1,
+                item["meta"].get("id", ""),
+            ),
         )
     else:
         # Backward compatibility for existing append-only chained files.
