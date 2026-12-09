@@ -598,7 +598,7 @@ def needs_compaction(log: dict, state: dict, *, max_bytes: int = 16 * 1024 * 102
 
 
 def all_devices_acknowledged(state: dict) -> bool:
-    if len(state["devices"]) < state.get("requiredDeviceCount", 1):
+    if len(state.get("activeDevices", state["devices"])) < state.get("requiredDeviceCount", 1):
         return False
     for device in state.get("activeDevices", state["devices"]):
         ack = state["acks"].get(device, {})
