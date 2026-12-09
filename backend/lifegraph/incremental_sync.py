@@ -533,6 +533,11 @@ def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
             },
         )
     except (sqlite3.Error, ValueError, RuntimeError) as exc:
+        # The cache is disposable. Invalidate it on any replay failure so the
+        # next exchange starts from the authenticated checkpoint, not a stale
+        # partially updated materialized view.
+        cache_path.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
         if isinstance(exc, sync.SyncError):
             raise
         raise sync.SyncError(
@@ -577,10 +582,12 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
 
         # The first exchange (or a new checkpoint epoch) builds the cache once.
         # Subsequent exchanges replay only batches newer than the cached vector.
-        remote_state = _update_remote_state_cache(cfg, folder, log, state, work)
-        remote_hash, _ = sync_payload.shared_fingerprint(remote_state)
-        remote_shared_state = work / "remote-shared-state.db"
-        sync_payload.shared_snapshot(remote_state, remote_shared_state)
+        remote_cache = _update_remote_state_cache(cfg, folder, log, state, work)
+        remote_state = work / "remote-state.db"
+        remote_hash, _ = sync_payload.shared_snapshot(remote_cache, remote_state)
+        # Keep the working remote image as a pure shared projection. The cache
+        # itself also carries this device's private journal and AI-library rows.
+        remote_shared_state = remote_state
         local_state = work / "local-shared-state.db"
         local_hash, _ = sync_payload.shared_snapshot(cfg.db_path, local_state)
         received = 0
@@ -675,8 +682,8 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
 
         # Incorporate any just-published local events and refresh acknowledgements
         # in the cached remote view before verification or compaction.
-        remote_state = _update_remote_state_cache(cfg, folder, log, state, work)
-        remote_hash, _ = sync_payload.shared_fingerprint(remote_state)
+        remote_cache = _update_remote_state_cache(cfg, folder, log, state, work)
+        remote_hash, _ = sync_payload.shared_snapshot(remote_cache, remote_state)
 
         # Once the cloud file is a single verified checkpoint and all
         # registered devices acknowledge its vector, this PC may also discard
@@ -722,14 +729,14 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                 sync_journal.prune_compacted(conn, state["vector"])
             # Compaction starts a new checkpoint epoch. Rebase the disposable
             # cache once on that checkpoint; later exchanges are incremental again.
-            remote_state = _update_remote_state_cache(cfg, folder, log, state, work)
-            remote_hash, _ = sync_payload.shared_fingerprint(remote_state)
+            remote_cache = _update_remote_state_cache(cfg, folder, log, state, work)
+            remote_hash, _ = sync_payload.shared_snapshot(remote_cache, remote_state)
             compacted = True
 
         # Do not advertise a new linked version unless the reread log and this
         # device's shared database represent exactly the same state.
         final_remote_state = remote_state
-        final_hash, final_schema = sync_payload.shared_fingerprint(final_remote_state)
+        final_hash, final_schema = sync.fingerprint(final_remote_state)
         local_projection = work / "final-local-shared.db"
         local_final_hash, local_schema = sync_payload.shared_snapshot(
             cfg.db_path, local_projection
