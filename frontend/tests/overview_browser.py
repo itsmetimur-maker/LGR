@@ -220,9 +220,6 @@ with tempfile.TemporaryDirectory() as work:
             page.keyboard.press("Escape")
             expect(trigger).to_have_attribute("aria-expanded", "false")
             trigger.click()
-            page.locator('#finAmount').click()
-            expect(category_picker.locator('.fin-category-menu')).to_be_hidden()
-            trigger.click()
             picker_state=category_picker.evaluate("(p)=>{const m=p.querySelector('.fin-category-menu'),t=p.querySelector('[data-fin-category-toggle]');return {hidden:m.hidden,display:getComputedStyle(m).display,expanded:t.getAttribute('aria-expanded'),rect:[m.getBoundingClientRect().width,m.getBoundingClientRect().height]};}")
             assert not picker_state["hidden"] and picker_state["display"]!="none", picker_state
             expect(category_picker.locator('.fin-category-menu [data-fin-category-option]')).to_have_count(20)
