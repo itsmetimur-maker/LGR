@@ -60,6 +60,7 @@ def _materialize(log: dict, destination: Path) -> tuple[str, int]:
         with contextlib.closing(sqlite3.connect(destination)) as conn:
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("PRAGMA recursive_triggers=ON")
+            sync_payload.upgrade_schema(conn)
             conn.execute("BEGIN")
             state = log_file.log_state(log)
             for batch in state["batches"]:
@@ -482,31 +483,50 @@ def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
         except sqlite3.Error:
             reusable = False
 
-    if not reusable:
-        try:
-            # The authenticated checkpoint already contains the schema for
-            # device-local journal tables, but no private rows. Use it directly
-            # as the cache base and install fresh local tracking metadata.
+    try:
+        # Build from the authenticated checkpoint when the local cache is
+        # missing or belongs to another epoch. Its schema may predate newer
+        # row events, so upgrade it before applying any event frames. Existing
+        # reusable caches are upgraded too, before they receive further events.
+        if not reusable:
             log_file.checkpoint_to_db(log, cache_path)
-            with contextlib.closing(sqlite3.connect(cache_path)) as cache:
-                cache.execute("PRAGMA foreign_keys=ON")
-                with cache:
-                    sync_journal.ensure_tracking(cache)
+        with contextlib.closing(sqlite3.connect(cache_path)) as cache:
+            cache.execute("PRAGMA foreign_keys=ON")
+            # A reused cache may already have row triggers. Suppress them while
+            # migrations transform shared rows, then keep the cache suppressed:
+            # this materialized view must never create device-authored events.
+            if cache.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_local_meta'"
+            ).fetchone():
+                cache.execute(
+                    "INSERT INTO sync_local_meta(key,value) VALUES (?, '1') "
+                    "ON CONFLICT(key) DO UPDATE SET value='1'",
+                    (sync_journal.SUPPRESS_KEY,),
+                )
+            sync_payload.upgrade_schema(cache)
+            with cache:
+                sync_journal.ensure_tracking(cache)
+                cache.execute(
+                    "UPDATE sync_local_meta SET value='1' WHERE key=?",
+                    (sync_journal.SUPPRESS_KEY,),
+                )
+                if not reusable:
                     cache.execute("DELETE FROM sync_events")
                     cache.execute("DELETE FROM sync_applied")
                     cache.execute(
                         "UPDATE sync_local_meta SET value='0' WHERE key=?",
                         (sync_journal.LAST_EXPORTED_KEY,),
                     )
+        if not reusable:
             cached_vector = dict(checkpoint_vector)
-        except (OSError, sqlite3.Error, RuntimeError) as exc:
-            cache_path.unlink(missing_ok=True)
-            meta_path.unlink(missing_ok=True)
-            if isinstance(exc, sync.SyncError):
-                raise
-            raise sync.SyncError(
-                f"Не удалось подготовить локальный кэш облачного состояния: {exc}"
-            ) from exc
+    except (OSError, sqlite3.Error, RuntimeError) as exc:
+        cache_path.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+        if isinstance(exc, sync.SyncError):
+            raise
+        raise sync.SyncError(
+            f"Не удалось подготовить локальный кэш облачного состояния: {exc}"
+        ) from exc
 
     # Seed only each registering device's own cursor. Copying its entire ACK
     # vector here could skip remote events authored by other devices.
