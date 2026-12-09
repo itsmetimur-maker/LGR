@@ -451,9 +451,12 @@ def load_state(conn: sqlite3.Connection) -> dict:
     log = [{"t": r["t"], "label": r["label"], "ids": json.loads(r["ids"]), "origin": r["origin"]}
            for r in conn.execute("SELECT * FROM change_log ORDER BY t DESC, id DESC LIMIT ?", (LOG_LIMIT,))]
     srow = conn.execute("SELECT value FROM settings WHERE key = 'app'").fetchone()
+    app_settings = json.loads(srow["value"]) if srow else {}
+    if isinstance(app_settings, dict):
+        app_settings.pop("overviewLayout", None)
     return {"version": 1, "nodes": list_nodes(conn), "edges": list_edges(conn), "checks": checks,
             "metricValues": mv, "journal": journal, "discoveries": list_discoveries(conn), "inbox": list_inbox(conn), "reviews": reviews, "log": log,
-            "settings": json.loads(srow["value"]) if srow else {}}
+            "settings": app_settings}
 
 
 def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
@@ -531,7 +534,9 @@ def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
         conn.execute("INSERT OR REPLACE INTO reviews (week, data) VALUES (?, ?)", (w, json.dumps(v, ensure_ascii=False)))
 
     if isinstance(ops.get("settings"), dict):
-        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('app', ?)", (json.dumps(ops["settings"], ensure_ascii=False),))
+        app_settings = dict(ops["settings"])
+        app_settings.pop("overviewLayout", None)
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('app', ?)", (json.dumps(app_settings, ensure_ascii=False),))
 
     for entry in ops.get("log") or []:
         add_log(conn, entry.get("label", ""), entry.get("ids"), entry.get("origin", "user"), entry.get("t")); stats["log"] += 1
