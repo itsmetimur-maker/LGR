@@ -434,6 +434,23 @@ def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
         for actor, sequence in state["vector"].items()
     }
 
+    # A registration ACK seeds the joining device's already-reconciled event
+    # history. Those earlier events are intentionally absent from this log,
+    # so the cache must start that actor at the ACK's own sequence before
+    # replaying its first post-registration event.
+    registration_starts: dict[str, int] = {}
+    for frame in log["frames"][1:]:
+        if frame["meta"].get("kind") != "ack":
+            continue
+        acknowledgement = json.loads(frame["payload"])
+        if not acknowledgement.get("register"):
+            continue
+        registered_actor = str(acknowledgement["device"])
+        acknowledged_vector = acknowledgement.get("vector") or {}
+        registration_starts[registered_actor] = int(
+            acknowledged_vector.get(registered_actor, 0)
+        )
+
     try:
         cached_meta = json.loads(meta_path.read_text(encoding="utf-8"))
         cached_vector = {
@@ -490,6 +507,13 @@ def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
             raise sync.SyncError(
                 f"Не удалось подготовить локальный кэш облачного состояния: {exc}"
             ) from exc
+
+    # Seed only each registering device's own cursor. Copying its entire ACK
+    # vector here could skip remote events authored by other devices.
+    for registered_actor, sequence in registration_starts.items():
+        cached_vector[registered_actor] = max(
+            cached_vector.get(registered_actor, 0), sequence
+        )
 
     try:
         with contextlib.closing(sqlite3.connect(cache_path)) as cache:
