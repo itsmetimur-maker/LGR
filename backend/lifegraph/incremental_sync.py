@@ -466,17 +466,15 @@ def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
             reusable = False
 
     if not reusable:
-        checkpoint_path = work / "remote-cache-checkpoint.db"
-        log_file.checkpoint_to_db(log, checkpoint_path)
-        # Shared rows come from the authenticated checkpoint; only local-only
-        # tables are copied from this device to provide the journal machinery.
-        sync_payload.restore_preserving_local_tables(
-            checkpoint_path, cfg.db_path, cache_path
-        )
         try:
+            # The authenticated checkpoint already contains the schema for
+            # device-local journal tables, but no private rows. Use it directly
+            # as the cache base and install fresh local tracking metadata.
+            log_file.checkpoint_to_db(log, cache_path)
             with contextlib.closing(sqlite3.connect(cache_path)) as cache:
                 cache.execute("PRAGMA foreign_keys=ON")
                 with cache:
+                    sync_journal.ensure_tracking(cache)
                     cache.execute("DELETE FROM sync_events")
                     cache.execute("DELETE FROM sync_applied")
                     cache.execute(
@@ -484,9 +482,11 @@ def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
                         (sync_journal.LAST_EXPORTED_KEY,),
                     )
             cached_vector = dict(checkpoint_vector)
-        except sqlite3.Error as exc:
+        except (OSError, sqlite3.Error, RuntimeError) as exc:
             cache_path.unlink(missing_ok=True)
             meta_path.unlink(missing_ok=True)
+            if isinstance(exc, sync.SyncError):
+                raise
             raise sync.SyncError(
                 f"Не удалось подготовить локальный кэш облачного состояния: {exc}"
             ) from exc
