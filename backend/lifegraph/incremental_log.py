@@ -168,7 +168,8 @@ def read_log(path: Path, password: str) -> dict:
         "path": path, "salt": salt, "cipher": cipher, "frames": frames,
         "stamp": hashlib.sha256(data).hexdigest(),
         "size": len(data) + sum(
-            p.stat().st_size for p in path.parent.glob(path.name + ".seg-*") if p.is_file()
+            len(frame["raw"]) + len(MAGIC) + 16 + FRAME_LENGTH_SIZE
+            for frame in frames[1:]
         ),
     }
 
@@ -240,7 +241,11 @@ def create_log(path: Path, checkpoint: Path, password: str, device: str,
     # are harmless because readers accept only the checkpointId in this header.
     # Remove obsolete segments opportunistically; correctness does not depend on it.
     if replace:
+        active_prefix = path.name + ".seg-" + metadata["id"] + "-"
         for stale in path.parent.glob(path.name + ".seg-*"):
+            # Never remove a segment already published against the new epoch.
+            if active_prefix in stale.name:
+                continue
             try:
                 stale.unlink()
             except OSError:
@@ -300,9 +305,9 @@ def append_frame(path: Path, log: dict, kind: str, payload: bytes, metadata: dic
     actor_key = hashlib.sha256(actor.encode("utf-8")).hexdigest()[:16]
     if kind == "events":
         first_seq, last_seq = int(meta["firstSeq"]), int(meta["lastSeq"])
-        stem = f"{path.name}.seg-e-{actor_key}-{first_seq:020d}-{last_seq:020d}"
+        stem = f"{path.name}.seg-{checkpoint_meta['id']}-e-{actor_key}-{first_seq:020d}-{last_seq:020d}"
     else:
-        stem = f"{path.name}.seg-a-{actor_key}"
+        stem = f"{path.name}.seg-{checkpoint_meta['id']}-a-{actor_key}"
     segment_path = path.with_name(stem + "-" + meta["id"] + ".lgrseg")
     segment = MAGIC + log["salt"] + encoded
     try:
