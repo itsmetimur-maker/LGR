@@ -205,7 +205,8 @@ def checkpoint_bytes(checkpoint: Path, password: str, device: str, actor: str,
                      ack_vectors: dict | None = None,
                      required_device_count: int = 1,
                      cleanup_files: list[dict] | None = None,
-                     retired_devices: list[str] | None = None) -> tuple[bytes, dict]:
+                     retired_devices: list[str] | None = None,
+                     device_last_seen: dict | None = None) -> tuple[bytes, dict]:
     """Encode a filtered checkpoint and preserve device acknowledgement state."""
     if len(password) < 12:
         raise sync.SyncError("Пароль должен содержать не менее 12 символов.")
@@ -234,6 +235,10 @@ def checkpoint_bytes(checkpoint: Path, password: str, device: str, actor: str,
         "actor": actor,
         "devices": devices,
         "retiredDevices": sorted(set(retired_devices or [])),
+        "deviceLastSeen": {
+            str(k): str(v) for k, v in (device_last_seen or {}).items()
+            if isinstance(k, str) and isinstance(v, str)
+        },
         "requiredDeviceCount": required_device_count,
         "vector": vector,
         "ackVectors": ack_vectors,
@@ -256,12 +261,14 @@ def create_log(path: Path, checkpoint: Path, password: str, device: str,
                ack_vectors: dict | None = None, required_device_count: int = 1,
                cleanup_files: list[dict] | None = None,
                retired_devices: list[str] | None = None,
+               device_last_seen: dict | None = None,
                replace: bool = False, expected: str | None = None) -> dict:
     """Create or safely replace the file with a filtered checkpoint."""
     actor = actor or device
     encoded, metadata = checkpoint_bytes(
         checkpoint, password, device, actor, legacy_head, vector, devices,
-        ack_vectors, required_device_count, cleanup_files, retired_devices
+        ack_vectors, required_device_count, cleanup_files, retired_devices,
+        device_last_seen
     )
     if expected is not None and _collection_digest(path) != expected:
         raise sync.SyncError("История синхронизации изменилась перед созданием контрольной копии.")
@@ -469,8 +476,13 @@ def log_state(log: dict) -> dict:
         acks[checkpoint_actor] = dict(vector)
 
     batches = []
+    last_seen = {
+        str(k): str(v) for k, v in (checkpoint.get("deviceLastSeen") or {}).items()
+        if isinstance(k, str) and isinstance(v, str) and k in devices
+    }
     checkpoint_created = checkpoint.get("created")
-    last_seen = {checkpoint_actor: checkpoint_created} if isinstance(checkpoint_created, str) else {}
+    if checkpoint_actor not in last_seen and isinstance(checkpoint_created, str):
+        last_seen[checkpoint_actor] = checkpoint_created
     for frame in frames[1:]:
         meta = frame["meta"]
         seen_actor = meta.get("actor")
@@ -532,10 +544,13 @@ def log_state(log: dict) -> dict:
                 if (not isinstance(retire, str) or not retire or retire == device
                         or retire not in devices or retire in retired_devices):
                     raise sync.SyncError("Некорректная цель отключения устройства.")
-                if len(devices - retired_devices) - 1 < required_device_count:
-                    raise sync.SyncError(
-                        "Отключение нарушит минимальное число обязательных устройств."
-                    )
+                remaining_active = len(devices - retired_devices) - 1
+                if remaining_active < 1:
+                    raise sync.SyncError("Нельзя отключить последнее активное устройство.")
+                # requiredDeviceCount is the minimum active quorum, not a
+                # permanent device count. Explicit retirement may lower it,
+                # but never below one.
+                required_device_count = min(required_device_count, remaining_active)
                 if any(normalized.get(actor, 0) < sequence
                        for actor, sequence in vector.items()):
                     raise sync.SyncError(
@@ -605,6 +620,7 @@ def compact_log(path: Path, log: dict, state: dict, checkpoint: Path,
         ack_vectors={device: dict(state["vector"]) for device in state["devices"]},
         required_device_count=state.get("requiredDeviceCount", 1),
         retired_devices=state.get("retiredDevices", []),
+        device_last_seen=state.get("lastSeen", {}),
         cleanup_files=log["frames"][0]["meta"].get("cleanupFiles"),
         replace=True, expected=log.get("historyStamp", log["stamp"]),
     )
