@@ -364,7 +364,7 @@ with tempfile.TemporaryDirectory() as work:
             if page.locator('#panel [data-act="panelClose"]').count():
                 page.locator('#panel [data-act="panelClose"]').click()
             page.locator('[data-v="settings"].nav-item').click()
-            expect(page.locator(".fin-settings")).to_contain_text("Категории доступны для доходов и расходов")
+            expect(page.locator(".fin-settings")).to_contain_text("Справочники доходов и расходов независимы")
             expect(page.locator(".fin-setting-category:not(.archived)")).to_have_count(19)
             page.locator('[data-fin-setting="add-category"]').click()
             page.locator('#finName').fill("Категория браузерного теста")
