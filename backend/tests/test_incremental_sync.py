@@ -789,8 +789,8 @@ def test_materialize_upgrades_old_checkpoint_schema_before_replaying_migration_e
     actual_hash, actual_schema = incremental_sync._materialize(log, materialized)
     expected_hash, expected_schema = sync_payload.shared_fingerprint(local.db_path)
 
-    assert actual_schema == 18
-    assert expected_schema == 18
+    assert actual_schema == 19
+    assert expected_schema == 19
     assert actual_hash == expected_hash
     with sqlite3.connect(materialized) as conn:
         indexes = {
