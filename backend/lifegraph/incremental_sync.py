@@ -539,7 +539,14 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                 sync_journal.prune_compacted(conn, state["vector"])
 
         compacted = False
-        if log_file.needs_compaction(log, state) and log_file.all_devices_acknowledged(state):
+        # One-time protocol upgrade: once every registered device has acknowledged
+        # the current vector, replace the legacy shared append-only chain with an
+        # immutable checkpoint epoch. Subsequent event/ack writes become independent
+        # per-device segment files and no longer rewrite lifegraph.lgrsync.
+        legacy_shared_chain = (
+            log["frames"][0]["meta"].get("storage") != "device-segments-v1"
+        )
+        if (legacy_shared_chain or log_file.needs_compaction(log, state)) and log_file.all_devices_acknowledged(state):
             compact_source = work / "compact-source.db"
             _materialize(log, compact_source)
             compact_shared = work / "compact-shared.db"
