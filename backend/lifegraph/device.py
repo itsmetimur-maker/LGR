@@ -59,7 +59,8 @@ def _merge(base: dict, over: dict) -> dict:
 def load(cfg: Config) -> dict:
     p = cfg.data_dir / "device.json"
     try:
-        return _merge(DEFAULTS, json.loads(p.read_text(encoding="utf-8")))
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        return _merge(DEFAULTS, raw) if isinstance(raw, dict) else deepcopy(DEFAULTS)
     except (OSError, ValueError):
         return deepcopy(DEFAULTS)
 
@@ -134,7 +135,14 @@ def preserve_legacy_overview_layout(conn, cfg: Config) -> bool:
             raise ValueError(
                 "Не удалось перенести порядок блоков Обзора: файл device.json повреждён."
             ) from exc
-        if isinstance(raw, dict) and isinstance(raw.get("ui"), dict) and "overviewLayout" in raw["ui"]:
+        if not isinstance(raw, dict):
+            raise ValueError(
+                "Не удалось перенести порядок блоков Обзора: корень device.json должен быть объектом."
+            )
+        if (
+            isinstance(raw.get("ui"), dict)
+            and isinstance(raw["ui"].get("overviewLayout"), list)
+        ):
             return False
 
     save(cfg, {"ui": {"overviewLayout": app_settings["overviewLayout"]}})
