@@ -384,7 +384,8 @@ with tempfile.TemporaryDirectory() as work:
             page.once("dialog", lambda dialog: dialog.accept())
             category_row.locator('[data-fin-setting="delete-category"]').click()
             expect(page.locator(".fin-setting-category").filter(has_text="Категория переименована")).to_have_count(0)
-            expect(page.locator(".fin-setting-category:not(.archived)")).to_have_count(19)
+            expect(page.locator('.fin-setting-category[data-kind="expense"]:not(.archived)')).to_have_count(19)
+            expect(page.locator('.fin-setting-category[data-kind="income"]:not(.archived)')).to_have_count(2)
             page.locator('[data-module-toggle="finance"]').uncheck()
             expect(page.locator('#moduleItems [data-v="finance"]')).to_have_count(0)
             remaining_operations = api("modules/finance")["operations"]
