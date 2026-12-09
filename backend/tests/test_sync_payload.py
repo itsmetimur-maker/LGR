@@ -12,6 +12,7 @@ from lifegraph.sync_payload import (
     restore_preserving_local_tables,
     shared_fingerprint,
     shared_snapshot,
+    _upgrade_schema,
 )
 
 
@@ -304,3 +305,32 @@ def test_shared_snapshot_removes_legacy_overview_layout(tmp_path):
         ).fetchone()[0]
     import json
     assert json.loads(app_settings) == {"theme": "dark"}
+
+
+def test_old_checkpoint_migration_preserves_suppress_events_sentinel(tmp_path):
+    cfg = Config(tmp_path / "device")
+    db.migrate(cfg)
+    checkpoint = tmp_path / "checkpoint-v18.db"
+    sync.snapshot(cfg.db_path, checkpoint)
+    with sqlite3.connect(checkpoint) as conn:
+        conn.execute(
+            "UPDATE sync_local_meta SET value='1' WHERE key='suppress_events'"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO settings(key,value) VALUES('app',?)",
+            ('{"theme":"dark","overviewLayout":["quick-action","goals","quick-entry","inbox"]}',),
+        )
+        conn.execute("PRAGMA user_version=18")
+        conn.commit()
+
+    with sqlite3.connect(checkpoint) as conn:
+        _upgrade_schema(conn)
+        suppression = conn.execute(
+            "SELECT value FROM sync_local_meta WHERE key='suppress_events'"
+        ).fetchone()[0]
+        app_settings = json.loads(
+            conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()[0]
+        )
+        assert suppression == "1"
+        assert "overviewLayout" not in app_settings
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 19
