@@ -232,9 +232,12 @@ with tempfile.TemporaryDirectory() as work:
                 "(els)=>els.map(el=>el.dataset.icon).sort()"
             )
             assert actual_icons==expected_icons, actual_icons
-            assert category_picker.locator('.fin-category-menu svg.fin-category-icon').evaluate_all(
-                "els => els.every(el => { const r=el.getBoundingClientRect(); return Math.round(r.width)===20 && Math.round(r.height)===20; })"
-            ), "Finance category icons must render at 20x20 px"
+            icon_dimensions=category_picker.locator('.fin-category-menu svg.fin-category-icon').evaluate_all(
+                "els => els.map(el => { const r=el.getBoundingClientRect(), c=getComputedStyle(el); return {rect:[r.width,r.height],css:[c.width,c.height]}; })"
+            )
+            assert all(round(x["rect"][0])==20 and round(x["rect"][1])==20 for x in icon_dimensions), (
+                "Finance category icons must render at 20x20 px: "+str(icon_dimensions)
+            )
             category_picker.locator('[data-fin-category-option="rule_exp_pitanie"]').click()
             page.locator('#finNote').fill("Финансовая проверка")
             page.locator('#finNode').select_option("goal")
