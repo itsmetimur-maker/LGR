@@ -273,7 +273,7 @@
 
   // Compact 24×12 dashboard grid. The four cards occupy the entire grid:
   // capture 9×4, quick action 5×4, goals 14×8, inbox 10×12.
-  const overviewBlockIds=['quick-entry','quick-action','goals','inbox'];
+  const overviewBlockIds=['quick-action','goals','quick-entry','inbox'];
   const overviewBlockSizes={
     'quick-entry':[9,3],
     'quick-action':[5,3],
@@ -281,8 +281,8 @@
     inbox:[10,12]
   };
   const overviewBlockOrder=()=>{
-    const saved=Array.isArray(D.s.settings.overviewLayout)?D.s.settings.overviewLayout:[];
-    const valid=saved.filter((id,i)=>overviewBlockIds.includes(id)&&saved.indexOf(id)===i);
+    const saved=Store.deviceSettings?.overviewLayout;
+    const valid=Array.isArray(saved)?saved.filter((id,i)=>overviewBlockIds.includes(id)&&saved.indexOf(id)===i):[];
     return [...valid,...overviewBlockIds.filter(id=>!valid.includes(id))];
   };
   function overviewGridPlacement(order){
@@ -414,10 +414,12 @@
       lastSlot='';
       originalOrder=null;
       if(changed){
-        Store.change('Расположение блоков Обзора',state=>{
-          state.settings.overviewLayout=nextOrder;
-        },{kind:'settings'});
-        toast('Расположение блоков сохранено');
+        Store.saveOverviewLayout(nextOrder).then(()=>{
+          toast('Расположение блоков сохранено на этом компьютере');
+        }).catch(error=>{
+          App.renderView();
+          toast('Не удалось сохранить расположение блоков: '+error.message,'bad');
+        });
       }
     });
     container.addEventListener('dragend',()=>{
