@@ -415,7 +415,7 @@ def _remote_cache_paths(cfg, folder: Path) -> tuple[Path, Path]:
 
 
 def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
-                               work: Path) -> Path:
+                               work: Path, *, _retry_rebuild: bool = True) -> Path:
     """Maintain a local materialized view by replaying only events after its vector.
 
     The cache is disposable: a missing, corrupt, or older-epoch cache is rebuilt
@@ -508,7 +508,8 @@ def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
                     if int(pending[0]["seq"]) != current + 1:
                         raise sync.SyncError(
                             "Локальный кэш облачной истории пропустил последовательность "
-                            f"устройства {batch_actor}. Кэш будет пересобран при следующем обмене."
+                            f"устройства {batch_actor}: ожидалось событие {current + 1}, "
+                            f"первое доступное событие — {pending[0]['seq']}."
                         )
                     sync_journal.apply_batch(cache, batch_actor, pending)
                     cached_vector[batch_actor] = int(pending[-1]["seq"])
@@ -533,12 +534,28 @@ def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
             },
         )
     except (sqlite3.Error, ValueError, RuntimeError) as exc:
-        # The cache is disposable. Invalidate it on any replay failure so the
-        # next exchange starts from the authenticated checkpoint, not a stale
-        # partially updated materialized view.
+        # The cache is disposable. Never retain a partially replayed materialized
+        # view: invalidate both files before deciding whether this exchange can
+        # recover automatically.
         cache_path.unlink(missing_ok=True)
         meta_path.unlink(missing_ok=True)
+        if (isinstance(exc, sync.SyncError)
+                and "Локальный кэш облачной истории пропустил последовательность" in str(exc)
+                and _retry_rebuild):
+            # Retry this exchange once from the authenticated checkpoint. This
+            # repairs stale/inconsistent cache metadata without asking the user
+            # to start a second sync manually. A second gap is a real journal
+            # inconsistency and is reported instead of being silently skipped.
+            return _update_remote_state_cache(
+                cfg, folder, log, state, work, _retry_rebuild=False
+            )
         if isinstance(exc, sync.SyncError):
+            if (not _retry_rebuild
+                    and "Локальный кэш облачной истории пропустил последовательность" in str(exc)):
+                raise sync.SyncError(
+                    f"{exc} После полной пересборки кэша пропуск сохранился; "
+                    "облачный журнал требует отдельной проверки. Данные не изменены."
+                ) from exc
             raise
         raise sync.SyncError(
             f"Не удалось применить новые события к локальному кэшу облака: {exc}"
