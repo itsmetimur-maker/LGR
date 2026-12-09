@@ -554,9 +554,13 @@ def log_state(log: dict) -> dict:
     }
 
 
-def append_ack(path: Path, log: dict, device: str, vector: dict, *, register: bool = False) -> dict:
+def append_ack(path: Path, log: dict, device: str, vector: dict, *,
+               register: bool = False, retire: str | None = None) -> dict:
+    payload_data = {"device": device, "vector": vector, "register": register}
+    if retire is not None:
+        payload_data["retire"] = retire
     payload = json.dumps(
-        {"device": device, "vector": vector, "register": register},
+        payload_data,
         ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
     return append_frame(path, log, "ack", payload, {"actor": device, "register": register})
