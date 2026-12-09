@@ -174,7 +174,7 @@ def _without_overview_layout_image(image):
         value = json.loads(image.get("value"))
     except (TypeError, ValueError):
         return image
-    if not isinstance(value, dict) or "overviewLayout" not in value:
+    if not isinstance(value, dict):
         return image
     value.pop("overviewLayout", None)
     # Compact JSON is the canonical stored representation after migration 019.
