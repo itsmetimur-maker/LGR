@@ -165,6 +165,12 @@ def actor_id(conn: sqlite3.Connection) -> str:
     return row[0]
 
 
+def _event_hash(event: dict) -> str:
+    import json
+    encoded = json.dumps(event, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def _without_overview_layout_image(image):
     """Remove the legacy device-local field from one settings.app row image."""
     import json
