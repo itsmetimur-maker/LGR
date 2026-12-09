@@ -4,6 +4,7 @@ on:
     branches:
       - feature/incremental-sync-finance
       - feature/finance-income-categories-final
+      - fix/incremental-checkpoint-schema-migrations
   pull_request:
     branches:
       - feature/finance-json-export-import
