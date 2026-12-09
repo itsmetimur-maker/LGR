@@ -10,6 +10,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import shutil
 import uuid
 import zlib
 from pathlib import Path
@@ -80,7 +81,7 @@ def _read_single_checkpoint(data: bytes, cipher, salt: bytes) -> dict:
         raise sync.SyncError("В файле отсутствует контрольная копия.")
     size = int.from_bytes(data[offset:offset + FRAME_LENGTH_SIZE], "big")
     offset += FRAME_LENGTH_SIZE
-    if not 1 <= size <= MAX_FRAME_BYTES or offset + size != len(data):
+    if not 1 <= size <= MAX_FRAME_BYTES or offset + size > len(data):
         raise sync.SyncError("Некорректный размер контрольной копии.")
     frame = _decode_frame(data[offset:offset + size], cipher, salt)
     if frame["meta"].get("kind") != "checkpoint":
@@ -326,12 +327,32 @@ def append_events(path: Path, log: dict, batch: dict) -> dict:
     if not events:
         return {"appended": False, "size": log["size"]}
     payload = json.dumps(batch, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    first_seq, last_seq = int(events[0]["seq"]), int(events[-1]["seq"])
+    # A retry after a successful file write but before the local receipt update
+    # must resolve to the already-published immutable segment, not duplicate it.
+    if log["frames"][0]["meta"].get("storage") == "device-segments-v1":
+        for frame in log["frames"][1:]:
+            meta = frame["meta"]
+            if (meta.get("kind") == "events" and meta.get("actor") == batch["actor"]
+                    and int(meta.get("firstSeq", -1)) == first_seq
+                    and int(meta.get("lastSeq", -1)) == last_seq):
+                if frame["payload"] != zlib.compress(payload, level=6):
+                    try:
+                        existing = json.loads(frame["payload"])
+                    except (UnicodeDecodeError, ValueError):
+                        existing = None
+                    if existing != batch:
+                        raise sync.SyncError("Диапазон событий уже опубликован с другим содержимым.")
+                return {
+                    "appended": True, "id": meta["id"], "hash": frame["hash"],
+                    "size": log["size"], "metadata": meta, "already_present": True,
+                }
     return {
         "appended": True,
         **append_frame(path, log, "events", payload, {
             "actor": batch["actor"],
-            "firstSeq": int(events[0]["seq"]),
-            "lastSeq": int(events[-1]["seq"]),
+            "firstSeq": first_seq,
+            "lastSeq": last_seq,
             "eventCount": len(events),
         }),
     }
