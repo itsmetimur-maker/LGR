@@ -110,7 +110,10 @@ def read_log(path: Path, password: str) -> dict:
 
     if checkpoint_meta.get("storage") == "device-segments-v1":
         checkpoint_id = checkpoint_meta.get("id")
-        for segment_path in sorted(path.parent.glob(path.name + ".seg-*")):
+        # Filter by epoch in the filename before decrypting: a late Dropbox
+        # delivery from an older checkpoint has a different salt and is obsolete.
+        segment_prefix = path.name + ".seg-" + str(checkpoint_id) + "-"
+        for segment_path in sorted(path.parent.glob(segment_prefix + "*.lgrseg")):
             try:
                 segment_data = segment_path.read_bytes()
                 if (len(segment_data) < len(MAGIC) + 16 + FRAME_LENGTH_SIZE
