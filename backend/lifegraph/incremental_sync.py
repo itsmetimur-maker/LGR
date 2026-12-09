@@ -1135,9 +1135,9 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
     log = log_file.read_log(path, password)
     state = log_file.log_state(log)
     actor, _, _ = _identity(cfg)
-    if len(state["devices"]) < state["requiredDeviceCount"]:
+    if len(state.get("activeDevices", state["devices"])) < state["requiredDeviceCount"]:
         raise sync.SyncError(
-            "Очистка запрещена: не все обязательные компьютеры подключили инкрементальную синхронизацию."
+            "Очистка запрещена: не все обязательные активные компьютеры подключили инкрементальную синхронизацию."
         )
     if actor not in state["devices"]:
         raise sync.SyncError("Очистку может выполнить только зарегистрированный компьютер.")
