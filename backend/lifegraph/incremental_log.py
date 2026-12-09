@@ -336,13 +336,12 @@ def append_events(path: Path, log: dict, batch: dict) -> dict:
             if (meta.get("kind") == "events" and meta.get("actor") == batch["actor"]
                     and int(meta.get("firstSeq", -1)) == first_seq
                     and int(meta.get("lastSeq", -1)) == last_seq):
-                if frame["payload"] != zlib.compress(payload, level=6):
-                    try:
-                        existing = json.loads(frame["payload"])
-                    except (UnicodeDecodeError, ValueError):
-                        existing = None
-                    if existing != batch:
-                        raise sync.SyncError("Диапазон событий уже опубликован с другим содержимым.")
+                try:
+                    existing = json.loads(frame["payload"])
+                except (UnicodeDecodeError, ValueError):
+                    existing = None
+                if existing != batch:
+                    raise sync.SyncError("Диапазон событий уже опубликован с другим содержимым.")
                 return {
                     "appended": True, "id": meta["id"], "hash": frame["hash"],
                     "size": log["size"], "metadata": meta, "already_present": True,
