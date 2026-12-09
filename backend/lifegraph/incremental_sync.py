@@ -59,6 +59,13 @@ def _materialize(log: dict, destination: Path) -> tuple[str, int]:
         with contextlib.closing(sqlite3.connect(destination)) as conn:
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("PRAGMA recursive_triggers=ON")
+            # A checkpoint is a historical database snapshot. Its schema can be
+            # older than the application that is replaying the retained events.
+            # Upgrade only this temporary materialization before applying events.
+            # The checkpoint's suppress_events sentinel is preserved, and its
+            # local tracking triggers were stripped when the checkpoint was made,
+            # so migration data changes cannot manufacture new journal events.
+            sync_payload._upgrade_schema(conn)
             conn.execute("BEGIN")
             state = log_file.log_state(log)
             for batch in state["batches"]:
