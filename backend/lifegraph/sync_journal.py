@@ -165,10 +165,31 @@ def actor_id(conn: sqlite3.Connection) -> str:
     return row[0]
 
 
-def _event_hash(event: dict) -> str:
+def _without_overview_layout_image(image):
+    """Remove the legacy device-local field from one settings.app row image."""
     import json
-    encoded = json.dumps(event, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
+    if not isinstance(image, dict) or image.get("key") != "app":
+        return image
+    try:
+        value = json.loads(image.get("value"))
+    except (TypeError, ValueError):
+        return image
+    if not isinstance(value, dict) or "overviewLayout" not in value:
+        return image
+    value.pop("overviewLayout", None)
+    # Compact JSON is the canonical stored representation after migration 019.
+    return {**image, "value": json.dumps(value, ensure_ascii=False, separators=(",", ":"))}
+
+
+def _without_overview_layout_event(event):
+    """Normalize legacy app-settings events without changing their sequence IDs."""
+    normalized = dict(event)
+    if normalized.get("table") == "settings" and normalized.get("key") == {"key": "app"}:
+        normalized["before"] = _without_overview_layout_image(normalized.get("before"))
+        normalized["after"] = _without_overview_layout_image(normalized.get("after"))
+    normalized.pop("hash", None)
+    normalized["hash"] = _event_hash(normalized)
+    return normalized
 
 
 def pending_batch(conn: sqlite3.Connection) -> dict:
@@ -183,7 +204,9 @@ def pending_batch(conn: sqlite3.Connection) -> dict:
         "FROM sync_events WHERE seq>? ORDER BY seq", (last,)
     )
     events = []
+    last_seq = last
     for row in rows:
+        last_seq = row[0]
         event = {
             "seq": row[0],
             "table": row[1],
@@ -192,9 +215,9 @@ def pending_batch(conn: sqlite3.Connection) -> dict:
             "after": json.loads(row[4]) if row[4] is not None else None,
             "created": row[5],
         }
-        event["hash"] = _event_hash(event)
-        events.append(event)
-    return {"actor": actor, "from": last + 1, "to": events[-1]["seq"] if events else last, "events": events}
+        events.append(_without_overview_layout_event(event))
+    # Advance across every journal sequence, including normalized no-op layout events.
+    return {"actor": actor, "from": last + 1, "to": last_seq, "events": events}
 
 
 def mark_published(conn: sqlite3.Connection, batch: dict) -> None:
@@ -242,25 +265,35 @@ def apply_batch(conn: sqlite3.Connection, actor: str, events: list[dict]) -> int
     conn.execute(
         "UPDATE sync_local_meta SET value='1' WHERE key=?", (SUPPRESS_KEY,)
     )
+    prepared_events = []
+    raw_digests = {}
+    for raw_event in events:
+        raw_digest = _event_hash({k: v for k, v in raw_event.items() if k != "hash"})
+        if raw_event.get("hash") and raw_event["hash"] != raw_digest:
+            raise ValueError("Cloud event hash does not match its contents.")
+        normalized = _without_overview_layout_event(raw_event)
+        seq = int(normalized["seq"])
+        raw_digests[seq] = raw_digest
+        prepared_events.append(normalized)
+
     applied = 0
     skip_paired_event = False
     try:
-        for event_index, event in enumerate(events):
+        for event_index, event in enumerate(prepared_events):
             if skip_paired_event:
                 skip_paired_event = False
                 continue
             seq = int(event["seq"])
             if seq < 1:
                 raise ValueError("Invalid event sequence.")
-            expected_digest = _event_hash({k: v for k, v in event.items() if k != "hash"})
-            if event.get("hash") and event["hash"] != expected_digest:
+            digest = _event_hash({k: v for k, v in event.items() if k != "hash"})
+            if event.get("hash") and event["hash"] != digest:
                 raise ValueError("Cloud event hash does not match its contents.")
-            digest = expected_digest
             prior = conn.execute(
                 "SELECT event_hash FROM sync_applied WHERE actor=? AND seq=?", (actor, seq)
             ).fetchone()
             if prior:
-                if prior[0] != digest:
+                if prior[0] not in {raw_digests.get(seq), digest}:
                     raise RuntimeError("A cloud event ID was reused with different contents.")
                 continue
 
