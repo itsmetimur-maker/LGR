@@ -6,7 +6,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from starlette.testclient import TestClient
+
 from lifegraph import db, device
+from lifegraph.app import create_app
 from lifegraph.config import Config
 
 
@@ -64,3 +67,39 @@ def test_device_ui_save_normalizes_unknown_and_duplicate_block_ids(tmp_path):
     assert saved["overviewLayout"] == [
         "inbox", "quick-entry", "quick-action", "goals"
     ]
+
+
+def test_device_ui_api_does_not_write_overview_layout_to_model_state(tmp_path):
+    cfg = Config(tmp_path / "data")
+    static_dir = tmp_path / "frontend"
+    static_dir.mkdir()
+    app = create_app(cfg, static_dir=static_dir)
+
+    with TestClient(app) as client:
+        initial = client.get("/api/device/ui")
+        assert initial.status_code == 200
+        assert initial.json()["overviewLayout"] == [
+            "quick-action", "goals", "quick-entry", "inbox"
+        ]
+
+        selected = ["inbox", "quick-action", "goals", "quick-entry"]
+        saved = client.put("/api/device/ui", json={"overviewLayout": selected})
+        assert saved.status_code == 200
+        assert saved.json()["overviewLayout"] == selected
+        assert client.get("/api/device/ui").json()["overviewLayout"] == selected
+
+        # Even if an old browser sends the former model property, the API
+        # deliberately drops it instead of writing it into settings.app.
+        client.post("/api/sync", json={
+            "settings": {
+                "theme": "dark",
+                "overviewLayout": ["quick-entry", "goals", "inbox", "quick-action"],
+            }
+        })
+        state = client.get("/api/state").json()
+        assert "overviewLayout" not in state["settings"]
+
+    with db.reader(cfg) as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()
+        assert row is None or "overviewLayout" not in json.loads(row[0])
+    assert device.ui_load(cfg)["overviewLayout"] == selected
