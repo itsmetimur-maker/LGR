@@ -204,7 +204,8 @@ def checkpoint_bytes(checkpoint: Path, password: str, device: str, actor: str,
                      devices: list[str] | None = None,
                      ack_vectors: dict | None = None,
                      required_device_count: int = 1,
-                     cleanup_files: list[dict] | None = None) -> tuple[bytes, dict]:
+                     cleanup_files: list[dict] | None = None,
+                     retired_devices: list[str] | None = None) -> tuple[bytes, dict]:
     """Encode a filtered checkpoint and preserve device acknowledgement state."""
     if len(password) < 12:
         raise sync.SyncError("Пароль должен содержать не менее 12 символов.")
@@ -232,6 +233,7 @@ def checkpoint_bytes(checkpoint: Path, password: str, device: str, actor: str,
         "device": device,
         "actor": actor,
         "devices": devices,
+        "retiredDevices": sorted(set(retired_devices or [])),
         "requiredDeviceCount": required_device_count,
         "vector": vector,
         "ackVectors": ack_vectors,
@@ -253,12 +255,13 @@ def create_log(path: Path, checkpoint: Path, password: str, device: str,
                vector: dict | None = None, devices: list[str] | None = None,
                ack_vectors: dict | None = None, required_device_count: int = 1,
                cleanup_files: list[dict] | None = None,
+               retired_devices: list[str] | None = None,
                replace: bool = False, expected: str | None = None) -> dict:
     """Create or safely replace the file with a filtered checkpoint."""
     actor = actor or device
     encoded, metadata = checkpoint_bytes(
         checkpoint, password, device, actor, legacy_head, vector, devices,
-        ack_vectors, required_device_count, cleanup_files
+        ack_vectors, required_device_count, cleanup_files, retired_devices
     )
     if expected is not None and _collection_digest(path) != expected:
         raise sync.SyncError("История синхронизации изменилась перед созданием контрольной копии.")
@@ -430,6 +433,7 @@ def log_state(log: dict) -> dict:
     frames = log["frames"]
     checkpoint = frames[0]["meta"]
     devices = set(checkpoint.get("devices") or [checkpoint.get("actor", checkpoint.get("device"))])
+    retired_devices = set(checkpoint.get("retiredDevices") or [])
     required_device_count = checkpoint.get("requiredDeviceCount", 1)
     if type(required_device_count) is not int or required_device_count < 1:
         raise sync.SyncError("Некорректное число обязательных устройств в checkpoint.")
@@ -440,6 +444,10 @@ def log_state(log: dict) -> dict:
     }
     if not devices or any(not isinstance(x, str) or not x for x in devices):
         raise sync.SyncError("В контрольной копии нет корректного списка устройств.")
+    if (any(not isinstance(x, str) or not x for x in retired_devices)
+            or not retired_devices.issubset(devices)
+            or len(devices - retired_devices) < required_device_count):
+        raise sync.SyncError("Некорректный реестр отключённых устройств или нарушен минимальный состав.")
     cleanup_files = checkpoint.get("cleanupFiles")
     if cleanup_files is not None and not isinstance(cleanup_files, list):
         raise sync.SyncError("Повреждён манифест очистки старых снимков.")
@@ -492,7 +500,7 @@ def log_state(log: dict) -> dict:
                 if device in devices:
                     raise sync.SyncError("Устройство уже зарегистрировано в журнале.")
                 devices.add(device)
-            if device not in devices:
+            if device not in devices or device in retired_devices:
                 raise sync.SyncError("Подтверждение получено от незарегистрированного устройства.")
             normalized = {str(k): int(v) for k, v in ack_vector.items()}
             previous = acks.get(device, {})
@@ -504,12 +512,29 @@ def log_state(log: dict) -> dict:
                 if sequence > vector.get(actor, 0) and not (registering and actor == device):
                     raise sync.SyncError("Устройство подтвердило данные, которых ещё нет в облачном журнале.")
             acks[device] = normalized
+            retire = ack.get("retire")
+            if retire is not None:
+                if (not isinstance(retire, str) or not retire or retire == device
+                        or retire not in devices or retire in retired_devices):
+                    raise sync.SyncError("Некорректная цель отключения устройства.")
+                if len(devices - retired_devices) - 1 < required_device_count:
+                    raise sync.SyncError(
+                        "Отключение нарушит минимальное число обязательных устройств."
+                    )
+                if any(normalized.get(actor, 0) < sequence
+                       for actor, sequence in vector.items()):
+                    raise sync.SyncError(
+                        "Отключать устройства может только компьютер, подтвердивший всю текущую историю."
+                    )
+                retired_devices.add(retire)
             if registering:
                 # The registering device was verified against the complete state
                 # represented by this checkpoint + event stream.
                 vector[device] = max(vector.get(device, 0), normalized.get(device, 0))
     return {
-        "devices": sorted(devices), "requiredDeviceCount": required_device_count,
+        "devices": sorted(devices), "retiredDevices": sorted(retired_devices),
+        "activeDevices": sorted(devices - retired_devices),
+        "requiredDeviceCount": required_device_count,
         "vector": vector, "acks": acks, "batches": batches,
     }
 
@@ -540,7 +565,7 @@ def needs_compaction(log: dict, state: dict, *, max_bytes: int = 16 * 1024 * 102
 def all_devices_acknowledged(state: dict) -> bool:
     if len(state["devices"]) < state.get("requiredDeviceCount", 1):
         return False
-    for device in state["devices"]:
+    for device in state.get("activeDevices", state["devices"]):
         ack = state["acks"].get(device, {})
         for actor, sequence in state["vector"].items():
             if ack.get(actor, 0) < sequence:
@@ -559,6 +584,7 @@ def compact_log(path: Path, log: dict, state: dict, checkpoint: Path,
         actor=actor, vector=state["vector"], devices=state["devices"],
         ack_vectors={device: dict(state["vector"]) for device in state["devices"]},
         required_device_count=state.get("requiredDeviceCount", 1),
+        retired_devices=state.get("retiredDevices", []),
         cleanup_files=log["frames"][0]["meta"].get("cleanupFiles"),
         replace=True, expected=log.get("historyStamp", log["stamp"]),
     )
