@@ -389,9 +389,8 @@ def mutate(conn, kind, payload):
             c=reference(conn,TABLES[1],payload.get("category_id"),previous.get("category_id"))
             category=c["id"]
         else:
-            # Income does not need a category. Existing categorized income
-            # remains editable for backward compatibility, but new UI entries
-            # deliberately store category_id=NULL.
+            # Income does not require a category. If the user selects one,
+            # validate and preserve it; otherwise category_id remains NULL.
             category_id=payload.get("category_id")
             if category_id:
                 category=reference(conn,TABLES[1],category_id,previous.get("category_id"))["id"]
