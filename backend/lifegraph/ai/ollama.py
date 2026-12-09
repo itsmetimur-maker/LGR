@@ -138,7 +138,7 @@ class Ollama:
             except ValueError:
                 pass
             raise OllamaError(f"Ollama ответила ошибкой {e.code}: {detail}") from None
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, ValueError, http.client.HTTPException) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, ValueError, AttributeError, http.client.HTTPException) as e:
             if self._cancel_event.is_set():
                 raise OllamaCancelled("Запрос отменён пользователем") from None
             raise OllamaError(f"Нет связи с Ollama ({self.url}): {getattr(e, 'reason', e)}") from None
