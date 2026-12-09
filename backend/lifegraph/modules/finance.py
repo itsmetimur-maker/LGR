@@ -352,11 +352,12 @@ def mutate(conn, kind, payload):
             error("Укажите тип категории: доход или расход")
         if old and category_kind != old["kind"]:
             error("Тип существующей категории нельзя изменить. Создайте категорию нужного типа.")
-        duplicate = conn.execute(
-            "SELECT 1 FROM finance_categories WHERE id<>? AND kind=? "
-            "AND trim(name)=? COLLATE NOCASE LIMIT 1",
-            (key, category_kind, name),
-        ).fetchone()
+        duplicate = any(
+            item["id"] != key
+            and item["kind"] == category_kind
+            and item["name"].strip().casefold() == name.casefold()
+            for item in conn.execute("SELECT id,name,kind FROM finance_categories")
+        )
         if duplicate:
             error("Категория с таким названием уже существует в этом списке")
         fields = {"name":name, "kind":category_kind,"archived":flag(payload.get("archived",0))}
