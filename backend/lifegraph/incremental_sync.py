@@ -546,6 +546,80 @@ def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
     return cache_path
 
 
+
+def device_status(folder: Path, password: str) -> list[dict]:
+    """Return registered devices, activity timestamps, and acknowledgement lag."""
+    log = log_file.read_log(folder / single_sync.NAME, password)
+    state = log_file.log_state(log)
+    result = []
+    retired = set(state.get("retiredDevices", []))
+    for actor in state["devices"]:
+        ack = state["acks"].get(actor, {})
+        lag = {
+            key: max(0, int(sequence) - int(ack.get(key, 0)))
+            for key, sequence in state["vector"].items()
+            if int(ack.get(key, 0)) < int(sequence)
+        }
+        result.append({
+            "id": actor,
+            "status": "retired" if actor in retired else "active",
+            "lastSeen": state.get("lastSeen", {}).get(actor),
+            "pending": lag,
+            "upToDate": not lag,
+            "requiredDeviceCount": state["requiredDeviceCount"],
+        })
+    return result
+
+
+def retire_device(cfg, folder: Path, password: str, device_name: str,
+                  target_actor: str) -> str:
+    """Retire a stale device only after this device has synchronized current state."""
+    if not isinstance(target_actor, str) or not target_actor.strip():
+        raise sync.SyncError("Не указан идентификатор отключаемого устройства.")
+    target_actor = target_actor.strip()
+    if not folder.is_dir():
+        raise sync.SyncError("Общая папка Dropbox недоступна.")
+
+    # Synchronize first: the administrator must actually possess the complete
+    # current shared state before issuing a retirement acknowledgement.
+    exchange(cfg, folder, password, device_name)
+    path = folder / single_sync.NAME
+    log = log_file.read_log(path, password)
+    state = log_file.log_state(log)
+    actor, _, _ = _identity(cfg)
+    active = set(state.get("activeDevices", state["devices"]))
+    if actor not in active:
+        raise sync.SyncError("Отключённое устройство не может управлять реестром.")
+    if target_actor == actor:
+        raise sync.SyncError("Нельзя отключить устройство, с которого выполняется операция.")
+    if target_actor not in active:
+        raise sync.SyncError("Устройство не найдено среди активных или уже отключено.")
+    if len(active) - 1 < state["requiredDeviceCount"]:
+        raise sync.SyncError(
+            "Отключение запрещено: число активных устройств станет меньше обязательного минимума "
+            f"({state['requiredDeviceCount']}). Сначала зарегистрируйте заменяющее устройство."
+        )
+    own_ack = state["acks"].get(actor, {})
+    if any(own_ack.get(key, 0) < value for key, value in state["vector"].items()):
+        raise sync.SyncError(
+            "Текущий компьютер ещё не подтвердил всю облачную историю. Отключение запрещено."
+        )
+
+    receipt = log_file.append_ack(
+        path, log, actor, dict(state["vector"]), register=False, retire=target_actor
+    )
+    _reject_conflict_copies(folder)
+    updated = log_file.read_log(path, password)
+    _verify_appended_frame(updated, receipt, "ack")
+    updated_state = log_file.log_state(updated)
+    if target_actor not in updated_state.get("retiredDevices", []):
+        raise sync.SyncError("Отключение устройства не подтверждено журналом.")
+    return (
+        f"Устройство {target_actor} отключено. Оно больше не блокирует подтверждение "
+        "изменений и компактизацию. Его история сохранена в журнале."
+    )
+
+
 def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
              adopt=False, publish_only=False) -> str:
     """Exchange row deltas using a cached remote view and immutable cloud segments."""
@@ -571,6 +645,11 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
     log = log_file.read_log(path, password)
     state = log_file.log_state(log)
     actor, local_cursor, last_exported = _identity(cfg)
+    if actor in state.get("retiredDevices", []):
+        raise sync.SyncError(
+            "Это устройство отключено в общем реестре. Его публикация изменений запрещена; "
+            "для повторного подключения требуется новая регистрация устройства."
+        )
 
     with tempfile.TemporaryDirectory(prefix="lgr-incremental-", dir=cfg.data_dir) as tmp:
         work = Path(tmp)
@@ -1017,6 +1096,7 @@ def _replace_with_cleanup_checkpoint(path: Path, checkpoint: Path, log: dict,
         ack_vectors={item: dict(state["vector"]) for item in state["devices"]},
         required_device_count=state["requiredDeviceCount"],
         cleanup_files=manifest,
+        retired_devices=state.get("retiredDevices", []),
         replace=True,
         expected=log.get("historyStamp", log["stamp"]),
     )
