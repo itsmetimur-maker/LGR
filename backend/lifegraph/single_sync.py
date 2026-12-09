@@ -377,8 +377,22 @@ def merge_app_settings_value(base, local, incoming):
             break
         decoded.append(parsed)
     if all_objects:
+        # The Overview block arrangement belongs to this device's screen and
+        # should survive a merge unchanged. All other app settings retain the
+        # normal recursive three-way merge semantics.
+        local_has_layout = (
+            isinstance(decoded[1], dict) and "overviewLayout" in decoded[1]
+        )
+        local_layout = decoded[1].get("overviewLayout") if local_has_layout else None
         value = _merge_json_value(*decoded, "settings.app")
-        return MISSING if value is MISSING else json.dumps(value, ensure_ascii=False)
+        if value is MISSING:
+            return MISSING
+        if isinstance(value, dict):
+            if local_has_layout:
+                value["overviewLayout"] = local_layout
+            else:
+                value.pop("overviewLayout", None)
+        return json.dumps(value, ensure_ascii=False)
     return _merge_atomic_value(base, local, incoming, "settings.app")
 
 
