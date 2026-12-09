@@ -188,13 +188,27 @@ def _without_overview_layout_image(image):
 
 
 def _without_overview_layout_event(event):
-    """Normalize legacy app-settings events without changing their sequence IDs."""
+    """Normalize only legacy layout-bearing events; preserve other event hashes."""
     normalized = dict(event)
     if normalized.get("table") == "settings" and normalized.get("key") == {"key": "app"}:
-        normalized["before"] = _without_overview_layout_image(normalized.get("before"))
-        normalized["after"] = _without_overview_layout_image(normalized.get("after"))
-    normalized.pop("hash", None)
-    normalized["hash"] = _event_hash(normalized)
+        images = (normalized.get("before"), normalized.get("after"))
+        contains_legacy_layout = False
+        for image in images:
+            if not isinstance(image, dict) or image.get("key") != "app":
+                continue
+            try:
+                value = json.loads(image.get("value"))
+            except (TypeError, ValueError):
+                continue
+            if isinstance(value, dict) and "overviewLayout" in value:
+                contains_legacy_layout = True
+                break
+        if contains_legacy_layout:
+            normalized["before"] = _without_overview_layout_image(normalized.get("before"))
+            normalized["after"] = _without_overview_layout_image(normalized.get("after"))
+            normalized.pop("hash", None)
+            normalized["hash"] = _event_hash(normalized)
+            return normalized
     return normalized
 
 
