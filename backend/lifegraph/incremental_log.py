@@ -433,7 +433,10 @@ def log_state(log: dict) -> dict:
     frames = log["frames"]
     checkpoint = frames[0]["meta"]
     devices = set(checkpoint.get("devices") or [checkpoint.get("actor", checkpoint.get("device"))])
-    retired_devices = set(checkpoint.get("retiredDevices") or [])
+    retired_raw = checkpoint.get("retiredDevices") or []
+    if not isinstance(retired_raw, list) or any(not isinstance(x, str) or not x for x in retired_raw):
+        raise sync.SyncError("Некорректный список отключённых устройств в checkpoint.")
+    retired_devices = set(retired_raw)
     required_device_count = checkpoint.get("requiredDeviceCount", 1)
     if type(required_device_count) is not int or required_device_count < 1:
         raise sync.SyncError("Некорректное число обязательных устройств в checkpoint.")
@@ -466,8 +469,15 @@ def log_state(log: dict) -> dict:
         acks[checkpoint_actor] = dict(vector)
 
     batches = []
+    last_seen = {}
     for frame in frames[1:]:
         meta = frame["meta"]
+        seen_actor = meta.get("actor")
+        if isinstance(seen_actor, str) and seen_actor:
+            previous_seen = last_seen.get(seen_actor)
+            created = meta.get("created")
+            if isinstance(created, str) and (previous_seen is None or created > previous_seen):
+                last_seen[seen_actor] = created
         if meta["kind"] == "events":
             batch = json.loads(frame["payload"])
             actor = batch.get("actor")
@@ -512,6 +522,10 @@ def log_state(log: dict) -> dict:
                 if sequence > vector.get(actor, 0) and not (registering and actor == device):
                     raise sync.SyncError("Устройство подтвердило данные, которых ещё нет в облачном журнале.")
             acks[device] = normalized
+            if isinstance(meta.get("created"), str):
+                previous_seen = last_seen.get(device)
+                if previous_seen is None or meta["created"] > previous_seen:
+                    last_seen[device] = meta["created"]
             retire = ack.get("retire")
             if retire is not None:
                 if (not isinstance(retire, str) or not retire or retire == device
@@ -536,6 +550,7 @@ def log_state(log: dict) -> dict:
         "activeDevices": sorted(devices - retired_devices),
         "requiredDeviceCount": required_device_count,
         "vector": vector, "acks": acks, "batches": batches,
+        "lastSeen": last_seen,
     }
 
 
