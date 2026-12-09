@@ -732,7 +732,7 @@ def test_materialize_upgrades_old_checkpoint_schema_before_replaying_migration_e
                 break
             sql = migration.read_text(encoding="utf-8")
             conn.executescript(
-                f"BEGIN;\\n{sql}\\nPRAGMA user_version = {number};\\nCOMMIT;"
+                f"BEGIN;\n{sql}\nPRAGMA user_version = {number};\nCOMMIT;"
             )
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
         assert conn.execute(
