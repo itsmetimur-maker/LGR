@@ -143,7 +143,7 @@ const Finance = (() => {
         const active=categories.filter(x=>!x.archived).length;
         const rows=categories.map(x=>{
           const used=Number(x.usage_count||0),budgets=Number(x.budget_count||0),refs=used+budgets;
-          return '<div class="fin-setting-category'+(x.archived?' archived':'')+'"><div class="fin-setting-category-info"><span class="fin-category-setting-name">'+LGRIcons.glyph(this.categoryIcon(x),'fin-category-icon')+'<b>'+esc(I18n.categoryLabel(x.name))+'</b></span>'+(x.archived?'<span class="muted small">Архив</span>':'')+
+          return '<div class="fin-setting-category'+(x.archived?' archived':'')+'" data-kind="'+x.kind+'"><div class="fin-setting-category-info"><span class="fin-category-setting-name">'+LGRIcons.glyph(this.categoryIcon(x),'fin-category-icon')+'<b>'+esc(I18n.categoryLabel(x.name))+'</b></span>'+(x.archived?'<span class="muted small">Архив</span>':'')+
             '<span class="muted small">'+(used?'Операций: '+used:'Операции: нет')+(budgets?' · Бюджетов: '+budgets:'')+'</span></div>'+
             '<div class="row wrap"><button class="btn sm" data-fin-setting="edit-category" data-id="'+esc(x.id)+'">Изменить</button>'+
             (!refs?'<button class="btn sm danger" data-fin-setting="delete-category" data-id="'+esc(x.id)+'">Удалить</button>':'')+'</div></div>';
