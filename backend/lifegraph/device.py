@@ -67,6 +67,10 @@ def load(cfg: Config) -> dict:
 def save(cfg: Config, data: dict) -> dict:
     cfg.ensure()
     merged = _merge(load(cfg), data)
+    if not isinstance(merged.get("ai"), dict):
+        merged["ai"] = deepcopy(DEFAULTS["ai"])
+    if not isinstance(merged.get("ui"), dict):
+        merged["ui"] = deepcopy(DEFAULTS["ui"])
     a = merged["ai"]
     if a["mode"] not in ("auto", "on", "off"):
         raise ValueError("Режим ИИ: auto, on или off")
