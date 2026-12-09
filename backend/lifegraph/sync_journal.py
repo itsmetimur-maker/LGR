@@ -256,15 +256,6 @@ def apply_batch(conn: sqlite3.Connection, actor: str, events: list[dict]) -> int
     # A row event batch can temporarily change parent/child rows in any
     # order; validate foreign keys once the caller's transaction commits.
     conn.execute("PRAGMA defer_foreign_keys=ON")
-    previous_suppression = conn.execute(
-        "SELECT value FROM sync_local_meta WHERE key=?", (SUPPRESS_KEY,)
-    ).fetchone()
-    if previous_suppression is None:
-        ensure_tracking(conn)
-        previous_suppression = ("0",)
-    conn.execute(
-        "UPDATE sync_local_meta SET value='1' WHERE key=?", (SUPPRESS_KEY,)
-    )
     prepared_events = []
     raw_digests = {}
     for raw_event in events:
@@ -276,6 +267,15 @@ def apply_batch(conn: sqlite3.Connection, actor: str, events: list[dict]) -> int
         raw_digests[seq] = raw_digest
         prepared_events.append(normalized)
 
+    previous_suppression = conn.execute(
+        "SELECT value FROM sync_local_meta WHERE key=?", (SUPPRESS_KEY,)
+    ).fetchone()
+    if previous_suppression is None:
+        ensure_tracking(conn)
+        previous_suppression = ("0",)
+    conn.execute(
+        "UPDATE sync_local_meta SET value='1' WHERE key=?", (SUPPRESS_KEY,)
+    )
     applied = 0
     skip_paired_event = False
     try:
