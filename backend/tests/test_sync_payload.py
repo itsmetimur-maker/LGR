@@ -278,3 +278,29 @@ def test_database_equal_ignores_row_insertion_order(tmp_path):
             "UPDATE journal SET text='Actually changed' WHERE date='2026-12-01'"
         )
     assert not database_equal(first, second)
+
+
+def test_shared_snapshot_removes_legacy_overview_layout(tmp_path):
+    cfg = Config(tmp_path / "device")
+    db.migrate(cfg)
+    with db.session(cfg) as conn:
+        conn.execute(
+            "UPDATE sync_local_meta SET value='1' WHERE key='suppress_events'"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO settings(key,value) VALUES('app',?)",
+            ('{"theme":"dark","overviewLayout":["inbox","goals","quick-action","quick-entry"]}',),
+        )
+        conn.execute(
+            "UPDATE sync_local_meta SET value='0' WHERE key='suppress_events'"
+        )
+
+    payload = tmp_path / "shared.db"
+    shared_snapshot(cfg.db_path, payload)
+
+    with sqlite3.connect(payload) as conn:
+        app_settings = conn.execute(
+            "SELECT value FROM settings WHERE key='app'"
+        ).fetchone()[0]
+    import json
+    assert json.loads(app_settings) == {"theme": "dark"}
