@@ -594,11 +594,6 @@ def retire_device(cfg, folder: Path, password: str, device_name: str,
         raise sync.SyncError("Нельзя отключить устройство, с которого выполняется операция.")
     if target_actor not in active:
         raise sync.SyncError("Устройство не найдено среди активных или уже отключено.")
-    if len(active) - 1 < state["requiredDeviceCount"]:
-        raise sync.SyncError(
-            "Отключение запрещено: число активных устройств станет меньше обязательного минимума "
-            f"({state['requiredDeviceCount']}). Сначала зарегистрируйте заменяющее устройство."
-        )
     own_ack = state["acks"].get(actor, {})
     if any(own_ack.get(key, 0) < value for key, value in state["vector"].items()):
         raise sync.SyncError(
