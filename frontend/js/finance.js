@@ -305,7 +305,6 @@ const Finance = (() => {
       // Category pickers work in both the finance page and the operation dialog.
       root.onclick=e=>{
         if(App.view!=='finance')return;
-        if(this.categoryPickerClick(e))return;
         const el=e.target.closest('[data-fin]');
         if(!el)return;
         this.handle(el.dataset);
@@ -336,7 +335,7 @@ const Finance = (() => {
     modal(title,body,save,remove=null){
       UI.open('<h3 data-lg-icon="finance">'+esc(title)+'</h3>'+body+'<div id="finError" class="small fin-negative" role="alert"></div><div class="actions">'+(remove?'<button class="btn danger" id="finDelete">Удалить</button><span style="flex:1"></span>':'')+'<button class="btn" data-close>Отмена</button><button class="btn primary" id="finSave">Сохранить</button></div>');
       const dlg=$('#modal .dlg');
-      if(dlg){dlg.addEventListener('click',e=>{if(this.categoryPickerClick(e))e.stopPropagation();},true);dlg.addEventListener('keydown',e=>this.categoryPickerKeydown(e),true);}
+      if(dlg)dlg.addEventListener('keydown',e=>this.categoryPickerKeydown(e),true);
       const button=$('#finSave'),err=$('#finError');button.onclick=()=>{try{save(button,err);}catch(e){err.textContent=e.message;}};if(remove)$('#finDelete').onclick=()=>remove(button,err);
     },
     editBalance(item){
