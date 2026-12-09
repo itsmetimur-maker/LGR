@@ -140,11 +140,15 @@ def state(conn):
     categories = [dict(r) for r in conn.execute("SELECT * FROM finance_categories ORDER BY name COLLATE NOCASE,id")]
     for category in categories:
         category["usage_count"] = conn.execute(
-            "SELECT COUNT(*) FROM finance_operations WHERE category_id=?", (category["id"],)
+            "SELECT COUNT(*) FROM finance_operations WHERE category_id=? AND kind=?",
+            (category["id"], category["kind"]),
         ).fetchone()[0]
-        category["budget_count"] = conn.execute(
-            "SELECT COUNT(*) FROM finance_budgets WHERE category_id=?", (category["id"],)
-        ).fetchone()[0]
+        category["budget_count"] = (
+            conn.execute(
+                "SELECT COUNT(*) FROM finance_budgets WHERE category_id=?", (category["id"],)
+            ).fetchone()[0]
+            if category["kind"] == "expense" else 0
+        )
     operations = [dict(r) for r in conn.execute("SELECT * FROM finance_operations")]
     imports = [{**dict(r), "raw":json.loads(r["raw"])}
                for r in conn.execute("SELECT * FROM finance_import_rows ORDER BY source,row_number")]
@@ -343,16 +347,19 @@ def mutate(conn, kind, payload):
                   "opening_verified":flag(payload.get("opening_verified", old["opening_verified"] if old else 1))}
     elif kind == "categories":
         name = text(payload.get("name"),120,True)
-        duplicate = any(
-            item["id"] != key and item["name"].strip().casefold() == name.casefold()
-            for item in conn.execute("SELECT id,name FROM finance_categories")
-        )
+        category_kind = payload.get("kind", old["kind"] if old else "expense")
+        if category_kind not in ("income", "expense"):
+            error("Укажите тип категории: доход или расход")
+        if old and category_kind != old["kind"]:
+            error("Тип существующей категории нельзя изменить. Создайте категорию нужного типа.")
+        duplicate = conn.execute(
+            "SELECT 1 FROM finance_categories WHERE id<>? AND kind=? "
+            "AND trim(name)=? COLLATE NOCASE LIMIT 1",
+            (key, category_kind, name),
+        ).fetchone()
         if duplicate:
-            error("Категория с таким названием уже существует")
-        # 'kind' remains only as a legacy storage field. A category is shared
-        # by income, expense and budget entries and is displayed only once.
-        legacy_kind = old["kind"] if old else "expense"
-        fields = {"name":name, "kind":legacy_kind,"archived":flag(payload.get("archived",0))}
+            error("Категория с таким названием уже существует в этом списке")
+        fields = {"name":name, "kind":category_kind,"archived":flag(payload.get("archived",0))}
     elif kind == "budgets":
         period = payload.get("period")
         try:
@@ -362,6 +369,8 @@ def mutate(conn, kind, payload):
         except ValueError:
             error("Укажите корректный месяц бюджета")
         category = reference(conn, TABLES[1], payload.get("category_id"), old.get("category_id") if old else None)
+        if category["kind"] != "expense":
+            error("Бюджет можно назначить только категории расходов")
         planned = payload.get("amount")
         if type(planned) is not int or not 1 <= planned <= LIMIT:
             error("Сумма бюджета должна быть положительной")
@@ -387,13 +396,18 @@ def mutate(conn, kind, payload):
             if not payload.get("category_id"):
                 error("Для расхода выберите категорию")
             c=reference(conn,TABLES[1],payload.get("category_id"),previous.get("category_id"))
+            if c["kind"] != "expense":
+                error("Для расхода выберите категорию расходов")
             category=c["id"]
         else:
-            # Income does not require a category. If the user selects one,
-            # validate and preserve it; otherwise category_id remains NULL.
+            # Income does not require a category. If selected, it must belong
+            # to the independent income catalog.
             category_id=payload.get("category_id")
             if category_id:
-                category=reference(conn,TABLES[1],category_id,previous.get("category_id"))["id"]
+                c=reference(conn,TABLES[1],category_id,previous.get("category_id"))
+                if c["kind"] != "income":
+                    error("Для дохода выберите категорию доходов")
+                category=c["id"]
         node=payload.get("node_id") or None
         if node is not None and not conn.execute("SELECT 1 FROM nodes WHERE id=?", (ident(node),)).fetchone():
             error("Связанный элемент графа не найден")
@@ -498,16 +512,20 @@ def import_batch(conn, payload):
             if key in mapping:
                 error("Повторный идентификатор справочника")
             name=text(item.get("name"),120,True)
+            category_kind = item.get("kind", "expense") if kind == "categories" else None
+            if kind == "categories" and category_kind not in ("income", "expense"):
+                error("В импорте указан неизвестный тип категории: " + name)
             old=row(conn,table,key)
             if old:
                 if old["archived"]:
                     error("Импортируемый счёт или категория в архиве")
+                if kind == "categories" and old["kind"] != category_kind:
+                    error("Тип импортируемой категории не совпадает с существующей: " + name)
                 mapping[key]=key
                 continue
-            # One category name maps to one ID regardless of income/expense.
-            # Account names remain a separate, stricter mapping.
             candidates=[dict(r) for r in conn.execute("SELECT * FROM "+table)
-                        if r["name"].strip().casefold()==name.casefold()]
+                        if r["name"].strip().casefold()==name.casefold()
+                        and (kind != "categories" or r["kind"] == category_kind)]
             if candidates:
                 if kind=="accounts" or len(candidates)!=1 or candidates[0]["archived"]:
                     error("Совпадение имени счёта или неоднозначная категория: "+name)
@@ -516,7 +534,7 @@ def import_batch(conn, payload):
             if kind=="accounts":
                 item={**item,"opening":0,"opening_verified":False,"archived":False}
             else:
-                item={**item,"kind":"expense","archived":False}
+                item={**item,"kind":category_kind,"archived":False}
             mapping[key]=import_row(conn,kind,item)
     if payload.get("archive_unused_defaults") is True:
         defaults=("default_salary","default_other_income","default_food","default_home","default_transport","default_health","default_other_expense")
