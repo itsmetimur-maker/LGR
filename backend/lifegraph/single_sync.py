@@ -384,6 +384,11 @@ def merge_app_settings_value(base, local, incoming):
             isinstance(decoded[1], dict) and "overviewLayout" in decoded[1]
         )
         local_layout = decoded[1].get("overviewLayout") if local_has_layout else None
+        # Remove the device-local key before recursion so simultaneous edits
+        # cannot raise a conflict for a preference that is not shared.
+        for item in decoded:
+            if isinstance(item, dict):
+                item.pop("overviewLayout", None)
         value = _merge_json_value(*decoded, "settings.app")
         if value is MISSING:
             return MISSING
