@@ -717,3 +717,64 @@ def test_streaming_append_preserves_file_changed_during_copy(tmp_path, monkeypat
 
     assert path.read_bytes() == competing
     assert not list(folder.glob(".lifegraph.lgrsync.*.tmp"))
+
+
+def test_remote_state_cache_seeds_registration_ack_cursor_before_replay(tmp_path):
+    home, work, folder, path = prepare_pair(tmp_path)
+    home_actor, home_cursor, _ = incremental_sync._identity(home)
+    work_actor, _, _ = incremental_sync._identity(work)
+
+    # Model a device that joins with an existing event history through 101.
+    # Its first event after registration is therefore 102; the earlier rows
+    # are already represented by the reconciled shared state and are not
+    # appended to this incremental log.
+    add_node(work, "registered-device-change", "Post-registration change")
+    with db.reader(work) as conn:
+        pending = sync_journal.pending_batch(conn)
+
+    event = dict(pending["events"][-1])
+    event["seq"] = 102
+    event.pop("hash", None)
+    event["hash"] = sync_journal._event_hash(event)
+    batch = {
+        "actor": work_actor,
+        "from": 102,
+        "to": 102,
+        "events": [event],
+    }
+
+    log = incremental_log.read_log(path, PASSWORD)
+    incremental_log.append_ack(
+        path,
+        log,
+        work_actor,
+        {home_actor: home_cursor, work_actor: 101},
+        register=True,
+    )
+    log = incremental_log.read_log(path, PASSWORD)
+    incremental_log.append_events(path, log, batch)
+
+    log = incremental_log.read_log(path, PASSWORD)
+    state = incremental_log.log_state(log)
+    assert state["vector"][work_actor] == 102
+
+    cache_work = tmp_path / "cache-work"
+    cache_work.mkdir()
+    cache_path = incremental_sync._update_remote_state_cache(
+        home, folder, log, state, cache_work
+    )
+
+    with sqlite3.connect(cache_path) as conn:
+        row = conn.execute(
+            "SELECT title FROM nodes WHERE id='registered-device-change'"
+        ).fetchone()
+        assert row == ("Post-registration change",)
+        assert conn.execute(
+            "SELECT 1 FROM sync_applied WHERE actor=? AND seq=102",
+            (work_actor,),
+        ).fetchone() is not None
+
+    _, meta_path = incremental_sync._remote_cache_paths(home, folder)
+    cache_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert cache_meta["vector"][work_actor] == 102
+
