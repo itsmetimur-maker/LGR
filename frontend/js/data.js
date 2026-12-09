@@ -102,14 +102,15 @@ const Store = {
       const stored = localStorage.getItem(STORE_KEY);
       if (stored) {
         const raw = JSON.parse(stored);
+        const legacyLayout = Array.isArray(raw?.settings?.overviewLayout) ? raw.settings.overviewLayout : null;
         this.state = migrate(raw);
-        if (!deviceStored && Array.isArray(raw?.settings?.overviewLayout)) {
-          this.deviceSettings.overviewLayout = normalizeOverviewLayout(raw.settings.overviewLayout);
+        if (!deviceStored && legacyLayout) {
+          this.deviceSettings.overviewLayout = normalizeOverviewLayout(legacyLayout);
         }
-        if (!deviceStored || Array.isArray(raw?.settings?.overviewLayout)) {
+        if (!deviceStored || legacyLayout) {
           try { this.saveDeviceSettingsLocal(); } catch(e) { this.persistOk = false; }
         }
-        if (Array.isArray(raw?.settings?.overviewLayout)) this.save();
+        if (legacyLayout) this.save();
         return;
       }
     } catch(e){ this.persistOk = false; }
