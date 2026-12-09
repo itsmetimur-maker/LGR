@@ -4,7 +4,6 @@ on:
     branches:
       - feature/incremental-sync-finance
       - feature/finance-income-categories-final
-      - fix/incremental-sync-registration-cache-vector
   pull_request:
     branches:
       - feature/finance-json-export-import
