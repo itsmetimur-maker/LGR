@@ -40,6 +40,7 @@ const App = {
     const v = location.hash.slice(1); this.setView(VIEW_ORDER.includes(v) && (!Modules.items.has(v)||Modules.enabled(v)) ? v : 'overview');
     if(this.view==='overview') Chat.setSize('collapsed');
     this.renderPanel(); this.renderFoot();
+    this.renderRuntimeMode();
     if (Store.server && !D.s.nodes.length && !(D.s.inbox||[]).length && !Object.keys(D.s.journal||{}).length && !(D.s.discoveries||[]).length) UI.welcome();
     this.started = true;
   },
@@ -115,6 +116,27 @@ const App = {
     Panel.after();
   },
   renderChatContext(){ const el = $('#chatContext'); if (!el) return; const n = this.sel?.kind === 'node' ? D.node(this.sel.id) : null; el.textContent = (NAV[this.view]?.[1] || 'LifeGraph') + (n ? ' · ' + n.title : ''); },
+  renderRuntimeMode(){
+    const el = $('#runtimeMode');
+    if (!el) return;
+    el.className = 'runtime-mode is-loading';
+    el.textContent = 'Определяю режим…';
+    fetch('api/runtime', {cache:'no-store'}).then(r => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(info => {
+      const syncing = info.cloudSyncEnabled === true;
+      el.className = 'runtime-mode ' + (syncing ? 'is-sync' : 'is-local');
+      el.textContent = syncing ? 'Обмен с общей папкой' : 'Локальный режим';
+      el.title = syncing
+        ? 'Обмен с общей папкой выполняется при запуске и штатной остановке LifeGraph.'
+        : 'Облачный обмен отключён. Изменения сохраняются только в локальной базе и журнале.';
+    }).catch(() => {
+      el.className = 'runtime-mode is-unknown';
+      el.textContent = 'Режим не определён';
+      el.title = 'Не удалось получить режим текущего запуска от сервера.';
+    });
+  },
   renderFoot(){
     $('#saveState').innerHTML = Store.memoryOnly ? '<i class="dot warn"></i><span>Тестовые данные (не сохраняются)</span>'
       : Store.server ? ({ok:'<i class="dot"></i><span>Сохранено на сервере</span>', pending:'<i class="dot"></i><span>Изменения…</span>', saving:'<i class="dot"></i><span>Сохраняю…</span>',
