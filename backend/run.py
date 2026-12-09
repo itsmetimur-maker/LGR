@@ -194,7 +194,7 @@ def main() -> None:
                 )
             if not args.no_browser:
                 threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
-            app = create_app(cfg)
+            app = create_app(cfg, cloud_sync_enabled=args.cloud_sync)
             try:
                 uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
             except KeyboardInterrupt:

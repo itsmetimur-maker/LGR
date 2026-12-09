@@ -40,7 +40,7 @@ class NoCacheStatic(StaticFiles):
         return resp
 
 
-def create_app(cfg: Config | None = None, static_dir: Path | None = None, assistant: Assistant | None = None) -> Starlette:
+def create_app(cfg: Config | None = None, static_dir: Path | None = None, assistant: Assistant | None = None, *, cloud_sync_enabled: bool = False) -> Starlette:
     cfg = cfg or Config(default_data_dir())
     static_dir = static_dir or frontend_dir()
     ai = assistant or Assistant(cfg)
@@ -132,6 +132,11 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
     # ------------------------------------------------------------ служебные
     async def health(request):
         return ok({"ok": True, "app": "LifeGraph", "version": VERSION})
+
+    async def runtime_mode(request):
+        """Режим именно текущего процесса, а не наличие настроенной общей папки."""
+        return ok({"cloudSyncEnabled": bool(cloud_sync_enabled),
+                   "mode": "sync" if cloud_sync_enabled else "local"})
 
     async def info(request):
         with db.reader(cfg) as conn:
@@ -498,7 +503,7 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         Route("/api/auth/change-password", auth_change_password, methods=["POST"]),
         Route("/api/auth/disable", auth_disable, methods=["POST"]),
         Route("/api/auth/lock", auth_lock, methods=["POST"]),
-        Route("/api/health", health), Route("/api/info", info), Route("/api/backup", make_backup, methods=["POST"]),
+        Route("/api/health", health), Route("/api/runtime", runtime_mode), Route("/api/info", info), Route("/api/backup", make_backup, methods=["POST"]),
         Route("/api/state", state), Route("/api/sync", sync, methods=["POST"]),
         Route("/api/modules", modules_list), Route("/api/modules/{module}", module_state),
         Route("/api/modules/{module}/{kind}", module_write, methods=["POST"]),

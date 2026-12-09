@@ -1452,3 +1452,18 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .fin-category-option>span{min-width:0;overflow-wrap:anywhere}
 .fin-category-menu .fin-category-icon,.fin-category-trigger .fin-category-icon{width:20px!important;height:20px!important;min-width:20px;min-height:20px;flex:none}
 .fin-category-setting-name .fin-category-icon{width:16px;height:16px;color:var(--text)}
+
+
+/* Persistent indicator of the current LifeGraph server mode. */
+.runtime-mode{
+  display:inline-flex;align-items:center;gap:7px;flex:none;
+  max-width:230px;padding:5px 9px;border:1px solid var(--border);
+  border-radius:999px;background:var(--surface2);color:var(--muted);
+  font-size:.72rem;font-weight:600;line-height:1.2;white-space:nowrap;
+}
+.runtime-mode::before{content:"";width:7px;height:7px;flex:none;border-radius:50%;background:currentColor}
+.runtime-mode.is-local{color:var(--good);border-color:color-mix(in srgb,var(--good) 35%,var(--border))}
+.runtime-mode.is-sync{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 35%,var(--border))}
+.runtime-mode.is-loading,.runtime-mode.is-unknown{color:var(--muted)}
+@media(max-width:900px){.runtime-mode{max-width:155px;overflow:hidden;text-overflow:ellipsis}}
+@media(max-width:520px){.runtime-mode{padding:4px 7px;font-size:.66rem;max-width:120px}}
