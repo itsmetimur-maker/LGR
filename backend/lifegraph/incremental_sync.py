@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import sqlite3
@@ -402,9 +403,147 @@ def _reject_conflict_copies(folder: Path) -> None:
         )
 
 
+
+def _remote_cache_paths(cfg, folder: Path) -> tuple[Path, Path]:
+    """Return disposable local cache paths scoped to this shared Dropbox folder."""
+    identity = os.path.normcase(str(folder.resolve())).encode("utf-8")
+    key = hashlib.sha256(identity).hexdigest()[:16]
+    return (
+        cfg.data_dir / f"sync-remote-{key}.db",
+        cfg.data_dir / f"sync-remote-{key}.json",
+    )
+
+
+def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
+                               work: Path) -> Path:
+    """Maintain a local materialized view by replaying only events after its vector.
+
+    The cache is disposable: a missing, corrupt, or older-epoch cache is rebuilt
+    from the authenticated checkpoint. Normal exchanges apply only newly arrived
+    event rows to this cache instead of replaying the complete cloud history.
+    """
+    cache_path, meta_path = _remote_cache_paths(cfg, folder)
+    checkpoint_meta = log["frames"][0]["meta"]
+    checkpoint_id = checkpoint_meta["id"]
+    checkpoint_vector = {
+        str(actor): int(sequence)
+        for actor, sequence in (checkpoint_meta.get("vector") or {}).items()
+    }
+    target_vector = {
+        str(actor): int(sequence)
+        for actor, sequence in state["vector"].items()
+    }
+
+    try:
+        cached_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        cached_vector = {
+            str(actor): int(sequence)
+            for actor, sequence in (cached_meta.get("vector") or {}).items()
+        }
+    except (OSError, ValueError, TypeError, AttributeError):
+        cached_meta, cached_vector = {}, {}
+
+    reusable = (
+        cache_path.is_file()
+        and cached_meta.get("checkpointId") == checkpoint_id
+        and all(cached_vector.get(actor, 0) >= sequence
+                for actor, sequence in checkpoint_vector.items())
+        and all(sequence <= target_vector.get(actor, 0)
+                for actor, sequence in cached_vector.items())
+    )
+    if reusable:
+        try:
+            with contextlib.closing(sqlite3.connect(cache_path)) as check:
+                reusable = (
+                    check.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+                    and {
+                        row[0] for row in check.execute(
+                            "SELECT name FROM sqlite_master WHERE type='table'"
+                        )
+                    }.issuperset({"sync_local_meta", "sync_events", "sync_applied"})
+                )
+        except sqlite3.Error:
+            reusable = False
+
+    if not reusable:
+        checkpoint_path = work / "remote-cache-checkpoint.db"
+        log_file.checkpoint_to_db(log, checkpoint_path)
+        # Shared rows come from the authenticated checkpoint; only local-only
+        # tables are copied from this device to provide the journal machinery.
+        sync_payload.restore_preserving_local_tables(
+            checkpoint_path, cfg.db_path, cache_path
+        )
+        try:
+            with contextlib.closing(sqlite3.connect(cache_path)) as cache:
+                cache.execute("PRAGMA foreign_keys=ON")
+                with cache:
+                    cache.execute("DELETE FROM sync_events")
+                    cache.execute("DELETE FROM sync_applied")
+                    cache.execute(
+                        "UPDATE sync_local_meta SET value='0' WHERE key=?",
+                        (sync_journal.LAST_EXPORTED_KEY,),
+                    )
+            cached_vector = dict(checkpoint_vector)
+        except sqlite3.Error as exc:
+            cache_path.unlink(missing_ok=True)
+            meta_path.unlink(missing_ok=True)
+            raise sync.SyncError(
+                f"Не удалось подготовить локальный кэш облачного состояния: {exc}"
+            ) from exc
+
+    try:
+        with contextlib.closing(sqlite3.connect(cache_path)) as cache:
+            cache.execute("PRAGMA foreign_keys=ON")
+            cache.execute("PRAGMA recursive_triggers=ON")
+            with cache:
+                for batch in state["batches"]:
+                    batch_actor = str(batch["actor"])
+                    current = int(cached_vector.get(batch_actor, 0))
+                    pending = [
+                        event for event in batch["events"]
+                        if int(event["seq"]) > current
+                    ]
+                    if not pending:
+                        continue
+                    if int(pending[0]["seq"]) != current + 1:
+                        raise sync.SyncError(
+                            "Локальный кэш облачной истории пропустил последовательность "
+                            f"устройства {batch_actor}. Кэш будет пересобран при следующем обмене."
+                        )
+                    sync_journal.apply_batch(cache, batch_actor, pending)
+                    cached_vector[batch_actor] = int(pending[-1]["seq"])
+                if cache.execute("PRAGMA foreign_key_check").fetchone():
+                    raise sync.SyncError(
+                        "Инкрементальное обновление локального кэша нарушило связи SQLite."
+                    )
+        # Registration acknowledgements can advance a device's vector without
+        # adding row events: that device was already reconciled to this state.
+        for actor, sequence in target_vector.items():
+            if cached_vector.get(actor, 0) > sequence:
+                raise sync.SyncError(
+                    "Локальный кэш опережает текущую облачную последовательность."
+                )
+            cached_vector[actor] = sequence
+        sync.atomic_json(
+            meta_path,
+            {
+                "checkpointId": checkpoint_id,
+                "vector": cached_vector,
+                "schema": int(checkpoint_meta.get("schema", 0)),
+            },
+        )
+    except (sqlite3.Error, ValueError, RuntimeError) as exc:
+        if isinstance(exc, sync.SyncError):
+            raise
+        raise sync.SyncError(
+            f"Не удалось применить новые события к локальному кэшу облака: {exc}"
+        ) from exc
+    return cache_path
+
+
 def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
              adopt=False, publish_only=False) -> str:
-    """Exchange row deltas through one authenticated append-only file."""
+    """Exchange row deltas using a cached remote view and immutable cloud segments."""
     if len(password) < 12:
         raise sync.SyncError("Пароль должен содержать не менее 12 символов.")
     if initialize or adopt:
@@ -430,15 +569,20 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
 
     with tempfile.TemporaryDirectory(prefix="lgr-incremental-", dir=cfg.data_dir) as tmp:
         work = Path(tmp)
-        remote_state = work / "remote-state.db"
+        registered = actor in state["devices"]
         checkpoint_state = work / "checkpoint.db"
-        checkpoint_hash, _ = log_file.checkpoint_to_db(log, checkpoint_state)
-        remote_hash, _ = _materialize(log, remote_state)
+        checkpoint_hash = None
+        if not registered:
+            checkpoint_hash, _ = log_file.checkpoint_to_db(log, checkpoint_state)
+
+        # The first exchange (or a new checkpoint epoch) builds the cache once.
+        # Subsequent exchanges replay only batches newer than the cached vector.
+        remote_state = _update_remote_state_cache(cfg, folder, log, state, work)
+        remote_hash, _ = sync_payload.shared_fingerprint(remote_state)
         remote_shared_state = work / "remote-shared-state.db"
         sync_payload.shared_snapshot(remote_state, remote_shared_state)
         local_state = work / "local-shared-state.db"
         local_hash, _ = sync_payload.shared_snapshot(cfg.db_path, local_state)
-        registered = actor in state["devices"]
         received = 0
 
         if not registered:
@@ -529,6 +673,11 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
             _verify_appended_frame(log, ack_receipt, "ack")
             state = log_file.log_state(log)
 
+        # Incorporate any just-published local events and refresh acknowledgements
+        # in the cached remote view before verification or compaction.
+        remote_state = _update_remote_state_cache(cfg, folder, log, state, work)
+        remote_hash, _ = sync_payload.shared_fingerprint(remote_state)
+
         # Once the cloud file is a single verified checkpoint and all
         # registered devices acknowledge its vector, this PC may also discard
         # old local receipts even when another device performed the compaction.
@@ -547,10 +696,8 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
             log["frames"][0]["meta"].get("storage") != "device-segments-v1"
         )
         if (legacy_shared_chain or log_file.needs_compaction(log, state)) and log_file.all_devices_acknowledged(state):
-            compact_source = work / "compact-source.db"
-            _materialize(log, compact_source)
             compact_shared = work / "compact-shared.db"
-            sync_payload.shared_snapshot(compact_source, compact_shared)
+            sync_payload.shared_snapshot(remote_state, compact_shared)
             log_file.compact_log(path, log, state, compact_shared, password, device, actor)
             _reject_conflict_copies(path.parent)
             verified_compact = log_file.read_log(path, password)
@@ -573,12 +720,16 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
             log = verified_compact
             with db.session(cfg) as conn:
                 sync_journal.prune_compacted(conn, state["vector"])
+            # Compaction starts a new checkpoint epoch. Rebase the disposable
+            # cache once on that checkpoint; later exchanges are incremental again.
+            remote_state = _update_remote_state_cache(cfg, folder, log, state, work)
+            remote_hash, _ = sync_payload.shared_fingerprint(remote_state)
             compacted = True
 
         # Do not advertise a new linked version unless the reread log and this
         # device's shared database represent exactly the same state.
-        final_remote_state = work / "final-remote-state.db"
-        final_hash, final_schema = _materialize(log, final_remote_state)
+        final_remote_state = remote_state
+        final_hash, final_schema = sync_payload.shared_fingerprint(final_remote_state)
         local_projection = work / "final-local-shared.db"
         local_final_hash, local_schema = sync_payload.shared_snapshot(
             cfg.db_path, local_projection
