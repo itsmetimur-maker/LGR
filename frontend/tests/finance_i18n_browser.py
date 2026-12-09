@@ -66,7 +66,18 @@ with tempfile.TemporaryDirectory() as work:
         with urllib.request.urlopen(created, timeout=5) as response:
             assert response.status == 200
 
-        # Create separate income categories and seed different usage counts.
+        # Avoid the first-run welcome modal so browser interactions hit the
+        # actual interface controls under test.
+        api("sync", {
+            "nodes": {"upsert": [{
+                "id": "finance_i18n_test_sphere",
+                "type": "sphere",
+                "title": "Тестовая сфера",
+            }]}
+        })
+
+        # Create separate income categories and seed different usage counts
+        # after the sync setup so the fixture cannot be overwritten by it.
         for category in (
             {"id":"browser_income_salary","name":"Оклад","kind":"income","archived":False},
             {"id":"browser_income_interest","name":"Проценты","kind":"income","archived":False},
@@ -81,16 +92,9 @@ with tempfile.TemporaryDirectory() as work:
              "account_id":"browser_main_account","category_id":"browser_income_interest","note":"seed"},
         ):
             api("modules/finance/operations", operation)
-
-        # Avoid the first-run welcome modal so browser interactions hit the
-        # actual interface controls under test.
-        api("sync", {
-            "nodes": {"upsert": [{
-                "id": "finance_i18n_test_sphere",
-                "type": "sphere",
-                "title": "Тестовая сфера",
-            }]}
-        })
+        seeded=api("modules/finance")
+        assert any(x["id"]=="browser_income_salary" and x["kind"]=="income" for x in seeded["categories"])
+        assert any(x["id"]=="browser_income_interest" and x["kind"]=="income" for x in seeded["categories"])
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
