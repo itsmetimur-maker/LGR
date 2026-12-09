@@ -359,12 +359,12 @@ def apply_batch(conn: sqlite3.Connection, actor: str, events: list[dict]) -> int
                     if merged_value is not None:
                         after = dict(current)
                         after["value"] = merged_value
-                elif is_app_setting and after is None and event_index + 1 < len(events):
+                elif is_app_setting and after is None and event_index + 1 < len(prepared_events):
                     # Settings are commonly persisted as DELETE + INSERT. Treat
                     # that adjacent pair as one logical update so independent
                     # JSON-property edits can be merged instead of conflicting
                     # on the intermediate DELETE.
-                    next_event = events[event_index + 1]
+                    next_event = prepared_events[event_index + 1]
                     next_key = next_event.get("key")
                     next_after = next_event.get("after")
                     paired = (
