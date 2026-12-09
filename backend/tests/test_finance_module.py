@@ -85,6 +85,88 @@ def test_category_catalog_migration_merges_duplicates_and_preserves_links(tmp_pa
         conn.close()
 
 
+def test_separate_category_migration_preserves_operation_and_account_balances(tmp_path):
+    conn=sqlite3.connect(tmp_path/"separate-category-migration.db")
+    conn.row_factory=sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    try:
+        conn.executescript("""
+            CREATE TABLE finance_categories(
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
+                archived INTEGER NOT NULL, revision TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX finance_categories_name_unique
+                ON finance_categories(trim(name) COLLATE NOCASE);
+            CREATE TABLE finance_operations(
+                id TEXT PRIMARY KEY, date TEXT NOT NULL, kind TEXT NOT NULL,
+                amount INTEGER NOT NULL, account_id TEXT NOT NULL, target_id TEXT,
+                category_id TEXT REFERENCES finance_categories(id), note TEXT NOT NULL,
+                node_id TEXT, revision TEXT NOT NULL, sequence INTEGER NOT NULL
+            );
+            CREATE TABLE finance_budgets(
+                id TEXT PRIMARY KEY, category_id TEXT NOT NULL REFERENCES finance_categories(id)
+            );
+            INSERT INTO finance_categories VALUES
+                ('rule_exp_korrektirovka','Корректировка','expense',0,'expense-revision'),
+                ('default_salary','Заработная плата','income',1,'salary-revision'),
+                ('rule_exp_pitanie','Питание','expense',0,'food-revision');
+        """)
+        operations=[]
+        for i in range(38):
+            operations.append((f"income_adjust_{i}","2026-01-01","income",1000,"a",None,
+                               "rule_exp_korrektirovka",f"Доход {i}",None,f"rev-{i}",i+1))
+        for i in range(7):
+            operations.append((f"income_salary_{i}","2026-01-02","income",5000,"a",None,
+                               "default_salary",f"Зарплата {i}",None,f"salary-{i}",i+1))
+        for i in range(3):
+            operations.append((f"expense_food_{i}","2026-01-03","expense",200,"a",None,
+                               "rule_exp_pitanie",f"Продукты {i}",None,f"food-{i}",i+1))
+        operations.append(("expense_adjustment","2026-01-04","expense",100,"a",None,
+                           "rule_exp_korrektirovka","Расходная корректировка",None,"expense-correction",1))
+        conn.executemany(
+            "INSERT INTO finance_operations VALUES (?,?,?,?,?,?,?,?,?,?,?)", operations
+        )
+        before_rows=[dict(row) for row in conn.execute("SELECT * FROM finance_operations ORDER BY id")]
+        accounts=[{"id":"a","opening":100000,"opening_verified":1}]
+        before_balances=finance.ledger_calculations(accounts,before_rows,[],today="2026-12-09")
+
+        migration=Path(__file__).resolve().parents[1]/"lifegraph"/"migrations"/"018_finance_separate_category_kinds.sql"
+        conn.executescript("BEGIN;\n"+migration.read_text(encoding="utf-8")+"\nCOMMIT;")
+
+        after_rows=[dict(row) for row in conn.execute("SELECT * FROM finance_operations ORDER BY id")]
+        after_balances=finance.ledger_calculations(accounts,after_rows,[],today="2026-12-09")
+        assert before_balances[0]==after_balances[0]
+        assert before_balances[1]==after_balances[1]
+
+        before_by_id={row["id"]:row for row in before_rows}
+        after_by_id={row["id"]:row for row in after_rows}
+        assert set(before_by_id)==set(after_by_id)
+        for operation_id,before in before_by_id.items():
+            after=after_by_id[operation_id]
+            assert {k:v for k,v in before.items() if k!="category_id"} == {
+                k:v for k,v in after.items() if k!="category_id"
+            }
+        assert conn.execute(
+            "SELECT COUNT(*) FROM finance_operations WHERE kind='income' AND category_id='rule_inc_korrektirovka'"
+        ).fetchone()[0]==38
+        assert conn.execute(
+            "SELECT COUNT(*) FROM finance_operations WHERE kind='expense' AND category_id='rule_exp_korrektirovka'"
+        ).fetchone()[0]==1
+        assert conn.execute(
+            "SELECT archived FROM finance_categories WHERE id='default_salary'"
+        ).fetchone()[0]==0
+        # The composite unique index allows identical labels across the two catalogs.
+        conn.execute(
+            "INSERT INTO finance_categories VALUES ('income_food','Питание','income',0,'new-income-food')"
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO finance_categories VALUES ('duplicate_income_food','питание','income',0,'duplicate')"
+            )
+    finally:
+        conn.close()
+
+
 def test_categories_are_separate_by_kind_and_user_managed(tmp_path):
     cfg=Config(tmp_path/"data")
     expected_expenses={
