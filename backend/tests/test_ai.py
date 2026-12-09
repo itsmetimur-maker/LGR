@@ -1093,7 +1093,7 @@ def test_finance_exchange_and_unclassified_legacy_history_are_isolated(env):
         "text": finance_user, "library": False, "includeFinance": True,
     })
     assert response.status_code == 200, response.text
-    finance_prompt = "\\n".join(m["content"] for m in fake.calls[-1]["messages"])
+    finance_prompt = "\n".join(m["content"] for m in fake.calls[-1]["messages"])
     assert "ФИНАНСОВЫЙ КОНТЕКСТ" in finance_prompt
     assert "Закрытый счёт" in finance_prompt
     assert '"income_minor":125000' in finance_prompt
@@ -1105,7 +1105,7 @@ def test_finance_exchange_and_unclassified_legacy_history_are_isolated(env):
         "text": "Продолжим обычный разговор", "library": False,
     })
     assert response.status_code == 200, response.text
-    next_prompt = "\\n".join(m["content"] for m in fake.calls[-1]["messages"])
+    next_prompt = "\n".join(m["content"] for m in fake.calls[-1]["messages"])
 
     assert safe_user in next_prompt
     assert safe_assistant in next_prompt
