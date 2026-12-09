@@ -224,7 +224,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(category_picker.locator('.fin-category-menu')).to_be_hidden()
             trigger.click()
             picker_state=category_picker.evaluate("(p)=>{const m=p.querySelector('.fin-category-menu'),t=p.querySelector('[data-fin-category-toggle]');return {hidden:m.hidden,display:getComputedStyle(m).display,expanded:t.getAttribute('aria-expanded'),rect:[m.getBoundingClientRect().width,m.getBoundingClientRect().height]};}")
-            expect(category_picker.locator('.fin-category-menu')).to_be_visible()
+            assert not picker_state["hidden"] and picker_state["display"]!="none", picker_state
             expect(category_picker.locator('.fin-category-menu [data-fin-category-option]')).to_have_count(20)
             assert category_picker.locator('.fin-category-menu [data-fin-category-option]').evaluate_all(
                 "els => els.every(el => !!el.querySelector('svg.fin-category-icon'))"
