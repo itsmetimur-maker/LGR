@@ -469,7 +469,8 @@ def log_state(log: dict) -> dict:
         acks[checkpoint_actor] = dict(vector)
 
     batches = []
-    last_seen = {}
+    checkpoint_created = checkpoint.get("created")
+    last_seen = {checkpoint_actor: checkpoint_created} if isinstance(checkpoint_created, str) else {}
     for frame in frames[1:]:
         meta = frame["meta"]
         seen_actor = meta.get("actor")
@@ -482,8 +483,8 @@ def log_state(log: dict) -> dict:
             batch = json.loads(frame["payload"])
             actor = batch.get("actor")
             events = batch.get("events")
-            if actor not in devices or not isinstance(events, list) or not events:
-                raise sync.SyncError("Пакет изменений ссылается на неизвестное устройство или пуст.")
+            if actor not in devices or actor in retired_devices or not isinstance(events, list) or not events:
+                raise sync.SyncError("Пакет изменений ссылается на неизвестное или отключённое устройство либо пуст.")
             expected = vector.get(actor, 0) + 1
             for event in events:
                 if int(event.get("seq", -1)) != expected:
