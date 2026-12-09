@@ -161,7 +161,7 @@ def test_separate_category_migration_preserves_operation_and_account_balances(tm
         )
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(
-                "INSERT INTO finance_categories VALUES ('duplicate_income_food','питание','income',0,'duplicate')"
+                "INSERT INTO finance_categories VALUES ('duplicate_income_food','Питание','income',0,'duplicate')"
             )
     finally:
         conn.close()
