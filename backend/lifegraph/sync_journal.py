@@ -210,6 +210,8 @@ def _without_overview_layout_event(event):
             normalized.pop("hash", None)
             normalized["hash"] = _event_hash(normalized)
             return normalized
+    if "hash" not in normalized:
+        normalized["hash"] = _event_hash(normalized)
     return normalized
 
 
