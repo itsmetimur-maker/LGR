@@ -1450,4 +1450,5 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .fin-category-option{display:flex;align-items:center;gap:9px;width:100%;padding:7px 9px;border:0;border-radius:6px;background:transparent;color:var(--text);text-align:left;cursor:pointer}
 .fin-category-option[aria-selected="true"]{background:var(--surface2);font-weight:600}
 .fin-category-option>span{min-width:0;overflow-wrap:anywhere}
+.fin-category-menu .fin-category-icon,.fin-category-trigger .fin-category-icon{width:20px!important;height:20px!important;min-width:20px;min-height:20px;flex:none}
 .fin-category-setting-name .fin-category-icon{width:16px;height:16px;color:var(--text)}
