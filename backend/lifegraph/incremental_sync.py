@@ -499,7 +499,8 @@ def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_local_meta'"
             ).fetchone():
                 cache.execute(
-                    "UPDATE sync_local_meta SET value='1' WHERE key=?",
+                    "INSERT INTO sync_local_meta(key,value) VALUES (?, '1') "
+                    "ON CONFLICT(key) DO UPDATE SET value='1'",
                     (sync_journal.SUPPRESS_KEY,),
                 )
             sync_payload.upgrade_schema(cache)
