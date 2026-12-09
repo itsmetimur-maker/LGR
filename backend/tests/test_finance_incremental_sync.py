@@ -79,7 +79,8 @@ def _prepare_pair(tmp_path: Path):
 
 def _downgrade_finance_checkpoint_to_v16(path: Path) -> None:
     """Model an immutable checkpoint created before income categories became optional."""
-    with sqlite3.connect(path) as conn:
+    conn = sqlite3.connect(path)
+    try:
         conn.execute("PRAGMA foreign_keys=OFF")
         conn.executescript(
             """
@@ -115,6 +116,20 @@ def _downgrade_finance_checkpoint_to_v16(path: Path) -> None:
             PRAGMA user_version=16;
             """
         )
+    finally:
+        conn.close()
+
+    # Use SQLite's online backup API to flatten any journal/WAL state into a
+    # standalone checkpoint before its authenticated payload hash is computed.
+    stable_path = path.with_name(path.stem + "-stable.db")
+    source = sqlite3.connect(path)
+    target = sqlite3.connect(stable_path)
+    try:
+        source.backup(target)
+    finally:
+        target.close()
+        source.close()
+    stable_path.replace(path)
 
 
 def test_remote_cache_upgrades_old_checkpoint_before_replaying_uncategorized_income(tmp_path):
