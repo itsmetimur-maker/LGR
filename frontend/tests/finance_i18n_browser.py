@@ -166,7 +166,7 @@ with tempfile.TemporaryDirectory() as work:
             picker.locator("[data-fin-category-toggle]").click()
             expect(picker.locator(".fin-category-menu")).to_be_visible()
             expense_options=picker.locator(".fin-category-menu [data-fin-category-option]")
-            assert expense_options.locator('[data-fin-category-option="browser_income_salary"]').count()==0
+            assert picker.locator('.fin-category-menu [data-fin-category-option="browser_income_salary"]').count()==0
             category = picker.locator('[data-fin-category-option="rule_exp_pitanie"]')
             expect(category.locator("svg.fin-category-icon")).to_be_visible()
             category.click()
