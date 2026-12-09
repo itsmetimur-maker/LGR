@@ -1,4 +1,4 @@
-"""Browser acceptance for finance category icons, uncategorized income and i18n."""
+"""Browser acceptance for finance category icons, optional income categories and i18n."""
 import json
 import subprocess
 import sys
@@ -111,11 +111,14 @@ with tempfile.TemporaryDirectory() as work:
             ), "A finance category option has no SVG pictogram"
             page.keyboard.press("Escape")
 
-            # Income has no category field and is stored with category_id=NULL.
+            # Income has a localized category picker, but selecting a category remains optional.
             page.locator('[data-fin="new-op"][data-kind="income"]').click()
             expect(page.locator("#finAmount")).to_be_visible()
-            assert page.locator("#finCat").count() == 0
-            expect(page.locator(".fin-income-no-category")).to_contain_text("Categories are not used for income.")
+            income_picker=page.locator('#modal .fin-category-picker[data-fin-category-field="operationCategory"]')
+            expect(income_picker).to_be_visible()
+            expect(income_picker.locator("[data-fin-category-toggle]")).to_have_attribute("aria-label","Choose category")
+            assert page.locator("#finCat").count() == 1
+            expect(page.locator(".fin-income-no-category")).to_have_count(0)
             page.locator("#finAmount").fill("1234.56")
             page.locator("#finDate").fill("2026-12-08")
             page.locator("#finSource").select_option("browser_main_account")
