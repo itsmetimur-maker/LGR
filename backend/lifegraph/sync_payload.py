@@ -53,6 +53,20 @@ def _strip_local_only(conn: sqlite3.Connection) -> int:
     ).fetchall()
     for (name,) in local_triggers:
         conn.execute('DROP TRIGGER IF EXISTS "' + name.replace('"', '""') + '"')
+    # Device-local UI preferences are not part of the shared database payload.
+    import json
+    app_row = conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()
+    if app_row:
+        try:
+            app_settings = json.loads(app_row[0])
+        except (TypeError, ValueError):
+            app_settings = None
+        if isinstance(app_settings, dict) and "overviewLayout" in app_settings:
+            app_settings.pop("overviewLayout", None)
+            conn.execute(
+                "UPDATE settings SET value=? WHERE key='app'",
+                (json.dumps(app_settings, ensure_ascii=False),),
+            )
     # Child tables first, although the temporary connection has FK enforcement off.
     removed = 0
     for table in (
