@@ -80,7 +80,7 @@ def _strip_local_only(conn: sqlite3.Connection) -> int:
     return removed
 
 
-def _upgrade_schema(conn: sqlite3.Connection) -> None:
+def upgrade_schema(conn: sqlite3.Connection) -> None:
     """Bring a temporary payload to the current application schema."""
     current = int(conn.execute("PRAGMA user_version").fetchone()[0])
     migrations = db.available_migrations()
@@ -104,7 +104,7 @@ def shared_snapshot(source: Path, dest: Path) -> tuple[str, int]:
     sync.snapshot(source, dest)
     try:
         with contextlib.closing(sqlite3.connect(dest)) as conn:
-            _upgrade_schema(conn)
+            upgrade_schema(conn)
             removed = _strip_local_only(conn)
             conn.commit()
             free_pages = conn.execute("PRAGMA freelist_count").fetchone()[0]
