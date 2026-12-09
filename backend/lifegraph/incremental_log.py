@@ -455,9 +455,8 @@ def log_state(log: dict) -> dict:
     if not devices or any(not isinstance(x, str) or not x for x in devices):
         raise sync.SyncError("В контрольной копии нет корректного списка устройств.")
     if (any(not isinstance(x, str) or not x for x in retired_devices)
-            or not retired_devices.issubset(devices)
-            or len(devices - retired_devices) < required_device_count):
-        raise sync.SyncError("Некорректный реестр отключённых устройств или нарушен минимальный состав.")
+            or not retired_devices.issubset(devices)):
+        raise sync.SyncError("Некорректный реестр отключённых устройств.")
     cleanup_files = checkpoint.get("cleanupFiles")
     if cleanup_files is not None and not isinstance(cleanup_files, list):
         raise sync.SyncError("Повреждён манифест очистки старых снимков.")
