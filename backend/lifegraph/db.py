@@ -90,6 +90,11 @@ def migrate(cfg: Config) -> list[str]:
             backup(cfg, reason=f"before-migration-{pending[0][0]:03d}")
         applied = []
         for num, path in pending:
+            if num == 19:
+                # Preserve the user's existing layout on this device before
+                # migration 019 removes it from the shared app-settings row.
+                from . import device
+                device.preserve_legacy_overview_layout(conn, cfg)
             sql = path.read_text(encoding="utf-8")
             conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {num};\nCOMMIT;")
             applied.append(path.name)

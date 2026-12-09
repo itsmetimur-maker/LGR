@@ -171,6 +171,50 @@ def _event_hash(event: dict) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _without_overview_layout_image(image):
+    """Remove the legacy device-local field from one settings.app row image."""
+    import json
+    if not isinstance(image, dict) or image.get("key") != "app":
+        return image
+    try:
+        value = json.loads(image.get("value"))
+    except (TypeError, ValueError):
+        return image
+    if not isinstance(value, dict):
+        return image
+    value.pop("overviewLayout", None)
+    # Legacy layout-bearing rows are compacted by migration 019.
+    return {**image, "value": json.dumps(value, ensure_ascii=False, separators=(",", ":"))}
+
+
+def _without_overview_layout_event(event):
+    """Normalize only legacy layout-bearing events; preserve other event hashes."""
+    import json
+    normalized = dict(event)
+    if normalized.get("table") == "settings" and normalized.get("key") == {"key": "app"}:
+        images = (normalized.get("before"), normalized.get("after"))
+        contains_legacy_layout = False
+        for image in images:
+            if not isinstance(image, dict) or image.get("key") != "app":
+                continue
+            try:
+                value = json.loads(image.get("value"))
+            except (TypeError, ValueError):
+                continue
+            if isinstance(value, dict) and "overviewLayout" in value:
+                contains_legacy_layout = True
+                break
+        if contains_legacy_layout:
+            normalized["before"] = _without_overview_layout_image(normalized.get("before"))
+            normalized["after"] = _without_overview_layout_image(normalized.get("after"))
+            normalized.pop("hash", None)
+            normalized["hash"] = _event_hash(normalized)
+            return normalized
+    if "hash" not in normalized:
+        normalized["hash"] = _event_hash(normalized)
+    return normalized
+
+
 def pending_batch(conn: sqlite3.Connection) -> dict:
     """Return local row changes not yet included in a cloud frame."""
     import json
@@ -183,7 +227,9 @@ def pending_batch(conn: sqlite3.Connection) -> dict:
         "FROM sync_events WHERE seq>? ORDER BY seq", (last,)
     )
     events = []
+    last_seq = last
     for row in rows:
+        last_seq = row[0]
         event = {
             "seq": row[0],
             "table": row[1],
@@ -192,9 +238,9 @@ def pending_batch(conn: sqlite3.Connection) -> dict:
             "after": json.loads(row[4]) if row[4] is not None else None,
             "created": row[5],
         }
-        event["hash"] = _event_hash(event)
-        events.append(event)
-    return {"actor": actor, "from": last + 1, "to": events[-1]["seq"] if events else last, "events": events}
+        events.append(_without_overview_layout_event(event))
+    # Advance across every journal sequence, including normalized no-op layout events.
+    return {"actor": actor, "from": last + 1, "to": last_seq, "events": events}
 
 
 def mark_published(conn: sqlite3.Connection, batch: dict) -> None:
@@ -233,6 +279,17 @@ def apply_batch(conn: sqlite3.Connection, actor: str, events: list[dict]) -> int
     # A row event batch can temporarily change parent/child rows in any
     # order; validate foreign keys once the caller's transaction commits.
     conn.execute("PRAGMA defer_foreign_keys=ON")
+    prepared_events = []
+    raw_digests = {}
+    for raw_event in events:
+        raw_digest = _event_hash({k: v for k, v in raw_event.items() if k != "hash"})
+        if raw_event.get("hash") and raw_event["hash"] != raw_digest:
+            raise ValueError("Cloud event hash does not match its contents.")
+        normalized = _without_overview_layout_event(raw_event)
+        seq = int(normalized["seq"])
+        raw_digests[seq] = raw_digest
+        prepared_events.append(normalized)
+
     previous_suppression = conn.execute(
         "SELECT value FROM sync_local_meta WHERE key=?", (SUPPRESS_KEY,)
     ).fetchone()
@@ -245,22 +302,21 @@ def apply_batch(conn: sqlite3.Connection, actor: str, events: list[dict]) -> int
     applied = 0
     skip_paired_event = False
     try:
-        for event_index, event in enumerate(events):
+        for event_index, event in enumerate(prepared_events):
             if skip_paired_event:
                 skip_paired_event = False
                 continue
             seq = int(event["seq"])
             if seq < 1:
                 raise ValueError("Invalid event sequence.")
-            expected_digest = _event_hash({k: v for k, v in event.items() if k != "hash"})
-            if event.get("hash") and event["hash"] != expected_digest:
+            digest = _event_hash({k: v for k, v in event.items() if k != "hash"})
+            if event.get("hash") and event["hash"] != digest:
                 raise ValueError("Cloud event hash does not match its contents.")
-            digest = expected_digest
             prior = conn.execute(
                 "SELECT event_hash FROM sync_applied WHERE actor=? AND seq=?", (actor, seq)
             ).fetchone()
             if prior:
-                if prior[0] != digest:
+                if prior[0] not in {raw_digests.get(seq), digest}:
                     raise RuntimeError("A cloud event ID was reused with different contents.")
                 continue
 
@@ -326,12 +382,12 @@ def apply_batch(conn: sqlite3.Connection, actor: str, events: list[dict]) -> int
                     if merged_value is not None:
                         after = dict(current)
                         after["value"] = merged_value
-                elif is_app_setting and after is None and event_index + 1 < len(events):
+                elif is_app_setting and after is None and event_index + 1 < len(prepared_events):
                     # Settings are commonly persisted as DELETE + INSERT. Treat
                     # that adjacent pair as one logical update so independent
                     # JSON-property edits can be merged instead of conflicting
                     # on the intermediate DELETE.
-                    next_event = events[event_index + 1]
+                    next_event = prepared_events[event_index + 1]
                     next_key = next_event.get("key")
                     next_after = next_event.get("after")
                     paired = (

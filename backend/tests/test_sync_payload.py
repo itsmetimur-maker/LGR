@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from lifegraph.sync_payload import (
     restore_preserving_local_tables,
     shared_fingerprint,
     shared_snapshot,
+    _upgrade_schema,
 )
 
 
@@ -191,7 +193,7 @@ def test_legacy_schema_is_upgraded_before_shared_projection_without_touching_sou
     shared_snapshot(cfg.db_path, expected)
 
     assert before_version == 15
-    assert schema == 18
+    assert schema == 19
     # Schema migrations may rebuild SQLite pages; compare logical shared data,
     # not the physical byte-level snapshot hash.
     assert database_equal(projected, expected)
@@ -278,3 +280,58 @@ def test_database_equal_ignores_row_insertion_order(tmp_path):
             "UPDATE journal SET text='Actually changed' WHERE date='2026-12-01'"
         )
     assert not database_equal(first, second)
+
+
+def test_shared_snapshot_removes_legacy_overview_layout(tmp_path):
+    cfg = Config(tmp_path / "device")
+    db.migrate(cfg)
+    with db.session(cfg) as conn:
+        conn.execute(
+            "UPDATE sync_local_meta SET value='1' WHERE key='suppress_events'"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO settings(key,value) VALUES('app',?)",
+            ('{"theme":"dark","overviewLayout":["inbox","goals","quick-action","quick-entry"]}',),
+        )
+        conn.execute(
+            "UPDATE sync_local_meta SET value='0' WHERE key='suppress_events'"
+        )
+
+    payload = tmp_path / "shared.db"
+    shared_snapshot(cfg.db_path, payload)
+
+    with sqlite3.connect(payload) as conn:
+        app_settings = conn.execute(
+            "SELECT value FROM settings WHERE key='app'"
+        ).fetchone()[0]
+    import json
+    assert json.loads(app_settings) == {"theme": "dark"}
+
+
+def test_old_checkpoint_migration_preserves_suppress_events_sentinel(tmp_path):
+    cfg = Config(tmp_path / "device")
+    db.migrate(cfg)
+    checkpoint = tmp_path / "checkpoint-v18.db"
+    sync.snapshot(cfg.db_path, checkpoint)
+    with sqlite3.connect(checkpoint) as conn:
+        conn.execute(
+            "UPDATE sync_local_meta SET value='1' WHERE key='suppress_events'"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO settings(key,value) VALUES('app',?)",
+            ('{"theme":"dark","overviewLayout":["quick-action","goals","quick-entry","inbox"]}',),
+        )
+        conn.execute("PRAGMA user_version=18")
+        conn.commit()
+
+    with sqlite3.connect(checkpoint) as conn:
+        _upgrade_schema(conn)
+        suppression = conn.execute(
+            "SELECT value FROM sync_local_meta WHERE key='suppress_events'"
+        ).fetchone()[0]
+        app_settings = json.loads(
+            conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()[0]
+        )
+        assert suppression == "1"
+        assert "overviewLayout" not in app_settings
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 19

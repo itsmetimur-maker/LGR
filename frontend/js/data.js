@@ -41,6 +41,13 @@ const SPHERE_COLORS = ['#2f9e6b','#3b6ef5','#e8823a','#8b5cf6','#c56a28','#0ea5a
 const WD = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 const MONTHS = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
 const STORE_KEY = 'lifegraph.proto.v1';
+const DEVICE_STORE_KEY = 'lifegraph.device-settings.v1';
+const DEFAULT_OVERVIEW_LAYOUT = ['quick-action','goals','quick-entry','inbox'];
+const normalizeOverviewLayout = value => {
+  const allowed = ['quick-entry','quick-action','goals','inbox'];
+  const order = Array.isArray(value) ? value.filter((id,i) => allowed.includes(id) && value.indexOf(id) === i) : [];
+  return [...order, ...DEFAULT_OVERVIEW_LAYOUT.filter(id => !order.includes(id))];
+};
 const DEFAULT_ASSISTANT_PROMPTS = [
   'Покажи слабые места',
   'Проанализируй вес узла работа и предложи перераспределение',
@@ -75,15 +82,66 @@ function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; let t
 /* ================= Хранилище, отмена, журнал изменений ================= */
 const Store = {
   state: null, rev: 0, undoStack: [], redoStack: [], listeners: [], persistOk: true, memoryOnly: false,
-  server: false,
+  server: false, deviceSettings: {overviewLayout:[...DEFAULT_OVERVIEW_LAYOUT]},
   async load(){
-    if (await Server.detect()) {             // режим с сервером: данные в базе SQLite
-      this.state = migrate(await Server.loadState()); this.server = true; return;
+    if (await Server.detect()) {             // модель данных в SQLite, настройки интерфейса — в device.json
+      const raw = await Server.loadState();
+      this.state = migrate(raw); this.server = true;
+      this.deviceSettings = {overviewLayout:normalizeOverviewLayout((await Server.loadDeviceSettings()).overviewLayout)};
+      return;
     }
-    try { const s = localStorage.getItem(STORE_KEY); if (s) { this.state = migrate(JSON.parse(s)); return; } }
-    catch(e){ this.persistOk = false; }
+    let device = null, deviceStored = false;
+    try {
+      const savedDevice = localStorage.getItem(DEVICE_STORE_KEY);
+      if (savedDevice) { device = JSON.parse(savedDevice); deviceStored = true; }
+    } catch(e) { this.persistOk = false; }
+    this.deviceSettings = {
+      overviewLayout:normalizeOverviewLayout(device?.overviewLayout)
+    };
+    try {
+      const stored = localStorage.getItem(STORE_KEY);
+      if (stored) {
+        const raw = JSON.parse(stored);
+        const legacyLayout = Array.isArray(raw?.settings?.overviewLayout) ? raw.settings.overviewLayout : null;
+        this.state = migrate(raw);
+        if (!deviceStored && legacyLayout) {
+          this.deviceSettings.overviewLayout = normalizeOverviewLayout(legacyLayout);
+        }
+        if (!deviceStored || legacyLayout) {
+          try { this.saveDeviceSettingsLocal(); } catch(e) { this.persistOk = false; }
+        }
+        if (legacyLayout) this.save();
+        return;
+      }
+    } catch(e){ this.persistOk = false; }
+    if (!deviceStored) {
+      try { this.saveDeviceSettingsLocal(); } catch(e) { this.persistOk = false; }
+    }
     this.state = makeDemo();
     this.save();
+  },
+  saveDeviceSettingsLocal(){
+    localStorage.setItem(DEVICE_STORE_KEY, JSON.stringify({
+      overviewLayout:normalizeOverviewLayout(this.deviceSettings?.overviewLayout)
+    }));
+  },
+  async saveOverviewLayout(order){
+    const previous = [...(this.deviceSettings?.overviewLayout || DEFAULT_OVERVIEW_LAYOUT)];
+    const next = normalizeOverviewLayout(order);
+    this.deviceSettings = {overviewLayout:next};
+    try {
+      if (this.server) {
+        this.deviceSettings = {overviewLayout:normalizeOverviewLayout(
+          (await Server.saveDeviceSettings({overviewLayout:next})).overviewLayout
+        )};
+      } else {
+        this.saveDeviceSettingsLocal();
+      }
+      return next;
+    } catch(error) {
+      this.deviceSettings = {overviewLayout:previous};
+      throw error;
+    }
   },
   save(){
     if (this.memoryOnly) return;
@@ -145,6 +203,8 @@ function migrate(s){
   s.log = s.log || []; s.reviews = s.reviews || {};
   s.settings = Object.assign({theme:'light', uiFont:'system', uiFontSize:14, language:'ru', wipLimit:7, abandonDays:14, imbalancePp:15, bottleneckShare:30, focusDepth:1}, s.settings || {});
   s.settings.language = s.settings.language === 'en' ? 'en' : 'ru';
+  // This preference moved to device.json (or browser-local storage); never keep it in model state.
+  delete s.settings.overviewLayout;
   s.settings.overviewItems = s.settings.overviewItems && typeof s.settings.overviewItems === 'object' && !Array.isArray(s.settings.overviewItems) ? s.settings.overviewItems : {};
   s.settings.uiFont=uiFontKey(s.settings.uiFont);
   s.settings.uiFontSize=uiFontSize(s.settings.uiFontSize);

@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lifegraph import db
 from lifegraph.config import Config
-from lifegraph.sync_journal import actor_id, ensure_tracking, assert_trackable
+from lifegraph.sync_journal import actor_id, ensure_tracking, assert_trackable, pending_batch, apply_batch, _event_hash
 
 
 def test_row_insert_update_delete_are_journaled_with_before_after_images(tmp_path):
@@ -110,3 +110,77 @@ def test_untrackable_shared_table_blocks_sync_but_not_local_startup(tmp_path, dd
                    for item in untracked)
         with pytest.raises(RuntimeError, match=message):
             assert_trackable(conn)
+
+
+def test_pending_batch_removes_legacy_overview_layout_from_app_setting_events(tmp_path):
+    cfg = Config(tmp_path / "device")
+    db.migrate(cfg)
+    with db.session(cfg) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO settings(key,value) VALUES('app',?)",
+            (json.dumps({
+                "theme": "light",
+                "overviewLayout": ["quick-action", "goals", "quick-entry", "inbox"],
+            }, ensure_ascii=False),),
+        )
+
+    with db.reader(cfg) as conn:
+        batch = pending_batch(conn)
+
+    assert len(batch["events"]) == 1
+    event = batch["events"][0]
+    assert event["table"] == "settings"
+    assert "overviewLayout" not in json.loads(event["after"]["value"])
+    assert event["hash"] == _event_hash({k: v for k, v in event.items() if k != "hash"})
+    assert batch["to"] == event["seq"]
+
+
+def test_apply_batch_ignores_legacy_overview_layout_and_remains_idempotent(tmp_path):
+    cfg = Config(tmp_path / "device")
+    db.migrate(cfg)
+    before_value = json.dumps({"theme": "light"}, ensure_ascii=False, separators=(",", ":"))
+    with db.session(cfg) as conn:
+        conn.execute(
+            "UPDATE sync_local_meta SET value='1' WHERE key='suppress_events'"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO settings(key,value) VALUES('app',?)",
+            (before_value,),
+        )
+        conn.execute(
+            "UPDATE sync_local_meta SET value='0' WHERE key='suppress_events'"
+        )
+
+    event = {
+        "seq": 1,
+        "table": "settings",
+        "key": {"key": "app"},
+        "before": {
+            "key": "app",
+            "value": json.dumps({
+                "theme": "light",
+                "overviewLayout": ["quick-entry", "quick-action", "goals", "inbox"],
+            }, ensure_ascii=False),
+        },
+        "after": {
+            "key": "app",
+            "value": json.dumps({
+                "theme": "dark",
+                "overviewLayout": ["inbox", "goals", "quick-action", "quick-entry"],
+            }, ensure_ascii=False),
+        },
+        "created": 1,
+    }
+    event["hash"] = _event_hash(event)
+
+    with db.session(cfg) as conn:
+        assert apply_batch(conn, "remote-device", [event]) == 1
+    with db.session(cfg) as conn:
+        assert apply_batch(conn, "remote-device", [event]) == 0
+
+    with db.reader(cfg) as conn:
+        settings = json.loads(
+            conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()[0]
+        )
+        assert settings == {"theme": "dark"}
+        assert conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"

@@ -89,6 +89,16 @@ const Server = {
     try { fetch('api/sync', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(ops), keepalive: true}); } catch(e){}
   },
   setStatus(st, err=''){ this.status = st; this.error = err; if (typeof App !== 'undefined' && App.renderFoot) App.renderFoot(); },
+  async loadDeviceSettings(){
+    const r = await fetch('api/device/ui', {cache:'no-store'});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Не удалось загрузить локальные настройки интерфейса');
+    return r.json();
+  },
+  async saveDeviceSettings(settings){
+    const r = await fetch('api/device/ui', {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(settings)});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Не удалось сохранить локальные настройки интерфейса');
+    return r.json();
+  },
   async info(){ const r = await fetch('api/info', {cache:'no-store'}); return r.json(); },
   async backup(){ const r = await fetch('api/backup', {method:'POST'}); return r.json(); },
 };
