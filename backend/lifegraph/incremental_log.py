@@ -99,8 +99,12 @@ def _read_single_checkpoint(data: bytes, cipher, salt: bytes) -> dict:
         raise sync.SyncError("В файле отсутствует контрольная копия.")
     size = int.from_bytes(data[offset:offset + FRAME_LENGTH_SIZE], "big")
     offset += FRAME_LENGTH_SIZE
-    if not 1 <= size <= MAX_FRAME_BYTES or offset + size > len(data):
+    if not 1 <= size <= MAX_FRAME_BYTES:
         raise sync.SyncError("Некорректный размер контрольной копии.")
+    if offset + size > len(data):
+        raise sync.SyncError(
+            "Общий файл загружен не полностью: контрольная копия обрезана."
+        )
     frame = _decode_frame(data[offset:offset + size], cipher, salt)
     if frame["meta"].get("kind") != "checkpoint":
         raise sync.SyncError("Первый кадр не является контрольной копией.")
