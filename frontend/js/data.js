@@ -46,7 +46,7 @@ const DEFAULT_OVERVIEW_LAYOUT = ['quick-action','goals','quick-entry','inbox'];
 const normalizeOverviewLayout = value => {
   const allowed = ['quick-entry','quick-action','goals','inbox'];
   const order = Array.isArray(value) ? value.filter((id,i) => allowed.includes(id) && value.indexOf(id) === i) : [];
-  return [...order, ...allowed.filter(id => !order.includes(id))];
+  return [...order, ...DEFAULT_OVERVIEW_LAYOUT.filter(id => !order.includes(id))];
 };
 const DEFAULT_ASSISTANT_PROMPTS = [
   'Покажи слабые места',
