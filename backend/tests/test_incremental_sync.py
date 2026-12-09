@@ -717,3 +717,92 @@ def test_streaming_append_preserves_file_changed_during_copy(tmp_path, monkeypat
 
     assert path.read_bytes() == competing
     assert not list(folder.glob(".lifegraph.lgrsync.*.tmp"))
+
+
+def test_materialize_upgrades_old_checkpoint_schema_before_replaying_migration_events(tmp_path):
+    """A v16 checkpoint must be upgraded before v18 migration events are replayed."""
+    legacy = Config(tmp_path / "legacy")
+    legacy.ensure()
+    with sqlite3.connect(legacy.db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        for number, migration in db.available_migrations():
+            if number > 16:
+                break
+            sql = migration.read_text(encoding="utf-8")
+            conn.executescript(
+                f"BEGIN;\\n{sql}\\nPRAGMA user_version = {number};\\nCOMMIT;"
+            )
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        conn.execute(
+            "INSERT INTO finance_categories(id,name,kind,archived,revision) "
+            "VALUES ('rule_exp_korrektirovka','Корректировка','expense',0,'base')"
+        )
+        conn.execute(
+            "INSERT INTO finance_categories(id,name,kind,archived,revision) "
+            "VALUES ('default_salary','Заработная плата','income',1,'base')"
+        )
+
+    # Install local journal triggers on the historical v16 database, then clear
+    # setup events so the checkpoint represents the exact pre-migration state.
+    db.migrate(legacy)
+    with db.session(legacy) as conn:
+        conn.execute("DELETE FROM sync_events")
+        conn.execute("DELETE FROM sqlite_sequence WHERE name='sync_events'")
+        conn.execute(
+            "UPDATE sync_local_meta SET value='0' WHERE key=?",
+            (sync_journal.LAST_EXPORTED_KEY,),
+        )
+
+    checkpoint = tmp_path / "checkpoint-v16.db"
+    sync.snapshot(legacy.db_path, checkpoint)
+    with sqlite3.connect(checkpoint) as conn:
+        sync_payload._strip_local_only(conn)
+        conn.commit()
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+
+    # Upgrade a second copy to v18. The data changes made by migration 018 are
+    # recorded in its local journal, exactly as on a real upgraded device.
+    local = Config(tmp_path / "local")
+    sync.snapshot(legacy.db_path, local.db_path)
+    db.migrate(local)
+    actor, cursor, _ = incremental_sync._identity(local)
+    assert cursor > 0
+    with db.reader(local) as conn:
+        batch = sync_journal.pending_batch(conn)
+    assert batch["events"]
+
+    path = tmp_path / "lifegraph.lgrsync"
+    incremental_log.create_log(
+        path, checkpoint, PASSWORD, "legacy",
+        actor=actor,
+        vector={actor: 0},
+        devices=[actor],
+        ack_vectors={actor: {actor: 0}},
+    )
+    log = incremental_log.read_log(path, PASSWORD)
+    incremental_log.append_events(path, log, batch)
+    log = incremental_log.read_log(path, PASSWORD)
+
+    materialized = tmp_path / "materialized.db"
+    actual_hash, actual_schema = incremental_sync._materialize(log, materialized)
+    expected_hash, expected_schema = sync_payload.shared_fingerprint(local.db_path)
+
+    assert actual_schema == 18
+    assert expected_schema == 18
+    assert actual_hash == expected_hash
+    with sqlite3.connect(materialized) as conn:
+        indexes = {
+            row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='index' AND tbl_name='finance_categories'"
+            )
+        }
+        assert "finance_categories_kind_name_unique" in indexes
+        assert "finance_categories_name_unique" not in indexes
+        assert conn.execute(
+            "SELECT name FROM finance_categories WHERE id='rule_inc_korrektirovka'"
+        ).fetchone()[0] == "Корректировка"
+        assert conn.execute(
+            "SELECT archived FROM finance_categories WHERE id='default_salary'"
+        ).fetchone()[0] == 0
+        assert conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
