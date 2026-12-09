@@ -860,7 +860,7 @@ def _replace_with_cleanup_checkpoint(path: Path, checkpoint: Path, log: dict,
         required_device_count=state["requiredDeviceCount"],
         cleanup_files=manifest,
         replace=True,
-        expected=log["stamp"],
+        expected=log.get("historyStamp", log["stamp"]),
     )
     verified = log_file.read_log(path, password)
     _reject_conflict_copies(path.parent)
