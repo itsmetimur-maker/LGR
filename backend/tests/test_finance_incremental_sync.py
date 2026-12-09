@@ -77,6 +77,113 @@ def _prepare_pair(tmp_path: Path):
     return home, work, folder, path
 
 
+def _downgrade_finance_checkpoint_to_v16(path: Path) -> None:
+    """Model an immutable checkpoint created before income categories became optional."""
+    with sqlite3.connect(path) as conn:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.executescript(
+            """
+            CREATE TABLE finance_operations_pre_017 (
+                id TEXT PRIMARY KEY NOT NULL,
+                date TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('income','expense','transfer')),
+                amount INTEGER NOT NULL CHECK(typeof(amount)='integer' AND amount BETWEEN 1 AND 1000000000000),
+                account_id TEXT NOT NULL REFERENCES finance_accounts(id) ON DELETE RESTRICT,
+                target_id TEXT REFERENCES finance_accounts(id) ON DELETE RESTRICT,
+                category_id TEXT REFERENCES finance_categories(id) ON DELETE RESTRICT,
+                note TEXT NOT NULL DEFAULT '' CHECK(length(note)<=2000),
+                node_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
+                revision TEXT NOT NULL,
+                sequence INTEGER NOT NULL DEFAULT 0
+                    CHECK(typeof(sequence)='integer' AND sequence>=0),
+                CHECK(
+                    (kind='transfer' AND target_id IS NOT NULL
+                        AND target_id<>account_id AND category_id IS NULL)
+                    OR (kind IN ('income','expense')
+                        AND target_id IS NULL AND category_id IS NOT NULL)
+                )
+            );
+            INSERT INTO finance_operations_pre_017 (
+                id,date,kind,amount,account_id,target_id,category_id,note,node_id,revision,sequence
+            )
+            SELECT id,date,kind,amount,account_id,target_id,category_id,note,node_id,revision,sequence
+            FROM finance_operations;
+            DROP TABLE finance_operations;
+            ALTER TABLE finance_operations_pre_017 RENAME TO finance_operations;
+            CREATE INDEX finance_operations_date ON finance_operations(date);
+            CREATE INDEX finance_operations_account ON finance_operations(account_id);
+            PRAGMA user_version=16;
+            """
+        )
+
+
+def test_remote_cache_upgrades_old_checkpoint_before_replaying_uncategorized_income(tmp_path):
+    home = Config(tmp_path / "home")
+    folder = tmp_path / "cloud"
+    folder.mkdir()
+    db.migrate(home)
+    _insert_finance_baseline(home)
+
+    actor, cursor, _ = incremental_sync._identity(home)
+    checkpoint = tmp_path / "pre-017-checkpoint.db"
+    sync_payload.shared_snapshot(home.db_path, checkpoint)
+    _downgrade_finance_checkpoint_to_v16(checkpoint)
+
+    with sqlite3.connect(checkpoint) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+
+    path = folder / "lifegraph.lgrsync"
+    incremental_log.create_log(
+        path,
+        checkpoint,
+        PASSWORD,
+        "home",
+        actor=actor,
+        vector={actor: cursor},
+        devices=[actor],
+        ack_vectors={actor: {actor: cursor}},
+    )
+    incremental_sync._set_export_cursor(home, cursor)
+
+    with db.session(home) as conn:
+        conn.execute(
+            "INSERT INTO finance_operations("
+            "id,date,kind,amount,account_id,target_id,category_id,note,node_id,revision,sequence"
+            ") VALUES ('operation-income-no-category','2026-12-09','income',50000,"
+            "'account-main',NULL,NULL,'Доход без категории',NULL,'income-r1',1)"
+        )
+    with db.reader(home) as conn:
+        batch = sync_journal.pending_batch(conn)
+    assert batch["events"]
+
+    log = incremental_log.read_log(path, PASSWORD)
+    incremental_log.append_events(path, log, batch)
+    log = incremental_log.read_log(path, PASSWORD)
+    state = incremental_log.log_state(log)
+
+    cache_work = tmp_path / "cache-work"
+    cache_work.mkdir()
+    cache_path = incremental_sync._update_remote_state_cache(
+        home, folder, log, state, cache_work
+    )
+
+    with sqlite3.connect(cache_path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
+        assert conn.execute(
+            "SELECT kind, category_id FROM finance_operations "
+            "WHERE id='operation-income-no-category'"
+        ).fetchone() == ("income", None)
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+    # The immutable cloud checkpoint and the receiving device's main DB are not
+    # rewritten while the disposable cache is migrated and replayed.
+    with sqlite3.connect(checkpoint) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+    with db.reader(home) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
 def _rows(cfg: Config, table: str) -> list[dict]:
     with db.reader(cfg) as conn:
         conn.row_factory = sqlite3.Row
