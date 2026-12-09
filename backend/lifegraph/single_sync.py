@@ -380,7 +380,7 @@ def merge_app_settings_value(base, local, incoming):
         decoded.append(parsed)
     if all_objects:
         value = _merge_json_value(*decoded, "settings.app")
-        return MISSING if value is MISSING else json.dumps(value, ensure_ascii=False)
+        return MISSING if value is MISSING else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     return _merge_atomic_value(base, local, incoming, "settings.app")
 
 
@@ -618,7 +618,7 @@ def initial_settings(local, remote):
         if key in a:
             result[key]=a[key]
     result.pop("overviewLayout", None)
-    return (remote[0],json.dumps(result,ensure_ascii=False,sort_keys=True))
+    return (remote[0],json.dumps(result,ensure_ascii=False,sort_keys=True,separators=(",", ":")))
 
 
 def initial_union(local,incoming,output,decisions=None):
