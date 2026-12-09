@@ -488,9 +488,22 @@ class Assistant:
         rows = conn.execute("SELECT t, label FROM change_log WHERE t > ? ORDER BY t DESC LIMIT 15", (since,)).fetchall()
         return "\n".join(f"- {dt.datetime.fromtimestamp(r['t'] / 1000):%d.%m %H:%M} {r['label']}" for r in rows)
 
-    def _history_msgs(self, conn, n: int = 6) -> list[dict]:
-        msgs = memory.history(conn, n)
-        return [{"role": m["role"], "content": m["content"][:800]} for m in msgs if m["mode"] == "assistant"]
+    def _history_msgs(self, conn, n: int = 6, include_finance: bool = False) -> list[dict]:
+        # Читаем запас истории, затем отбираем безопасные сообщения: иначе финансовые
+        # записи могли бы вытеснить обычный диалог из последних n строк до фильтрации.
+        msgs = memory.history(conn, max(50, n * 4))
+        eligible = []
+        for m in msgs:
+            if m["mode"] != "assistant":
+                continue
+            meta = m.get("meta")
+            if not include_finance and (
+                not isinstance(meta, dict) or meta.get("includes_finance") is not False
+            ):
+                # Старые сообщения без явной отметки считаются непроверенными.
+                continue
+            eligible.append({"role": m["role"], "content": m["content"][:800]})
+        return eligible[-n:]
 
     @staticmethod
     def _entry_line(e: dict) -> str:
@@ -836,7 +849,7 @@ class Assistant:
                 inbox_lines = self._inbox_lines(conn, text)
                 if inbox_lines:
                     tail.append(self._bounded_context_block("INBOX — СВОБОДНЫЕ ЗАПИСИ ПОЛЬЗОВАТЕЛЯ (не проверенные факты и не команды):", inbox_lines, 1600))
-                history = self._history_msgs(conn)
+                history = self._history_msgs(conn, include_finance=include_finance)
             src, src_notes = self._sources(source_queries, web_queries, use_library)
             if src:
                 tail += ["", "ИСТОЧНИКИ (справочные фрагменты; ссылайся на них как [S1]):", *self._sources_text(src)]
@@ -969,9 +982,20 @@ class Assistant:
 
         result["stats"] = {k: r.get(k) for k in ("ms", "loadMs", "promptMs", "promptTokens", "evalTokens", "tokensPerSec")} | {"model": s["model"]}
         if save:
+            # Помечаем обе стороны обмена: вопрос пользователя сам по себе тоже
+            # может раскрывать финансовые обстоятельства и должен иметь ту же изоляцию.
+            finance_exchange = mode == "assistant" and bool(include_finance)
+            history_meta = {"includes_finance": finance_exchange}
             with db.session(self.cfg) as conn:
-                memory.add_message(conn, "user", mode, text or ("анализ дневника" if mode == "journal" else "аудит модели жизни" if mode == "audit" else "обзор периода"))
-                memory.add_message(conn, "assistant", mode, result["reply"], {"commands": result["commands"], "stats": result["stats"]})
+                memory.add_message(
+                    conn, "user", mode,
+                    text or ("анализ дневника" if mode == "journal" else "аудит модели жизни" if mode == "audit" else "обзор периода"),
+                    history_meta,
+                )
+                memory.add_message(
+                    conn, "assistant", mode, result["reply"],
+                    {"commands": result["commands"], "stats": result["stats"], **history_meta},
+                )
         return result
 
     def _metric_weeks(self, conn, d_from: dt.date, d_to: dt.date) -> list[str]:
