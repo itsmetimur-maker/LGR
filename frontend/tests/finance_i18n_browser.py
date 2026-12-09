@@ -120,6 +120,8 @@ with tempfile.TemporaryDirectory() as work:
             # navigation overlay state after changing the settings form.
             page.goto(URL + "?test=finance#finance")
             expect(page.locator(".fin-workspace")).to_be_visible(timeout=15000)
+            page.locator('#toolbar [data-fin="reload"]').click()
+            expect(page.locator(".fin-workspace")).to_be_visible(timeout=10000)
 
             # Both category dropdowns use semantic SVG pictograms.
             filter_picker = page.locator('.fin-category-picker[data-fin-category-field="filterCategory"]')
