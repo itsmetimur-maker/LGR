@@ -101,7 +101,10 @@ def save(cfg: Config, data: dict) -> dict:
 
 def ui_load(cfg: Config) -> dict:
     """Expose only the UI preferences needed by the browser."""
-    return {"overviewLayout": normalize_overview_layout(load(cfg)["ui"].get("overviewLayout"))}
+    ui = load(cfg).get("ui")
+    return {"overviewLayout": normalize_overview_layout(
+        ui.get("overviewLayout") if isinstance(ui, dict) else None
+    )}
 
 
 def ui_save(cfg: Config, data: dict) -> dict:
