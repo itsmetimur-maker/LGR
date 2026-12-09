@@ -85,9 +85,9 @@ def test_category_catalog_migration_merges_duplicates_and_preserves_links(tmp_pa
         conn.close()
 
 
-def test_categories_are_unique_and_user_managed(tmp_path):
+def test_categories_are_separate_by_kind_and_user_managed(tmp_path):
     cfg=Config(tmp_path/"data")
-    expected={
+    expected_expenses={
         "Питание","Дети","Родители","Бензин","Бытовые расходы","Строительство",
         "Коммунальные расходы","Одежда","Красота и Здоровье","Дом. Животные",
         "Ремонт и обслуживание машин","OZON","Развлечения и праздники, подарки",
@@ -98,21 +98,28 @@ def test_categories_are_unique_and_user_managed(tmp_path):
         url="/api/modules/finance"
         state=client.get(url).json()
         categories=state["categories"]
-        active=[x for x in categories if not x["archived"]]
-        assert {x["name"] for x in active}==expected
-        assert len(active)==19
-        assert len({x["name"].casefold() for x in categories})==len(categories)
-        assert {x["name"] for x in state["category_catalog"] if not x["archived"]}==expected
+        active_expenses=[x for x in categories if x["kind"]=="expense" and not x["archived"]]
+        active_income=[x for x in categories if x["kind"]=="income" and not x["archived"]]
+        assert {x["name"] for x in active_expenses}==expected_expenses
+        assert "Заработная плата" in {x["name"] for x in active_income}
+        assert all(x["kind"]=="expense" for x in state["budgets"] if "kind" in x)
 
         created=client.post(url+"/categories",json={
-            "id":"category_gifts","name":"Подарки","archived":False,
+            "id":"category_gifts","name":"Подарки","kind":"expense","archived":False,
         })
         assert created.status_code==200,created.text
         category=created.json()
-        assert category["name"]=="Подарки"
+        assert category["kind"]=="expense"
+
+        # The same visible name is valid in the independent income catalog.
+        income_category=client.post(url+"/categories",json={
+            "id":"category_income_gifts","name":"Подарки","kind":"income","archived":False,
+        })
+        assert income_category.status_code==200,income_category.text
+        assert income_category.json()["kind"]=="income"
 
         duplicate=client.post(url+"/categories",json={
-            "id":"category_gifts_duplicate","name":"подарки","archived":False,
+            "id":"category_gifts_duplicate","name":"подарки","kind":"expense","archived":False,
         })
         assert duplicate.status_code==400
 
@@ -123,24 +130,36 @@ def test_categories_are_unique_and_user_managed(tmp_path):
         }
         income_item={
             "id":"gift_income","date":"2026-12-03","kind":"income","amount":2500,
-            "account_id":"a","category_id":"category_gifts","note":"Возврат за подарок",
+            "account_id":"a","category_id":"category_income_gifts","note":"Возврат за подарок",
         }
         assert client.post(url+"/operations",json=expense_item).status_code==200
         assert client.post(url+"/operations",json=income_item).status_code==200
+        assert client.post(url+"/operations",json={
+            **income_item,"id":"wrong_income_category","category_id":"category_gifts",
+        }).status_code==400
+        assert client.post(url+"/operations",json={
+            **expense_item,"id":"wrong_expense_category","category_id":"category_income_gifts",
+        }).status_code==400
 
         renamed=client.post(url+"/categories",json={
             "id":"category_gifts","revision":category["revision"],
-            "name":"Подарки и возвраты","archived":False,
+            "name":"Подарки и возвраты","kind":"expense","archived":False,
         })
         assert renamed.status_code==200,renamed.text
         assert renamed.json()["id"]=="category_gifts"
         state=client.get(url).json()
-        assert len([x for x in state["categories"] if x["name"]=="Подарки и возвраты"])==1
-        assert {x["category_id"] for x in state["operations"]}=={"category_gifts"}
+        names={(x["kind"],x["name"]) for x in state["categories"]}
+        assert ("expense","Подарки и возвраты") in names
+        assert ("income","Подарки") in names
+        operations={x["id"]:x for x in state["operations"]}
+        assert operations["gift_expense"]["category_id"]=="category_gifts"
+        assert operations["gift_income"]["category_id"]=="category_income_gifts"
+        counts={x["id"]:x["usage_count"] for x in state["categories"]}
+        assert counts["category_gifts"]==1 and counts["category_income_gifts"]==1
 
         archived=client.post(url+"/categories",json={
             "id":"category_gifts","revision":renamed.json()["revision"],
-            "name":"Подарки и возвраты","archived":True,
+            "name":"Подарки и возвраты","kind":"expense","archived":True,
         })
         assert archived.status_code==200
         assert client.post(url+"/operations",json={
@@ -151,7 +170,7 @@ def test_categories_are_unique_and_user_managed(tmp_path):
         }).status_code==400
 
         unused=client.post(url+"/categories",json={
-            "id":"category_unused","name":"Временная категория","archived":False,
+            "id":"category_unused","name":"Временная категория","kind":"expense","archived":False,
         })
         assert unused.status_code==200
         deleted=client.post(url+"/categories",json={
@@ -176,7 +195,7 @@ def test_finance_api(tmp_path):
         assert save("operations",expense("one",1234)).status_code==200
         assert save("operations",expense("one",100)).status_code==400
         assert save("operations",expense("bad",1.01)).status_code==400
-        assert save("operations",{**expense("same_category_income"),"kind":"income"}).status_code==200
+        assert save("operations",{**expense("same_category_income"),"kind":"income","category_id":None}).status_code==200
         assert save("operations",{**expense("bad3"),"kind":"transfer","target_id":"a"}).status_code==400
         assert save("operations",{**expense("transfer",500),"kind":"transfer","target_id":"b","category_id":None}).status_code==200
         st=c.get(url).json()
@@ -243,10 +262,9 @@ def test_finance_account_purpose_and_monthly_budget(tmp_path):
         assert len(state["budgets"])==1
         assert state["budgets"][0]["amount"]==4000000
         assert save("budgets",budget|{"id":"bad_period","period":"2026-13"}).status_code==400
-        income_budget=save("budgets",budget|{"id":"income_budget","category_id":"rule_exp_korrektirovka"})
-        assert income_budget.status_code==200,income_budget.text
-        assert len(client.get(url).json()["budgets"])==2
-        assert save("budgets",{"id":"income_budget","revision":income_budget.json()["revision"],"delete":True}).status_code==200
+        income_budget=save("budgets",budget|{"id":"income_budget","category_id":"rule_inc_korrektirovka"})
+        assert income_budget.status_code==400
+        assert len(client.get(url).json()["budgets"])==1
         assert save("budgets",{"id":item["id"],"revision":changed.json()["revision"],"delete":True}).status_code==200
         assert client.get(url).json()["budgets"]==[]
 
@@ -343,7 +361,7 @@ def test_operation_balances_use_stable_day_order_and_transfers(tmp_path):
         book={"id":"book","date":date,"kind":"expense","amount":120_000,
               "account_id":"a","category_id":"rule_exp_pitanie","note":"Книга"}
         salary={"id":"salary","date":date,"kind":"income","amount":500_000,
-                "account_id":"a","category_id":"rule_exp_korrektirovka","note":"Доход"}
+                "account_id":"a","category_id":"rule_inc_korrektirovka","note":"Доход"}
         transfer={"id":"move","date":date,"kind":"transfer","amount":100_000,
                   "account_id":"a","target_id":"b","category_id":None,"note":"Перевод"}
         assert save("operations",book).status_code==200
