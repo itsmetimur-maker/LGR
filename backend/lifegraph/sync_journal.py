@@ -183,12 +183,13 @@ def _without_overview_layout_image(image):
     if not isinstance(value, dict):
         return image
     value.pop("overviewLayout", None)
-    # Compact JSON is the canonical stored representation after migration 019.
+    # Legacy layout-bearing rows are compacted by migration 019.
     return {**image, "value": json.dumps(value, ensure_ascii=False, separators=(",", ":"))}
 
 
 def _without_overview_layout_event(event):
     """Normalize only legacy layout-bearing events; preserve other event hashes."""
+    import json
     normalized = dict(event)
     if normalized.get("table") == "settings" and normalized.get("key") == {"key": "app"}:
         images = (normalized.get("before"), normalized.get("after"))
