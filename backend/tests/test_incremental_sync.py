@@ -764,6 +764,7 @@ def test_materialize_upgrades_old_checkpoint_schema_before_replaying_migration_e
     # Upgrade a second copy to v18. The data changes made by migration 018 are
     # recorded in its local journal, exactly as on a real upgraded device.
     local = Config(tmp_path / "local")
+    local.ensure()
     sync.snapshot(legacy.db_path, local.db_path)
     db.migrate(local)
     actor, cursor, _ = incremental_sync._identity(local)
