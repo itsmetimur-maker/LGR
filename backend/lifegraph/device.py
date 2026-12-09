@@ -21,7 +21,7 @@ def normalize_overview_layout(value) -> list[str]:
     for item in value:
         if item in OVERVIEW_BLOCK_IDS and item not in result:
             result.append(item)
-    return result + [item for item in OVERVIEW_BLOCK_IDS if item not in result]
+    return result + [item for item in DEFAULT_OVERVIEW_LAYOUT if item not in result]
 
 
 DEFAULTS = {
