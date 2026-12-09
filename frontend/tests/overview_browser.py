@@ -365,7 +365,8 @@ with tempfile.TemporaryDirectory() as work:
                 page.locator('#panel [data-act="panelClose"]').click()
             page.locator('[data-v="settings"].nav-item').click()
             expect(page.locator(".fin-settings")).to_contain_text("Справочники доходов и расходов независимы")
-            expect(page.locator(".fin-setting-category:not(.archived)")).to_have_count(19)
+            expect(page.locator('.fin-setting-category[data-kind="expense"]:not(.archived)')).to_have_count(19)
+            expect(page.locator('.fin-setting-category[data-kind="income"]:not(.archived)')).to_have_count(2)
             page.locator('[data-fin-setting="add-category"]').click()
             page.locator('#finName').fill("Категория браузерного теста")
             with page.expect_response(lambda r:r.url.endswith("/api/modules/finance/categories") and r.request.method=="POST") as category_created:
