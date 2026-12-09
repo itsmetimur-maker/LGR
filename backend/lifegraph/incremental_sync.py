@@ -492,6 +492,21 @@ def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
             ) from exc
 
     try:
+        # A registration acknowledgement proves that the new device has
+        # already reconciled its own earlier local sequence with the complete
+        # shared state. Those pre-registration events are intentionally absent
+        # from the cloud event stream, so use that sequence as the replay base.
+        # Events published after registration are still checked consecutively.
+        for actor, sequence in (state.get("registrationVectors") or {}).items():
+            sequence = int(sequence)
+            if sequence > target_vector.get(actor, 0):
+                raise sync.SyncError(
+                    "Регистрационная последовательность устройства превышает "
+                    "текущую облачную последовательность."
+                )
+            if cached_vector.get(actor, 0) < sequence:
+                cached_vector[actor] = sequence
+
         with contextlib.closing(sqlite3.connect(cache_path)) as cache:
             cache.execute("PRAGMA foreign_keys=ON")
             cache.execute("PRAGMA recursive_triggers=ON")
