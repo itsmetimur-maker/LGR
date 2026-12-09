@@ -90,19 +90,22 @@ const Store = {
       this.deviceSettings = {overviewLayout:normalizeOverviewLayout((await Server.loadDeviceSettings()).overviewLayout)};
       return;
     }
+    let device = null, deviceStored = false;
+    try {
+      const savedDevice = localStorage.getItem(DEVICE_STORE_KEY);
+      if (savedDevice) { device = JSON.parse(savedDevice); deviceStored = true; }
+    } catch(e) { this.persistOk = false; }
+    this.deviceSettings = {
+      overviewLayout:normalizeOverviewLayout(device?.overviewLayout)
+    };
     try {
       const stored = localStorage.getItem(STORE_KEY);
       if (stored) {
         const raw = JSON.parse(stored);
         this.state = migrate(raw);
-        let device = null, deviceStored = false;
-        try {
-          const savedDevice = localStorage.getItem(DEVICE_STORE_KEY);
-          if (savedDevice) { device = JSON.parse(savedDevice); deviceStored = true; }
-        } catch(e) { this.persistOk = false; }
-        this.deviceSettings = {
-          overviewLayout:normalizeOverviewLayout(device?.overviewLayout ?? raw?.settings?.overviewLayout)
-        };
+        if (!deviceStored && Array.isArray(raw?.settings?.overviewLayout)) {
+          this.deviceSettings.overviewLayout = normalizeOverviewLayout(raw.settings.overviewLayout);
+        }
         if (!deviceStored || Array.isArray(raw?.settings?.overviewLayout)) {
           try { this.saveDeviceSettingsLocal(); } catch(e) { this.persistOk = false; }
         }
@@ -110,7 +113,9 @@ const Store = {
         return;
       }
     } catch(e){ this.persistOk = false; }
-    this.deviceSettings = {overviewLayout:[...DEFAULT_OVERVIEW_LAYOUT]};
+    if (!deviceStored) {
+      try { this.saveDeviceSettingsLocal(); } catch(e) { this.persistOk = false; }
+    }
     this.state = makeDemo();
     this.save();
   },
