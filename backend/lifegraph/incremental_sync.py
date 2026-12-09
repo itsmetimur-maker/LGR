@@ -483,35 +483,35 @@ def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
         except sqlite3.Error:
             reusable = False
 
-    if not reusable:
-        try:
-            # Build from the authenticated checkpoint when the local cache is
-            # missing or belongs to another epoch. Its schema may predate newer
-            # row events, so upgrade it before applying any event frames.
-            if not reusable:
-                log_file.checkpoint_to_db(log, cache_path)
-            with contextlib.closing(sqlite3.connect(cache_path)) as cache:
-                cache.execute("PRAGMA foreign_keys=ON")
-                sync_payload.upgrade_schema(cache)
-                with cache:
-                    sync_journal.ensure_tracking(cache)
-                    if not reusable:
-                        cache.execute("DELETE FROM sync_events")
-                        cache.execute("DELETE FROM sync_applied")
-                        cache.execute(
-                            "UPDATE sync_local_meta SET value='0' WHERE key=?",
-                            (sync_journal.LAST_EXPORTED_KEY,),
-                        )
-            if not reusable:
-                cached_vector = dict(checkpoint_vector)
-        except (OSError, sqlite3.Error, RuntimeError) as exc:
-            cache_path.unlink(missing_ok=True)
-            meta_path.unlink(missing_ok=True)
-            if isinstance(exc, sync.SyncError):
-                raise
-            raise sync.SyncError(
-                f"Не удалось подготовить локальный кэш облачного состояния: {exc}"
-            ) from exc
+    try:
+        # Build from the authenticated checkpoint when the local cache is
+        # missing or belongs to another epoch. Its schema may predate newer
+        # row events, so upgrade it before applying any event frames. Existing
+        # reusable caches are upgraded too, before they receive further events.
+        if not reusable:
+            log_file.checkpoint_to_db(log, cache_path)
+        with contextlib.closing(sqlite3.connect(cache_path)) as cache:
+            cache.execute("PRAGMA foreign_keys=ON")
+            sync_payload.upgrade_schema(cache)
+            with cache:
+                sync_journal.ensure_tracking(cache)
+                if not reusable:
+                    cache.execute("DELETE FROM sync_events")
+                    cache.execute("DELETE FROM sync_applied")
+                    cache.execute(
+                        "UPDATE sync_local_meta SET value='0' WHERE key=?",
+                        (sync_journal.LAST_EXPORTED_KEY,),
+                    )
+        if not reusable:
+            cached_vector = dict(checkpoint_vector)
+    except (OSError, sqlite3.Error, RuntimeError) as exc:
+        cache_path.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+        if isinstance(exc, sync.SyncError):
+            raise
+        raise sync.SyncError(
+            f"Не удалось подготовить локальный кэш облачного состояния: {exc}"
+        ) from exc
 
     # Seed only each registering device's own cursor. Copying its entire ACK
     # vector here could skip remote events authored by other devices.
