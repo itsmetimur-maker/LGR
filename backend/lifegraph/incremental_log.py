@@ -32,6 +32,24 @@ def digest(path: Path) -> str | None:
     return h.hexdigest()
 
 
+def _collection_digest(path: Path) -> str | None:
+    """Hash the checkpoint and every published segment for compaction CAS."""
+    if not path.exists():
+        return None
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(chunk)
+    for segment in sorted(path.parent.glob(path.name + ".seg-*")):
+        if not segment.is_file():
+            continue
+        h.update(segment.name.encode("utf-8"))
+        with segment.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                h.update(chunk)
+    return h.hexdigest()
+
+
 def _pack_frame(cipher, salt: bytes, metadata: dict, payload: bytes) -> bytes:
     meta = dict(metadata)
     meta["payloadHash"] = hashlib.sha256(payload).hexdigest()
@@ -174,6 +192,7 @@ def read_log(path: Path, password: str) -> dict:
     return {
         "path": path, "salt": salt, "cipher": cipher, "frames": frames,
         "stamp": hashlib.sha256(data).hexdigest(),
+        "historyStamp": _collection_digest(path),
         "size": len(data) + sum(
             len(frame["raw"]) + len(MAGIC) + 16 + FRAME_LENGTH_SIZE
             for frame in frames[1:]
@@ -241,8 +260,8 @@ def create_log(path: Path, checkpoint: Path, password: str, device: str,
         checkpoint, password, device, actor, legacy_head, vector, devices,
         ack_vectors, required_device_count, cleanup_files
     )
-    if expected is not None and digest(path) != expected:
-        raise sync.SyncError("Общий файл изменился перед созданием контрольной копии.")
+    if expected is not None and _collection_digest(path) != expected:
+        raise sync.SyncError("История синхронизации изменилась перед созданием контрольной копии.")
     sync.atomic_bytes(path, encoded, replace=replace)
     # The checkpoint is the epoch boundary. Old and late-arriving segment files
     # are harmless because readers accept only the checkpointId in this header.
@@ -541,5 +560,5 @@ def compact_log(path: Path, log: dict, state: dict, checkpoint: Path,
         ack_vectors={device: dict(state["vector"]) for device in state["devices"]},
         required_device_count=state.get("requiredDeviceCount", 1),
         cleanup_files=log["frames"][0]["meta"].get("cleanupFiles"),
-        replace=True, expected=log["stamp"],
+        replace=True, expected=log.get("historyStamp", log["stamp"]),
     )
