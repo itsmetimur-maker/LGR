@@ -174,6 +174,10 @@ def test_remote_cache_upgrades_old_checkpoint_before_replaying_uncategorized_inc
             "WHERE id='operation-income-no-category'"
         ).fetchone() == ("income", None)
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute(
+            "SELECT value FROM sync_local_meta WHERE key='suppress_events'"
+        ).fetchone() == ("1",)
+        assert conn.execute("SELECT COUNT(*) FROM sync_events").fetchone()[0] == 0
 
     # The immutable cloud checkpoint and the receiving device's main DB are not
     # rewritten while the disposable cache is migrated and replayed.
