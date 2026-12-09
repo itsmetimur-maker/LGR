@@ -95,6 +95,7 @@ with tempfile.TemporaryDirectory() as work:
         seeded=api("modules/finance")
         assert any(x["id"]=="browser_income_salary" and x["kind"]=="income" for x in seeded["categories"])
         assert any(x["id"]=="browser_income_interest" and x["kind"]=="income" for x in seeded["categories"])
+        print("DEBUG API INCOME CATEGORIES", [(x["id"],x["kind"],x["archived"],x["usage_count"]) for x in seeded["categories"] if x["kind"]=="income"])
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
@@ -128,6 +129,7 @@ with tempfile.TemporaryDirectory() as work:
             filter_picker.locator("[data-fin-category-toggle]").click()
             options = filter_picker.locator(".fin-category-menu [data-fin-category-option]")
             assert options.count() >= 10, options.count()
+            print("DEBUG FILTER PICKER IDS", options.evaluate_all("(els)=>els.map(x=>x.dataset.finCategoryOption)"))
             assert options.evaluate_all(
                 "els => els.every(el => !!el.querySelector('svg.fin-category-icon'))"
             ), "A finance category option has no SVG pictogram"
@@ -142,6 +144,8 @@ with tempfile.TemporaryDirectory() as work:
             income_picker.locator("[data-fin-category-toggle]").click()
             expect(income_picker.locator(".fin-category-menu")).to_be_visible()
             income_options=income_picker.locator(".fin-category-menu [data-fin-category-option]")
+            print("DEBUG INCOME MODAL TITLE", page.locator("#modal h3").inner_text())
+            print("DEBUG INCOME PICKER IDS", income_options.evaluate_all("(els)=>els.map(x=>x.dataset.finCategoryOption)"))
             assert income_options.locator('[data-fin-category-option="browser_income_salary"]').count()==1
             assert income_options.locator('[data-fin-category-option="rule_exp_pitanie"]').count()==0
             assert income_options.nth(1).get_attribute("data-fin-category-option")=="browser_income_interest"
