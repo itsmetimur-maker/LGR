@@ -536,7 +536,7 @@ def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
     if isinstance(ops.get("settings"), dict):
         app_settings = dict(ops["settings"])
         app_settings.pop("overviewLayout", None)
-        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('app', ?)", (json.dumps(app_settings, ensure_ascii=False),))
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('app', ?)", (json.dumps(app_settings, ensure_ascii=False, separators=(",", ":")),))
 
     for entry in ops.get("log") or []:
         add_log(conn, entry.get("label", ""), entry.get("ids"), entry.get("origin", "user"), entry.get("t")); stats["log"] += 1
