@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory() as work:
 
         # Create separate income categories and seed different usage counts.
         for category in (
-            {"id":"browser_income_salary","name":"Заработная плата","kind":"income","archived":False},
+            {"id":"browser_income_salary","name":"Оклад","kind":"income","archived":False},
             {"id":"browser_income_interest","name":"Проценты","kind":"income","archived":False},
         ):
             api("modules/finance/categories", category)
