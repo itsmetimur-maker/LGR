@@ -60,6 +60,7 @@ def _materialize(log: dict, destination: Path) -> tuple[str, int]:
         with contextlib.closing(sqlite3.connect(destination)) as conn:
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("PRAGMA recursive_triggers=ON")
+            sync_payload.upgrade_schema(conn)
             conn.execute("BEGIN")
             state = log_file.log_state(log)
             for batch in state["batches"]:
@@ -484,21 +485,25 @@ def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
 
     if not reusable:
         try:
-            # The authenticated checkpoint already contains the schema for
-            # device-local journal tables, but no private rows. Use it directly
-            # as the cache base and install fresh local tracking metadata.
-            log_file.checkpoint_to_db(log, cache_path)
+            # Build from the authenticated checkpoint when the local cache is
+            # missing or belongs to another epoch. Its schema may predate newer
+            # row events, so upgrade it before applying any event frames.
+            if not reusable:
+                log_file.checkpoint_to_db(log, cache_path)
             with contextlib.closing(sqlite3.connect(cache_path)) as cache:
                 cache.execute("PRAGMA foreign_keys=ON")
+                sync_payload.upgrade_schema(cache)
                 with cache:
                     sync_journal.ensure_tracking(cache)
-                    cache.execute("DELETE FROM sync_events")
-                    cache.execute("DELETE FROM sync_applied")
-                    cache.execute(
-                        "UPDATE sync_local_meta SET value='0' WHERE key=?",
-                        (sync_journal.LAST_EXPORTED_KEY,),
-                    )
-            cached_vector = dict(checkpoint_vector)
+                    if not reusable:
+                        cache.execute("DELETE FROM sync_events")
+                        cache.execute("DELETE FROM sync_applied")
+                        cache.execute(
+                            "UPDATE sync_local_meta SET value='0' WHERE key=?",
+                            (sync_journal.LAST_EXPORTED_KEY,),
+                        )
+            if not reusable:
+                cached_vector = dict(checkpoint_vector)
         except (OSError, sqlite3.Error, RuntimeError) as exc:
             cache_path.unlink(missing_ok=True)
             meta_path.unlink(missing_ok=True)
