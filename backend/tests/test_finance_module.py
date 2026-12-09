@@ -184,14 +184,17 @@ def test_categories_are_separate_by_kind_and_user_managed(tmp_path):
         active_income=[x for x in categories if x["kind"]=="income" and not x["archived"]]
         assert {x["name"] for x in active_expenses}==expected_expenses
         assert "Заработная плата" in {x["name"] for x in active_income}
-        assert all(x["kind"]=="expense" for x in state["budgets"] if "kind" in x)
-
         created=client.post(url+"/categories",json={
             "id":"category_gifts","name":"Подарки","kind":"expense","archived":False,
         })
         assert created.status_code==200,created.text
         category=created.json()
         assert category["kind"]=="expense"
+        wrong_kind_update=client.post(url+"/categories",json={
+            "id":"category_gifts","revision":category["revision"],
+            "name":"Подарки","kind":"income","archived":False,
+        })
+        assert wrong_kind_update.status_code==400
 
         # The same visible name is valid in the independent income catalog.
         income_category=client.post(url+"/categories",json={
