@@ -742,16 +742,17 @@ def test_materialize_upgrades_old_checkpoint_schema_before_replaying_migration_e
             "VALUES ('default_salary','Заработная плата','income',1,'base')"
         )
 
-    # Install local journal triggers on the historical v16 database, then clear
-    # setup events so the checkpoint represents the exact pre-migration state.
-    db.migrate(legacy)
-    with db.session(legacy) as conn:
+    # Install local journal triggers without advancing the historical schema.
+    with sqlite3.connect(legacy.db_path) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        sync_journal.ensure_tracking(conn)
         conn.execute("DELETE FROM sync_events")
         conn.execute("DELETE FROM sqlite_sequence WHERE name='sync_events'")
         conn.execute(
             "UPDATE sync_local_meta SET value='0' WHERE key=?",
             (sync_journal.LAST_EXPORTED_KEY,),
         )
+        conn.commit()
 
     checkpoint = tmp_path / "checkpoint-v16.db"
     sync.snapshot(legacy.db_path, checkpoint)
