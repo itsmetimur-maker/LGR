@@ -492,9 +492,23 @@ def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
             log_file.checkpoint_to_db(log, cache_path)
         with contextlib.closing(sqlite3.connect(cache_path)) as cache:
             cache.execute("PRAGMA foreign_keys=ON")
+            # A reused cache may already have row triggers. Suppress them while
+            # migrations transform shared rows, then keep the cache suppressed:
+            # this materialized view must never create device-authored events.
+            if cache.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_local_meta'"
+            ).fetchone():
+                cache.execute(
+                    "UPDATE sync_local_meta SET value='1' WHERE key=?",
+                    (sync_journal.SUPPRESS_KEY,),
+                )
             sync_payload.upgrade_schema(cache)
             with cache:
                 sync_journal.ensure_tracking(cache)
+                cache.execute(
+                    "UPDATE sync_local_meta SET value='1' WHERE key=?",
+                    (sync_journal.SUPPRESS_KEY,),
+                )
                 if not reusable:
                     cache.execute("DELETE FROM sync_events")
                     cache.execute("DELETE FROM sync_applied")
