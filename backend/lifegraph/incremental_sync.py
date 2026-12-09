@@ -1097,6 +1097,7 @@ def _replace_with_cleanup_checkpoint(path: Path, checkpoint: Path, log: dict,
         required_device_count=state["requiredDeviceCount"],
         cleanup_files=manifest,
         retired_devices=state.get("retiredDevices", []),
+        device_last_seen=state.get("lastSeen", {}),
         replace=True,
         expected=log.get("historyStamp", log["stamp"]),
     )
