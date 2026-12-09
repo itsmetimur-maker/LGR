@@ -721,6 +721,8 @@ def test_streaming_append_preserves_file_changed_during_copy(tmp_path, monkeypat
 
 def test_materialize_upgrades_old_checkpoint_schema_before_replaying_migration_events(tmp_path):
     """A v16 checkpoint must be upgraded before v18 migration events are replayed."""
+    from lifegraph import cloud_sync as sync
+
     legacy = Config(tmp_path / "legacy")
     legacy.ensure()
     with sqlite3.connect(legacy.db_path) as conn:
@@ -733,13 +735,11 @@ def test_materialize_upgrades_old_checkpoint_schema_before_replaying_migration_e
                 f"BEGIN;\\n{sql}\\nPRAGMA user_version = {number};\\nCOMMIT;"
             )
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute(
+            "SELECT 1 FROM finance_categories WHERE id='rule_exp_korrektirovka'"
+        ).fetchone()
         conn.execute(
-            "INSERT INTO finance_categories(id,name,kind,archived,revision) "
-            "VALUES ('rule_exp_korrektirovka','Корректировка','expense',0,'base')"
-        )
-        conn.execute(
-            "INSERT INTO finance_categories(id,name,kind,archived,revision) "
-            "VALUES ('default_salary','Заработная плата','income',1,'base')"
+            "UPDATE finance_categories SET archived=1 WHERE id='default_salary'"
         )
 
     # Install local journal triggers without advancing the historical schema.
