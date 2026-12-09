@@ -1,6 +1,6 @@
 """Настройки конкретного компьютера (не синхронизируются): data/device.json.
 
-ИИ на домашнем ПК включён, на рабочем — выключен; поэтому это не общие настройки в базе.
+Настройки ИИ и интерфейса принадлежат устройству, а не общей модели LifeGraph.
 """
 from __future__ import annotations
 
@@ -8,6 +8,21 @@ import json
 from copy import deepcopy
 
 from .config import Config
+
+OVERVIEW_BLOCK_IDS = ("quick-entry", "quick-action", "goals", "inbox")
+DEFAULT_OVERVIEW_LAYOUT = ("quick-action", "goals", "quick-entry", "inbox")
+
+
+def normalize_overview_layout(value) -> list[str]:
+    """Return a complete, duplicate-free order of the supported Overview blocks."""
+    if not isinstance(value, list):
+        return list(DEFAULT_OVERVIEW_LAYOUT)
+    result = []
+    for item in value:
+        if item in OVERVIEW_BLOCK_IDS and item not in result:
+            result.append(item)
+    return result + [item for item in OVERVIEW_BLOCK_IDS if item not in result]
+
 
 DEFAULTS = {
     "name": "",
@@ -27,6 +42,9 @@ DEFAULTS = {
         "autoSuggest": True,                  # периодически предлагать структурные улучшения
         "autoSuggestIntervalDays": 1,          # 1, 3, 7, 14 или 30 дней
         "autoDaily": True,                     # короткий фоновый анализ новых записей
+    },
+    "ui": {
+        "overviewLayout": list(DEFAULT_OVERVIEW_LAYOUT),
     },
 }
 
@@ -65,5 +83,52 @@ def save(cfg: Config, data: dict) -> dict:
     a["autoSuggestIntervalDays"] = interval
     a["numCtx"] = max(2048, min(int(a["numCtx"]), 32768))
     a["timeout"] = max(30, min(int(a["timeout"]), 1800))
-    (cfg.data_dir / "device.json").write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+    merged["ui"]["overviewLayout"] = normalize_overview_layout(
+        merged["ui"].get("overviewLayout")
+    )
+    path = cfg.data_dir / "device.json"
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(
+        json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    temporary.replace(path)
     return merged
+
+
+def ui_load(cfg: Config) -> dict:
+    """Expose only the UI preferences needed by the browser."""
+    return {"overviewLayout": normalize_overview_layout(load(cfg)["ui"].get("overviewLayout"))}
+
+
+def ui_save(cfg: Config, data: dict) -> dict:
+    if not isinstance(data, dict) or not isinstance(data.get("overviewLayout"), list):
+        raise ValueError("Порядок блоков Обзора должен быть списком.")
+    saved = save(cfg, {"ui": {"overviewLayout": data["overviewLayout"]}})
+    return {"overviewLayout": saved["ui"]["overviewLayout"]}
+
+
+def preserve_legacy_overview_layout(conn, cfg: Config) -> bool:
+    """Move the legacy shared DB property to device.json before migration 019 removes it."""
+    row = conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()
+    if not row:
+        return False
+    try:
+        app_settings = json.loads(row[0])
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(app_settings, dict) or not isinstance(app_settings.get("overviewLayout"), list):
+        return False
+
+    path = cfg.data_dir / "device.json"
+    if path.exists():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ValueError(
+                "Не удалось перенести порядок блоков Обзора: файл device.json повреждён."
+            ) from exc
+        if isinstance(raw, dict) and isinstance(raw.get("ui"), dict) and "overviewLayout" in raw["ui"]:
+            return False
+
+    save(cfg, {"ui": {"overviewLayout": app_settings["overviewLayout"]}})
+    return True
