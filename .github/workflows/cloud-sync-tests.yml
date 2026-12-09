@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/incremental-sync-finance
+      - feature/finance-income-categories-final
   pull_request:
     branches:
       - feature/finance-json-export-import

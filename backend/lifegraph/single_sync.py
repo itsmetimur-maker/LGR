@@ -359,6 +359,29 @@ def _merge_json_value(base, local, incoming, label):
     return _merge_atomic_value(base, local, incoming, label)
 
 
+def merge_app_settings_value(base, local, incoming):
+    """Apply the existing snapshot-sync three-way merge to settings.app JSON."""
+    decoded = []
+    all_objects = True
+    for value in (base, local, incoming):
+        if value is MISSING:
+            decoded.append(MISSING)
+            continue
+        try:
+            parsed = json.loads(value)
+        except (TypeError, ValueError):
+            all_objects = False
+            break
+        if not isinstance(parsed, dict):
+            all_objects = False
+            break
+        decoded.append(parsed)
+    if all_objects:
+        value = _merge_json_value(*decoded, "settings.app")
+        return MISSING if value is MISSING else json.dumps(value, ensure_ascii=False)
+    return _merge_atomic_value(base, local, incoming, "settings.app")
+
+
 def merge_settings(base_conn, local_conn, incoming_conn):
     """Merge settings rows independently; merge the app JSON recursively."""
     snapshots = [
@@ -370,26 +393,10 @@ def merge_settings(base_conn, local_conn, incoming_conn):
     for key in sorted(set(base) | set(local) | set(incoming)):
         values = [snapshot.get(key, MISSING) for snapshot in snapshots]
         if key == "app":
-            decoded = []
-            all_objects = True
-            for value in values:
-                if value is MISSING:
-                    decoded.append(MISSING)
-                    continue
-                try:
-                    parsed = json.loads(value)
-                except (TypeError, ValueError):
-                    all_objects = False
-                    break
-                if not isinstance(parsed, dict):
-                    all_objects = False
-                    break
-                decoded.append(parsed)
-            if all_objects:
-                value = _merge_json_value(*decoded, "settings.app")
-                if value is not MISSING:
-                    merged[key] = json.dumps(value, ensure_ascii=False)
-                continue
+            value = merge_app_settings_value(*values)
+            if value is not MISSING:
+                merged[key] = value
+            continue
         value = _merge_atomic_value(*values, f"settings.{key}")
         if value is not MISSING:
             merged[key] = value
