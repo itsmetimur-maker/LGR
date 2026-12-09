@@ -297,7 +297,7 @@ with tempfile.TemporaryDirectory() as work:
             assert operation_state["balance_after"]==97515
             # Income operations may be categorized and the category can be changed later.
             created_income_category=api("modules/finance/categories",{
-                "id":"category_salary_browser","name":"Зарплата (тест)","archived":False,
+                "id":"category_salary_browser","name":"Зарплата (тест)","kind":"income","archived":False,
             })
             assert created_income_category["name"]=="Зарплата (тест)"
             page.locator('#toolbar [data-fin="reload"]').click()
@@ -322,12 +322,12 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('#finCat')).to_have_value("category_salary_browser")
             income_picker=page.locator('#modal .fin-category-picker[data-fin-category-field="operationCategory"]')
             income_picker.locator('[data-fin-category-toggle]').click()
-            income_picker.locator('[data-fin-category-option="rule_exp_pitanie"]').click()
+            income_picker.locator('[data-fin-category-option="rule_inc_korrektirovka"]').click()
             with page.expect_response(lambda r:r.url.endswith("/api/modules/finance/operations") and r.request.method=="POST") as income_updated:
                 page.locator('#finSave').click()
             assert income_updated.value.status==200, income_updated.value.text()
             income_operation=next(x for x in api("modules/finance")["operations"] if x["id"]==income_operation["id"])
-            assert income_operation["category_id"]=="rule_exp_pitanie"
+            assert income_operation["category_id"]=="rule_inc_korrektirovka"
 
             api("modules/finance/operations",{
                 "id":income_operation["id"],"revision":income_operation["revision"],"delete":True,
