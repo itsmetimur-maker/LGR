@@ -56,10 +56,10 @@ const Finance = (() => {
     categoryIcon(category){
       const name=norm(category?.name||'');
       const rules=[
-        [/питан|еда|food/,'food'],[/дети/,'child'],[/родител/,'parents'],[/бытов|дом/,'home'],
-        [/бензин|топлив|fuel/,'fuel'],[/строител|стройк|construction/,'building'],
+        [/питан|еда|food/,'food'],[/дети/,'child'],[/родител/,'parents'],[/животн|питом|pets/,'paw'],
+        [/бытов|дом/,'home'],[/бензин|топлив|fuel/,'fuel'],[/строител|стройк|construction/,'building'],
         [/коммунал|электр|utilities/,'power'],[/одежд|clothing/,'clothing'],
-        [/красот|здоров|health/,'medical'],[/животн|питом|pets/,'paw'],
+        [/красот|здоров|health/,'medical'],
         [/ремонт.*машин|авто|car/,'wrench'],[/ozon|покупк|package/,'package'],
         [/развлеч|праздник|подар|gift/,'gift'],[/самообраз|образован|learning/,'book'],
         [/связь|интернет|wifi/,'phone'],[/услуг|service/,'tools'],
