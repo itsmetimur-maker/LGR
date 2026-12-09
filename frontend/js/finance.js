@@ -289,6 +289,7 @@ const Finance = (() => {
       else if(e.key==='Escape'){
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         menu.hidden=true;
         toggle.setAttribute('aria-expanded','false');
         toggle.focus();
