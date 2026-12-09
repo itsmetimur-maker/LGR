@@ -65,7 +65,7 @@ def _strip_local_only(conn: sqlite3.Connection) -> int:
             app_settings.pop("overviewLayout", None)
             conn.execute(
                 "UPDATE settings SET value=? WHERE key='app'",
-                (json.dumps(app_settings, ensure_ascii=False),),
+                (json.dumps(app_settings, ensure_ascii=False, separators=(",", ":")),),
             )
     # Child tables first, although the temporary connection has FK enforcement off.
     removed = 0
