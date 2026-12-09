@@ -66,6 +66,22 @@ with tempfile.TemporaryDirectory() as work:
         with urllib.request.urlopen(created, timeout=5) as response:
             assert response.status == 200
 
+        # Create separate income categories and seed different usage counts.
+        for category in (
+            {"id":"browser_income_salary","name":"Заработная плата","kind":"income","archived":False},
+            {"id":"browser_income_interest","name":"Проценты","kind":"income","archived":False},
+        ):
+            api("modules/finance/categories", category)
+        for operation in (
+            {"id":"browser_salary_usage","date":"2026-12-01","kind":"income","amount":1000,
+             "account_id":"browser_main_account","category_id":"browser_income_salary","note":"seed"},
+            {"id":"browser_interest_usage_1","date":"2026-12-02","kind":"income","amount":2000,
+             "account_id":"browser_main_account","category_id":"browser_income_interest","note":"seed"},
+            {"id":"browser_interest_usage_2","date":"2026-12-03","kind":"income","amount":3000,
+             "account_id":"browser_main_account","category_id":"browser_income_interest","note":"seed"},
+        ):
+            api("modules/finance/operations", operation)
+
         # Avoid the first-run welcome modal so browser interactions hit the
         # actual interface controls under test.
         api("sync", {
@@ -109,26 +125,33 @@ with tempfile.TemporaryDirectory() as work:
             assert options.evaluate_all(
                 "els => els.every(el => !!el.querySelector('svg.fin-category-icon'))"
             ), "A finance category option has no SVG pictogram"
-            page.keyboard.press("Escape")
+            filter_picker.locator("[data-fin-category-toggle]").click()
+            expect(filter_picker.locator(".fin-category-menu")).to_be_hidden()
 
-            # Income has a localized category picker, but selecting a category remains optional.
+            # Income has its own localized catalog; the most-used category appears first.
             page.locator('[data-fin="new-op"][data-kind="income"]').click()
             expect(page.locator("#finAmount")).to_be_visible()
             income_picker=page.locator('#modal .fin-category-picker[data-fin-category-field="operationCategory"]')
             expect(income_picker).to_be_visible()
             income_picker.locator("[data-fin-category-toggle]").click()
             expect(income_picker.locator(".fin-category-menu")).to_be_visible()
-            page.keyboard.press("Escape")
+            income_options=income_picker.locator(".fin-category-menu [data-fin-category-option]")
+            assert income_options.locator('[data-fin-category-option="browser_income_salary"]').count()==1
+            assert income_options.locator('[data-fin-category-option="rule_exp_pitanie"]').count()==0
+            assert income_options.nth(1).get_attribute("data-fin-category-option")=="browser_income_interest"
+            income_picker.locator("[data-fin-category-toggle]").click()
+            expect(income_picker.locator(".fin-category-menu")).to_be_hidden()
             expect(income_picker.locator("[data-fin-category-toggle]")).to_have_attribute("aria-label","Choose category")
             assert page.locator("#finCat").count() == 1
             expect(page.locator(".fin-income-no-category")).to_have_count(0)
             page.locator("#finAmount").fill("1234.56")
             page.locator("#finDate").fill("2026-12-08")
+            page.locator("#finNote").fill("Browser-created income")
             page.locator("#finSource").select_option("browser_main_account")
             page.locator("#finSave").click()
             expect(page.locator("#modal")).to_be_hidden(timeout=10000)
             state = api("modules/finance")
-            income = next(x for x in state["operations"] if x["kind"] == "income")
+            income = next(x for x in state["operations"] if x["note"] == "Browser-created income")
             assert income["amount"] == 123456 and income["category_id"] is None, income
 
             # Expenses still require a category and can be assigned from the icon picker.
@@ -136,6 +159,8 @@ with tempfile.TemporaryDirectory() as work:
             picker = page.locator('#modal .fin-category-picker[data-fin-category-field="operationCategory"]')
             picker.locator("[data-fin-category-toggle]").click()
             expect(picker.locator(".fin-category-menu")).to_be_visible()
+            expense_options=picker.locator(".fin-category-menu [data-fin-category-option]")
+            assert expense_options.locator('[data-fin-category-option="browser_income_salary"]').count()==0
             category = picker.locator('[data-fin-category-option="rule_exp_pitanie"]')
             expect(category.locator("svg.fin-category-icon")).to_be_visible()
             category.click()
