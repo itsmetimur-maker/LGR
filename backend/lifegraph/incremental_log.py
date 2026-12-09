@@ -62,8 +62,39 @@ def _unpack_frame(raw: bytes, cipher, salt: bytes) -> tuple[dict, bytes]:
     return metadata, payload
 
 
+def _decode_frame(encoded: bytes, cipher, salt: bytes) -> dict:
+    metadata, compressed = _unpack_frame(encoded, cipher, salt)
+    try:
+        payload = zlib.decompress(compressed)
+    except zlib.error as exc:
+        raise sync.SyncError("Повреждены сжатые данные кадра.") from exc
+    return {
+        "meta": metadata, "payload": payload, "raw": encoded,
+        "hash": hashlib.sha256(encoded).hexdigest(),
+    }
+
+
+def _read_single_checkpoint(data: bytes, cipher, salt: bytes) -> dict:
+    offset = len(MAGIC) + 16
+    if len(data) - offset < FRAME_LENGTH_SIZE:
+        raise sync.SyncError("В файле отсутствует контрольная копия.")
+    size = int.from_bytes(data[offset:offset + FRAME_LENGTH_SIZE], "big")
+    offset += FRAME_LENGTH_SIZE
+    if not 1 <= size <= MAX_FRAME_BYTES or offset + size != len(data):
+        raise sync.SyncError("Некорректный размер контрольной копии.")
+    frame = _decode_frame(data[offset:offset + size], cipher, salt)
+    if frame["meta"].get("kind") != "checkpoint":
+        raise sync.SyncError("Первый кадр не является контрольной копией.")
+    return frame
+
+
 def read_log(path: Path, password: str) -> dict:
-    """Read and authenticate the complete append-only log."""
+    """Read a checkpoint and its immutable per-device event/ack segments.
+
+    Legacy chained files remain readable and writable until their next checkpoint
+    compaction. New checkpoints use independent segment files, so devices never
+    rewrite a shared growing journal when publishing changes.
+    """
     try:
         data = path.read_bytes()
     except OSError as exc:
@@ -72,55 +103,73 @@ def read_log(path: Path, password: str) -> dict:
         raise sync.SyncError("Общий файл ещё не переведён в формат инкрементального журнала.")
     salt = data[len(MAGIC):len(MAGIC) + 16]
     cipher = sync._key(password, salt)
-    offset = len(MAGIC) + 16
-    frames = []
-    previous_id = None
-    previous_hash = None
-    while offset < len(data):
-        if len(data) - offset < FRAME_LENGTH_SIZE:
-            raise sync.SyncError("Общий файл загружен не полностью: отсутствует длина последнего кадра.")
-        size = int.from_bytes(data[offset:offset + FRAME_LENGTH_SIZE], "big")
-        offset += FRAME_LENGTH_SIZE
-        if not 1 <= size <= MAX_FRAME_BYTES or offset + size > len(data):
-            raise sync.SyncError("Общий файл загружен не полностью или содержит некорректный кадр.")
-        raw = data[offset:offset + size]
-        offset += size
-        metadata, compressed = _unpack_frame(raw, cipher, salt)
-        try:
-            payload = zlib.decompress(compressed)
-        except zlib.error as exc:
-            raise sync.SyncError("Повреждены сжатые данные кадра.") from exc
-        if metadata.get("parent") != previous_id:
-            raise sync.SyncError("В журнале обнаружен разрыв или ветвление истории.")
-        if metadata.get("previousHash") != previous_hash:
-            raise sync.SyncError("Контрольная связь между кадрами не совпадает.")
-        kind = metadata.get("kind")
-        if not frames and kind != "checkpoint":
-            raise sync.SyncError("Журнал должен начинаться с базовой контрольной копии.")
-        if frames and kind == "checkpoint":
-            raise sync.SyncError("В журнале обнаружена неожиданная повторная базовая копия.")
-        if kind not in ("checkpoint", "events", "ack"):
-            raise sync.SyncError("Неизвестный тип кадра журнала.")
-        frame_hash = hashlib.sha256(raw).hexdigest()
-        frames.append({
-            "meta": metadata,
-            "payload": payload,
-            "raw": raw,
-            "hash": frame_hash,
-        })
-        previous_id = metadata["id"]
-        previous_hash = frame_hash
+    checkpoint = _read_single_checkpoint(data, cipher, salt)
+    checkpoint_meta = checkpoint["meta"]
+    frames = [checkpoint]
+
+    if checkpoint_meta.get("storage") == "device-segments-v1":
+        checkpoint_id = checkpoint_meta.get("id")
+        for segment_path in sorted(path.parent.glob(path.name + ".seg-*")):
+            try:
+                segment_data = segment_path.read_bytes()
+                if (len(segment_data) < len(MAGIC) + 16 + FRAME_LENGTH_SIZE
+                        or segment_data[:len(MAGIC)] != MAGIC
+                        or segment_data[len(MAGIC):len(MAGIC) + 16] != salt):
+                    raise sync.SyncError("Некорректный заголовок сегмента журнала.")
+                offset = len(MAGIC) + 16
+                size = int.from_bytes(segment_data[offset:offset + FRAME_LENGTH_SIZE], "big")
+                offset += FRAME_LENGTH_SIZE
+                if not 1 <= size <= MAX_FRAME_BYTES or offset + size != len(segment_data):
+                    raise sync.SyncError("Неполный или некорректный сегмент журнала.")
+                frame = _decode_frame(segment_data[offset:offset + size], cipher, salt)
+                meta = frame["meta"]
+                if meta.get("checkpointId") != checkpoint_id:
+                    continue
+                if meta.get("kind") not in ("events", "ack"):
+                    raise sync.SyncError("Неизвестный тип сегмента журнала.")
+                frames.append(frame)
+            except OSError as exc:
+                raise sync.SyncError(f"Не удалось прочитать сегмент {segment_path.name}.") from exc
+        frames[1:] = sorted(
+            frames[1:],
+            key=lambda item: (item["meta"].get("created", ""), item["meta"].get("id", "")),
+        )
+    else:
+        # Backward compatibility for existing append-only chained files.
+        offset = len(MAGIC) + 16
+        frames = []
+        previous_id = None
+        previous_hash = None
+        while offset < len(data):
+            if len(data) - offset < FRAME_LENGTH_SIZE:
+                raise sync.SyncError("Общий файл загружен не полностью: отсутствует длина последнего кадра.")
+            size = int.from_bytes(data[offset:offset + FRAME_LENGTH_SIZE], "big")
+            offset += FRAME_LENGTH_SIZE
+            if not 1 <= size <= MAX_FRAME_BYTES or offset + size > len(data):
+                raise sync.SyncError("Общий файл загружен не полностью или содержит некорректный кадр.")
+            frame = _decode_frame(data[offset:offset + size], cipher, salt)
+            offset += size
+            metadata = frame["meta"]
+            if metadata.get("parent") != previous_id or metadata.get("previousHash") != previous_hash:
+                raise sync.SyncError("В журнале обнаружен разрыв или ветвление истории.")
+            kind = metadata.get("kind")
+            if not frames and kind != "checkpoint":
+                raise sync.SyncError("Журнал должен начинаться с базовой контрольной копии.")
+            if frames and kind == "checkpoint":
+                raise sync.SyncError("В журнале обнаружена неожиданная повторная базовая копия.")
+            if kind not in ("checkpoint", "events", "ack"):
+                raise sync.SyncError("Неизвестный тип кадра журнала.")
+            frames.append(frame)
+            previous_id, previous_hash = metadata["id"], frame["hash"]
     if not frames:
         raise sync.SyncError("В общем файле отсутствует базовая контрольная копия.")
     return {
-        "path": path,
-        "salt": salt,
-        "cipher": cipher,
-        "frames": frames,
+        "path": path, "salt": salt, "cipher": cipher, "frames": frames,
         "stamp": hashlib.sha256(data).hexdigest(),
-        "size": len(data),
+        "size": len(data) + sum(
+            p.stat().st_size for p in path.parent.glob(path.name + ".seg-*") if p.is_file()
+        ),
     }
-
 
 def checkpoint_bytes(checkpoint: Path, password: str, device: str, actor: str,
                      legacy_head: str | None = None, vector: dict | None = None,
@@ -146,6 +195,7 @@ def checkpoint_bytes(checkpoint: Path, password: str, device: str, actor: str,
     metadata = {
         "id": uuid.uuid4().hex,
         "kind": "checkpoint",
+        "storage": "device-segments-v1",
         "parent": None,
         "previousHash": None,
         "logicalHash": logical,
@@ -185,63 +235,91 @@ def create_log(path: Path, checkpoint: Path, password: str, device: str,
     if expected is not None and digest(path) != expected:
         raise sync.SyncError("Общий файл изменился перед созданием контрольной копии.")
     sync.atomic_bytes(path, encoded, replace=replace)
+    # The checkpoint is the epoch boundary. Old and late-arriving segment files
+    # are harmless because readers accept only the checkpointId in this header.
+    # Remove obsolete segments opportunistically; correctness does not depend on it.
+    if replace:
+        for stale in path.parent.glob(path.name + ".seg-*"):
+            try:
+                stale.unlink()
+            except OSError:
+                pass
     return {"id": metadata["id"], "hash": metadata["logicalHash"],
             "schema": metadata["schema"], "size": len(encoded), "metadata": metadata}
 
 
 def append_frame(path: Path, log: dict, kind: str, payload: bytes, metadata: dict) -> dict:
-    """Atomically append one encrypted frame, refusing a stale local file."""
+    """Publish an immutable per-device segment without rewriting the checkpoint."""
     if kind not in ("events", "ack"):
         raise ValueError("Only event and acknowledgement frames can be appended.")
-    if digest(path) != log["stamp"]:
-        raise sync.SyncError("Общий файл изменился после чтения. Кадр не добавлен.")
-    last = log["frames"][-1]
+    checkpoint_meta = log["frames"][0]["meta"]
+    if checkpoint_meta.get("storage") != "device-segments-v1":
+        # Compatibility path for journals created before immutable segments.
+        if digest(path) != log["stamp"]:
+            raise sync.SyncError("Общий файл изменился после чтения. Кадр не добавлен.")
+        last = log["frames"][-1]
+        meta = {
+            **metadata, "id": uuid.uuid4().hex, "kind": kind,
+            "parent": last["meta"]["id"], "previousHash": last["hash"],
+            "created": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "compression": "zlib",
+        }
+        compressed = zlib.compress(payload, level=6)
+        encoded = _pack_frame(log["cipher"], log["salt"], meta, compressed)
+        tmp = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".tmp")
+        try:
+            with path.open("rb") as source, tmp.open("xb") as target:
+                shutil.copyfileobj(source, target, 1024 * 1024)
+                target.write(encoded)
+                target.flush()
+                os.fsync(target.fileno())
+            if digest(path) != log["stamp"]:
+                raise sync.SyncError("Общий файл изменился во время добавления. Повторите синхронизацию.")
+            os.replace(tmp, path)
+        except OSError as exc:
+            raise sync.SyncError("Не удалось добавить пакет в журнал синхронизации.") from exc
+        finally:
+            tmp.unlink(missing_ok=True)
+        return {"id": meta["id"], "hash": hashlib.sha256(encoded[FRAME_LENGTH_SIZE:]).hexdigest(),
+                "size": path.stat().st_size, "metadata": meta}
+
     meta = {
         **metadata,
         "id": uuid.uuid4().hex,
         "kind": kind,
-        "parent": last["meta"]["id"],
-        "previousHash": last["hash"],
+        "checkpointId": checkpoint_meta["id"],
+        "parent": None,
+        "previousHash": None,
         "created": dt.datetime.now(dt.timezone.utc).isoformat(),
         "compression": "zlib",
     }
     compressed = zlib.compress(payload, level=6)
     encoded = _pack_frame(log["cipher"], log["salt"], meta, compressed)
-
-    # Copy the existing log in bounded chunks instead of holding both the full
-    # file and the appended copy in memory. The digest accumulated during the
-    # copy detects provider-side replacement that happened after the initial
-    # read; the second check narrows the replacement race further.
-    tmp = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".tmp")
-    copied_hash = hashlib.sha256()
+    actor = str(meta.get("actor") or "unknown")
+    actor_key = hashlib.sha256(actor.encode("utf-8")).hexdigest()[:16]
+    if kind == "events":
+        first_seq, last_seq = int(meta["firstSeq"]), int(meta["lastSeq"])
+        stem = f"{path.name}.seg-e-{actor_key}-{first_seq:020d}-{last_seq:020d}"
+    else:
+        stem = f"{path.name}.seg-a-{actor_key}"
+    segment_path = path.with_name(stem + "-" + meta["id"] + ".lgrseg")
+    segment = MAGIC + log["salt"] + encoded
     try:
-        with path.open("rb") as source, tmp.open("xb") as target:
-            for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                copied_hash.update(chunk)
-                target.write(chunk)
-            if copied_hash.hexdigest() != log["stamp"]:
-                raise sync.SyncError(
-                    "Общий файл изменился во время копирования. Пакет не добавлен."
-                )
-            target.write(encoded)
-            target.flush()
-            os.fsync(target.fileno())
-        if digest(path) != log["stamp"]:
-            raise sync.SyncError(
-                "Общий файл изменился во время добавления. Повторите синхронизацию."
-            )
-        os.replace(tmp, path)
+        with segment_path.open("xb") as stream:
+            stream.write(segment)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except FileExistsError:
+        raise sync.SyncError("Идентификатор сегмента уже существует; пакет не опубликован.")
     except OSError as exc:
-        raise sync.SyncError(
-            "Не удалось атомарно добавить пакет в lifegraph.lgrsync. "
-            "Прежний файл сохранён."
-        ) from exc
-    finally:
-        tmp.unlink(missing_ok=True)
-
-    return {"id": meta["id"], "hash": hashlib.sha256(encoded[FRAME_LENGTH_SIZE:]).hexdigest(),
-            "size": path.stat().st_size, "metadata": meta}
-
+        raise sync.SyncError(f"Не удалось опубликовать сегмент {segment_path.name}.") from exc
+    return {
+        "id": meta["id"],
+        "hash": hashlib.sha256(encoded[FRAME_LENGTH_SIZE:]).hexdigest(),
+        "size": path.stat().st_size + segment_path.stat().st_size,
+        "metadata": meta,
+        "segment": segment_path.name,
+    }
 
 def append_events(path: Path, log: dict, batch: dict) -> dict:
     events = batch.get("events") or []
