@@ -102,7 +102,13 @@ def test_finance_tables_sync_incrementally_in_both_directions(tmp_path):
     incremental_sync.exchange(work, folder, PASSWORD, "work")
     assert _finance_state(work) == _finance_state(home)
 
-    initial_size = path.stat().st_size
+    # Current checkpoint epochs are immutable: event batches are stored
+    # in per-device sidecar segments rather than appended to lifegraph.lgrsync.
+    initial_segment_size = sum(
+        segment.stat().st_size
+        for segment in folder.glob(path.name + ".seg-*")
+    )
+    checkpoint_size = path.stat().st_size
     with db.session(home) as conn:
         category = conn.execute(
             "SELECT id FROM finance_categories WHERE kind='expense' AND archived=0 ORDER BY id LIMIT 1"
@@ -143,8 +149,12 @@ def test_finance_tables_sync_incrementally_in_both_directions(tmp_path):
         )
 
     incremental_sync.exchange(home, folder, PASSWORD, "home")
-    delta_size = path.stat().st_size - initial_size
-    assert 0 < delta_size < 128 * 1024, "A small row-change batch should not resend the whole database"
+    delta_size = sum(
+        segment.stat().st_size
+        for segment in folder.glob(path.name + ".seg-*")
+    ) - initial_segment_size
+    assert path.stat().st_size == checkpoint_size, "Publishing a delta must not rewrite the checkpoint"
+    assert 0 < delta_size < 128 * 1024, "A small row-change batch should publish only a small segment"
 
     result = incremental_sync.exchange(work, folder, PASSWORD, "work")
     assert "получено" in result.casefold()
