@@ -95,15 +95,18 @@ const Store = {
       if (stored) {
         const raw = JSON.parse(stored);
         this.state = migrate(raw);
-        const deviceStored = localStorage.getItem(DEVICE_STORE_KEY);
-        const device = deviceStored ? JSON.parse(deviceStored) : null;
+        let device = null, deviceStored = false;
+        try {
+          const savedDevice = localStorage.getItem(DEVICE_STORE_KEY);
+          if (savedDevice) { device = JSON.parse(savedDevice); deviceStored = true; }
+        } catch(e) { this.persistOk = false; }
         this.deviceSettings = {
           overviewLayout:normalizeOverviewLayout(device?.overviewLayout ?? raw?.settings?.overviewLayout)
         };
         if (!deviceStored || Array.isArray(raw?.settings?.overviewLayout)) {
-          this.saveDeviceSettingsLocal();
-          if (Array.isArray(raw?.settings?.overviewLayout)) this.save();
+          try { this.saveDeviceSettingsLocal(); } catch(e) { this.persistOk = false; }
         }
+        if (Array.isArray(raw?.settings?.overviewLayout)) this.save();
         return;
       }
     } catch(e){ this.persistOk = false; }
