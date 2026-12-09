@@ -475,6 +475,7 @@ def log_state(log: dict) -> dict:
         acks[checkpoint_actor] = dict(vector)
 
     batches = []
+    registration_vectors = {}
     last_seen = {
         str(k): str(v) for k, v in (checkpoint.get("deviceLastSeen") or {}).items()
         if isinstance(k, str) and isinstance(v, str) and k in devices
@@ -558,13 +559,17 @@ def log_state(log: dict) -> dict:
                 retired_devices.add(retire)
             if registering:
                 # The registering device was verified against the complete state
-                # represented by this checkpoint + event stream.
+                # represented by this checkpoint + event stream. Its own earlier
+                # local sequence is therefore a valid replay baseline even though
+                # those already-reconciled events are not present in this journal.
+                registration_vectors[device] = normalized.get(device, 0)
                 vector[device] = max(vector.get(device, 0), normalized.get(device, 0))
     return {
         "devices": sorted(devices), "retiredDevices": sorted(retired_devices),
         "activeDevices": sorted(devices - retired_devices),
         "requiredDeviceCount": required_device_count,
         "vector": vector, "acks": acks, "batches": batches,
+        "registrationVectors": registration_vectors,
         "lastSeen": last_seen,
     }
 
