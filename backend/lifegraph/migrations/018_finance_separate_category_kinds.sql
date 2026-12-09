@@ -6,7 +6,7 @@
 
 DROP INDEX IF EXISTS finance_categories_name_unique;
 
-CREATE UNIQUE INDEX finance_categories_kind_name_unique
+CREATE UNIQUE INDEX IF NOT EXISTS finance_categories_kind_name_unique
     ON finance_categories(kind, trim(name) COLLATE NOCASE);
 
 INSERT INTO finance_categories(id, name, kind, archived, revision)
