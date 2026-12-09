@@ -360,6 +360,16 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         except (ValueError, TypeError) as e:
             raise HTTPException(400, str(e)) from None
 
+    async def device_ui_get(request):
+        return ok(device.ui_load(cfg))
+
+    async def device_ui_put(request):
+        data = await body(request)
+        try:
+            return ok(device.ui_save(cfg, data if isinstance(data, dict) else {}))
+        except (ValueError, TypeError) as e:
+            raise HTTPException(400, str(e)) from None
+
     async def ai_chat(request):
         d = await body(request)
         if not isinstance(d, dict):
@@ -511,7 +521,10 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         Route("/api/edges/{id}", edge_delete, methods=["DELETE"]),
         Route("/api/ai/status", ai_status), Route("/api/ai/cancel", ai_cancel, methods=["POST"]),
         Route("/api/ai/config", ai_config_get, methods=["GET"]),
-        Route("/api/ai/config", ai_config_put, methods=["PUT"]), Route("/api/ai/chat", ai_chat, methods=["POST"]),
+        Route("/api/ai/config", ai_config_put, methods=["PUT"]),
+        Route("/api/device/ui", device_ui_get, methods=["GET"]),
+        Route("/api/device/ui", device_ui_put, methods=["PUT"]),
+        Route("/api/ai/chat", ai_chat, methods=["POST"]),
         Route("/api/ai/daily", ai_daily, methods=["POST"]),
         Route("/api/ai/history", ai_history, methods=["GET"]), Route("/api/ai/history", ai_history_clear, methods=["DELETE"]),
         Route("/api/ai/reindex", ai_reindex, methods=["POST"]),
