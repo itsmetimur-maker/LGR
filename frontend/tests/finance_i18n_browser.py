@@ -128,7 +128,7 @@ with tempfile.TemporaryDirectory() as work:
             filter_picker.locator("[data-fin-category-toggle]").click()
             options = filter_picker.locator(".fin-category-menu [data-fin-category-option]")
             assert options.count() >= 10, options.count()
-             assert options.evaluate_all(
+            assert options.evaluate_all(
                 "els => els.every(el => !!el.querySelector('svg.fin-category-icon'))"
             ), "A finance category option has no SVG pictogram"
             filter_picker.locator("[data-fin-category-toggle]").click()
