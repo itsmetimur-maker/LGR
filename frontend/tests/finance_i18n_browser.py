@@ -116,6 +116,9 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator("#finAmount")).to_be_visible()
             income_picker=page.locator('#modal .fin-category-picker[data-fin-category-field="operationCategory"]')
             expect(income_picker).to_be_visible()
+            income_picker.locator("[data-fin-category-toggle]").click()
+            expect(income_picker.locator(".fin-category-menu")).to_be_visible()
+            page.keyboard.press("Escape")
             expect(income_picker.locator("[data-fin-category-toggle]")).to_have_attribute("aria-label","Choose category")
             assert page.locator("#finCat").count() == 1
             expect(page.locator(".fin-income-no-category")).to_have_count(0)
