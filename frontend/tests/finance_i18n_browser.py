@@ -67,6 +67,16 @@ with tempfile.TemporaryDirectory() as work:
         with urllib.request.urlopen(created, timeout=5) as response:
             assert response.status == 200
 
+        deposit_account = {
+            "id": "browser_deposit_account",
+            "name": "Накопительный вклад",
+            "opening": 100000,
+            "opening_verified": True,
+            "account_type": "deposit",
+            "archived": False,
+        }
+        api("modules/finance/accounts", deposit_account)
+
         # Avoid the first-run welcome modal so browser interactions hit the
         # actual interface controls under test.
         api("sync", {
@@ -186,6 +196,31 @@ with tempfile.TemporaryDirectory() as work:
             state = api("modules/finance")
             income = next(x for x in state["operations"] if x["note"] == "Browser-created income")
             assert income["amount"] == 123456 and income["category_id"] is None, income
+
+            # The deposit-specific shortcut opens an ordinary income form with
+            # the correct deposit account and dedicated interest category selected.
+            interest_action = page.locator('[data-fin="interest"][data-id="browser_deposit_account"]')
+            expect(interest_action).to_be_visible()
+            interest_action.click()
+            expect(page.locator("#finSource")).to_have_value("browser_deposit_account")
+            expect(page.locator("#finCat")).to_have_value("rule_inc_procenty_vklady")
+            page.locator("#finAmount").fill("25.75")
+            page.locator("#finDate").fill("2026-12-09")
+            page.locator("#finSave").click()
+            expect(page.locator("#modal")).to_be_hidden(timeout=10000)
+            interest_state = api("modules/finance")
+            interest_operation = next(
+                x for x in interest_state["operations"]
+                if x["note"] == "Проценты по вкладу"
+            )
+            interest_deposit = next(
+                x for x in interest_state["accounts"]
+                if x["id"] == "browser_deposit_account"
+            )
+            assert interest_operation["amount"] == 2575
+            assert interest_operation["category_id"] == "rule_inc_procenty_vklady"
+            assert interest_operation["account_id"] == "browser_deposit_account"
+            assert interest_deposit["current_balance"] == 102575
 
             # Expenses still require a category and can be assigned from the icon picker.
             page.locator('[data-fin="new-op"][data-kind="expense"]').click()
