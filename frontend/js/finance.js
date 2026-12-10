@@ -385,7 +385,7 @@ const Finance = (() => {
         :'<div class="empty">Добавьте первый счёт с начальным остатком.</div>';
       const interestCategory=this.interestCategory();
       const accountRows=visibleAccounts.map(x=>{
-        const interestAction=x.account_type==='deposit'&&interestCategory&&!interestCategory.archived
+        const interestAction=!x.archived&&x.account_type==='deposit'&&interestCategory&&!interestCategory.archived
           ?'<div class="fin-account-actions"><button type="button" class="fin-inline-link" data-fin="interest" data-id="'+esc(x.id)+'">+ Начислить проценты</button></div>'
           :'';
         return '<div class="fin-account-entry"><button type="button" class="fin-account" data-fin="account" data-id="'+esc(x.id)+'"><span>'+esc(x.name)+' <small class="muted">· '+esc(accountTypeLabel(x.account_type||'bank'))+(x.archived?' · архив':'')+'</small>'+'</span><b>'+(this.known(x.id)?money(this.balance(x.id)):'—')+'</b></button>'+interestAction+'</div>';
