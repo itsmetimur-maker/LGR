@@ -7,7 +7,6 @@ on:
     branches:
       - feature/overview-intentions-dashboard
       - feature/finance-income-categories-final
-      - feature/finance-deposit-interest-entry
   workflow_dispatch:
 permissions:
   contents: read
