@@ -702,6 +702,10 @@ html[data-ui-font-size="17"] #nav,html[data-ui-font-size="18"] #nav{overflow-y:a
 .fin-account>span,.fin-op-name{flex:1;min-width:0;overflow-wrap:anywhere}
 .fin-account>b,.fin-op>strong{font-variant-numeric:tabular-nums;white-space:nowrap}
 .fin-account:hover,.fin-op:hover{background:var(--surface2)}
+.fin-account-entry{border-bottom:1px solid var(--border)}
+.fin-account-entry .fin-account{border-bottom:0}
+.fin-account-actions{display:flex;justify-content:flex-end;padding:0 0 7px}
+.fin-account-actions .fin-inline-link{margin:0;white-space:normal;text-align:right}
 .fin-op time{color:var(--muted);font-size:.82rem;flex:none}
 .fin-op-name{display:flex;flex-direction:column;gap:3px}.fin-op-name small{color:var(--muted);overflow-wrap:anywhere}
 .fin-op-title{display:flex;align-items:center;gap:8px;min-width:0}
