@@ -1,5 +1,6 @@
 """Browser acceptance for finance category icons, optional income categories and i18n."""
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -208,7 +209,7 @@ with tempfile.TemporaryDirectory() as work:
             # Operation rows show the same semantic category icon as the category picker.
             expect(page.locator('.fin-op-title svg.fin-category-icon').first).to_be_visible()
             # Save a visual artifact from the real rendered operations list for review.
-            preview_path = Path(tempfile.gettempdir()) / "finance-operations-icons-preview.png"
+            preview_path = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "finance-operations-icons-preview.png"
             page.locator("#finOperations").screenshot(path=str(preview_path))
             print(f"FINANCE_OPERATIONS_PREVIEW={preview_path}", flush=True)
             # Hidden accounts stay in finance state but disappear from the account panel.
