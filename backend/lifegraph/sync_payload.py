@@ -7,6 +7,7 @@ receiving a shared snapshot restores the receiving device's own local-only rows.
 from __future__ import annotations
 
 import contextlib
+import json
 from collections import Counter
 import sqlite3
 import tempfile
@@ -43,6 +44,68 @@ def _tables(conn: sqlite3.Connection) -> set[str]:
     }
 
 
+def _device_local_overview_layout(conn: sqlite3.Connection):
+    """Return the receiving device's own Overview block order, if one is stored."""
+    if "settings" not in _tables(conn):
+        return False, None
+    row = conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()
+    if not row:
+        return False, None
+    try:
+        value = json.loads(row[0])
+    except (TypeError, ValueError):
+        return False, None
+    if not isinstance(value, dict) or "overviewLayout" not in value:
+        return False, None
+    return True, value["overviewLayout"]
+
+
+def _write_overview_layout(conn: sqlite3.Connection, present: bool, layout) -> int:
+    """Set or remove the device-local Overview layout in settings.app."""
+    if "settings" not in _tables(conn):
+        return 0
+    row = conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()
+    if not row:
+        return 0
+    try:
+        value = json.loads(row[0])
+    except (TypeError, ValueError):
+        return 0
+    if not isinstance(value, dict):
+        return 0
+    if present:
+        value["overviewLayout"] = layout
+    else:
+        value.pop("overviewLayout", None)
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    if encoded == row[0]:
+        return 0
+    conn.execute("UPDATE settings SET value=? WHERE key='app'", (encoded,))
+    return 1
+
+
+def _shared_rows(conn: sqlite3.Connection, table: str):
+    """Read table rows while excluding device-local settings from shared equality."""
+    info = [row[1] for row in conn.execute(
+        'PRAGMA table_info("' + table.replace('"', '""') + '")'
+    )]
+    rows = []
+    for source in conn.execute('SELECT * FROM "' + table.replace('"', '""') + '"'):
+        row = list(source)
+        if table == "settings" and "key" in info and "value" in info:
+            key_index, value_index = info.index("key"), info.index("value")
+            if row[key_index] == "app":
+                try:
+                    value = json.loads(row[value_index])
+                except (TypeError, ValueError):
+                    value = None
+                if isinstance(value, dict):
+                    value.pop("overviewLayout", None)
+                    row[value_index] = json.dumps(value, ensure_ascii=False, sort_keys=True)
+        rows.append(tuple(row))
+    return Counter(rows)
+
+
 def _strip_local_only(conn: sqlite3.Connection) -> int:
     present = _tables(conn)
     # Device-local triggers are an implementation detail, not shared schema.
@@ -53,8 +116,10 @@ def _strip_local_only(conn: sqlite3.Connection) -> int:
     ).fetchall()
     for (name,) in local_triggers:
         conn.execute('DROP TRIGGER IF EXISTS "' + name.replace('"', '""') + '"')
+    # Overview block order is a per-device presentation preference, not shared life data.
+    # Excluding it here also keeps old checkpoints compatible with the new projection.
+    removed = _write_overview_layout(conn, False, None)
     # Child tables first, although the temporary connection has FK enforcement off.
-    removed = 0
     for table in (
         "change_log", "kb_chunks", "kb_source_metadata", "kb_docs", "ai_embeddings",
         "ai_suggestions", "ai_messages", "ai_summaries", "ai_queue",
@@ -80,7 +145,7 @@ def _strip_local_only(conn: sqlite3.Connection) -> int:
     return removed
 
 
-def _upgrade_schema(conn: sqlite3.Connection) -> None:
+def upgrade_schema(conn: sqlite3.Connection) -> None:
     """Bring a temporary payload to the current application schema."""
     current = int(conn.execute("PRAGMA user_version").fetchone()[0])
     migrations = db.available_migrations()
@@ -92,10 +157,7 @@ def _upgrade_schema(conn: sqlite3.Connection) -> None:
     for number, migration in migrations:
         if number <= current:
             continue
-        sql = migration.read_text(encoding="utf-8")
-        conn.executescript(
-            f"BEGIN;\n{sql}\nPRAGMA user_version = {number};\nCOMMIT;"
-        )
+        db.apply_migration(conn, number, migration)
         current = number
 
 
@@ -104,7 +166,7 @@ def shared_snapshot(source: Path, dest: Path) -> tuple[str, int]:
     sync.snapshot(source, dest)
     try:
         with contextlib.closing(sqlite3.connect(dest)) as conn:
-            _upgrade_schema(conn)
+            upgrade_schema(conn)
             removed = _strip_local_only(conn)
             conn.commit()
             free_pages = conn.execute("PRAGMA freelist_count").fetchone()[0]
@@ -224,10 +286,7 @@ def database_equal_connection(left: sqlite3.Connection, right: Path) -> bool:
                 return False
             shared_tables = tables_left - set(LOCAL_ONLY_TABLES)
             for table in sorted(shared_tables):
-                quoted = '"' + table.replace('"', '""') + '"'
-                rows_left = Counter(tuple(row) for row in left.execute("SELECT * FROM " + quoted))
-                rows_right = Counter(tuple(row) for row in b.execute("SELECT * FROM " + quoted))
-                if rows_left != rows_right:
+                if _shared_rows(left, table) != _shared_rows(b, table):
                     return False
 
             def shared_sequences(conn: sqlite3.Connection):
@@ -287,6 +346,11 @@ def restore_preserving_local_tables(shared_source: Path, local_source: Path, des
                         'INSERT INTO "' + table + '" (' + columns + ') VALUES (' + placeholders + ')',
                         rows,
                     )
+            # Preserve this device's own Overview block arrangement. It is
+            # intentionally excluded from the shared payload and must not be
+            # overwritten by another computer's presentation preference.
+            layout_present, layout = _device_local_overview_layout(local)
+            _write_overview_layout(target, layout_present, layout)
             # Preserve local AUTOINCREMENT high-water marks even when the
             # corresponding local table has been emptied by the user or a
             # previous compaction. In particular, sync_events.seq must remain

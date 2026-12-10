@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from starlette.testclient import TestClient  # noqa: E402
 
-from lifegraph import device  # noqa: E402
+from lifegraph import db, device  # noqa: E402
+from lifegraph.ai import memory  # noqa: E402
 from lifegraph.ai.assistant import Assistant  # noqa: E402
 from lifegraph.ai.ollama import OllamaError  # noqa: E402
 from lifegraph.app import create_app  # noqa: E402
@@ -1019,3 +1020,105 @@ def test_life_system_neutral_element_in_ai_context(env):
     fake.replies = [json.dumps({"reply": "Предлагаю связь", "commands": [{"op": "link", "source": k, "target": node_key(call, "Выносливость"), "edge_type": "relates"}]}, ensure_ascii=False)]
     result = c.post("/api/ai/chat", json={"text": "Свяжи элементы"}).json()
     assert result["commands"] == [{"op": "link", "source": "interest", "target": "end", "type": "relates", "weight": 1.0}]
+
+
+
+def test_finance_context_is_opt_in_and_read_only_for_assistant(env):
+    c, fake, _ = env
+    finance_url = "/api/modules/finance"
+    assert c.post(finance_url + "/accounts", json={
+        "id": "ai_private_account", "name": "Основная карта", "opening": 250000,
+        "account_type": "bank", "archived": False,
+    }).status_code == 200
+    assert c.post(finance_url + "/operations", json={
+        "id": "ai_private_income", "date": "2026-11-05", "kind": "income",
+        "amount": 125000, "account_id": "ai_private_account",
+        "note": "Содержимое личной банковской заметки",
+    }).status_code == 200
+
+    fake.replies = ['{"reply":"Без финансового контекста.","commands":[]}']
+    assert c.post("/api/ai/chat", json={"text": "Привет", "library": False}).status_code == 200
+    default_context = fake.calls[-1]["messages"][1]["content"]
+    assert "ФИНАНСОВЫЙ КОНТЕКСТ" not in default_context
+    assert "Содержимое личной банковской заметки" not in default_context
+
+    fake.replies = ['{"reply":"Показываю финансовую сводку.","commands":[]}']
+    before = c.get(finance_url).json()
+    response = c.post("/api/ai/chat", json={
+        "text": "Объясни мой денежный поток", "library": False, "includeFinance": True,
+    })
+    assert response.status_code == 200, response.text
+    included_context = fake.calls[-1]["messages"][1]["content"]
+    assert "ФИНАНСОВЫЙ КОНТЕКСТ" in included_context
+    assert "Основная карта" in included_context
+    assert '"month":"2026-11"' in included_context
+    assert '"income_minor":125000' in included_context
+    assert "Содержимое личной банковской заметки" not in included_context
+    assert c.get(finance_url).json() == before
+
+
+def test_finance_exchange_and_unclassified_legacy_history_are_isolated(env):
+    c, fake, cfg = env
+
+    # Обычный диалог после обновления должен оставаться доступным в истории.
+    safe_user = "SAFE_HISTORY_USER_MARKER_6c8a"
+    safe_assistant = "SAFE_HISTORY_ASSISTANT_MARKER_2f91"
+    fake.replies = [json.dumps({"reply": safe_assistant, "commands": []})]
+    assert c.post("/api/ai/chat", json={"text": safe_user, "library": False}).status_code == 200
+
+    # Сообщения, записанные предыдущей версией приложения, не имеют признака
+    # финансовой изоляции. Их нельзя считать безопасными по умолчанию.
+    legacy_user = "LEGACY_UNCLASSIFIED_USER_MARKER_98a1"
+    legacy_assistant = "LEGACY_UNCLASSIFIED_ASSISTANT_MARKER_7b43"
+    with db.session(cfg) as conn:
+        memory.add_message(conn, "user", "assistant", legacy_user)
+        memory.add_message(conn, "assistant", "assistant", legacy_assistant,
+                           {"commands": [], "stats": {}})
+
+    finance_url = "/api/modules/finance"
+    assert c.post(finance_url + "/accounts", json={
+        "id": "history_private_account", "name": "Закрытый счёт", "opening": 250000,
+        "account_type": "bank", "archived": False,
+    }).status_code == 200
+    assert c.post(finance_url + "/operations", json={
+        "id": "history_private_income", "date": "2026-11-05", "kind": "income",
+        "amount": 125000, "account_id": "history_private_account",
+        "note": "Секретная заметка для проверки изоляции",
+    }).status_code == 200
+
+    finance_user = "FINANCE_USER_PRIVATE_MARKER_31ad"
+    finance_assistant = "FINANCE_ASSISTANT_PRIVATE_MARKER_42be: доход 125000 копеек"
+    fake.replies = [json.dumps({"reply": finance_assistant, "commands": []}, ensure_ascii=False)]
+    response = c.post("/api/ai/chat", json={
+        "text": finance_user, "library": False, "includeFinance": True,
+    })
+    assert response.status_code == 200, response.text
+    finance_prompt = "\n".join(m["content"] for m in fake.calls[-1]["messages"])
+    assert "ФИНАНСОВЫЙ КОНТЕКСТ" in finance_prompt
+    assert "Закрытый счёт" in finance_prompt
+    assert '"income_minor":125000' in finance_prompt
+
+    # После снятия opt-in финансовый обмен и вся неразмеченная старая история
+    # не должны попасть ни в одну часть нового prompt; обычная история остаётся.
+    fake.replies = ['{"reply":"Обычный ответ без финансового контекста.","commands":[]}']
+    response = c.post("/api/ai/chat", json={
+        "text": "Продолжим обычный разговор", "library": False,
+    })
+    assert response.status_code == 200, response.text
+    next_prompt = "\n".join(m["content"] for m in fake.calls[-1]["messages"])
+
+    assert safe_user in next_prompt
+    assert safe_assistant in next_prompt
+    for private_value in (
+        legacy_user, legacy_assistant, finance_user, finance_assistant,
+        "Секретная заметка для проверки изоляции",
+    ):
+        assert private_value not in next_prompt
+    assert "ФИНАНСОВЫЙ КОНТЕКСТ" not in fake.calls[-1]["messages"][1]["content"]
+
+    with db.reader(cfg) as conn:
+        saved = memory.history(conn, 20)
+    finance_pair = [m for m in saved if m["content"] in (finance_user, finance_assistant)]
+    assert len(finance_pair) == 2
+    assert all(m["meta"].get("includes_finance") is True for m in finance_pair)
+

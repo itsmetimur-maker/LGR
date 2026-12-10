@@ -64,6 +64,28 @@ def schema_version(conn: sqlite3.Connection) -> int:
     return conn.execute("PRAGMA user_version").fetchone()[0]
 
 
+def apply_migration(conn: sqlite3.Connection, number: int, path: Path) -> None:
+    """Apply one migration, tolerating schema-19 flag columns in downgraded snapshots.
+
+    Some checkpoints/test fixtures lower user_version to model an old schema
+    while retaining newer additive columns. The hidden-account field has a
+    safe default, so it must not be added a second time.
+    """
+    if number == 19:
+        table_exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='finance_accounts'"
+        ).fetchone()
+        if table_exists:
+            columns = {
+                row[1] for row in conn.execute("PRAGMA table_info(finance_accounts)")
+            }
+            if "hidden" in columns:
+                conn.execute(f"PRAGMA user_version = {number}")
+                return
+    sql = path.read_text(encoding="utf-8")
+    conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {number};\nCOMMIT;")
+
+
 def migrate(cfg: Config) -> list[str]:
     """Применяет недостающие миграции. Возвращает список применённых файлов."""
     cfg.ensure()
@@ -90,8 +112,7 @@ def migrate(cfg: Config) -> list[str]:
             backup(cfg, reason=f"before-migration-{pending[0][0]:03d}")
         applied = []
         for num, path in pending:
-            sql = path.read_text(encoding="utf-8")
-            conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {num};\nCOMMIT;")
+            apply_migration(conn, num, path)
             applied.append(path.name)
         # Install device-local row triggers only after the incremental-sync
         # journal schema exists. migrate() is also used to create/upgrade legacy

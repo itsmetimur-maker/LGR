@@ -202,10 +202,40 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#finSource').select_option(main_account_id)
             page.locator('#finAmount').fill("25,10")
             category_picker=page.locator('#modal .fin-category-picker[data-fin-category-field="operationCategory"]')
-            category_picker.locator('[data-fin-category-toggle]').click()
+            trigger=category_picker.locator('[data-fin-category-toggle]')
+            trigger.focus()
+            trigger.press("ArrowDown")
+            expect(category_picker.locator('.fin-category-option:focus')).to_have_count(1)
+            category_ids=category_picker.locator('.fin-category-option').evaluate_all(
+                "els => els.map(el => el.dataset.finCategoryOption)"
+            )
+            page.keyboard.press("End")
+            expect(category_picker.locator('.fin-category-option:focus')).to_have_attribute(
+                "data-fin-category-option", category_ids[-1]
+            )
+            page.keyboard.press("Home")
+            expect(category_picker.locator('.fin-category-option:focus')).to_have_attribute(
+                "data-fin-category-option", category_ids[0]
+            )
+            page.keyboard.press("Escape")
+            expect(trigger).to_have_attribute("aria-expanded", "false")
+            trigger.click()
+            picker_state=category_picker.evaluate("(p)=>{const m=p.querySelector('.fin-category-menu'),t=p.querySelector('[data-fin-category-toggle]');return {hidden:m.hidden,display:getComputedStyle(m).display,expanded:t.getAttribute('aria-expanded'),rect:[m.getBoundingClientRect().width,m.getBoundingClientRect().height]};}")
+            assert not picker_state["hidden"] and picker_state["display"]!="none", picker_state
             expect(category_picker.locator('.fin-category-menu [data-fin-category-option]')).to_have_count(20)
             assert category_picker.locator('.fin-category-menu [data-fin-category-option]').evaluate_all(
                 "els => els.every(el => !!el.querySelector('svg.fin-category-icon'))"
+            )
+            expected_icons=sorted(["food","child","parents","fuel","home","building","power","clothing","medical","paw","wrench","package","gift","book","phone","tools","cashout","wallet","adjust"])
+            actual_icons=category_picker.locator('.fin-category-option[data-fin-category-option]:not([data-fin-category-option=""]) svg').evaluate_all(
+                "(els)=>els.map(el=>el.dataset.icon).sort()"
+            )
+            assert actual_icons==expected_icons, actual_icons
+            icon_dimensions=category_picker.locator('.fin-category-menu svg.fin-category-icon').evaluate_all(
+                "els => els.map(el => { const r=el.getBoundingClientRect(), c=getComputedStyle(el); return {rect:[r.width,r.height],css:[c.width,c.height]}; })"
+            )
+            assert all(round(x["rect"][0])==20 and round(x["rect"][1])==20 for x in icon_dimensions), (
+                "Finance category icons must render at 20x20 px: "+str(icon_dimensions)
             )
             category_picker.locator('[data-fin-category-option="rule_exp_pitanie"]').click()
             page.locator('#finNote').fill("Финансовая проверка")
@@ -265,6 +295,51 @@ with tempfile.TemporaryDirectory() as work:
             operation_state=next(x for x in operation_state if x["note"]=="Финансовая проверка")
             assert operation_state["amount"]==2510
             assert operation_state["balance_after"]==97515
+            # Income operations may be categorized and the category can be changed later.
+            created_income_category=api("modules/finance/categories",{
+                "id":"category_salary_browser","name":"Зарплата (тест)","kind":"income","archived":False,
+            })
+            assert created_income_category["name"]=="Зарплата (тест)"
+            page.locator('#toolbar [data-fin="reload"]').click()
+            page.locator('[data-fin="new-op"][data-kind="income"]').click()
+            income_picker=page.locator('#modal .fin-category-picker[data-fin-category-field="operationCategory"]')
+            expect(income_picker).to_be_visible()
+            expect(page.locator('.fin-income-no-category')).to_have_count(0)
+            page.locator('#finDate').fill(today)
+            page.locator('#finSource').select_option(main_account_id)
+            page.locator('#finAmount').fill("100")
+            income_picker.locator('[data-fin-category-toggle]').click()
+            income_picker.locator('[data-fin-category-option="category_salary_browser"]').click()
+            page.locator('#finNote').fill("Тестовый доход с категорией")
+            with page.expect_response(lambda r:r.url.endswith("/api/modules/finance/operations") and r.request.method=="POST") as income_saved:
+                page.locator('#finSave').click()
+            assert income_saved.value.status==200, income_saved.value.text()
+            income_operation=next(x for x in api("modules/finance")["operations"] if x["note"]=="Тестовый доход с категорией")
+            assert income_operation["kind"]=="income"
+            assert income_operation["category_id"]=="category_salary_browser"
+
+            page.locator('#finOperations .fin-op').filter(has_text="Тестовый доход с категорией").click()
+            expect(page.locator('#finCat')).to_have_value("category_salary_browser")
+            income_picker=page.locator('#modal .fin-category-picker[data-fin-category-field="operationCategory"]')
+            income_picker.locator('[data-fin-category-toggle]').click()
+            income_picker.locator('[data-fin-category-option="rule_inc_korrektirovka"]').click()
+            with page.expect_response(lambda r:r.url.endswith("/api/modules/finance/operations") and r.request.method=="POST") as income_updated:
+                page.locator('#finSave').click()
+            assert income_updated.value.status==200, income_updated.value.text()
+            income_operation=next(x for x in api("modules/finance")["operations"] if x["id"]==income_operation["id"])
+            assert income_operation["category_id"]=="rule_inc_korrektirovka"
+
+            api("modules/finance/operations",{
+                "id":income_operation["id"],"revision":income_operation["revision"],"delete":True,
+            })
+            category_state=api("modules/finance")["categories"]
+            salary_category=next(x for x in category_state if x["id"]=="category_salary_browser")
+            api("modules/finance/categories",{
+                "id":salary_category["id"],"revision":salary_category["revision"],"delete":True,
+            })
+            page.locator('#toolbar [data-fin="reload"]').click()
+            assert all(x["id"]!="category_salary_browser" for x in api("modules/finance")["categories"])
+            assert all(x["id"]!=income_operation["id"] for x in api("modules/finance")["operations"])
             assert operation_state["node_id"]=="goal"
             page.locator('[data-fin="reconcile"]').click()
             page.locator('#finActualBalance').fill("12345,67")
@@ -289,8 +364,10 @@ with tempfile.TemporaryDirectory() as work:
             if page.locator('#panel [data-act="panelClose"]').count():
                 page.locator('#panel [data-act="panelClose"]').click()
             page.locator('[data-v="settings"].nav-item').click()
-            expect(page.locator(".fin-setting-category:not(.archived)")).to_have_count(19)
-            page.locator('[data-fin-setting="add-category"]').click()
+            expect(page.locator(".fin-settings")).to_contain_text("Справочники доходов и расходов независимы")
+            expect(page.locator('.fin-setting-category[data-kind="expense"]:not(.archived)')).to_have_count(19)
+            expect(page.locator('.fin-setting-category[data-kind="income"]:not(.archived)')).to_have_count(2)
+            page.locator('[data-fin-setting="add-category"][data-kind="expense"]').click()
             page.locator('#finName').fill("Категория браузерного теста")
             with page.expect_response(lambda r:r.url.endswith("/api/modules/finance/categories") and r.request.method=="POST") as category_created:
                 page.locator('#finSave').click()
@@ -307,7 +384,8 @@ with tempfile.TemporaryDirectory() as work:
             page.once("dialog", lambda dialog: dialog.accept())
             category_row.locator('[data-fin-setting="delete-category"]').click()
             expect(page.locator(".fin-setting-category").filter(has_text="Категория переименована")).to_have_count(0)
-            expect(page.locator(".fin-setting-category:not(.archived)")).to_have_count(19)
+            expect(page.locator('.fin-setting-category[data-kind="expense"]:not(.archived)')).to_have_count(19)
+            expect(page.locator('.fin-setting-category[data-kind="income"]:not(.archived)')).to_have_count(2)
             page.locator('[data-module-toggle="finance"]').uncheck()
             expect(page.locator('#moduleItems [data-v="finance"]')).to_have_count(0)
             remaining_operations = api("modules/finance")["operations"]

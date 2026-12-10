@@ -186,11 +186,15 @@ def test_legacy_schema_is_upgraded_before_shared_projection_without_touching_sou
     with sqlite3.connect(legacy) as conn:
         before_version = conn.execute("PRAGMA user_version").fetchone()[0]
     projected = tmp_path / "projected.db"
-    fingerprint, schema = shared_snapshot(legacy, projected)
+    _fingerprint, schema = shared_snapshot(legacy, projected)
+    expected = tmp_path / "expected-current-shared.db"
+    shared_snapshot(cfg.db_path, expected)
 
     assert before_version == 15
-    assert schema == 17
-    assert fingerprint == shared_fingerprint(cfg.db_path)[0]
+    assert schema == 19
+    # Schema migrations may rebuild SQLite pages; compare logical shared data,
+    # not the physical byte-level snapshot hash.
+    assert database_equal(projected, expected)
     with sqlite3.connect(projected) as conn:
         assert conn.execute("SELECT title FROM nodes WHERE id='legacy-node'").fetchone()[0] == "Legacy shared row"
         assert conn.execute("SELECT COUNT(*) FROM kb_docs").fetchone()[0] == 0

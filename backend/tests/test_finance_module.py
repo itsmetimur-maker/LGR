@@ -8,6 +8,7 @@ from starlette.testclient import TestClient
 from lifegraph.app import create_app
 from lifegraph.config import Config
 from lifegraph.modules import finance
+from lifegraph import db
 
 def account(key,name,opening=0):
     return {"id":key,"name":name,"opening":opening,"archived":False}
@@ -84,9 +85,91 @@ def test_category_catalog_migration_merges_duplicates_and_preserves_links(tmp_pa
         conn.close()
 
 
-def test_categories_are_unique_and_user_managed(tmp_path):
+def test_separate_category_migration_preserves_operation_and_account_balances(tmp_path):
+    conn=sqlite3.connect(tmp_path/"separate-category-migration.db")
+    conn.row_factory=sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    try:
+        conn.executescript("""
+            CREATE TABLE finance_categories(
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
+                archived INTEGER NOT NULL, revision TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX finance_categories_name_unique
+                ON finance_categories(trim(name) COLLATE NOCASE);
+            CREATE TABLE finance_operations(
+                id TEXT PRIMARY KEY, date TEXT NOT NULL, kind TEXT NOT NULL,
+                amount INTEGER NOT NULL, account_id TEXT NOT NULL, target_id TEXT,
+                category_id TEXT REFERENCES finance_categories(id), note TEXT NOT NULL,
+                node_id TEXT, revision TEXT NOT NULL, sequence INTEGER NOT NULL
+            );
+            CREATE TABLE finance_budgets(
+                id TEXT PRIMARY KEY, category_id TEXT NOT NULL REFERENCES finance_categories(id)
+            );
+            INSERT INTO finance_categories VALUES
+                ('rule_exp_korrektirovka','Корректировка','expense',0,'expense-revision'),
+                ('default_salary','Заработная плата','income',1,'salary-revision'),
+                ('rule_exp_pitanie','Питание','expense',0,'food-revision');
+        """)
+        operations=[]
+        for i in range(38):
+            operations.append((f"income_adjust_{i}","2026-01-01","income",1000,"a",None,
+                               "rule_exp_korrektirovka",f"Доход {i}",None,f"rev-{i}",i+1))
+        for i in range(7):
+            operations.append((f"income_salary_{i}","2026-01-02","income",5000,"a",None,
+                               "default_salary",f"Зарплата {i}",None,f"salary-{i}",i+1))
+        for i in range(3):
+            operations.append((f"expense_food_{i}","2026-01-03","expense",200,"a",None,
+                               "rule_exp_pitanie",f"Продукты {i}",None,f"food-{i}",i+1))
+        operations.append(("expense_adjustment","2026-01-04","expense",100,"a",None,
+                           "rule_exp_korrektirovka","Расходная корректировка",None,"expense-correction",1))
+        conn.executemany(
+            "INSERT INTO finance_operations VALUES (?,?,?,?,?,?,?,?,?,?,?)", operations
+        )
+        before_rows=[dict(row) for row in conn.execute("SELECT * FROM finance_operations ORDER BY id")]
+        accounts=[{"id":"a","opening":100000,"opening_verified":1}]
+        before_balances=finance.ledger_calculations(accounts,before_rows,[],today="2026-12-09")
+
+        migration=Path(__file__).resolve().parents[1]/"lifegraph"/"migrations"/"018_finance_separate_category_kinds.sql"
+        conn.executescript("BEGIN;\n"+migration.read_text(encoding="utf-8")+"\nCOMMIT;")
+
+        after_rows=[dict(row) for row in conn.execute("SELECT * FROM finance_operations ORDER BY id")]
+        after_balances=finance.ledger_calculations(accounts,after_rows,[],today="2026-12-09")
+        assert before_balances[0]==after_balances[0]
+        assert before_balances[1]==after_balances[1]
+
+        before_by_id={row["id"]:row for row in before_rows}
+        after_by_id={row["id"]:row for row in after_rows}
+        assert set(before_by_id)==set(after_by_id)
+        for operation_id,before in before_by_id.items():
+            after=after_by_id[operation_id]
+            assert {k:v for k,v in before.items() if k!="category_id"} == {
+                k:v for k,v in after.items() if k!="category_id"
+            }
+        assert conn.execute(
+            "SELECT COUNT(*) FROM finance_operations WHERE kind='income' AND category_id='rule_inc_korrektirovka'"
+        ).fetchone()[0]==38
+        assert conn.execute(
+            "SELECT COUNT(*) FROM finance_operations WHERE kind='expense' AND category_id='rule_exp_korrektirovka'"
+        ).fetchone()[0]==1
+        assert conn.execute(
+            "SELECT archived FROM finance_categories WHERE id='default_salary'"
+        ).fetchone()[0]==0
+        # The composite unique index allows identical labels across the two catalogs.
+        conn.execute(
+            "INSERT INTO finance_categories VALUES ('income_food','Питание','income',0,'new-income-food')"
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO finance_categories VALUES ('duplicate_income_food','Питание','income',0,'duplicate')"
+            )
+    finally:
+        conn.close()
+
+
+def test_categories_are_separate_by_kind_and_user_managed(tmp_path):
     cfg=Config(tmp_path/"data")
-    expected={
+    expected_expenses={
         "Питание","Дети","Родители","Бензин","Бытовые расходы","Строительство",
         "Коммунальные расходы","Одежда","Красота и Здоровье","Дом. Животные",
         "Ремонт и обслуживание машин","OZON","Развлечения и праздники, подарки",
@@ -97,21 +180,31 @@ def test_categories_are_unique_and_user_managed(tmp_path):
         url="/api/modules/finance"
         state=client.get(url).json()
         categories=state["categories"]
-        active=[x for x in categories if not x["archived"]]
-        assert {x["name"] for x in active}==expected
-        assert len(active)==19
-        assert len({x["name"].casefold() for x in categories})==len(categories)
-        assert {x["name"] for x in state["category_catalog"] if not x["archived"]}==expected
-
+        active_expenses=[x for x in categories if x["kind"]=="expense" and not x["archived"]]
+        active_income=[x for x in categories if x["kind"]=="income" and not x["archived"]]
+        assert {x["name"] for x in active_expenses}==expected_expenses
+        assert "Заработная плата" in {x["name"] for x in active_income}
         created=client.post(url+"/categories",json={
-            "id":"category_gifts","name":"Подарки","archived":False,
+            "id":"category_gifts","name":"Подарки","kind":"expense","archived":False,
         })
         assert created.status_code==200,created.text
         category=created.json()
-        assert category["name"]=="Подарки"
+        assert category["kind"]=="expense"
+        wrong_kind_update=client.post(url+"/categories",json={
+            "id":"category_gifts","revision":category["revision"],
+            "name":"Подарки","kind":"income","archived":False,
+        })
+        assert wrong_kind_update.status_code==400
+
+        # The same visible name is valid in the independent income catalog.
+        income_category=client.post(url+"/categories",json={
+            "id":"category_income_gifts","name":"Подарки","kind":"income","archived":False,
+        })
+        assert income_category.status_code==200,income_category.text
+        assert income_category.json()["kind"]=="income"
 
         duplicate=client.post(url+"/categories",json={
-            "id":"category_gifts_duplicate","name":"подарки","archived":False,
+            "id":"category_gifts_duplicate","name":"подарки","kind":"expense","archived":False,
         })
         assert duplicate.status_code==400
 
@@ -122,24 +215,36 @@ def test_categories_are_unique_and_user_managed(tmp_path):
         }
         income_item={
             "id":"gift_income","date":"2026-12-03","kind":"income","amount":2500,
-            "account_id":"a","category_id":"category_gifts","note":"Возврат за подарок",
+            "account_id":"a","category_id":"category_income_gifts","note":"Возврат за подарок",
         }
         assert client.post(url+"/operations",json=expense_item).status_code==200
         assert client.post(url+"/operations",json=income_item).status_code==200
+        assert client.post(url+"/operations",json={
+            **income_item,"id":"wrong_income_category","category_id":"category_gifts",
+        }).status_code==400
+        assert client.post(url+"/operations",json={
+            **expense_item,"id":"wrong_expense_category","category_id":"category_income_gifts",
+        }).status_code==400
 
         renamed=client.post(url+"/categories",json={
             "id":"category_gifts","revision":category["revision"],
-            "name":"Подарки и возвраты","archived":False,
+            "name":"Подарки и возвраты","kind":"expense","archived":False,
         })
         assert renamed.status_code==200,renamed.text
         assert renamed.json()["id"]=="category_gifts"
         state=client.get(url).json()
-        assert len([x for x in state["categories"] if x["name"]=="Подарки и возвраты"])==1
-        assert {x["category_id"] for x in state["operations"]}=={"category_gifts"}
+        names={(x["kind"],x["name"]) for x in state["categories"]}
+        assert ("expense","Подарки и возвраты") in names
+        assert ("income","Подарки") in names
+        operations={x["id"]:x for x in state["operations"]}
+        assert operations["gift_expense"]["category_id"]=="category_gifts"
+        assert operations["gift_income"]["category_id"]=="category_income_gifts"
+        counts={x["id"]:x["usage_count"] for x in state["categories"]}
+        assert counts["category_gifts"]==1 and counts["category_income_gifts"]==1
 
         archived=client.post(url+"/categories",json={
             "id":"category_gifts","revision":renamed.json()["revision"],
-            "name":"Подарки и возвраты","archived":True,
+            "name":"Подарки и возвраты","kind":"expense","archived":True,
         })
         assert archived.status_code==200
         assert client.post(url+"/operations",json={
@@ -150,7 +255,7 @@ def test_categories_are_unique_and_user_managed(tmp_path):
         }).status_code==400
 
         unused=client.post(url+"/categories",json={
-            "id":"category_unused","name":"Временная категория","archived":False,
+            "id":"category_unused","name":"Временная категория","kind":"expense","archived":False,
         })
         assert unused.status_code==200
         deleted=client.post(url+"/categories",json={
@@ -175,7 +280,7 @@ def test_finance_api(tmp_path):
         assert save("operations",expense("one",1234)).status_code==200
         assert save("operations",expense("one",100)).status_code==400
         assert save("operations",expense("bad",1.01)).status_code==400
-        assert save("operations",{**expense("same_category_income"),"kind":"income"}).status_code==200
+        assert save("operations",{**expense("same_category_income"),"kind":"income","category_id":None}).status_code==200
         assert save("operations",{**expense("bad3"),"kind":"transfer","target_id":"a"}).status_code==400
         assert save("operations",{**expense("transfer",500),"kind":"transfer","target_id":"b","category_id":None}).status_code==200
         st=c.get(url).json()
@@ -217,6 +322,53 @@ def test_account_delete_requires_no_operations_or_reconciliation(tmp_path):
         assert any(x["id"]=="checked" for x in c.get(url).json()["accounts"])
 
 
+def test_account_hidden_flag_is_independent_from_archive_and_preserves_operations(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        def save(kind,data): return client.post(url+"/"+kind,json=data)
+
+        created=save("accounts",account("hidden_account","Резервный счёт",25000)|{"hidden":True})
+        assert created.status_code==200,created.text
+        hidden=created.json()
+        assert hidden["hidden"]==1
+        assert hidden["archived"]==0
+
+        operation={**expense("hidden_account_operation",1200),"account_id":"hidden_account"}
+        assert save("operations",operation).status_code==200
+        state=client.get(url).json()
+        saved=next(item for item in state["accounts"] if item["id"]=="hidden_account")
+        assert saved["hidden"]==1
+        assert saved["current_balance"]==23800
+        assert any(item["id"]=="hidden_account_operation" for item in state["operations"])
+
+        visible=save("accounts",{
+            "id":"hidden_account","revision":hidden["revision"],
+            "name":"Резервный счёт","opening":25000,"opening_verified":True,
+            "account_type":"bank","hidden":False,"archived":False,
+        })
+        assert visible.status_code==200,visible.text
+        restored=next(item for item in client.get(url).json()["accounts"] if item["id"]=="hidden_account")
+        assert restored["hidden"]==0
+        assert restored["archived"]==0
+        assert restored["current_balance"]==23800
+
+
+def test_legacy_finance_json_without_hidden_restores_accounts_as_visible(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        assert client.post(url+"/accounts",json=account("legacy_account","Старый счёт",5000)).status_code==200
+        with db.session(cfg) as conn:
+            payload=finance.export_data(conn)
+        for item in payload["tables"]["finance_accounts"]:
+            item.pop("hidden",None)
+        with db.session(cfg) as conn:
+            finance.replace_export_data(conn,payload)
+        restored=next(item for item in client.get(url).json()["accounts"] if item["id"]=="legacy_account")
+        assert restored["hidden"]==0
+
+
 def test_finance_account_purpose_and_monthly_budget(tmp_path):
     cfg=Config(tmp_path/"data")
     with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
@@ -242,10 +394,9 @@ def test_finance_account_purpose_and_monthly_budget(tmp_path):
         assert len(state["budgets"])==1
         assert state["budgets"][0]["amount"]==4000000
         assert save("budgets",budget|{"id":"bad_period","period":"2026-13"}).status_code==400
-        income_budget=save("budgets",budget|{"id":"income_budget","category_id":"rule_exp_korrektirovka"})
-        assert income_budget.status_code==200,income_budget.text
-        assert len(client.get(url).json()["budgets"])==2
-        assert save("budgets",{"id":"income_budget","revision":income_budget.json()["revision"],"delete":True}).status_code==200
+        income_budget=save("budgets",budget|{"id":"income_budget","category_id":"rule_inc_korrektirovka"})
+        assert income_budget.status_code==400
+        assert len(client.get(url).json()["budgets"])==1
         assert save("budgets",{"id":item["id"],"revision":changed.json()["revision"],"delete":True}).status_code==200
         assert client.get(url).json()["budgets"]==[]
 
@@ -342,7 +493,7 @@ def test_operation_balances_use_stable_day_order_and_transfers(tmp_path):
         book={"id":"book","date":date,"kind":"expense","amount":120_000,
               "account_id":"a","category_id":"rule_exp_pitanie","note":"Книга"}
         salary={"id":"salary","date":date,"kind":"income","amount":500_000,
-                "account_id":"a","category_id":"rule_exp_korrektirovka","note":"Доход"}
+                "account_id":"a","category_id":"rule_inc_korrektirovka","note":"Доход"}
         transfer={"id":"move","date":date,"kind":"transfer","amount":100_000,
                   "account_id":"a","target_id":"b","category_id":None,"note":"Перевод"}
         assert save("operations",book).status_code==200
@@ -402,3 +553,48 @@ def test_balance_reconciliation_preserves_ledger(tmp_path):
         assert after_new["accounts"][0]["current_balance"]==123256
         assert c.post(url+"/reconcile",json=payload).status_code==400
         assert c.post(url+"/reconcile",json={**payload,"revision":check["revision"],"amount":123256}).status_code==200
+
+
+
+def test_ai_context_is_read_only_and_contains_only_aggregated_finance_data(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        assert client.post(url+"/accounts",json=account("ai_account","Основная карта",10000)).status_code==200
+        assert client.post(url+"/operations",json={
+            "id":"ai_expense","date":"2026-12-03","kind":"expense","amount":1500,
+            "account_id":"ai_account","category_id":"rule_exp_pitanie","note":"Личная заметка не должна попасть в AI-контекст",
+        }).status_code==200
+        assert client.post(url+"/operations",json={
+            "id":"ai_income","date":"2026-12-05","kind":"income","amount":5000,
+            "account_id":"ai_account","note":"Заработная плата",
+        }).status_code==200
+        assert client.post(url+"/budgets",json={
+            "id":"ai_food_budget","period":"2026-12","category_id":"rule_exp_pitanie","amount":2000,
+        }).status_code==200
+
+        with db.reader(cfg) as conn:
+            before=conn.total_changes
+            context=finance.ai_context(conn,"2026-12")
+            after=conn.total_changes
+
+    assert before==after
+    assert context["source"]=="finance_module"
+    assert context["currency"]=="RUB"
+    assert context["period_flow"]=={
+        "income_minor":5000,"expenses_minor":1500,"net_flow_minor":3500,"transfers_excluded":True,
+    }
+    assert context["cash_and_bank"]=={
+        "confirmed_amount_minor":13500,"account_count":1,"complete":True,
+    }
+    assert context["expenses_by_category"]==[{"category":"Питание","amount_minor":1500}]
+    assert context["budgets"]==[{
+        "category":"Питание","planned_minor":2000,"actual_minor":1500,"remaining_minor":500,
+    }]
+    assert "Личная заметка" not in repr(context)
+    assert "чистого капитала" in " ".join(context["limitations"])
+
+
+def test_ai_context_rejects_invalid_period():
+    with pytest.raises(ValueError,match="ГГГГ-ММ"):
+        finance.ai_context(None,"2026-13")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import sqlite3
@@ -59,6 +60,7 @@ def _materialize(log: dict, destination: Path) -> tuple[str, int]:
         with contextlib.closing(sqlite3.connect(destination)) as conn:
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("PRAGMA recursive_triggers=ON")
+            sync_payload.upgrade_schema(conn)
             conn.execute("BEGIN")
             state = log_file.log_state(log)
             for batch in state["batches"]:
@@ -402,9 +404,296 @@ def _reject_conflict_copies(folder: Path) -> None:
         )
 
 
+
+def _remote_cache_paths(cfg, folder: Path) -> tuple[Path, Path]:
+    """Return disposable local cache paths scoped to this shared Dropbox folder."""
+    identity = os.path.normcase(str(folder.resolve())).encode("utf-8")
+    key = hashlib.sha256(identity).hexdigest()[:16]
+    return (
+        cfg.data_dir / f"sync-remote-{key}.db",
+        cfg.data_dir / f"sync-remote-{key}.json",
+    )
+
+
+def _update_remote_state_cache(cfg, folder: Path, log: dict, state: dict,
+                               work: Path, *, _retry_rebuild: bool = True) -> Path:
+    """Maintain a local materialized view by replaying only events after its vector.
+
+    The cache is disposable: a missing, corrupt, or older-epoch cache is rebuilt
+    from the authenticated checkpoint. Normal exchanges apply only newly arrived
+    event rows to this cache instead of replaying the complete cloud history.
+    """
+    cache_path, meta_path = _remote_cache_paths(cfg, folder)
+    checkpoint_meta = log["frames"][0]["meta"]
+    checkpoint_id = checkpoint_meta["id"]
+    checkpoint_vector = {
+        str(actor): int(sequence)
+        for actor, sequence in (checkpoint_meta.get("vector") or {}).items()
+    }
+    target_vector = {
+        str(actor): int(sequence)
+        for actor, sequence in state["vector"].items()
+    }
+
+    # A registration ACK seeds the joining device's already-reconciled event
+    # history. Those earlier events are intentionally absent from this log,
+    # so the cache must start that actor at the ACK's own sequence before
+    # replaying its first post-registration event.
+    registration_starts: dict[str, int] = {}
+    for frame in log["frames"][1:]:
+        if frame["meta"].get("kind") != "ack":
+            continue
+        acknowledgement = json.loads(frame["payload"])
+        if not acknowledgement.get("register"):
+            continue
+        registered_actor = str(acknowledgement["device"])
+        acknowledged_vector = acknowledgement.get("vector") or {}
+        registration_starts[registered_actor] = int(
+            acknowledged_vector.get(registered_actor, 0)
+        )
+
+    try:
+        cached_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        cached_vector = {
+            str(actor): int(sequence)
+            for actor, sequence in (cached_meta.get("vector") or {}).items()
+        }
+    except (OSError, ValueError, TypeError, AttributeError):
+        cached_meta, cached_vector = {}, {}
+
+    reusable = (
+        cache_path.is_file()
+        and cached_meta.get("checkpointId") == checkpoint_id
+        and all(cached_vector.get(actor, 0) >= sequence
+                for actor, sequence in checkpoint_vector.items())
+        and all(sequence <= target_vector.get(actor, 0)
+                for actor, sequence in cached_vector.items())
+    )
+    if reusable:
+        try:
+            with contextlib.closing(sqlite3.connect(cache_path)) as check:
+                reusable = (
+                    check.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+                    and {
+                        row[0] for row in check.execute(
+                            "SELECT name FROM sqlite_master WHERE type='table'"
+                        )
+                    }.issuperset({"sync_local_meta", "sync_events", "sync_applied"})
+                )
+        except sqlite3.Error:
+            reusable = False
+
+    try:
+        # Build from the authenticated checkpoint when the local cache is
+        # missing or belongs to another epoch. Its schema may predate newer
+        # row events, so upgrade it before applying any event frames. Existing
+        # reusable caches are upgraded too, before they receive further events.
+        if not reusable:
+            log_file.checkpoint_to_db(log, cache_path)
+        with contextlib.closing(sqlite3.connect(cache_path)) as cache:
+            cache.execute("PRAGMA foreign_keys=ON")
+            # A reused cache may already have row triggers. Suppress them while
+            # migrations transform shared rows, then keep the cache suppressed:
+            # this materialized view must never create device-authored events.
+            if cache.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_local_meta'"
+            ).fetchone():
+                cache.execute(
+                    "INSERT INTO sync_local_meta(key,value) VALUES (?, '1') "
+                    "ON CONFLICT(key) DO UPDATE SET value='1'",
+                    (sync_journal.SUPPRESS_KEY,),
+                )
+            sync_payload.upgrade_schema(cache)
+            with cache:
+                sync_journal.ensure_tracking(cache)
+                cache.execute(
+                    "UPDATE sync_local_meta SET value='1' WHERE key=?",
+                    (sync_journal.SUPPRESS_KEY,),
+                )
+                if not reusable:
+                    cache.execute("DELETE FROM sync_events")
+                    cache.execute("DELETE FROM sync_applied")
+                    cache.execute(
+                        "UPDATE sync_local_meta SET value='0' WHERE key=?",
+                        (sync_journal.LAST_EXPORTED_KEY,),
+                    )
+        if not reusable:
+            cached_vector = dict(checkpoint_vector)
+    except (OSError, sqlite3.Error, RuntimeError) as exc:
+        cache_path.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+        if isinstance(exc, sync.SyncError):
+            raise
+        raise sync.SyncError(
+            f"Не удалось подготовить локальный кэш облачного состояния: {exc}"
+        ) from exc
+
+    # Seed only each registering device's own cursor. Copying its entire ACK
+    # vector here could skip remote events authored by other devices.
+    for registered_actor, sequence in registration_starts.items():
+        cached_vector[registered_actor] = max(
+            cached_vector.get(registered_actor, 0), sequence
+        )
+
+    try:
+        # A registration acknowledgement proves that the new device has
+        # already reconciled its own earlier local sequence with the complete
+        # shared state. Those pre-registration events are intentionally absent
+        # from the cloud event stream, so use that sequence as the replay base.
+        # Events published after registration are still checked consecutively.
+        for actor, sequence in (state.get("registrationVectors") or {}).items():
+            sequence = int(sequence)
+            if sequence > target_vector.get(actor, 0):
+                raise sync.SyncError(
+                    "Регистрационная последовательность устройства превышает "
+                    "текущую облачную последовательность."
+                )
+            if cached_vector.get(actor, 0) < sequence:
+                cached_vector[actor] = sequence
+
+        with contextlib.closing(sqlite3.connect(cache_path)) as cache:
+            cache.execute("PRAGMA foreign_keys=ON")
+            cache.execute("PRAGMA recursive_triggers=ON")
+            with cache:
+                for batch in state["batches"]:
+                    batch_actor = str(batch["actor"])
+                    current = int(cached_vector.get(batch_actor, 0))
+                    pending = [
+                        event for event in batch["events"]
+                        if int(event["seq"]) > current
+                    ]
+                    if not pending:
+                        continue
+                    if int(pending[0]["seq"]) != current + 1:
+                        raise sync.SyncError(
+                            "Локальный кэш облачной истории пропустил последовательность "
+                            f"устройства {batch_actor}: ожидалось событие {current + 1}, "
+                            f"первое доступное событие — {pending[0]['seq']}."
+                        )
+                    sync_journal.apply_batch(cache, batch_actor, pending)
+                    cached_vector[batch_actor] = int(pending[-1]["seq"])
+                if cache.execute("PRAGMA foreign_key_check").fetchone():
+                    raise sync.SyncError(
+                        "Инкрементальное обновление локального кэша нарушило связи SQLite."
+                    )
+        # Registration acknowledgements can advance a device's vector without
+        # adding row events: that device was already reconciled to this state.
+        for actor, sequence in target_vector.items():
+            if cached_vector.get(actor, 0) > sequence:
+                raise sync.SyncError(
+                    "Локальный кэш опережает текущую облачную последовательность."
+                )
+            cached_vector[actor] = sequence
+        sync.atomic_json(
+            meta_path,
+            {
+                "checkpointId": checkpoint_id,
+                "vector": cached_vector,
+                "schema": int(checkpoint_meta.get("schema", 0)),
+            },
+        )
+    except (sqlite3.Error, ValueError, RuntimeError) as exc:
+        # The cache is disposable. Never retain a partially replayed materialized
+        # view: invalidate both files before deciding whether this exchange can
+        # recover automatically.
+        cache_path.unlink(missing_ok=True)
+        meta_path.unlink(missing_ok=True)
+        if (isinstance(exc, sync.SyncError)
+                and "Локальный кэш облачной истории пропустил последовательность" in str(exc)
+                and _retry_rebuild):
+            # Retry this exchange once from the authenticated checkpoint. This
+            # repairs stale/inconsistent cache metadata without asking the user
+            # to start a second sync manually. A second gap is a real journal
+            # inconsistency and is reported instead of being silently skipped.
+            return _update_remote_state_cache(
+                cfg, folder, log, state, work, _retry_rebuild=False
+            )
+        if isinstance(exc, sync.SyncError):
+            if (not _retry_rebuild
+                    and "Локальный кэш облачной истории пропустил последовательность" in str(exc)):
+                raise sync.SyncError(
+                    f"{exc} После полной пересборки кэша пропуск сохранился; "
+                    "облачный журнал требует отдельной проверки. Данные не изменены."
+                ) from exc
+            raise
+        raise sync.SyncError(
+            f"Не удалось применить новые события к локальному кэшу облака: {exc}"
+        ) from exc
+    return cache_path
+
+
+
+def device_status(folder: Path, password: str) -> list[dict]:
+    """Return registered devices, activity timestamps, and acknowledgement lag."""
+    log = log_file.read_log(folder / single_sync.NAME, password)
+    state = log_file.log_state(log)
+    result = []
+    retired = set(state.get("retiredDevices", []))
+    for actor in state["devices"]:
+        ack = state["acks"].get(actor, {})
+        lag = {
+            key: max(0, int(sequence) - int(ack.get(key, 0)))
+            for key, sequence in state["vector"].items()
+            if int(ack.get(key, 0)) < int(sequence)
+        }
+        result.append({
+            "id": actor,
+            "status": "retired" if actor in retired else "active",
+            "lastSeen": state.get("lastSeen", {}).get(actor),
+            "pending": lag,
+            "upToDate": not lag,
+            "requiredDeviceCount": state["requiredDeviceCount"],
+        })
+    return result
+
+
+def retire_device(cfg, folder: Path, password: str, device_name: str,
+                  target_actor: str) -> str:
+    """Retire a stale device only after this device has synchronized current state."""
+    if not isinstance(target_actor, str) or not target_actor.strip():
+        raise sync.SyncError("Не указан идентификатор отключаемого устройства.")
+    target_actor = target_actor.strip()
+    if not folder.is_dir():
+        raise sync.SyncError("Общая папка Dropbox недоступна.")
+
+    # Synchronize first: the administrator must actually possess the complete
+    # current shared state before issuing a retirement acknowledgement.
+    exchange(cfg, folder, password, device_name)
+    path = folder / single_sync.NAME
+    log = log_file.read_log(path, password)
+    state = log_file.log_state(log)
+    actor, _, _ = _identity(cfg)
+    active = set(state.get("activeDevices", state["devices"]))
+    if actor not in active:
+        raise sync.SyncError("Отключённое устройство не может управлять реестром.")
+    if target_actor == actor:
+        raise sync.SyncError("Нельзя отключить устройство, с которого выполняется операция.")
+    if target_actor not in active:
+        raise sync.SyncError("Устройство не найдено среди активных или уже отключено.")
+    own_ack = state["acks"].get(actor, {})
+    if any(own_ack.get(key, 0) < value for key, value in state["vector"].items()):
+        raise sync.SyncError(
+            "Текущий компьютер ещё не подтвердил всю облачную историю. Отключение запрещено."
+        )
+
+    receipt = log_file.append_ack(
+        path, log, actor, dict(state["vector"]), register=False, retire=target_actor
+    )
+    _reject_conflict_copies(folder)
+    updated = log_file.read_log(path, password)
+    _verify_appended_frame(updated, receipt, "ack")
+    updated_state = log_file.log_state(updated)
+    if target_actor not in updated_state.get("retiredDevices", []):
+        raise sync.SyncError("Отключение устройства не подтверждено журналом.")
+    return (
+        f"Устройство {target_actor} отключено. Оно больше не блокирует подтверждение "
+        "изменений и компактизацию. Его история сохранена в журнале."
+    )
+
+
 def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
              adopt=False, publish_only=False) -> str:
-    """Exchange row deltas through one authenticated append-only file."""
+    """Exchange row deltas using a cached remote view and immutable cloud segments."""
     if len(password) < 12:
         raise sync.SyncError("Пароль должен содержать не менее 12 символов.")
     if initialize or adopt:
@@ -427,18 +716,30 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
     log = log_file.read_log(path, password)
     state = log_file.log_state(log)
     actor, local_cursor, last_exported = _identity(cfg)
+    if actor in state.get("retiredDevices", []):
+        raise sync.SyncError(
+            "Это устройство отключено в общем реестре. Его публикация изменений запрещена; "
+            "для повторного подключения требуется новая регистрация устройства."
+        )
 
     with tempfile.TemporaryDirectory(prefix="lgr-incremental-", dir=cfg.data_dir) as tmp:
         work = Path(tmp)
-        remote_state = work / "remote-state.db"
+        registered = actor in state["devices"]
         checkpoint_state = work / "checkpoint.db"
-        checkpoint_hash, _ = log_file.checkpoint_to_db(log, checkpoint_state)
-        remote_hash, _ = _materialize(log, remote_state)
-        remote_shared_state = work / "remote-shared-state.db"
-        sync_payload.shared_snapshot(remote_state, remote_shared_state)
+        checkpoint_hash = None
+        if not registered:
+            checkpoint_hash, _ = log_file.checkpoint_to_db(log, checkpoint_state)
+
+        # The first exchange (or a new checkpoint epoch) builds the cache once.
+        # Subsequent exchanges replay only batches newer than the cached vector.
+        remote_cache = _update_remote_state_cache(cfg, folder, log, state, work)
+        remote_state = work / "remote-state.db"
+        remote_hash, _ = sync_payload.shared_snapshot(remote_cache, remote_state)
+        # Keep the working remote image as a pure shared projection. The cache
+        # itself also carries this device's private journal and AI-library rows.
+        remote_shared_state = remote_state
         local_state = work / "local-shared-state.db"
         local_hash, _ = sync_payload.shared_snapshot(cfg.db_path, local_state)
-        registered = actor in state["devices"]
         received = 0
 
         if not registered:
@@ -529,6 +830,11 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
             _verify_appended_frame(log, ack_receipt, "ack")
             state = log_file.log_state(log)
 
+        # Incorporate any just-published local events and refresh acknowledgements
+        # in the cached remote view before verification or compaction.
+        remote_cache = _update_remote_state_cache(cfg, folder, log, state, work)
+        remote_hash, _ = sync_payload.shared_snapshot(remote_cache, remote_state)
+
         # Once the cloud file is a single verified checkpoint and all
         # registered devices acknowledge its vector, this PC may also discard
         # old local receipts even when another device performed the compaction.
@@ -539,11 +845,16 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
                 sync_journal.prune_compacted(conn, state["vector"])
 
         compacted = False
-        if log_file.needs_compaction(log, state) and log_file.all_devices_acknowledged(state):
-            compact_source = work / "compact-source.db"
-            _materialize(log, compact_source)
+        # One-time protocol upgrade: once every registered device has acknowledged
+        # the current vector, replace the legacy shared append-only chain with an
+        # immutable checkpoint epoch. Subsequent event/ack writes become independent
+        # per-device segment files and no longer rewrite lifegraph.lgrsync.
+        legacy_shared_chain = (
+            log["frames"][0]["meta"].get("storage") != "device-segments-v1"
+        )
+        if (legacy_shared_chain or log_file.needs_compaction(log, state)) and log_file.all_devices_acknowledged(state):
             compact_shared = work / "compact-shared.db"
-            sync_payload.shared_snapshot(compact_source, compact_shared)
+            sync_payload.shared_snapshot(remote_state, compact_shared)
             log_file.compact_log(path, log, state, compact_shared, password, device, actor)
             _reject_conflict_copies(path.parent)
             verified_compact = log_file.read_log(path, password)
@@ -566,12 +877,16 @@ def exchange(cfg, folder: Path, password: str, device: str, *, initialize=False,
             log = verified_compact
             with db.session(cfg) as conn:
                 sync_journal.prune_compacted(conn, state["vector"])
+            # Compaction starts a new checkpoint epoch. Rebase the disposable
+            # cache once on that checkpoint; later exchanges are incremental again.
+            remote_cache = _update_remote_state_cache(cfg, folder, log, state, work)
+            remote_hash, _ = sync_payload.shared_snapshot(remote_cache, remote_state)
             compacted = True
 
         # Do not advertise a new linked version unless the reread log and this
         # device's shared database represent exactly the same state.
-        final_remote_state = work / "final-remote-state.db"
-        final_hash, final_schema = _materialize(log, final_remote_state)
+        final_remote_state = remote_state
+        final_hash, final_schema = sync.fingerprint(final_remote_state)
         local_projection = work / "final-local-shared.db"
         local_final_hash, local_schema = sync_payload.shared_snapshot(
             cfg.db_path, local_projection
@@ -852,8 +1167,10 @@ def _replace_with_cleanup_checkpoint(path: Path, checkpoint: Path, log: dict,
         ack_vectors={item: dict(state["vector"]) for item in state["devices"]},
         required_device_count=state["requiredDeviceCount"],
         cleanup_files=manifest,
+        retired_devices=state.get("retiredDevices", []),
+        device_last_seen=state.get("lastSeen", {}),
         replace=True,
-        expected=log["stamp"],
+        expected=log.get("historyStamp", log["stamp"]),
     )
     verified = log_file.read_log(path, password)
     _reject_conflict_copies(path.parent)
@@ -894,9 +1211,9 @@ def cleanup_legacy(cfg, folder: Path, password: str, device: str) -> str:
     log = log_file.read_log(path, password)
     state = log_file.log_state(log)
     actor, _, _ = _identity(cfg)
-    if len(state["devices"]) < state["requiredDeviceCount"]:
+    if len(state.get("activeDevices", state["devices"])) < state["requiredDeviceCount"]:
         raise sync.SyncError(
-            "Очистка запрещена: не все обязательные компьютеры подключили инкрементальную синхронизацию."
+            "Очистка запрещена: не все обязательные активные компьютеры подключили инкрементальную синхронизацию."
         )
     if actor not in state["devices"]:
         raise sync.SyncError("Очистку может выполнить только зарегистрированный компьютер.")

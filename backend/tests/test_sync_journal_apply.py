@@ -135,3 +135,99 @@ def test_compaction_prunes_only_acknowledged_local_and_remote_receipts(tmp_path)
         assert conn.execute("SELECT COUNT(*) FROM sync_events").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM sync_applied").fetchone()[0] == 0
         assert event_cursor(conn) == 2
+
+
+def _settings_pair(tmp_path):
+    import json
+
+    home = Config(tmp_path / "settings-home")
+    work = Config(tmp_path / "settings-work")
+    db.migrate(home)
+    db.migrate(work)
+    base = {
+        "theme": "light",
+        "uiFont": "system",
+        "graphLayouts": {"sphere": {"map": {"x": 1, "y": 2}}},
+        "overviewItems": {},
+    }
+    encoded = json.dumps(base, ensure_ascii=False)
+    for cfg in (home, work):
+        with db.session(cfg) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO settings(key,value) VALUES ('app',?)",
+                (encoded,),
+            )
+            conn.execute("DELETE FROM sync_events")
+            conn.execute("DELETE FROM sqlite_sequence WHERE name='sync_events'")
+            conn.execute(
+                "UPDATE sync_local_meta SET value='0' WHERE key='last_exported_seq'"
+            )
+    return home, work, base
+
+
+def _replace_app_settings(cfg, value):
+    import json
+
+    with db.session(cfg) as conn:
+        conn.execute("DELETE FROM settings WHERE key='app'")
+        conn.execute(
+            "INSERT INTO settings(key,value) VALUES ('app',?)",
+            (json.dumps(value, ensure_ascii=False),),
+        )
+
+
+def test_settings_app_delete_insert_replay_merges_independent_nested_properties(tmp_path):
+    home, work, base = _settings_pair(tmp_path)
+    home_value = {
+        **base,
+        "uiFont": "serif",
+        "graphLayouts": {"sphere": {"map": {"x": 10, "y": 2}}},
+    }
+    work_value = {
+        **base,
+        "theme": "dark",
+        "graphLayouts": {"sphere": {"map": {"x": 1, "y": 20}}},
+    }
+    _replace_app_settings(home, home_value)
+    batch = export_batch(home)
+    assert len(batch["events"]) == 2
+    assert batch["events"][0]["after"] is None
+    assert batch["events"][1]["before"] is None
+    _replace_app_settings(work, work_value)
+
+    with db.session(work) as conn:
+        assert apply_batch(conn, batch["actor"], batch["events"]) == 2
+    with db.reader(work) as conn:
+        import json
+        merged = json.loads(
+            conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()[0]
+        )
+        assert merged["theme"] == "dark"
+        assert merged["uiFont"] == "serif"
+        assert merged["graphLayouts"]["sphere"]["map"] == {"x": 10, "y": 20}
+
+    with db.session(work) as conn:
+        assert apply_batch(conn, batch["actor"], batch["events"]) == 0
+
+
+def test_settings_app_delete_insert_replay_rejects_same_property_conflict(tmp_path):
+    home, work, base = _settings_pair(tmp_path)
+    home_value = {**base, "theme": "dark"}
+    work_value = {**base, "theme": "system"}
+    _replace_app_settings(home, home_value)
+    batch = export_batch(home)
+    _replace_app_settings(work, work_value)
+
+    with pytest.raises(RuntimeError, match="Row conflict"):
+        with db.session(work) as conn:
+            apply_batch(conn, batch["actor"], batch["events"])
+
+    with db.reader(work) as conn:
+        import json
+        current = json.loads(
+            conn.execute("SELECT value FROM settings WHERE key='app'").fetchone()[0]
+        )
+        assert current["theme"] == "system"
+        assert conn.execute(
+            "SELECT COUNT(*) FROM sync_applied WHERE actor=?", (batch["actor"],)
+        ).fetchone()[0] == 0

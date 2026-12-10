@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -258,7 +260,7 @@ def test_migration_from_legacy_root_preserves_original_snapshot_and_creates_log(
     try:
         incremental_sync.cleanup_legacy(cfg, folder, PASSWORD, "home")
     except Exception as exc:
-        assert "обязательные компьютеры" in str(exc)
+        assert "обязательные активные компьютеры" in str(exc)
     else:
         raise AssertionError("Legacy snapshots must remain until the second PC registers")
     assert (folder / (old["id"] + sync.EXT)).is_file()
@@ -686,12 +688,30 @@ def test_incremental_exchange_updates_local_linked_version_receipt(tmp_path):
     assert receipt["vector"] == state["vector"]
 
 
-def test_streaming_append_preserves_file_changed_during_copy(tmp_path, monkeypatch):
+def test_legacy_streaming_append_preserves_file_changed_during_copy(tmp_path, monkeypatch):
     from hashlib import sha256
     from lifegraph import cloud_sync as sync
 
     home, work, folder, path = prepare_pair(tmp_path)
+
+    # Re-encode the fixture as a pre-segment chained journal. New checkpoints
+    # use immutable sidecar segments and intentionally never rewrite this file.
+    current = incremental_log.read_log(path, PASSWORD)
+    legacy_meta = dict(current["frames"][0]["meta"])
+    legacy_meta.pop("storage", None)
+    legacy_root = (
+        incremental_log.MAGIC
+        + current["salt"]
+        + incremental_log._pack_frame(
+            current["cipher"],
+            current["salt"],
+            legacy_meta,
+            zlib.compress(current["frames"][0]["payload"], level=6),
+        )
+    )
+    path.write_bytes(legacy_root)
     log = incremental_log.read_log(path, PASSWORD)
+
     original = path.read_bytes()
     competing = original + b"provider-side-change"
     original_digest = incremental_log.digest
@@ -711,9 +731,90 @@ def test_streaming_append_preserves_file_changed_during_copy(tmp_path, monkeypat
             {"actor": "other", "register": False},
         )
     except sync.SyncError as exc:
-        assert "изменился во время копирования" in str(exc)
+        assert "изменился во время добавления" in str(exc)
     else:
-        raise AssertionError("A concurrent file change must prevent replacement")
+        raise AssertionError("A concurrent legacy journal change must prevent replacement")
 
     assert path.read_bytes() == competing
     assert not list(folder.glob(".lifegraph.lgrsync.*.tmp"))
+
+
+def test_remote_state_cache_seeds_registration_ack_cursor_before_replay(tmp_path):
+    home, work, folder, path = prepare_pair(tmp_path)
+    home_actor, home_cursor, _ = incremental_sync._identity(home)
+    work_actor, _, _ = incremental_sync._identity(work)
+
+    # The current device has already published changes after the checkpoint.
+    add_node(home, "home-before-join", "Home change before second device joins")
+    with db.reader(home) as conn:
+        home_batch = sync_journal.pending_batch(conn)
+    log = incremental_log.read_log(path, PASSWORD)
+    incremental_log.append_events(path, log, home_batch)
+
+    # Match the real first-exchange order: materialize the remote state before
+    # the new device's registration ACK is appended.
+    log = incremental_log.read_log(path, PASSWORD)
+    state = incremental_log.log_state(log)
+    cache_work = tmp_path / "cache-work"
+    cache_work.mkdir()
+    cache_path = incremental_sync._update_remote_state_cache(
+        home, folder, log, state, cache_work
+    )
+
+    # Model a device that joins with an existing event history through 101.
+    # Its first event after registration is therefore 102; the earlier rows
+    # are already represented by the reconciled shared state and are not
+    # appended to this incremental log.
+    add_node(work, "registered-device-change", "Post-registration change")
+    with db.reader(work) as conn:
+        pending = sync_journal.pending_batch(conn)
+
+    event = dict(pending["events"][-1])
+    event["seq"] = 102
+    event.pop("hash", None)
+    event["hash"] = sync_journal._event_hash(event)
+    batch = {
+        "actor": work_actor,
+        "from": 102,
+        "to": 102,
+        "events": [event],
+    }
+
+    registration_vector = dict(state["vector"])
+    registration_vector[work_actor] = 101
+    incremental_log.append_ack(
+        path,
+        log,
+        work_actor,
+        registration_vector,
+        register=True,
+    )
+    log = incremental_log.read_log(path, PASSWORD)
+    incremental_log.append_events(path, log, batch)
+
+    log = incremental_log.read_log(path, PASSWORD)
+    state = incremental_log.log_state(log)
+    assert state["vector"][work_actor] == 102
+
+    # Reuse the pre-registration cache and apply the new device's event.
+    updated_cache = incremental_sync._update_remote_state_cache(
+        home, folder, log, state, cache_work
+    )
+    assert updated_cache == cache_path
+
+    with sqlite3.connect(updated_cache) as conn:
+        assert conn.execute(
+            "SELECT title FROM nodes WHERE id='home-before-join'"
+        ).fetchone() == ("Home change before second device joins",)
+        assert conn.execute(
+            "SELECT title FROM nodes WHERE id='registered-device-change'"
+        ).fetchone() == ("Post-registration change",)
+        assert conn.execute(
+            "SELECT 1 FROM sync_applied WHERE actor=? AND seq=102",
+            (work_actor,),
+        ).fetchone() is not None
+
+    _, meta_path = incremental_sync._remote_cache_paths(home, folder)
+    cache_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert cache_meta["vector"][home_actor] == home_cursor + len(home_batch["events"])
+    assert cache_meta["vector"][work_actor] == 102

@@ -37,7 +37,7 @@ def amount(value, opening=False):
 
 def flag(value):
     if type(value) is not bool and (type(value) is not int or value not in (0,1)):
-        error("Некорректный статус архива")
+        error("Некорректный логический признак")
     return int(value)
 
 def row(conn, table, key):
@@ -140,11 +140,15 @@ def state(conn):
     categories = [dict(r) for r in conn.execute("SELECT * FROM finance_categories ORDER BY name COLLATE NOCASE,id")]
     for category in categories:
         category["usage_count"] = conn.execute(
-            "SELECT COUNT(*) FROM finance_operations WHERE category_id=?", (category["id"],)
+            "SELECT COUNT(*) FROM finance_operations WHERE category_id=? AND kind=?",
+            (category["id"], category["kind"]),
         ).fetchone()[0]
-        category["budget_count"] = conn.execute(
-            "SELECT COUNT(*) FROM finance_budgets WHERE category_id=?", (category["id"],)
-        ).fetchone()[0]
+        category["budget_count"] = (
+            conn.execute(
+                "SELECT COUNT(*) FROM finance_budgets WHERE category_id=?", (category["id"],)
+            ).fetchone()[0]
+            if category["kind"] == "expense" else 0
+        )
     operations = [dict(r) for r in conn.execute("SELECT * FROM finance_operations")]
     imports = [{**dict(r), "raw":json.loads(r["raw"])}
                for r in conn.execute("SELECT * FROM finance_import_rows ORDER BY source,row_number")]
@@ -162,6 +166,114 @@ def state(conn):
     budgets = [dict(r) for r in conn.execute("SELECT * FROM finance_budgets ORDER BY period,category_id")]
     return {"accounts":accounts,"categories":categories,"category_catalog":categories,
             "operations":ordered,"imports":imports,"reconciliations":reconciliations,"budgets":budgets}
+
+def ai_context(conn, period=None):
+    """Build a compact, read-only financial summary for an explicitly requested AI analysis.
+
+    Amounts are returned as integer kopecks. Raw operation notes and import payloads
+    are deliberately excluded; all account balances use ledger_calculations via state().
+    """
+    today = dt.date.today()
+    period = period or today.strftime("%Y-%m")
+    if not isinstance(period, str) or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period):
+        raise ValueError("Период должен иметь формат ГГГГ-ММ")
+    year, month = (int(part) for part in period.split("-"))
+    start = dt.date(year, month, 1)
+    next_month = dt.date(year + (month == 12), 1 if month == 12 else month + 1, 1)
+    end = next_month - dt.timedelta(days=1)
+
+    snapshot = state(conn)
+    active_accounts = [item for item in snapshot["accounts"] if not item["archived"]]
+    operations = [
+        item for item in snapshot["operations"]
+        if start.isoformat() <= item["date"] <= end.isoformat()
+    ]
+    income = sum(int(item["amount"]) for item in operations if item["kind"] == "income")
+    expenses = sum(int(item["amount"]) for item in operations if item["kind"] == "expense")
+    categories = {item["id"]: item["name"] for item in snapshot["categories"]}
+
+    expense_totals = {}
+    for item in operations:
+        if item["kind"] != "expense":
+            continue
+        category_id = item.get("category_id")
+        key = category_id or ""
+        expense_totals[key] = expense_totals.get(key, 0) + int(item["amount"])
+    expenses_by_category = [
+        {"category": categories.get(key, "Без категории"), "amount_minor": value}
+        for key, value in sorted(expense_totals.items(), key=lambda pair: (-pair[1], pair[0]))
+    ]
+
+    account_rows = [
+        {
+            "name": item["name"],
+            "account_type": item["account_type"],
+            "balance_minor": item["current_balance"],
+            "balance_confirmed": item["current_balance"] is not None,
+        }
+        for item in active_accounts
+    ]
+    cash_accounts = [item for item in account_rows if item["account_type"] in ("cash", "bank")]
+    confirmed_cash = sum(
+        int(item["balance_minor"]) for item in cash_accounts if item["balance_minor"] is not None
+    )
+    budgets = []
+    for item in snapshot["budgets"]:
+        if item["period"] != period:
+            continue
+        actual = sum(
+            int(operation["amount"])
+            for operation in operations
+            if operation["kind"] == "expense" and operation.get("category_id") == item["category_id"]
+        )
+        planned = int(item["amount"])
+        budgets.append({
+            "category": categories.get(item["category_id"], "Неизвестная категория"),
+            "planned_minor": planned,
+            "actual_minor": actual,
+            "remaining_minor": planned - actual,
+        })
+
+    pending_imports = sum(
+        1 for item in snapshot["imports"]
+        if item["operation_id"] is None
+        and item["reason"]
+        and not item["reason"].startswith("Исключено: ")
+    )
+    return {
+        "source": "finance_module",
+        "module_version": MANIFEST["version"],
+        "as_of": today.isoformat(),
+        "period": {"month": period, "from": start.isoformat(), "to": end.isoformat()},
+        "currency": "RUB",
+        "amount_unit": "kopecks; 100 kopecks = 1 RUB",
+        "cash_and_bank": {
+            "confirmed_amount_minor": confirmed_cash,
+            "account_count": len(cash_accounts),
+            "complete": all(item["balance_confirmed"] for item in cash_accounts),
+        },
+        "accounts": account_rows,
+        "period_flow": {
+            "income_minor": income,
+            "expenses_minor": expenses,
+            "net_flow_minor": income - expenses,
+            "transfers_excluded": True,
+        },
+        "expenses_by_category": expenses_by_category,
+        "budgets": budgets,
+        "data_quality": {
+            "unconfirmed_active_accounts": sum(
+                1 for item in account_rows if not item["balance_confirmed"]
+            ),
+            "pending_imports": pending_imports,
+        },
+        "limitations": [
+            "Долговые обязательства в текущем финансовом модуле не учитываются.",
+            "Рыночная стоимость имущества и инвестиций не оценивается.",
+            "Эти данные не являются расчётом чистого капитала или полной платёжеспособности.",
+        ],
+    }
+
 
 def reference(conn, table, value, old=None):
     item = row(conn, table, ident(value))
@@ -232,19 +344,24 @@ def mutate(conn, kind, payload):
             error("Неизвестное назначение счёта")
         fields = {"name":text(payload.get("name"),120,True), "opening":amount(payload.get("opening"),True),
                   "account_type":account_type, "archived":flag(payload.get("archived",0)),
+                  "hidden":flag(payload.get("hidden", old.get("hidden",0) if old else 0)),
                   "opening_verified":flag(payload.get("opening_verified", old["opening_verified"] if old else 1))}
     elif kind == "categories":
         name = text(payload.get("name"),120,True)
+        category_kind = payload.get("kind", old["kind"] if old else "expense")
+        if category_kind not in ("income", "expense"):
+            error("Укажите тип категории: доход или расход")
+        if old and category_kind != old["kind"]:
+            error("Тип существующей категории нельзя изменить. Создайте категорию нужного типа.")
         duplicate = any(
-            item["id"] != key and item["name"].strip().casefold() == name.casefold()
-            for item in conn.execute("SELECT id,name FROM finance_categories")
+            item["id"] != key
+            and item["kind"] == category_kind
+            and item["name"].strip().casefold() == name.casefold()
+            for item in conn.execute("SELECT id,name,kind FROM finance_categories")
         )
         if duplicate:
-            error("Категория с таким названием уже существует")
-        # 'kind' remains only as a legacy storage field. A category is shared
-        # by income, expense and budget entries and is displayed only once.
-        legacy_kind = old["kind"] if old else "expense"
-        fields = {"name":name, "kind":legacy_kind,"archived":flag(payload.get("archived",0))}
+            error("Категория с таким названием уже существует в этом списке")
+        fields = {"name":name, "kind":category_kind,"archived":flag(payload.get("archived",0))}
     elif kind == "budgets":
         period = payload.get("period")
         try:
@@ -254,6 +371,8 @@ def mutate(conn, kind, payload):
         except ValueError:
             error("Укажите корректный месяц бюджета")
         category = reference(conn, TABLES[1], payload.get("category_id"), old.get("category_id") if old else None)
+        if category["kind"] != "expense":
+            error("Бюджет можно назначить только категории расходов")
         planned = payload.get("amount")
         if type(planned) is not int or not 1 <= planned <= LIMIT:
             error("Сумма бюджета должна быть положительной")
@@ -279,14 +398,18 @@ def mutate(conn, kind, payload):
             if not payload.get("category_id"):
                 error("Для расхода выберите категорию")
             c=reference(conn,TABLES[1],payload.get("category_id"),previous.get("category_id"))
+            if c["kind"] != "expense":
+                error("Для расхода выберите категорию расходов")
             category=c["id"]
         else:
-            # Income does not need a category. Existing categorized income
-            # remains editable for backward compatibility, but new UI entries
-            # deliberately store category_id=NULL.
+            # Income does not require a category. If selected, it must belong
+            # to the independent income catalog.
             category_id=payload.get("category_id")
             if category_id:
-                category=reference(conn,TABLES[1],category_id,previous.get("category_id"))["id"]
+                c=reference(conn,TABLES[1],category_id,previous.get("category_id"))
+                if c["kind"] != "income":
+                    error("Для дохода выберите категорию доходов")
+                category=c["id"]
         node=payload.get("node_id") or None
         if node is not None and not conn.execute("SELECT 1 FROM nodes WHERE id=?", (ident(node),)).fetchone():
             error("Связанный элемент графа не найден")
@@ -391,16 +514,20 @@ def import_batch(conn, payload):
             if key in mapping:
                 error("Повторный идентификатор справочника")
             name=text(item.get("name"),120,True)
+            category_kind = item.get("kind", "expense") if kind == "categories" else None
+            if kind == "categories" and category_kind not in ("income", "expense"):
+                error("В импорте указан неизвестный тип категории: " + name)
             old=row(conn,table,key)
             if old:
                 if old["archived"]:
                     error("Импортируемый счёт или категория в архиве")
+                if kind == "categories" and old["kind"] != category_kind:
+                    error("Тип импортируемой категории не совпадает с существующей: " + name)
                 mapping[key]=key
                 continue
-            # One category name maps to one ID regardless of income/expense.
-            # Account names remain a separate, stricter mapping.
             candidates=[dict(r) for r in conn.execute("SELECT * FROM "+table)
-                        if r["name"].strip().casefold()==name.casefold()]
+                        if r["name"].strip().casefold()==name.casefold()
+                        and (kind != "categories" or r["kind"] == category_kind)]
             if candidates:
                 if kind=="accounts" or len(candidates)!=1 or candidates[0]["archived"]:
                     error("Совпадение имени счёта или неоднозначная категория: "+name)
@@ -409,7 +536,7 @@ def import_batch(conn, payload):
             if kind=="accounts":
                 item={**item,"opening":0,"opening_verified":False,"archived":False}
             else:
-                item={**item,"kind":"expense","archived":False}
+                item={**item,"kind":category_kind,"archived":False}
             mapping[key]=import_row(conn,kind,item)
     if payload.get("archive_unused_defaults") is True:
         defaults=("default_salary","default_other_income","default_food","default_home","default_transport","default_health","default_other_expense")
@@ -637,8 +764,17 @@ def replace_export_data(conn, payload):
         columns = [item[1] for item in conn.execute("PRAGMA table_info(" + table + ")")]
         checked = []
         seen_ids = set()
-        for item in rows:
-            if not isinstance(item, dict) or set(item) != set(columns):
+        for source_item in rows:
+            if not isinstance(source_item, dict):
+                error("Структура финансовой записи не соответствует таблице " + table)
+            item = dict(source_item)
+            # Backward compatibility: schema-18 JSON exports predate the
+            # account visibility flag. Imported accounts remain visible by default.
+            if table == "finance_accounts" and "hidden" in columns and "hidden" not in item:
+                legacy_columns = set(columns) - {"hidden"}
+                if set(item) == legacy_columns:
+                    item["hidden"] = 0
+            if set(item) != set(columns):
                 error("Структура финансовой записи не соответствует таблице " + table)
             if any(isinstance(value, (dict, list)) for value in item.values()):
                 error("Финансовые поля должны содержать только скалярные значения: " + table)
