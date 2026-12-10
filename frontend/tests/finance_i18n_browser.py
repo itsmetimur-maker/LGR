@@ -201,9 +201,13 @@ with tempfile.TemporaryDirectory() as work:
             # the correct deposit account and dedicated interest category selected.
             interest_action = page.locator('[data-fin="interest"][data-id="browser_deposit_account"]')
             expect(interest_action).to_be_visible()
+            expect(interest_action).to_contain_text("Record interest")
             interest_action.click()
+            expect(page.locator("#modal h3")).to_contain_text("Deposit interest")
+            expect(page.locator("#modal")).to_contain_text("Enter the amount actually credited by the bank")
             expect(page.locator("#finSource")).to_have_value("browser_deposit_account")
             expect(page.locator("#finCat")).to_have_value("rule_inc_procenty_vklady")
+            expect(page.locator('#modal .fin-category-picker [data-fin-category-toggle]')).to_contain_text("Deposit interest")
             page.locator("#finAmount").fill("25.75")
             page.locator("#finDate").fill("2026-12-09")
             page.locator("#finSave").click()
@@ -211,7 +215,7 @@ with tempfile.TemporaryDirectory() as work:
             interest_state = api("modules/finance")
             interest_operation = next(
                 x for x in interest_state["operations"]
-                if x["note"] == "Проценты по вкладу"
+                if x["note"] == "Deposit interest"
             )
             interest_deposit = next(
                 x for x in interest_state["accounts"]
