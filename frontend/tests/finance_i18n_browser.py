@@ -122,6 +122,12 @@ with tempfile.TemporaryDirectory() as work:
             "hidden":True,"archived":False,
         }
         api("modules/finance/accounts", hidden_account)
+        deposit_account = {
+            "id":"browser_deposit_account","name":"Накопительный вклад",
+            "opening":1_000_000,"opening_verified":True,"account_type":"deposit",
+            "hidden":False,"archived":False,
+        }
+        api("modules/finance/accounts", deposit_account)
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
@@ -214,6 +220,27 @@ with tempfile.TemporaryDirectory() as work:
             print(f"FINANCE_OPERATIONS_PREVIEW={preview_path}", flush=True)
             # Hidden accounts stay in finance state but disappear from the account panel.
             expect(page.locator('.fin-account[data-id="browser_hidden_account"]')).to_have_count(0)
+
+            # Deposit accounts expose a manual interest shortcut, prefilled as a categorized income.
+            interest_button=page.locator('.fin-account-interest[data-id="browser_deposit_account"]')
+            expect(interest_button).to_be_visible()
+            expect(page.locator('.fin-account-interest[data-id="browser_main_account"]')).to_have_count(0)
+            interest_button.click()
+            expect(page.locator('#modal h3')).to_contain_text('Начисление процентов по вкладу')
+            expect(page.locator('#finSource')).to_have_value('browser_deposit_account')
+            expect(page.locator('#finCat')).to_have_value('rule_inc_deposit_interest')
+            expect(page.locator('#finNote')).to_have_value('Проценты по вкладу')
+            page.locator('#finAmount').fill('125.50')
+            page.locator('#finDate').fill('2026-12-09')
+            page.locator('#finSave').click()
+            expect(page.locator('#modal')).to_be_hidden(timeout=10000)
+            state=api("modules/finance")
+            interest=next(x for x in state["operations"] if x["note"]=="Проценты по вкладу")
+            deposit_state=next(x for x in state["accounts"] if x["id"]=="browser_deposit_account")
+            assert interest["kind"]=="income" and interest["amount"]==12550
+            assert interest["account_id"]=="browser_deposit_account"
+            assert interest["category_id"]=="rule_inc_deposit_interest"
+            assert deposit_state["current_balance"]==1_012_550
 
             # The large analytics dialog uses real monthly expense operations, not a demo series.
             page.locator('[data-fin="expense-charts"]').click()

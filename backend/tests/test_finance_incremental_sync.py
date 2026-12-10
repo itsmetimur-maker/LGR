@@ -183,7 +183,7 @@ def test_remote_cache_upgrades_old_checkpoint_before_replaying_uncategorized_inc
     )
 
     with sqlite3.connect(cache_path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 19
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == max(number for number, _ in db.available_migrations())
         assert conn.execute(
             "SELECT kind, category_id FROM finance_operations "
             "WHERE id='operation-income-no-category'"
@@ -199,7 +199,7 @@ def test_remote_cache_upgrades_old_checkpoint_before_replaying_uncategorized_inc
     with sqlite3.connect(checkpoint) as conn:
         assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
     with db.reader(home) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 19
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == max(number for number, _ in db.available_migrations())
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 

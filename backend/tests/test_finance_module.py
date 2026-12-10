@@ -598,3 +598,43 @@ def test_ai_context_is_read_only_and_contains_only_aggregated_finance_data(tmp_p
 def test_ai_context_rejects_invalid_period():
     with pytest.raises(ValueError,match="ГГГГ-ММ"):
         finance.ai_context(None,"2026-13")
+
+
+def test_manual_deposit_interest_is_recorded_as_income_on_deposit_account(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        deposit=account("interest_deposit","Накопительный вклад",1_000_000)|{"account_type":"deposit"}
+        created=client.post(url+"/accounts",json=deposit)
+        assert created.status_code==200,created.text
+
+        state=client.get(url).json()
+        category=next(
+            (item for item in state["categories"] if item["id"]=="rule_inc_deposit_interest"),
+            None,
+        )
+        assert category is not None
+        assert category["name"]=="Проценты по вкладам"
+        assert category["kind"]=="income"
+        assert category["archived"]==0
+
+        operation={
+            "id":"manual_deposit_interest",
+            "date":"2026-12-10",
+            "kind":"income",
+            "amount":12_345,
+            "account_id":"interest_deposit",
+            "category_id":category["id"],
+            "note":"Проценты по вкладу",
+        }
+        saved=client.post(url+"/operations",json=operation)
+        assert saved.status_code==200,saved.text
+
+        after=client.get(url).json()
+        account_row=next(item for item in after["accounts"] if item["id"]=="interest_deposit")
+        saved_operation=next(item for item in after["operations"] if item["id"]==operation["id"])
+        assert account_row["current_balance"]==1_012_345
+        assert saved_operation["kind"]=="income"
+        assert saved_operation["amount"]==12_345
+        assert saved_operation["category_id"]=="rule_inc_deposit_interest"
+        assert saved_operation["balance_after"]==1_012_345
