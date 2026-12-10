@@ -39,6 +39,7 @@ const Finance = (() => {
   };
   const F={
     data:empty(),loaded:false,busy:null,error:'',month:todayISO().slice(0,7),analyticsPeriod:'all',account:'',kind:'',category:'',query:'',dateFrom:'',dateTo:'',
+    screen:'dashboard',historyPage:1,historyPageSize:50,
     expenseRange:'12m',expenseFrom:'',expenseTo:'',expenseCategory:'all',expenseShowAllCategories:true,
     showArchivedAccounts:(()=>{try{return localStorage.getItem('lgr.finance.showArchivedAccounts')==='1';}catch(e){return false;}})(),
     view:{title:I18n.t('module.finance','Учёт финансов'),toolbar(){return '<div class="row wrap"><button class="btn sm" data-fin="reload">'+I18n.t('finance.toolbar.refresh','Обновить')+'</button><button class="btn sm" data-fin="csv">'+I18n.t('finance.toolbar.csv','Операции CSV')+'</button><button class="btn sm" data-fin="json">'+I18n.t('finance.toolbar.json','Финансы JSON')+'</button><button class="btn sm" data-fin="import">'+I18n.t('finance.toolbar.import','Импорт истории')+'</button></div>';},render(){return F.render();},after(){F.bind();}},
@@ -120,10 +121,10 @@ const Finance = (() => {
         (!q||norm([this.title(x),x.note,kindLabel(x.kind),x.date,decimal(x.amount),this.accountName(x.account_id),D.node(x.node_id)?.title].join(' ')).includes(q))
       ).sort((a,b)=>b.date.localeCompare(a.date)||b.sequence-a.sequence||b.id.localeCompare(a.id));
     },
-    rows(){
+    rows(items=this.filtered()){
       if(this.dateFrom&&this.dateTo&&this.dateFrom>this.dateTo)
         return '<div class="empty">Начальная дата периода позже конечной. Исправьте границы периода.</div>';
-      return this.filtered().map(x=>{
+      return items.map(x=>{
         const after=value=>value==null?'—':money(value);
         const sourceAfter=this.known(x.account_id)?x.balance_after:null;
         const targetAfter=x.kind==='transfer'&&this.known(x.target_id)?x.target_balance_after:null;
@@ -132,6 +133,49 @@ const Finance = (() => {
           :'<small class="fin-op-balance">Остаток после операции: '+esc(after(sourceAfter))+'</small>';
         return '<button type="button" class="fin-op" data-fin="operation" data-id="'+esc(x.id)+'"><time>'+esc(x.date.slice(8)+'.'+x.date.slice(5,7))+'</time><span class="fin-op-name"><span class="fin-op-title">'+LGRIcons.glyph(this.operationIcon(x),'fin-category-icon')+'<b>'+esc(this.title(x))+'</b></span><small>'+esc(x.kind==='transfer'?'Перевод':this.accountName(x.account_id))+(x.note?' · '+esc(x.note):'')+(x.node_id?' · '+esc(D.node(x.node_id)?.title||'Связанный элемент'):'')+'</small>'+balanceLine+'</span><strong class="'+(x.kind==='income'?'fin-positive':x.kind==='expense'?'fin-negative':'')+'">'+esc(x.kind==='transfer'?money(x.amount):money(x.kind==='expense'?-integer(x.amount):integer(x.amount),true))+'</strong>'+LGRIcons.glyph('edit','lg-glyph lg-glyph-small')+'</button>';
       }).join('')||'<div class="empty">Нет операций за выбранный период</div>';
+    },
+    operationsPreviewHtml(){
+      const all=[...this.data.operations].sort((a,b)=>
+        b.date.localeCompare(a.date)||b.sequence-a.sequence||b.id.localeCompare(a.id)
+      );
+      const recent=all.slice(0,15);
+      return '<section class="card fin-operations-preview"><div class="fin-operations-preview-head"><div><h3 data-lg-icon="history">Операции</h3><div class="muted small">Последние '+recent.length+' из '+all.length+'</div></div><button type="button" class="btn sm" data-fin="show-history">Все операции <span aria-hidden="true">→</span></button></div><div id="finOperations">'+this.rows(recent)+'</div></section>';
+    },
+    historyPaginationHtml(total,pages,page){
+      const first=total?((page-1)*this.historyPageSize+1):0;
+      const last=Math.min(total,page*this.historyPageSize);
+      return '<div class="fin-history-pagination"><span class="muted small">Показано '+first+'–'+last+' из '+total+'</span><div class="row wrap"><button type="button" class="btn sm" data-fin="history-page" data-page="'+(page-1)+'" '+(page<=1?'disabled':'')+'>Назад</button><span class="muted small">Страница '+page+' из '+pages+'</span><button type="button" class="btn sm" data-fin="history-page" data-page="'+(page+1)+'" '+(page>=pages?'disabled':'')+'>Далее</button></div></div>';
+    },
+    historyHtml(){
+      const all=this.filtered();
+      const total=all.length;
+      const pages=Math.max(1,Math.ceil(total/this.historyPageSize));
+      this.historyPage=Math.max(1,Math.min(this.historyPage,pages));
+      const start=(this.historyPage-1)*this.historyPageSize;
+      const invalid=this.dateFrom&&this.dateTo&&this.dateFrom>this.dateTo;
+      const pageRows=all.slice(start,start+this.historyPageSize);
+      return '<div class="fin-history-page"><header class="fin-history-header"><div><button type="button" class="btn sm" data-fin="back-dashboard">← К финансам</button><h2>Все операции</h2><p class="muted small">Полная история операций с поиском и фильтрами.</p></div></header>'+
+        '<section class="card fin-history-card"><div class="fin-filters"><input class="inp" id="finQuery" placeholder="'+I18n.t('finance.operations.search','Поиск по операциям')+'" value="'+esc(this.query)+'"><select class="inp sm" id="finAccount" aria-label="Счёт">'+options(this.data.accounts,this.account,I18n.t('finance.operations.allAccounts','Все счета'))+'</select><select class="inp sm" id="finKind" aria-label="Вид операции"><option value="">'+I18n.t('finance.operations.allKinds','Все виды')+'</option>'+Object.keys(KIND).map(k=>'<option value="'+k+'" '+(this.kind===k?'selected':'')+'>'+kindLabel(k)+'</option>').join('')+'</select>'+this.categoryPicker('finCategory',this.category,this.data.categories.filter(x=>!x.archived||x.id===this.category),I18n.t('finance.category.all','Все категории'),'filterCategory')+'</div>'+
+        '<div class="fin-period-filter"><label class="fld"><span>'+I18n.t('finance.filter.dateFrom','Дата с')+'</span><input class="inp sm" type="date" id="finDateFrom" value="'+esc(this.dateFrom)+'"></label><label class="fld"><span>'+I18n.t('finance.filter.dateTo','Дата по')+'</span><input class="inp sm" type="date" id="finDateTo" value="'+esc(this.dateTo)+'"></label><button type="button" class="btn sm" data-fin="clear-period" '+(!this.dateFrom&&!this.dateTo?'disabled':'')+'>'+I18n.t('finance.filter.clearPeriod','Сбросить период')+'</button></div>'+
+        '<div id="finHistorySummary" class="fin-history-summary">'+this.historyPaginationHtml(total,pages,this.historyPage)+'</div>'+
+        '<div id="finOperations">'+(invalid?'<div class="empty">Начальная дата периода позже конечной. Исправьте границы периода.</div>':this.rows(pageRows))+'</div>'+
+        '<div id="finHistoryPagination">'+this.historyPaginationHtml(total,pages,this.historyPage)+'</div></section></div>';
+    },
+    updateHistoryResults(){
+      const all=this.filtered();
+      const total=all.length;
+      const pages=Math.max(1,Math.ceil(total/this.historyPageSize));
+      this.historyPage=Math.max(1,Math.min(this.historyPage,pages));
+      const start=(this.historyPage-1)*this.historyPageSize;
+      const invalid=this.dateFrom&&this.dateTo&&this.dateFrom>this.dateTo;
+      const operations=$('#finOperations');
+      const summary=$('#finHistorySummary');
+      const pagination=$('#finHistoryPagination');
+      if(operations)operations.innerHTML=invalid
+        ?'<div class="empty">Начальная дата периода позже конечной. Исправьте границы периода.</div>'
+        :this.rows(all.slice(start,start+this.historyPageSize));
+      if(summary)summary.innerHTML=this.historyPaginationHtml(total,pages,this.historyPage);
+      if(pagination)pagination.innerHTML=this.historyPaginationHtml(total,pages,this.historyPage);
     },
     budgetHtml(){
       const categories=this.data.categories.filter(x=>x.kind==='expense'&&(!x.archived||(this.data.budgets||[]).some(b=>b.period===this.month&&b.category_id===x.id)));
@@ -371,6 +415,7 @@ const Finance = (() => {
     render(){
       if(!Store.server||Store.memoryOnly)return '<div class="empty">Финансовый модуль доступен только в режиме локального сервера.</div>';
       if(!this.loaded)return '<div class="card"><p>'+esc(this.error||'Загрузка финансов…')+'</p><button class="btn" data-fin="reload">Повторить</button></div>';
+      if(this.screen==='history')return this.historyHtml();
       const a=this.data.accounts,c=this.data.categories,rows=this.monthRows();
       const income=sum(rows.filter(x=>x.kind==='income')),expenses=sum(rows.filter(x=>x.kind==='expense'));
       const main=this.mainAccount(),checkpoint=main&&this.checkpoint(main.id),verified=main&&this.known(main.id);
@@ -394,7 +439,7 @@ const Finance = (() => {
       return '<div class="fin-workspace">'+(this.error?'<div class="card fin-negative">'+esc(this.error)+' · <button class="btn sm" data-fin="reload">Повторить</button></div>':'')+
         '<div class="card fin-summary"><div class="row wrap"><h3 data-lg-icon="finance" style="flex:1;margin:0">'+I18n.t('finance.section.balance','Текущий остаток · RUB')+'</h3><input class="inp sm" type="month" id="finMonth" aria-label="Месяц" value="'+esc(this.month)+'"></div>'+summary+'<div class="fin-stats"><div><small>'+I18n.t('finance.summary.incomeMonth','Учтённые доходы за месяц')+'</small><b class="fin-positive">'+money(income,true)+'</b></div><div><small>'+I18n.t('finance.summary.expensesMonth','Учтённые расходы за месяц')+'</small><b class="fin-negative">'+money(-expenses)+'</b></div><div><small>'+I18n.t('finance.summary.difference','Разница учтённых операций')+'</small><b>'+money(income-expenses,true)+'</b></div></div><div class="row wrap">'+['expense','income','transfer'].map(k=>'<button class="btn '+(k==='expense'?'primary':'')+'" data-fin="new-op" data-kind="'+k+'" '+(!a.some(x=>!x.archived)||(k==='transfer'&&a.filter(x=>!x.archived).length<2)?'disabled':'')+'>+ '+kindLabel(k)+'</button>').join('')+'</div></div>'+
         '<div class="fin-columns"><div class="card"><h3 data-lg-icon="finance">'+I18n.t('finance.section.accounts','Счета')+' <button class="btn sm" style="margin-left:auto" data-fin="account">+ '+I18n.t('finance.account.shortAdd','Счёт')+'</button></h3>'+accountRows+'<div class="muted small" style="margin:12px 0">'+I18n.t('finance.category.settingsHint','Категории редактируются в разделе «Настройки» → «Учёт финансов».')+'</div><div class="section-title">'+I18n.t('finance.section.expensesByCategory','Расходы по категориям')+'</div>'+ (expBy.map(x=>'<div class="fin-breakdown"><div class="row"><span>'+esc(I18n.categoryLabel(x.cat.name))+'</span><b>'+money(x.amount)+'</b></div><div class="bar"><i style="width:'+Number(x.amount*1000n/expenses)/10+'%;background:var(--bad)"></i></div></div>').join('')||'<div class="muted small">'+I18n.t('finance.operations.noExpenses','Расходов нет')+'</div>')+'</div>'+
-        '<div class="card"><h3 data-lg-icon="history">'+I18n.t('finance.section.operations','Операции')+'</h3><div class="fin-filters"><input class="inp" id="finQuery" placeholder="'+I18n.t('finance.operations.search','Поиск по операциям')+'" value="'+esc(this.query)+'"><select class="inp sm" id="finAccount" aria-label="Счёт">'+options(a,this.account,I18n.t('finance.operations.allAccounts','Все счета'))+'</select><select class="inp sm" id="finKind" aria-label="Вид операции"><option value="">'+I18n.t('finance.operations.allKinds','Все виды')+'</option>'+Object.keys(KIND).map(k=>'<option value="'+k+'" '+(this.kind===k?'selected':'')+'>'+kindLabel(k)+'</option>').join('')+'</select>'+this.categoryPicker('finCategory',this.category,c.filter(x=>!x.archived||x.id===this.category),I18n.t('finance.category.all','Все категории'),'filterCategory')+'</div><div class="fin-period-filter"><label class="fld"><span>'+I18n.t('finance.filter.dateFrom','Дата с')+'</span><input class="inp sm" type="date" id="finDateFrom" value="'+esc(this.dateFrom)+'"></label><label class="fld"><span>'+I18n.t('finance.filter.dateTo','Дата по')+'</span><input class="inp sm" type="date" id="finDateTo" value="'+esc(this.dateTo)+'"></label><button type="button" class="btn sm" data-fin="clear-period" '+(!this.dateFrom&&!this.dateTo?'disabled':'')+'>'+I18n.t('finance.filter.clearPeriod','Сбросить период')+'</button></div><div id="finOperations">'+this.rows()+'</div></div></div>'+this.budgetHtml()+this.analyticsHtml()+review+'</div>';
+        this.operationsPreviewHtml()+'</div></div></div>'+this.budgetHtml()+this.analyticsHtml()+review+'</div>';
     },
     categoryPickerClick(e){
       const scope=e.currentTarget;
@@ -508,15 +553,16 @@ const Finance = (() => {
         if(el)el.onchange=()=>{
           if(field==='month'&&!el.value)return;
           this[field]=el.value;
+          if(this.screen==='history')this.historyPage=1;
           App.renderView();
         };
       }
       const main=$('#finMainAccount');
       if(main)main.onchange=()=>{if(main.value){this.setMain(main.value);App.renderView();}};
       const q=$('#finQuery');
-      if(q)q.oninput=()=>{this.query=q.value;$('#finOperations').innerHTML=this.rows();};
+      if(q)q.oninput=()=>{this.query=q.value;this.historyPage=1;this.updateHistoryResults();};
     },
-    handle(d){if(d.fin==='expense-charts')return this.openExpenseAnalytics();if(d.fin==='analytics-period'){if(['month','year','all'].includes(d.period)){this.analyticsPeriod=d.period;App.renderView();}return;}if(d.fin==='reconcile')return this.editBalance(get(this.data.accounts,d.id));if(d.fin==='review')return this.review();if(d.fin==='reload')return this.load();if(d.fin==='clear-period'){this.dateFrom='';this.dateTo='';return App.renderView();}if(d.fin==='account')return this.editAccount(get(this.data.accounts,d.id));if(d.fin==='interest'){const account=get(this.data.accounts,d.id),category=this.interestCategory();if(!account||account.archived||account.account_type!=='deposit')return;if(!category||category.archived){toast(I18n.t('finance.depositInterest.categoryUnavailable','Категория «Проценты по вкладам» недоступна. Проверьте настройки категорий доходов.'),'bad');return;}return this.editOperation(null,'income',null,{account_id:account.id,category_id:category.id,note:I18n.t('finance.depositInterest.note','Проценты по вкладу'),title:I18n.t('finance.depositInterest.title','Проценты по вкладу'),hint:I18n.t('finance.depositInterest.hint','Введите сумму, фактически зачисленную банком, и дату зачисления. Не вводите расчётные проценты до их фактического поступления.')});}if(d.fin==='budget'){const category=get(this.data.categories,d.id);if(category)return this.editBudget(category,(this.data.budgets||[]).find(x=>x.period===this.month&&x.category_id===category.id));}if(d.fin==='new-op'||d.fin==='operation')return this.editOperation(get(this.data.operations,d.id),d.kind);},
+    handle(d){if(d.fin==='show-history'){this.screen='history';this.historyPage=1;return App.renderView();}if(d.fin==='back-dashboard'){this.screen='dashboard';return App.renderView();}if(d.fin==='history-page'){const page=Number(d.page);if(Number.isInteger(page)&&page>=1){this.historyPage=page;return App.renderView();}return;}if(d.fin==='expense-charts')return this.openExpenseAnalytics();if(d.fin==='analytics-period'){if(['month','year','all'].includes(d.period)){this.analyticsPeriod=d.period;App.renderView();}return;}if(d.fin==='reconcile')return this.editBalance(get(this.data.accounts,d.id));if(d.fin==='review')return this.review();if(d.fin==='reload')return this.load();if(d.fin==='clear-period'){this.dateFrom='';this.dateTo='';this.historyPage=1;return App.renderView();}if(d.fin==='account')return this.editAccount(get(this.data.accounts,d.id));if(d.fin==='interest'){const account=get(this.data.accounts,d.id),category=this.interestCategory();if(!account||account.archived||account.account_type!=='deposit')return;if(!category||category.archived){toast(I18n.t('finance.depositInterest.categoryUnavailable','Категория «Проценты по вкладам» недоступна. Проверьте настройки категорий доходов.'),'bad');return;}return this.editOperation(null,'income',null,{account_id:account.id,category_id:category.id,note:I18n.t('finance.depositInterest.note','Проценты по вкладу'),title:I18n.t('finance.depositInterest.title','Проценты по вкладу'),hint:I18n.t('finance.depositInterest.hint','Введите сумму, фактически зачисленную банком, и дату зачисления. Не вводите расчётные проценты до их фактического поступления.')});}if(d.fin==='budget'){const category=get(this.data.categories,d.id);if(category)return this.editBudget(category,(this.data.budgets||[]).find(x=>x.period===this.month&&x.category_id===category.id));}if(d.fin==='new-op'||d.fin==='operation')return this.editOperation(get(this.data.operations,d.id),d.kind);},
     async save(kind,payload,button,error){
       button.disabled=true;error.textContent='';
       try{await api('/'+kind,payload);if(button.isConnected)UI.close();if(this.busy)await this.busy;await this.load();toast('Финансовые данные сохранены');}
