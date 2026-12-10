@@ -191,7 +191,7 @@ def test_legacy_schema_is_upgraded_before_shared_projection_without_touching_sou
     shared_snapshot(cfg.db_path, expected)
 
     assert before_version == 15
-    assert schema == 19
+    assert schema == max(number for number, _ in db.available_migrations())
     # Schema migrations may rebuild SQLite pages; compare logical shared data,
     # not the physical byte-level snapshot hash.
     assert database_equal(projected, expected)
