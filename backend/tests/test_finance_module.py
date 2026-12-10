@@ -49,6 +49,39 @@ def test_income_operations_do_not_require_a_category(tmp_path):
         assert operations["expense_with_category"]["category_id"]=="rule_exp_pitanie"
 
 
+def test_deposit_interest_category_and_manual_income_update_deposit_balance(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        state=client.get(url).json()
+        interest=next(
+            item for item in state["categories"]
+            if item["id"]=="rule_inc_procenty_vklady" and item["kind"]=="income"
+        )
+        assert interest["name"]=="Проценты по вкладам"
+        assert not interest["archived"]
+
+        deposit={**account("deposit","Накопительный вклад",250_000),
+                 "account_type":"deposit","opening_verified":True}
+        assert client.post(url+"/accounts",json=deposit).status_code==200
+
+        operation={
+            "id":"deposit_interest","date":"2026-12-10","kind":"income",
+            "amount":3_275,"account_id":"deposit",
+            "category_id":interest["id"],"note":"Проценты по вкладу",
+        }
+        saved=client.post(url+"/operations",json=operation)
+        assert saved.status_code==200,saved.text
+
+        final=client.get(url).json()
+        deposit_state=next(item for item in final["accounts"] if item["id"]=="deposit")
+        interest_state=next(item for item in final["operations"] if item["id"]=="deposit_interest")
+        assert deposit_state["current_balance"]==253_275
+        assert interest_state["kind"]=="income"
+        assert interest_state["category_id"]==interest["id"]
+        assert interest_state["balance_after"]==253_275
+
+
 def test_category_catalog_migration_merges_duplicates_and_preserves_links(tmp_path):
     database=tmp_path/"category-migration.db"
     conn=sqlite3.connect(database)
