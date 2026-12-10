@@ -173,7 +173,7 @@ const Finance = (() => {
       const accountRows=[...this.data.accounts].sort((a,b)=>
         Number(a.archived)-Number(b.archived)||Number(a.hidden)-Number(b.hidden)||a.name.localeCompare(b.name,'ru')
       ).map(x=>'<div class="fin-setting-account'+(x.archived?' archived':'')+'"><div class="fin-setting-account-info"><b>'+esc(x.name)+'</b><span class="muted small">'+esc(accountTypeLabel(x.account_type||'bank'))+' · '+(x.hidden?'Скрытый':'Показывается на панели')+(x.archived?' · Архив':'')+'</span></div><button class="btn sm" data-fin-setting="edit-account" data-id="'+esc(x.id)+'">Изменить</button></div>').join('');
-      return '<div class="card fin-settings"><h3 data-lg-icon="finance">Учёт финансов</h3><div class="small muted">Управление счетами и независимыми справочниками доходов и расходов.</div>'+
+      return '<div class="card fin-settings"><h3 data-lg-icon="finance">Учёт финансов</h3><div class="small muted">Справочники доходов и расходов независимы. Категории расходов используются в бюджетах. Здесь также можно управлять видимостью счетов.</div>'+
         '<div class="section-title">Счета · '+this.data.accounts.length+'</div><div class="small muted">Скрытый счёт не отображается на панели счетов, но сохраняется в истории, остатках и списках выбора операций.</div>'+
         '<div class="fin-setting-accounts">'+(accountRows||'<div class="muted small">Счета ещё не созданы.</div>')+'</div>'+
         '<label class="chk"><input type="checkbox" id="finShowArchivedAccounts" '+(this.showArchivedAccounts?'checked':'')+'> Показывать архивные счета</label><div class="small muted">Архивные счета скрыты в основном списке. Включите показ, чтобы открыть или восстановить счёт.</div>'+
