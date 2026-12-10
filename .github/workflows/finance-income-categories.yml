@@ -43,9 +43,16 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt playwright
       - run: python -m playwright install --with-deps chromium
+      - name: Finance localization browser acceptance
+        run: python frontend/tests/finance_i18n_browser.py
+      - name: Upload finance operations visual preview
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: finance-operations-icons-preview
+          path: ${{ runner.temp }}/finance-operations-icons-preview.png
+          if-no-files-found: warn
       - name: Overview and finance browser acceptance
         run: python frontend/tests/overview_browser.py
       - name: Overview layout browser acceptance
         run: python frontend/tests/overview_layout_browser.py
-      - name: Finance localization browser acceptance
-        run: python frontend/tests/finance_i18n_browser.py
