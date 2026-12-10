@@ -1565,3 +1565,26 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .runtime-mode.is-loading,.runtime-mode.is-unknown{color:var(--muted)}
 @media(max-width:900px){.runtime-mode{max-width:155px;overflow:hidden;text-overflow:ellipsis}}
 @media(max-width:520px){.runtime-mode{padding:4px 7px;font-size:.66rem;max-width:120px}}
+
+
+/* Finance operations: compact preview and dedicated paged history view. */
+.fin-operations-preview{min-width:0}
+.fin-operations-preview-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.fin-operations-preview-head h3{margin:0}
+.fin-operations-preview-head>div{min-width:0}
+.fin-operations-preview-head .muted{margin-top:3px}
+.fin-history-page{max-width:1250px;margin:0 auto;display:flex;flex-direction:column;gap:12px;min-width:0}
+.fin-history-header{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.fin-history-header h2{margin:10px 0 2px;font-size:1.3rem;font-weight:680}
+.fin-history-header p{margin:0}
+.fin-history-card{min-width:0}
+.fin-history-summary,.fin-history-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0}
+.fin-history-summary{border-bottom:1px solid var(--border);margin-bottom:4px}
+.fin-history-pagination{border-top:1px solid var(--border);margin-top:8px;padding-top:12px}
+.fin-history-pagination .row{align-items:center;gap:8px}
+.fin-history-card #finOperations{min-width:0}
+@media(max-width:600px){
+  .fin-operations-preview-head{align-items:flex-start;flex-direction:column}
+  .fin-history-header{flex-direction:column}
+  .fin-history-summary,.fin-history-pagination{align-items:flex-start;flex-direction:column}
+}
