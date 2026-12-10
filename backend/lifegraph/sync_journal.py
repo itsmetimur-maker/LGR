@@ -302,83 +302,83 @@ def apply_batch(conn: sqlite3.Connection, actor: str, events: list[dict]) -> int
             if after is not None and (not isinstance(after, dict) or set(after) != set(columns)):
                 raise ValueError("Invalid event after-image.")
 
-            if current != before and current != after:
-                is_app_setting = (
-                    table == "settings"
-                    and key == {"key": "app"}
-                    and current is not None
-                    and current.get("key") == "app"
-                    and before is not None
-                    and before.get("key") == "app"
+            is_app_setting = (
+                table == "settings"
+                and key == {"key": "app"}
+                and current is not None
+                and current.get("key") == "app"
+                and before is not None
+                and before.get("key") == "app"
+            )
+            if is_app_setting and after is None and event_index + 1 < len(events):
+                # settings.app may be represented as an adjacent DELETE + INSERT.
+                # Handle the pair as one update even when the before-image matches:
+                # this preserves the receiving device's own overviewLayout.
+                next_event = events[event_index + 1]
+                next_key = next_event.get("key")
+                next_after = next_event.get("after")
+                paired = (
+                    int(next_event.get("seq", -1)) == seq + 1
+                    and next_event.get("table") == "settings"
+                    and next_key == key
+                    and next_event.get("before") is None
+                    and isinstance(next_after, dict)
+                    and set(next_after) == set(columns)
+                    and next_after.get("key") == "app"
                 )
-                if is_app_setting and after is not None:
-                    # Reuse the exact recursive three-way JSON merge already used
-                    # by single_sync.merge_settings for snapshot synchronization.
-                    from .single_sync import merge_app_settings_value
-                    try:
-                        merged_value = merge_app_settings_value(
-                            before["value"], current["value"], after["value"]
-                        )
-                    except RuntimeError as exc:
-                        raise RuntimeError(
-                            f"Row conflict: settings (key). {exc}"
-                        ) from exc
-                    if merged_value is not None:
-                        after = dict(current)
-                        after["value"] = merged_value
-                elif is_app_setting and after is None and event_index + 1 < len(events):
-                    # Settings are commonly persisted as DELETE + INSERT. Treat
-                    # that adjacent pair as one logical update so independent
-                    # JSON-property edits can be merged instead of conflicting
-                    # on the intermediate DELETE.
-                    next_event = events[event_index + 1]
-                    next_key = next_event.get("key")
-                    next_after = next_event.get("after")
-                    paired = (
-                        int(next_event.get("seq", -1)) == seq + 1
-                        and next_event.get("table") == "settings"
-                        and next_key == key
-                        and next_event.get("before") is None
-                        and isinstance(next_after, dict)
-                        and set(next_after) == set(columns)
-                        and next_after.get("key") == "app"
-                    )
-                    if paired:
-                        next_digest = _event_hash({
-                            k: v for k, v in next_event.items() if k != "hash"
-                        })
-                        if next_event.get("hash") and next_event["hash"] != next_digest:
-                            raise ValueError("Cloud event hash does not match its contents.")
-                        next_prior = conn.execute(
-                            "SELECT event_hash FROM sync_applied WHERE actor=? AND seq=?",
-                            (actor, int(next_event["seq"])),
-                        ).fetchone()
-                        if next_prior is None:
-                            from .single_sync import merge_app_settings_value
-                            try:
-                                merged_value = merge_app_settings_value(
-                                    before["value"], current["value"], next_after["value"]
-                                )
-                            except RuntimeError as exc:
-                                raise RuntimeError(
-                                    f"Row conflict: settings (key). {exc}"
-                                ) from exc
-                            conn.execute(
-                                "UPDATE settings SET value=? WHERE key='app'",
-                                (merged_value,),
+                if paired:
+                    next_digest = _event_hash({
+                        k: v for k, v in next_event.items() if k != "hash"
+                    })
+                    if next_event.get("hash") and next_event["hash"] != next_digest:
+                        raise ValueError("Cloud event hash does not match its contents.")
+                    next_prior = conn.execute(
+                        "SELECT event_hash FROM sync_applied WHERE actor=? AND seq=?",
+                        (actor, int(next_event["seq"])),
+                    ).fetchone()
+                    if next_prior is None:
+                        from .single_sync import merge_app_settings_value
+                        try:
+                            merged_value = merge_app_settings_value(
+                                before["value"], current["value"], next_after["value"]
                             )
-                            for paired_event, paired_digest in (
-                                (event, digest), (next_event, next_digest)
-                            ):
-                                conn.execute(
-                                    "INSERT INTO sync_applied(actor,seq,event_hash) VALUES (?,?,?)",
-                                    (actor, int(paired_event["seq"]), paired_digest),
-                                )
-                            applied += 2
-                            skip_paired_event = True
-                            continue
-                if current != before and current != after:
-                    raise RuntimeError(f"Row conflict: {table} ({', '.join(pk) or 'rowid'}).")
+                        except RuntimeError as exc:
+                            raise RuntimeError(
+                                f"Row conflict: settings (key). {exc}"
+                            ) from exc
+                        conn.execute(
+                            "UPDATE settings SET value=? WHERE key='app'",
+                            (merged_value,),
+                        )
+                        for paired_event, paired_digest in (
+                            (event, digest), (next_event, next_digest)
+                        ):
+                            conn.execute(
+                                "INSERT INTO sync_applied(actor,seq,event_hash) VALUES (?,?,?)",
+                                (actor, int(paired_event["seq"]), paired_digest),
+                            )
+                        applied += 2
+                        skip_paired_event = True
+                        continue
+
+            if is_app_setting and after is not None:
+                # Always merge the JSON row, not only on a detected row conflict.
+                # This keeps device-local presentation settings local even when
+                # the incoming event's before-image matches the receiving row.
+                from .single_sync import merge_app_settings_value
+                try:
+                    merged_value = merge_app_settings_value(
+                        before["value"], current["value"], after["value"]
+                    )
+                except RuntimeError as exc:
+                    raise RuntimeError(
+                        f"Row conflict: settings (key). {exc}"
+                    ) from exc
+                after = dict(current)
+                after["value"] = merged_value
+
+            if current != before and current != after:
+                raise RuntimeError(f"Row conflict: {table} ({', '.join(pk) or 'rowid'}).")
             if current != after:
                 if after is None:
                     if current is not None:
