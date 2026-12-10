@@ -160,6 +160,11 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#toolbar [data-fin="reload"]').click()
             expect(page.locator(".fin-workspace")).to_be_visible(timeout=10000)
 
+            # The dashboard keeps a compact recent-operations preview; full filters live in history.
+            expect(page.locator(".fin-operations-preview")).to_be_visible()
+            page.locator('[data-fin="show-history"]').click()
+            expect(page.locator(".fin-history-page")).to_be_visible()
+
             # Both category dropdowns use semantic SVG pictograms.
             filter_picker = page.locator('.fin-category-picker[data-fin-category-field="filterCategory"]')
             filter_picker.locator("[data-fin-category-toggle]").click()
@@ -170,6 +175,8 @@ with tempfile.TemporaryDirectory() as work:
             ), "A finance category option has no SVG pictogram"
             filter_picker.locator("[data-fin-category-toggle]").click()
             expect(filter_picker.locator(".fin-category-menu")).to_be_hidden()
+            page.locator('[data-fin="back-dashboard"]').click()
+            expect(page.locator(".fin-workspace")).to_be_visible()
 
             # Income has its own localized catalog; the most-used category appears first.
             page.locator('[data-fin="new-op"][data-kind="income"]').click()
