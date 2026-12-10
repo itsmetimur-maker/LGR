@@ -696,6 +696,7 @@ html[data-ui-font-size="17"] #nav,html[data-ui-font-size="18"] #nav{overflow-y:a
 .fin-stats>div{display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
 .fin-stats small{color:var(--muted)}.fin-stats b{font-size:1.15rem;font-variant-numeric:tabular-nums}
 .fin-positive{color:var(--good)}.fin-negative{color:var(--bad)}
+.fin-op>strong.fin-negative{color:#dc7174}
 .fin-columns{display:grid;grid-template-columns:minmax(230px,1fr) minmax(0,1.8fr);gap:14px;align-items:start}
 .fin-account,.fin-op{width:100%;border:0;border-bottom:1px solid var(--border);background:transparent;display:flex;align-items:center;gap:10px;text-align:left;padding:10px 0;cursor:pointer}
 .fin-account>span,.fin-op-name{flex:1;min-width:0;overflow-wrap:anywhere}
