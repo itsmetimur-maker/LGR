@@ -162,6 +162,8 @@ with tempfile.TemporaryDirectory() as work:
 
             # The dashboard keeps a compact recent-operations preview; full filters live in history.
             expect(page.locator(".fin-operations-preview")).to_be_visible()
+            preview_operations = page.locator(".fin-operations-preview #finOperations .fin-op")
+            expect(preview_operations).to_have_count(min(8, len(api("modules/finance")["operations"])))
             page.locator('[data-fin="show-history"]').click()
             expect(page.locator(".fin-history-page")).to_be_visible()
 
