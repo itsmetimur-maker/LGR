@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory() as work:
         # Seed category-specific monthly expenses for the analytics dialog.
         for category in (
             {"id":"browser_expense_food","name":"Еда для графика","kind":"expense","archived":False},
-            {"id":"browser_expense_home","name":"Дом и быт","kind":"expense","archived":False},
+            {"id":"browser_expense_home","name":"Домашние покупки","kind":"expense","archived":False},
         ):
             api("modules/finance/categories", category)
         for operation in (

@@ -157,10 +157,7 @@ def upgrade_schema(conn: sqlite3.Connection) -> None:
     for number, migration in migrations:
         if number <= current:
             continue
-        sql = migration.read_text(encoding="utf-8")
-        conn.executescript(
-            f"BEGIN;\n{sql}\nPRAGMA user_version = {number};\nCOMMIT;"
-        )
+        db.apply_migration(conn, number, migration)
         current = number
 
 
