@@ -122,8 +122,6 @@ const Finance = (() => {
       ).sort((a,b)=>b.date.localeCompare(a.date)||b.sequence-a.sequence||b.id.localeCompare(a.id));
     },
     rows(items=this.filtered()){
-      if(this.dateFrom&&this.dateTo&&this.dateFrom>this.dateTo)
-        return '<div class="empty">Начальная дата периода позже конечной. Исправьте границы периода.</div>';
       return items.map(x=>{
         const after=value=>value==null?'—':money(value);
         const sourceAfter=this.known(x.account_id)?x.balance_after:null;
