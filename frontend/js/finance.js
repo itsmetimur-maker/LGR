@@ -136,7 +136,7 @@ const Finance = (() => {
       const all=[...this.data.operations].sort((a,b)=>
         b.date.localeCompare(a.date)||b.sequence-a.sequence||b.id.localeCompare(a.id)
       );
-      const recent=all.slice(0,15);
+      const recent=all.slice(0,8);
       return '<section class="card fin-operations-preview"><div class="fin-operations-preview-head"><div><h3 data-lg-icon="history">Операции</h3><div class="muted small">Последние '+recent.length+' из '+all.length+'</div></div><button type="button" class="btn sm" data-fin="show-history">Все операции <span aria-hidden="true">→</span></button></div><div id="finOperations">'+this.rows(recent)+'</div></section>';
     },
     historyPaginationHtml(total,pages,page){
