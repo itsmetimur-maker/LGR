@@ -6,6 +6,7 @@ on:
   pull_request:
     branches:
       - feature/overview-intentions-dashboard
+      - feature/finance-income-categories-final
   workflow_dispatch:
 permissions:
   contents: read

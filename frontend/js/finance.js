@@ -21,12 +21,25 @@ const Finance = (() => {
   const get=(rows,key)=>rows.find(x=>x.id===key);
   const sum=(rows)=>rows.reduce((n,x)=>n+integer(x.amount),0n);
   const options=(rows,selected,placeholder='Выберите')=>'<option value="">'+esc(placeholder)+'</option>'+rows.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===selected?'selected':'')+'>'+esc(x.name||x.title)+(x.archived?' · архив':'')+'</option>').join('');
+  const shiftMonth=(key,delta)=>{
+    const [year,month]=String(key||'').split('-').map(Number);
+    const date=new Date(year||new Date().getFullYear(),(month||1)-1+delta,1);
+    return date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0');
+  };
+  const monthKeys=(from,to)=>{
+    if(!from||!to||from>to)return [];
+    const result=[];let current=from;
+    for(let i=0;i<240&&current<=to;i++,current=shiftMonth(current,1))result.push(current);
+    return result;
+  };
+  const monthShort=key=>['янв','фев','мар','апр','май','июн','июл','авг','сен','окт','ноя','дек'][Number(key.slice(5,7))-1]+' '+key.slice(2,4);
   const api=async(path='',payload)=>{
     const res=await fetch('api/modules/finance'+path,payload===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     const data=await res.json().catch(()=>({}));if(!res.ok)throw Error(data.error||data.detail||('HTTP '+res.status));return data;
   };
   const F={
     data:empty(),loaded:false,busy:null,error:'',month:todayISO().slice(0,7),analyticsPeriod:'all',account:'',kind:'',category:'',query:'',dateFrom:'',dateTo:'',
+    expenseRange:'12m',expenseFrom:'',expenseTo:'',expenseCategory:'all',expenseShowAllCategories:true,
     showArchivedAccounts:(()=>{try{return localStorage.getItem('lgr.finance.showArchivedAccounts')==='1';}catch(e){return false;}})(),
     view:{title:I18n.t('module.finance','Учёт финансов'),toolbar(){return '<div class="row wrap"><button class="btn sm" data-fin="reload">'+I18n.t('finance.toolbar.refresh','Обновить')+'</button><button class="btn sm" data-fin="csv">'+I18n.t('finance.toolbar.csv','Операции CSV')+'</button><button class="btn sm" data-fin="json">'+I18n.t('finance.toolbar.json','Финансы JSON')+'</button><button class="btn sm" data-fin="import">'+I18n.t('finance.toolbar.import','Импорт истории')+'</button></div>';},render(){return F.render();},after(){F.bind();}},
     async load(){
@@ -184,7 +197,7 @@ const Finance = (() => {
       })).filter(x=>x.amount!==0n);
       const period=this.analyticsPeriod==='month'?'за '+this.month:this.analyticsPeriod==='year'?'за '+year+' год':'за всю историю';
       const selected=p=>this.analyticsPeriod===p?'primary':'';
-      return '<section class="card fin-analytics"><h3 data-lg-icon="finance">Финансовые итоги</h3>'+
+      return '<section class="card fin-analytics"><h3 data-lg-icon="finance"><span>Финансовые итоги</span><button type="button" class="btn sm fin-expense-open" data-fin="expense-charts">Динамика расходов</button></h3>'+
         '<div class="row wrap fin-analytics-period"><span class="muted small">Период отчёта:</span>'+
         '<button class="btn sm '+selected('month')+'" data-fin="analytics-period" data-period="month">Месяц</button>'+
         '<button class="btn sm '+selected('year')+'" data-fin="analytics-period" data-period="year">Год</button>'+
@@ -204,6 +217,152 @@ const Finance = (() => {
         (byType.length?'<div class="fin-stats">'+byType.map(x=>'<div><small>'+esc(x.label)+'</small><b>'+money(x.amount)+'</b></div>').join('')+'</div>':'')+
         (unknown?'<div class="muted small">Баланс неполный: остаток не подтверждён или есть незавершённый импорт по '+unknown+' активному счёту(ам).</div>':'')+
         '</section>';
+    },
+    expenseBounds(){
+      const end=this.month||todayISO().slice(0,7);
+      let from=end,to=end;
+      if(this.expenseRange==='all'){
+        const first=this.data.operations.filter(x=>x.kind==='expense').map(x=>x.date.slice(0,7)).sort()[0];
+        from=first||end;
+      }else if(this.expenseRange==='year'){
+        from=end.slice(0,4)+'-01';
+      }else if(this.expenseRange==='custom'){
+        from=this.expenseFrom||shiftMonth(end,-11);
+        to=this.expenseTo||end;
+      }else{
+        const count=Number(this.expenseRange.replace('m',''))||12;
+        from=shiftMonth(end,1-count);
+      }
+      return {from,to};
+    },
+    expenseSum(categoryId,from,to){
+      return this.data.operations.reduce((total,item)=>{
+        if(item.kind!=='expense'||item.date.slice(0,7)<from||item.date.slice(0,7)>to)return total;
+        if(categoryId!=='all'&&(item.category_id||'uncategorized')!==categoryId)return total;
+        return total+integer(item.amount);
+      },0n);
+    },
+    expenseLineChart(points){
+      if(!points.length)return '<div class="empty">Нет расходов за выбранный период</div>';
+      const width=1000,height=330,pad={left:94,right:22,top:22,bottom:48};
+      const plotW=width-pad.left-pad.right,plotH=height-pad.top-pad.bottom;
+      const values=points.map(point=>Number(point.amount));
+      const maxValue=Math.max(0,...values);
+      const rawStep=Math.max(1,maxValue/4);
+      const magnitude=Math.pow(10,Math.floor(Math.log10(rawStep)));
+      const step=Math.ceil(rawStep/magnitude)*magnitude;
+      const axisMax=step*4;
+      const x=index=>pad.left+(points.length===1?plotW/2:index*plotW/(points.length-1));
+      const y=value=>pad.top+plotH-(Number(value)/axisMax)*plotH;
+      const grid=Array.from({length:5},(_,index)=>{
+        const value=step*index,position=y(value);
+        return '<line x1="'+pad.left+'" x2="'+(pad.left+plotW)+'" y1="'+position.toFixed(1)+'" y2="'+position.toFixed(1)+'" class="fin-chart-grid"/>'+
+          '<text x="'+(pad.left-12)+'" y="'+(position+4).toFixed(1)+'" text-anchor="end" class="fin-chart-label">'+esc(new Intl.NumberFormat(I18n.locale(),{maximumFractionDigits:0}).format(Math.round(value/100)) )+' ₽</text>';
+      }).join('');
+      const stride=Math.max(1,Math.ceil(points.length/12));
+      const labels=points.map((point,index)=>(index%stride===0||index===points.length-1)
+        ?'<text x="'+x(index).toFixed(1)+'" y="'+(height-13)+'" text-anchor="middle" class="fin-chart-label">'+esc(monthShort(point.month))+'</text>':'').join('');
+      const line=points.map((point,index)=>(index?'L':'M')+x(index).toFixed(1)+' '+y(point.amount).toFixed(1)).join(' ');
+      const area=line+' L '+x(points.length-1).toFixed(1)+' '+(pad.top+plotH)+' L '+x(0).toFixed(1)+' '+(pad.top+plotH)+' Z';
+      const dots=points.map((point,index)=>'<circle cx="'+x(index).toFixed(1)+'" cy="'+y(point.amount).toFixed(1)+'" r="4" class="fin-chart-dot"><title>'+esc(point.month)+' · '+esc(money(point.amount))+'</title></circle>').join('');
+      return '<svg class="fin-expense-line-chart" role="img" aria-label="Помесячная динамика расходов" viewBox="0 0 '+width+' '+height+'" preserveAspectRatio="xMidYMid meet">'+
+        '<defs><linearGradient id="finExpenseArea" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="var(--bad)" stop-opacity=".24"/><stop offset="100%" stop-color="var(--bad)" stop-opacity="0"/></linearGradient></defs>'+
+        grid+labels+'<path d="'+area+'" fill="url(#finExpenseArea)"/><path d="'+line+'" class="fin-chart-line"/>'+dots+'</svg>';
+    },
+    expenseAnalyticsHtml(){
+      const bounds=this.expenseBounds();
+      const months=monthKeys(bounds.from,bounds.to);
+      const invalid=!months.length||months.length>240;
+      const categories=this.data.categories.filter(item=>item.kind==='expense');
+      const totals=categories.map(category=>({category,amount:this.expenseSum(category.id,bounds.from,bounds.to)}))
+        .sort((a,b)=>a.amount>b.amount?-1:a.amount<b.amount?1:a.category.name.localeCompare(b.category.name,'ru'));
+      const uncategorized=this.expenseSum('uncategorized',bounds.from,bounds.to);
+      if(uncategorized>0n)totals.push({category:{id:'uncategorized',name:'Без категории'},amount:uncategorized});
+      const visible=this.expenseShowAllCategories?totals:totals.filter(item=>item.amount>0n);
+      const selected=this.expenseCategory==='all'?null:categories.find(item=>item.id===this.expenseCategory)||
+        (this.expenseCategory==='uncategorized'?{id:'uncategorized',name:'Без категории'}:null);
+      const selectedId=selected?.id||'all';
+      const categoryTotal=selectedId==='all'?this.expenseSum('all',bounds.from,bounds.to):this.expenseSum(selectedId,bounds.from,bounds.to);
+      const points=months.map(month=>({month,amount:this.data.operations.reduce((total,item)=>{
+        if(item.kind!=='expense'||item.date.slice(0,7)!==month)return total;
+        if(selectedId!=='all'&&(item.category_id||'uncategorized')!==selectedId)return total;
+        return total+integer(item.amount);
+      },0n)}));
+      const previousFrom=months.length?shiftMonth(bounds.from,-months.length):bounds.from;
+      const previousTo=months.length?shiftMonth(bounds.from,-1):bounds.from;
+      const previousTotal=this.expenseSum(selectedId,previousFrom,previousTo);
+      let change='—',changeClass='fin-chart-neutral',changeIcon='•';
+      if(previousTotal===0n&&categoryTotal>0n){change='Новые расходы';changeClass='fin-chart-negative';changeIcon='↑';}
+      else if(previousTotal>0n){
+        const deltaTenths=(categoryTotal-previousTotal)*1000n/previousTotal;
+        const percent=Number(deltaTenths)/10;
+        change=(percent>0?'+':'')+percent.toFixed(1).replace('.',',')+'%';
+        changeClass=percent>0?'fin-chart-negative':percent<0?'fin-chart-positive':'fin-chart-neutral';
+        changeIcon=percent>0?'↑':percent<0?'↓':'•';
+      }
+      const average=months.length?categoryTotal/BigInt(months.length):0n;
+      const title=selected?I18n.categoryLabel(selected.name):'Все расходы';
+      const icon=selected?this.categoryIcon(selected):'finance';
+      const categoryRows=visible.map(item=>{
+        const active=item.category.id===selectedId;
+        return '<button type="button" class="fin-expense-category'+(active?' active':'')+'" data-exp-category="'+esc(item.category.id)+'" aria-pressed="'+(active?'true':'false')+'">'+
+          LGRIcons.glyph(item.category.id==='uncategorized'?'tag':this.categoryIcon(item.category),'fin-category-icon')+
+          '<span>'+esc(I18n.categoryLabel(item.category.name))+'</span><b>'+esc(money(item.amount))+'</b></button>';
+      }).join('');
+      const comparison=totals.filter(item=>item.amount>0n).slice(0,8);
+      const comparisonMax=comparison.reduce((max,item)=>item.amount>max?item.amount:max,0n);
+      const comparisonHtml=comparison.map(item=>{
+        const percent=comparisonMax?Number(item.amount*10000n/comparisonMax)/100:0;
+        return '<button type="button" class="fin-expense-compare-row" data-exp-category="'+esc(item.category.id)+'">'+
+          '<span class="fin-expense-compare-name">'+esc(I18n.categoryLabel(item.category.name))+'</span>'+
+          '<span class="fin-expense-compare-track"><i style="width:'+Math.min(100,percent).toFixed(2)+'%"></i></span>'+
+          '<b>'+esc(money(item.amount))+'</b></button>';
+      }).join('')||'<div class="empty">Нет расходов по категориям за период</div>';
+      const periodOptions=[['3m','3 месяца'],['6m','6 месяцев'],['12m','12 месяцев'],['24m','24 месяца'],['year','Текущий год'],['all','Вся история'],['custom','Произвольный период']];
+      const startValue=this.expenseRange==='custom'?(this.expenseFrom||bounds.from):bounds.from;
+      const endValue=this.expenseRange==='custom'?(this.expenseTo||bounds.to):bounds.to;
+      return '<div class="fin-expense-shell">'+
+        '<header class="fin-expense-header"><div><h2>Динамика расходов по категориям</h2><p>Помесячный анализ расходов</p></div><button type="button" class="btn ghost fin-expense-close" data-exp-close aria-label="Закрыть окно">×</button></header>'+
+        '<div class="fin-expense-toolbar"><label class="fin-expense-range"><span>Период</span><select class="inp sm" id="finExpenseRange">'+periodOptions.map(([value,label])=>'<option value="'+value+'" '+(this.expenseRange===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
+        '<label class="fin-expense-date"><span>С</span><input class="inp sm" type="month" id="finExpenseFrom" value="'+esc(startValue)+'"></label>'+
+        '<label class="fin-expense-date"><span>По</span><input class="inp sm" type="month" id="finExpenseTo" value="'+esc(endValue)+'"></label>'+
+        '<label class="chk fin-expense-all"><input type="checkbox" id="finExpenseShowAll" '+(this.expenseShowAllCategories?'checked':'')+'> Показывать все категории</label>'+
+        '<span class="fin-expense-period-label">'+esc(bounds.from)+' — '+esc(bounds.to)+'</span></div>'+
+        (invalid?'<div class="empty">Укажите корректный период не более 240 месяцев.</div>':
+        '<div class="fin-expense-body"><aside class="fin-expense-category-panel"><h3>Категории расходов</h3><button type="button" class="fin-expense-category fin-expense-category-all'+(selectedId==='all'?' active':'')+'" data-exp-category="all" aria-pressed="'+(selectedId==='all'?'true':'false')+'">'+LGRIcons.glyph('analytics','fin-category-icon')+'<span>Все расходы</span><b>'+esc(money(this.expenseSum('all',bounds.from,bounds.to)))+'</b></button><div class="fin-expense-category-list">'+(categoryRows||'<div class="empty">Категории за период не найдены</div>')+'</div></aside>'+
+        '<main class="fin-expense-main"><section class="fin-expense-chart-card"><div class="fin-expense-category-title">'+LGRIcons.glyph(icon,'fin-category-icon')+'<div><h3>'+esc(title)+'</h3><span class="muted small">Расходы по месяцам · RUB</span></div></div>'+
+        '<div class="fin-expense-stats"><div><small>Итого за период</small><b>'+esc(money(categoryTotal))+'</b></div><div><small>Среднее в месяц</small><b>'+esc(money(average))+'</b></div><div><small>Изменение к предыдущему периоду</small><b class="'+changeClass+'">'+changeIcon+' '+esc(change)+'</b></div></div>'+
+        '<div class="fin-expense-chart-wrap">'+this.expenseLineChart(points)+'</div></section>'+
+        '<section class="fin-expense-comparison"><h3>Сравнение категорий · топ '+comparison.length+'</h3><div class="fin-expense-comparison-list">'+comparisonHtml+'</div></section></main></div>')+
+        '</div>';
+    },
+    openExpenseAnalytics(){
+      this.expenseCategory='all';
+      UI.open(this.expenseAnalyticsHtml());
+      const modal=$('#modal'),dlg=$('#modal .dlg');
+      if(!modal||!dlg)return;
+      dlg.classList.add('fin-expense-dialog');
+      dlg.innerHTML=this.expenseAnalyticsHtml();
+      dlg.addEventListener('click',event=>{
+        if(event.target.closest('[data-exp-close]')){UI.close();return;}
+        const category=event.target.closest('[data-exp-category]');
+        if(category){this.expenseCategory=category.dataset.expCategory||'all';dlg.innerHTML=this.expenseAnalyticsHtml();}
+      });
+      dlg.addEventListener('change',event=>{
+        const target=event.target;
+        if(target.id==='finExpenseRange'){
+          this.expenseRange=target.value;
+          const bounds=this.expenseBounds();
+          this.expenseFrom=bounds.from;this.expenseTo=bounds.to;
+        }else if(target.id==='finExpenseFrom'){
+          this.expenseRange='custom';this.expenseFrom=target.value||this.expenseBounds().from;
+        }else if(target.id==='finExpenseTo'){
+          this.expenseRange='custom';this.expenseTo=target.value||this.expenseBounds().to;
+        }else if(target.id==='finExpenseShowAll'){
+          this.expenseShowAllCategories=target.checked;
+        }else return;
+        dlg.innerHTML=this.expenseAnalyticsHtml();
+      });
     },
     render(){
       if(!Store.server||Store.memoryOnly)return '<div class="empty">Финансовый модуль доступен только в режиме локального сервера.</div>';
@@ -347,7 +506,7 @@ const Finance = (() => {
       const q=$('#finQuery');
       if(q)q.oninput=()=>{this.query=q.value;$('#finOperations').innerHTML=this.rows();};
     },
-    handle(d){if(d.fin==='analytics-period'){if(['month','year','all'].includes(d.period)){this.analyticsPeriod=d.period;App.renderView();}return;}if(d.fin==='reconcile')return this.editBalance(get(this.data.accounts,d.id));if(d.fin==='review')return this.review();if(d.fin==='reload')return this.load();if(d.fin==='clear-period'){this.dateFrom='';this.dateTo='';return App.renderView();}if(d.fin==='account')return this.editAccount(get(this.data.accounts,d.id));if(d.fin==='budget'){const category=get(this.data.categories,d.id);if(category)return this.editBudget(category,(this.data.budgets||[]).find(x=>x.period===this.month&&x.category_id===category.id));}if(d.fin==='new-op'||d.fin==='operation')return this.editOperation(get(this.data.operations,d.id),d.kind);},
+    handle(d){if(d.fin==='expense-charts')return this.openExpenseAnalytics();if(d.fin==='analytics-period'){if(['month','year','all'].includes(d.period)){this.analyticsPeriod=d.period;App.renderView();}return;}if(d.fin==='reconcile')return this.editBalance(get(this.data.accounts,d.id));if(d.fin==='review')return this.review();if(d.fin==='reload')return this.load();if(d.fin==='clear-period'){this.dateFrom='';this.dateTo='';return App.renderView();}if(d.fin==='account')return this.editAccount(get(this.data.accounts,d.id));if(d.fin==='budget'){const category=get(this.data.categories,d.id);if(category)return this.editBudget(category,(this.data.budgets||[]).find(x=>x.period===this.month&&x.category_id===category.id));}if(d.fin==='new-op'||d.fin==='operation')return this.editOperation(get(this.data.operations,d.id),d.kind);},
     async save(kind,payload,button,error){
       button.disabled=true;error.textContent='';
       try{await api('/'+kind,payload);if(button.isConnected)UI.close();if(this.busy)await this.busy;await this.load();toast('Финансовые данные сохранены');}
