@@ -1,5 +1,6 @@
 """Browser acceptance for finance category icons, optional income categories and i18n."""
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -95,7 +96,33 @@ with tempfile.TemporaryDirectory() as work:
         seeded=api("modules/finance")
         assert any(x["id"]=="browser_income_salary" and x["kind"]=="income" for x in seeded["categories"])
         assert any(x["id"]=="browser_income_interest" and x["kind"]=="income" for x in seeded["categories"])
- 
+
+        # Seed category-specific monthly expenses for the analytics dialog.
+        for category in (
+            {"id":"browser_expense_food","name":"Еда для графика","kind":"expense","archived":False},
+            {"id":"browser_expense_home","name":"Домашние покупки","kind":"expense","archived":False},
+        ):
+            api("modules/finance/categories", category)
+        for operation in (
+            {"id":"chart_food_oct","date":"2026-10-05","kind":"expense","amount":70000,
+             "account_id":"browser_main_account","category_id":"browser_expense_food","note":"chart seed"},
+            {"id":"chart_food_nov","date":"2026-11-05","kind":"expense","amount":80000,
+             "account_id":"browser_main_account","category_id":"browser_expense_food","note":"chart seed"},
+            {"id":"chart_food_dec","date":"2026-12-05","kind":"expense","amount":90000,
+             "account_id":"browser_main_account","category_id":"browser_expense_food","note":"chart seed"},
+            {"id":"chart_home_nov","date":"2026-11-10","kind":"expense","amount":10000,
+             "account_id":"browser_main_account","category_id":"browser_expense_home","note":"chart seed"},
+            {"id":"chart_home_dec","date":"2026-12-10","kind":"expense","amount":25000,
+             "account_id":"browser_main_account","category_id":"browser_expense_home","note":"chart seed"},
+        ):
+            api("modules/finance/operations", operation)
+        hidden_account = {
+            "id":"browser_hidden_account","name":"Скрытый резерв",
+            "opening":50000,"opening_verified":True,"account_type":"bank",
+            "hidden":True,"archived":False,
+        }
+        api("modules/finance/accounts", hidden_account)
+
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             page = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -176,8 +203,47 @@ with tempfile.TemporaryDirectory() as work:
             page.locator("#finSave").click()
             expect(page.locator("#modal")).to_be_hidden(timeout=10000)
             state = api("modules/finance")
-            expense = next(x for x in state["operations"] if x["kind"] == "expense")
-            assert expense["amount"] == 12500 and expense["category_id"] == "rule_exp_pitanie", expense
+            expense = next(x for x in state["operations"] if x["kind"] == "expense" and x["amount"] == 12500)
+            assert expense["category_id"] == "rule_exp_pitanie", expense
+
+            # Operation rows show the same semantic category icon as the category picker.
+            expect(page.locator('.fin-op-title svg.fin-category-icon').first).to_be_visible()
+            # Save a visual artifact from the real rendered operations list for review.
+            preview_path = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "finance-operations-icons-preview.png"
+            page.locator("#finOperations").screenshot(path=str(preview_path))
+            print(f"FINANCE_OPERATIONS_PREVIEW={preview_path}", flush=True)
+            # Hidden accounts stay in finance state but disappear from the account panel.
+            expect(page.locator('.fin-account[data-id="browser_hidden_account"]')).to_have_count(0)
+
+            # The large analytics dialog uses real monthly expense operations, not a demo series.
+            page.locator('[data-fin="expense-charts"]').click()
+            dialog=page.locator('#modal .fin-expense-dialog')
+            expect(dialog).to_be_visible()
+            expect(dialog.locator('h2')).to_contain_text("Динамика расходов по категориям")
+            expect(dialog.locator('.fin-expense-line-chart')).to_be_visible()
+            food=dialog.locator('[data-exp-category="browser_expense_food"]').first
+            expect(food).to_be_visible()
+            food.click()
+            expect(dialog.locator('.fin-expense-category-title h3')).to_contain_text("Еда для графика")
+            expect(dialog.locator('.fin-expense-stats').locator('b').first).to_contain_text("2,400.00")
+            dialog.locator('#finExpenseRange').select_option("3m")
+            expect(dialog.locator('.fin-expense-line-chart')).to_be_visible()
+            dialog.locator('[data-exp-category="browser_expense_home"]').last.click()
+            expect(dialog.locator('.fin-expense-category-title h3')).to_contain_text("Домашние покупки")
+            dialog.locator('[data-exp-close]').click()
+            expect(page.locator('#modal')).to_be_hidden()
+
+            # Hidden state is editable in finance settings and can be reverted.
+            page.goto(URL + "#settings")
+            hidden_row=page.locator('.fin-setting-account').filter(has_text="Скрытый резерв")
+            expect(hidden_row).to_be_visible(timeout=10000)
+            hidden_row.locator('[data-fin-setting="edit-account"]').click()
+            expect(page.locator('#finHidden')).to_be_checked()
+            page.locator('#finHidden').uncheck()
+            page.locator('#finSave').click()
+            expect(page.locator('#modal')).to_be_hidden(timeout=10000)
+            page.goto(URL + "?test=finance#finance")
+            expect(page.locator('.fin-account[data-id="browser_hidden_account"]')).to_be_visible(timeout=10000)
             assert not errors, errors
             browser.close()
 

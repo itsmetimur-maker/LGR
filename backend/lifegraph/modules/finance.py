@@ -37,7 +37,7 @@ def amount(value, opening=False):
 
 def flag(value):
     if type(value) is not bool and (type(value) is not int or value not in (0,1)):
-        error("Некорректный статус архива")
+        error("Некорректный логический признак")
     return int(value)
 
 def row(conn, table, key):
@@ -344,6 +344,7 @@ def mutate(conn, kind, payload):
             error("Неизвестное назначение счёта")
         fields = {"name":text(payload.get("name"),120,True), "opening":amount(payload.get("opening"),True),
                   "account_type":account_type, "archived":flag(payload.get("archived",0)),
+                  "hidden":flag(payload.get("hidden", old.get("hidden",0) if old else 0)),
                   "opening_verified":flag(payload.get("opening_verified", old["opening_verified"] if old else 1))}
     elif kind == "categories":
         name = text(payload.get("name"),120,True)
@@ -763,8 +764,17 @@ def replace_export_data(conn, payload):
         columns = [item[1] for item in conn.execute("PRAGMA table_info(" + table + ")")]
         checked = []
         seen_ids = set()
-        for item in rows:
-            if not isinstance(item, dict) or set(item) != set(columns):
+        for source_item in rows:
+            if not isinstance(source_item, dict):
+                error("Структура финансовой записи не соответствует таблице " + table)
+            item = dict(source_item)
+            # Backward compatibility: schema-18 JSON exports predate the
+            # account visibility flag. Imported accounts remain visible by default.
+            if table == "finance_accounts" and "hidden" in columns and "hidden" not in item:
+                legacy_columns = set(columns) - {"hidden"}
+                if set(item) == legacy_columns:
+                    item["hidden"] = 0
+            if set(item) != set(columns):
                 error("Структура финансовой записи не соответствует таблице " + table)
             if any(isinstance(value, (dict, list)) for value in item.values()):
                 error("Финансовые поля должны содержать только скалярные значения: " + table)
