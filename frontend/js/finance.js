@@ -85,6 +85,11 @@ const Finance = (() => {
         '</div></div>';
     },
     title(x){return x.kind==='transfer'?this.accountName(x.account_id)+' → '+this.accountName(x.target_id):x.kind==='income'&&!x.category_id?kindLabel('income'):this.categoryName(x.category_id);},
+    operationIcon(x){
+      if(x.kind==='transfer')return 'sync';
+      const category=get(this.data.categories,x.category_id);
+      return category?this.categoryIcon(category):(x.kind==='income'?'wallet':'tag');
+    },
     monthRows(){return this.data.operations.filter(x=>x.date.startsWith(this.month+'-'));},
     filtered(){
       if(this.dateFrom&&this.dateTo&&this.dateFrom>this.dateTo)return [];
@@ -108,7 +113,7 @@ const Finance = (() => {
         const balanceLine=x.kind==='transfer'
           ?'<small class="fin-op-balance">После перевода: '+esc(this.accountName(x.account_id))+' — '+esc(after(sourceAfter))+' · '+esc(this.accountName(x.target_id))+' — '+esc(after(targetAfter))+'</small>'
           :'<small class="fin-op-balance">Остаток после операции: '+esc(after(sourceAfter))+'</small>';
-        return '<button type="button" class="fin-op" data-fin="operation" data-id="'+esc(x.id)+'"><time>'+esc(x.date.slice(8)+'.'+x.date.slice(5,7))+'</time><span class="fin-op-name"><b>'+esc(this.title(x))+'</b><small>'+esc(x.kind==='transfer'?'Перевод':this.accountName(x.account_id))+(x.note?' · '+esc(x.note):'')+(x.node_id?' · '+esc(D.node(x.node_id)?.title||'Связанный элемент'):'')+'</small>'+balanceLine+'</span><strong class="'+(x.kind==='income'?'fin-positive':x.kind==='expense'?'fin-negative':'')+'">'+esc(x.kind==='transfer'?money(x.amount):money(x.kind==='expense'?-integer(x.amount):integer(x.amount),true))+'</strong>'+LGRIcons.glyph('edit','lg-glyph lg-glyph-small')+'</button>';
+        return '<button type="button" class="fin-op" data-fin="operation" data-id="'+esc(x.id)+'"><time>'+esc(x.date.slice(8)+'.'+x.date.slice(5,7))+'</time><span class="fin-op-name"><span class="fin-op-title">'+LGRIcons.glyph(this.operationIcon(x),'fin-category-icon')+'<b>'+esc(this.title(x))+'</b></span><small>'+esc(x.kind==='transfer'?'Перевод':this.accountName(x.account_id))+(x.note?' · '+esc(x.note):'')+(x.node_id?' · '+esc(D.node(x.node_id)?.title||'Связанный элемент'):'')+'</small>'+balanceLine+'</span><strong class="'+(x.kind==='income'?'fin-positive':x.kind==='expense'?'fin-negative':'')+'">'+esc(x.kind==='transfer'?money(x.amount):money(x.kind==='expense'?-integer(x.amount):integer(x.amount),true))+'</strong>'+LGRIcons.glyph('edit','lg-glyph lg-glyph-small')+'</button>';
       }).join('')||'<div class="empty">Нет операций за выбранный период</div>';
     },
     budgetHtml(){
@@ -152,7 +157,12 @@ const Finance = (() => {
           '<div class="row wrap"><button class="btn primary sm" data-fin-setting="add-category" data-kind="'+kind+'">Добавить категорию '+(kind==='income'?'дохода':'расхода')+'</button></div>'+
           '<div class="fin-setting-categories">'+(rows||'<div class="muted small">Категории ещё не созданы.</div>')+'</div>';
       };
-      return '<div class="card fin-settings"><h3 data-lg-icon="finance">Учёт финансов</h3><div class="small muted">Справочники доходов и расходов независимы. Категории расходов используются в бюджетах.</div>'+
+      const accountRows=[...this.data.accounts].sort((a,b)=>
+        Number(a.archived)-Number(b.archived)||Number(a.hidden)-Number(b.hidden)||a.name.localeCompare(b.name,'ru')
+      ).map(x=>'<div class="fin-setting-account'+(x.archived?' archived':'')+'"><div class="fin-setting-account-info"><b>'+esc(x.name)+'</b><span class="muted small">'+esc(accountTypeLabel(x.account_type||'bank'))+' · '+(x.hidden?'Скрытый':'Показывается на панели')+(x.archived?' · Архив':'')+'</span></div><button class="btn sm" data-fin-setting="edit-account" data-id="'+esc(x.id)+'">Изменить</button></div>').join('');
+      return '<div class="card fin-settings"><h3 data-lg-icon="finance">Учёт финансов</h3><div class="small muted">Управление счетами и независимыми справочниками доходов и расходов.</div>'+
+        '<div class="section-title">Счета · '+this.data.accounts.length+'</div><div class="small muted">Скрытый счёт не отображается на панели счетов, но сохраняется в истории, остатках и списках выбора операций.</div>'+
+        '<div class="fin-setting-accounts">'+(accountRows||'<div class="muted small">Счета ещё не созданы.</div>')+'</div>'+
         '<label class="chk"><input type="checkbox" id="finShowArchivedAccounts" '+(this.showArchivedAccounts?'checked':'')+'> Показывать архивные счета</label><div class="small muted">Архивные счета скрыты в основном списке. Включите показ, чтобы открыть или восстановить счёт.</div>'+
         categoryGroup('expense','расходов')+categoryGroup('income','доходов')+
         '<div class="muted small">Категорию, которая уже используется в операциях или бюджетах, можно архивировать, но нельзя удалить. Архивирование не меняет историю. Внутри каждого списка сначала отображаются часто используемые категории; при равной частоте — по названию.</div></div>';
@@ -206,7 +216,7 @@ const Finance = (() => {
       const review=(this.data.imports||[]).length?'<div class="card fin-import-review"><h3 data-lg-icon="history">'+I18n.t('finance.import.title','История импорта')+' <span class="sub">'+(this.data.imports||[]).length+' исходных строк</span></h3><div class="row wrap"><span>'+I18n.t('finance.import.pending','Требуют сверки:')+' <b>'+pending.length+'</b></span><button class="btn sm" data-fin="review">'+I18n.t('finance.import.review','Открыть исходные строки')+'</button></div><div class="muted small" style="margin-top:7px">Исходные значения сохранены. Отложенные строки не входят в доходы, расходы и остатки.</div></div>':'';
 
       const expBy=c.map(cat=>({cat,amount:sum(rows.filter(x=>x.kind==='expense'&&x.category_id===cat.id))})).filter(x=>x.amount>0n).sort((a,b)=>a.amount>b.amount?-1:a.amount<b.amount?1:0);
-      const visibleAccounts=a.filter(x=>this.showArchivedAccounts||!x.archived);
+      const visibleAccounts=a.filter(x=>(this.showArchivedAccounts||!x.archived)&&!x.hidden);
       const accountRows=visibleAccounts.map(x=>'<button type="button" class="fin-account" data-fin="account" data-id="'+esc(x.id)+'"><span>'+esc(x.name)+' <small class="muted">· '+esc(accountTypeLabel(x.account_type||'bank'))+(x.archived?' · архив':'')+'</small>'+'</span><b>'+(this.known(x.id)?money(this.balance(x.id)):'—')+'</b></button>').join('')||(a.length?'<div class="empty">Архивные счета скрыты. Покажите их в Настройках → Учёт финансов.</div>':'<div class="empty">Добавьте первый счёт с начальным остатком.</div>');
 
       return '<div class="fin-workspace">'+(this.error?'<div class="card fin-negative">'+esc(this.error)+' · <button class="btn sm" data-fin="reload">Повторить</button></div>':'')+
@@ -352,7 +362,7 @@ const Finance = (() => {
       this.modal('Текущий остаток · '+item.name,'<label class="fld"><span>Фактический остаток на карте сейчас, ₽</span><input id="finActualBalance" class="inp" inputmode="decimal" autofocus placeholder="Введите сумму из банка" value="'+(cp?decimal(this.balance(item.id)):'')+'"></label><p class="muted small">Дата сверки: '+esc(todayISO())+'. Укажите остаток с учётом уже совершённых сегодня платежей. Предыдущая история не изменится, сверка не считается доходом или расходом. Перед сверкой завершите синхронизацию на другом ПК.</p>',(b,e)=>{const amount=cents($('#finActualBalance').value,true);this.setMain(item.id);return this.save('reconcile',{id:item.id,date:todayISO(),amount,revision:cp?.revision},b,e);});
     },
     editAccount(item){
-      const x=item||{id:id(),name:'',opening:0,opening_verified:1,account_type:'bank',archived:0};
+      const x=item||{id:id(),name:'',opening:0,opening_verified:1,account_type:'bank',hidden:0,archived:0};
       const operationCount=item?this.data.operations.filter(o=>o.account_id===x.id||o.target_id===x.id).length:0;
       const hasReconciliation=!!(item&&this.checkpoint(x.id));
       const canDelete=!!item&&operationCount===0&&!hasReconciliation;
@@ -360,7 +370,7 @@ const Finance = (() => {
       if(operationCount)links.push('операции: '+operationCount);
       if(hasReconciliation)links.push('сверка фактического остатка');
       const deleteInfo=item?(canDelete?'<div class="muted small">Счёт не используется в операциях и не имеет сверок. Его можно удалить окончательно; начальный остаток также будет удалён.</div>':'<div class="muted small">Физическое удаление недоступно: счёт связан с '+links.join(', ')+'. Чтобы убрать его из рабочего списка, отметьте «В архиве».</div>'):'';
-      this.modal(item?'Счёт':'Новый счёт','<label class="fld"><span>Название</span><input id="finName" class="inp" maxlength="120" autofocus value="'+esc(x.name)+'"></label><label class="fld"><span>Назначение счёта</span><select id="finAccountType" class="inp">'+Object.keys(ACCOUNT_TYPE).map(k=>'<option value="'+k+'" '+((x.account_type||'bank')===k?'selected':'')+'>'+accountTypeLabel(k)+'</option>').join('')+'</select></label><label class="fld"><span>Начальный остаток, ₽ (не доход)</span><input id="finOpening" class="inp" inputmode="decimal" value="'+decimal(x.opening)+'"></label><label class="chk"><input type="checkbox" id="finOpeningVerified" '+(x.opening_verified!==0?'checked':'')+'> Начальный остаток подтверждён</label><div class="muted small">Остаток непосредственно перед первой операцией этого счёта, а не текущий банковский остаток.</div><label class="chk"><input type="checkbox" id="finArchived" '+(x.archived?'checked':'')+'> В архиве</label>'+deleteInfo,(b,e)=>this.save('accounts',{...x,name:$('#finName').value,opening:cents($('#finOpening').value,true),opening_verified:$('#finOpeningVerified').checked,account_type:$('#finAccountType').value,archived:$('#finArchived').checked},b,e),canDelete?(b,e)=>{if(!window.confirm('Удалить счёт «'+x.name+'» безвозвратно? Его начальный остаток также будет удалён.'))return;this.save('accounts',{id:x.id,revision:x.revision,delete:true},b,e);}:null);
+      this.modal(item?'Счёт':'Новый счёт','<label class="fld"><span>Название</span><input id="finName" class="inp" maxlength="120" autofocus value="'+esc(x.name)+'"></label><label class="fld"><span>Назначение счёта</span><select id="finAccountType" class="inp">'+Object.keys(ACCOUNT_TYPE).map(k=>'<option value="'+k+'" '+((x.account_type||'bank')===k?'selected':'')+'>'+accountTypeLabel(k)+'</option>').join('')+'</select></label><label class="fld"><span>Начальный остаток, ₽ (не доход)</span><input id="finOpening" class="inp" inputmode="decimal" value="'+decimal(x.opening)+'"></label><label class="chk"><input type="checkbox" id="finOpeningVerified" '+(x.opening_verified!==0?'checked':'')+'> Начальный остаток подтверждён</label><div class="muted small">Остаток непосредственно перед первой операцией этого счёта, а не текущий банковский остаток.</div><label class="chk"><input type="checkbox" id="finHidden" '+(x.hidden?'checked':'')+'> Скрытый — не показывать на панели счетов</label><label class="chk"><input type="checkbox" id="finArchived" '+(x.archived?'checked':'')+'> В архиве</label>'+deleteInfo,(b,e)=>this.save('accounts',{...x,name:$('#finName').value,opening:cents($('#finOpening').value,true),opening_verified:$('#finOpeningVerified').checked,account_type:$('#finAccountType').value,hidden:$('#finHidden').checked,archived:$('#finArchived').checked},b,e),canDelete?(b,e)=>{if(!window.confirm('Удалить счёт «'+x.name+'» безвозвратно? Его начальный остаток также будет удалён.'))return;this.save('accounts',{id:x.id,revision:x.revision,delete:true},b,e);}:null);
     },
     editBudget(category,item=null){
       const x=item||{id:id(),period:this.month,category_id:category.id,amount:0};
@@ -519,7 +529,9 @@ const Finance = (() => {
     const setting=e.target.closest('[data-fin-setting]');
     if(setting){
       const item=get(F.data.categories,setting.dataset.id);
+      const account=get(F.data.accounts,setting.dataset.id);
       if(setting.dataset.finSetting==='retry-load'){F.error='';F.load();}
+      else if(setting.dataset.finSetting==='edit-account'&&account)F.editAccount(account);
       else if(setting.dataset.finSetting==='add-category')F.editCategory(null,setting.dataset.kind||'expense');
       else if(setting.dataset.finSetting==='edit-category'&&item)F.editCategory(item);
       else if(setting.dataset.finSetting==='delete-category'&&item&&!Number(item.usage_count||0)&&!Number(item.budget_count||0)){

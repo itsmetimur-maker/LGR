@@ -322,6 +322,53 @@ def test_account_delete_requires_no_operations_or_reconciliation(tmp_path):
         assert any(x["id"]=="checked" for x in c.get(url).json()["accounts"])
 
 
+def test_account_hidden_flag_is_independent_from_archive_and_preserves_operations(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        def save(kind,data): return client.post(url+"/"+kind,json=data)
+
+        created=save("accounts",account("hidden_account","Резервный счёт",25000)|{"hidden":True})
+        assert created.status_code==200,created.text
+        hidden=created.json()
+        assert hidden["hidden"]==1
+        assert hidden["archived"]==0
+
+        operation={**expense("hidden_account_operation",1200),"account_id":"hidden_account"}
+        assert save("operations",operation).status_code==200
+        state=client.get(url).json()
+        saved=next(item for item in state["accounts"] if item["id"]=="hidden_account")
+        assert saved["hidden"]==1
+        assert saved["current_balance"]==23800
+        assert any(item["id"]=="hidden_account_operation" for item in state["operations"])
+
+        visible=save("accounts",{
+            "id":"hidden_account","revision":hidden["revision"],
+            "name":"Резервный счёт","opening":25000,"opening_verified":True,
+            "account_type":"bank","hidden":False,"archived":False,
+        })
+        assert visible.status_code==200,visible.text
+        restored=next(item for item in client.get(url).json()["accounts"] if item["id"]=="hidden_account")
+        assert restored["hidden"]==0
+        assert restored["archived"]==0
+        assert restored["current_balance"]==23800
+
+
+def test_legacy_finance_json_without_hidden_restores_accounts_as_visible(tmp_path):
+    cfg=Config(tmp_path/"data")
+    with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:
+        url="/api/modules/finance"
+        assert client.post(url+"/accounts",json=account("legacy_account","Старый счёт",5000)).status_code==200
+        with db.session(cfg) as conn:
+            payload=finance.export_data(conn)
+        for item in payload["tables"]["finance_accounts"]:
+            item.pop("hidden",None)
+        with db.session(cfg) as conn:
+            finance.replace_export_data(conn,payload)
+        restored=next(item for item in client.get(url).json()["accounts"] if item["id"]=="legacy_account")
+        assert restored["hidden"]==0
+
+
 def test_finance_account_purpose_and_monthly_budget(tmp_path):
     cfg=Config(tmp_path/"data")
     with TestClient(create_app(cfg,static_dir=tmp_path/"none")) as client:

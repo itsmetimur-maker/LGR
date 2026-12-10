@@ -703,6 +703,9 @@ html[data-ui-font-size="17"] #nav,html[data-ui-font-size="18"] #nav{overflow-y:a
 .fin-account:hover,.fin-op:hover{background:var(--surface2)}
 .fin-op time{color:var(--muted);font-size:.82rem;flex:none}
 .fin-op-name{display:flex;flex-direction:column;gap:3px}.fin-op-name small{color:var(--muted);overflow-wrap:anywhere}
+.fin-op-title{display:flex;align-items:center;gap:8px;min-width:0}
+.fin-op-title b{min-width:0;overflow-wrap:anywhere}
+.fin-op-title .fin-category-icon{color:var(--text)}
 .fin-op>.lg-glyph{flex:none}.fin-categories .btn{margin:2px}
 .fin-breakdown{margin:10px 0}.fin-breakdown .row{justify-content:space-between;font-size:.86rem}.fin-breakdown .bar{margin-top:5px}
 .fin-filters{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:8px}.fin-filters select{max-width:100%;min-width:0}
@@ -720,10 +723,14 @@ html[data-ui-font-size="17"] #nav,html[data-ui-font-size="18"] #nav{overflow-y:a
 
 .fin-settings{margin-top:12px}
 .fin-setting-categories{margin-top:10px}
+.fin-setting-accounts{margin:10px 0 16px}
+.fin-setting-account{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)}
+.fin-setting-account-info{display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:anywhere}
+.fin-setting-account.archived{opacity:.72}
 .fin-setting-category{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)}
 .fin-setting-category-info{display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:anywhere}
 .fin-setting-category .row{flex:none}
-@media(max-width:600px){.fin-setting-category{align-items:flex-start;flex-direction:column}.fin-setting-category .row{width:100%}}
+@media(max-width:600px){.fin-setting-category,.fin-setting-account{align-items:flex-start;flex-direction:column}.fin-setting-category .row,.fin-setting-account .btn{width:100%}}
 
 
 /* ---------- local password gate ---------- */
