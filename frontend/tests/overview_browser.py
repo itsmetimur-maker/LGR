@@ -366,7 +366,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('[data-v="settings"].nav-item').click()
             expect(page.locator(".fin-settings")).to_contain_text("Справочники доходов и расходов независимы")
             expect(page.locator('.fin-setting-category[data-kind="expense"]:not(.archived)')).to_have_count(19)
-            expect(page.locator('.fin-setting-category[data-kind="income"]:not(.archived)')).to_have_count(2)
+            expect(page.locator('.fin-setting-category[data-kind="income"]:not(.archived)')).to_have_count(3)
             page.locator('[data-fin-setting="add-category"][data-kind="expense"]').click()
             page.locator('#finName').fill("Категория браузерного теста")
             with page.expect_response(lambda r:r.url.endswith("/api/modules/finance/categories") and r.request.method=="POST") as category_created:
@@ -385,7 +385,7 @@ with tempfile.TemporaryDirectory() as work:
             category_row.locator('[data-fin-setting="delete-category"]').click()
             expect(page.locator(".fin-setting-category").filter(has_text="Категория переименована")).to_have_count(0)
             expect(page.locator('.fin-setting-category[data-kind="expense"]:not(.archived)')).to_have_count(19)
-            expect(page.locator('.fin-setting-category[data-kind="income"]:not(.archived)')).to_have_count(2)
+            expect(page.locator('.fin-setting-category[data-kind="income"]:not(.archived)')).to_have_count(3)
             page.locator('[data-module-toggle="finance"]').uncheck()
             expect(page.locator('#moduleItems [data-v="finance"]')).to_have_count(0)
             remaining_operations = api("modules/finance")["operations"]
