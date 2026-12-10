@@ -113,6 +113,12 @@ const I18n = (() => {
     'finance.category.cashWithdrawal':'Cash withdrawal',
     'finance.category.cash':'Cash',
     'finance.category.adjustment':'Adjustment',
+    'finance.category.depositInterest':'Deposit interest',
+    'finance.depositInterest.action':'+ Record interest',
+    'finance.depositInterest.title':'Deposit interest',
+    'finance.depositInterest.note':'Deposit interest',
+    'finance.depositInterest.hint':'Enter the amount actually credited by the bank and the credit date. Only record interest after it is credited.',
+    'finance.depositInterest.categoryUnavailable':'The “Deposit interest” category is unavailable. Check your income categories.',
   });
   const CATEGORY_KEYS = Object.freeze({
     'питание':'finance.category.food',
@@ -133,7 +139,8 @@ const I18n = (() => {
     'услуги':'finance.category.services',
     'вывод в наличные':'finance.category.cashWithdrawal',
     'наличные':'finance.category.cash',
-    'корректировка':'finance.category.adjustment'
+    'корректировка':'finance.category.adjustment',
+    'проценты по вкладам':'finance.category.depositInterest'
   });
   const language = () => {
     const value = typeof D !== 'undefined' ? D.s?.settings?.language : 'ru';
