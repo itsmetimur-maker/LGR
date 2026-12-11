@@ -1,8 +1,8 @@
-"""Append-only encrypted snapshots with a verified local three-way merge base.
+"""One atomically replaced encrypted snapshot with a verified three-way merge base.
 
-Every publication is a new immutable file linked to its parent snapshot. Dropbox
-is transport, not a distributed lock or delivery receipt. Concurrent publications
-form a detectable fork; incomplete histories are rejected without deleting data.
+The cloud folder contains one canonical file. A short-lived sibling temp file is
+atomically renamed over it after a complete local write. Dropbox remains transport,
+not a distributed lock or delivery receipt; devices must exchange sequentially.
 """
 from __future__ import annotations
 
@@ -202,32 +202,39 @@ def build_ancestors(prior, legacy_head):
 
 def publish(folder, source, logical, schema, prior, salt, cipher, device,
             expected=None, legacy_head=None):
-    """Publish a new immutable snapshot without replacing any existing file.
+    """Atomically overwrite the one permanent encrypted snapshot.
 
-    A stale writer may still append to an older parent if Dropbox has not
-    delivered a newer snapshot yet. That creates two heads, which the next
-    exchange detects and preserves; it cannot silently erase the other branch.
+    The temporary file is created beside the canonical file and atomically
+    replaces it only after the full encrypted payload is written and flushed.
+    The expected digest is a stale-read guard; it is not a distributed lock.
+    Dropbox must finish transferring the file before another device publishes.
     """
+    path = folder / NAME
+    ancestors = build_ancestors(prior, legacy_head)
     payload = source.read_bytes()
-    ident = uuid.uuid4().hex
     meta = {
-        "id": ident,
-        "parent": prior["id"] if prior else None,
+        "id": uuid.uuid4().hex,
+        "parent": None,
+        "single": 1,
         "hash": logical,
         "schema": schema,
         "payload": hashlib.sha256(payload).hexdigest(),
         "created": dt.datetime.now(dt.timezone.utc).isoformat(),
         "device": device,
+        "ancestors": ancestors,
+        "legacyHead": legacy_head,
     }
     encoded = s._encode(cipher, salt, meta, payload)
-    path = folder / (ident + s.EXT)
+    if digest(path) != expected:
+        raise s.SyncError("Облачный снимок изменился во время обмена. Повторите синхронизацию.")
     try:
-        # Atomic create-if-absent: an existing immutable version is never replaced.
-        s.atomic_bytes(path, encoded, replace=False)
+        # atomic_bytes writes one short-lived sibling temp file, fsyncs it,
+        # then atomically replaces the canonical file. No version file remains.
+        s.atomic_bytes(path, encoded, replace=expected is not None)
     except OSError as exc:
         raise s.SyncError(
-            "Не удалось создать новый неизменяемый снимок. "
-            "Существующие версии сохранены; проверьте доступность Dropbox."
+            "Не удалось атомарно заменить lifegraph.lgrsync. "
+            "Прежний снимок сохранён; проверьте доступность папки."
         ) from exc
     return meta
 
