@@ -70,7 +70,18 @@ def prepare_cloud_session(cfg, *, interactive_setup: bool, remember_password: bo
 
     initialize = False
     snapshot_folder = cloud_sync.snapshot_folder(folder)
-    has_snapshots = snapshot_folder.is_dir() and any(snapshot_folder.glob("*.lgrsync"))
+    canonical_snapshot = snapshot_folder / "lifegraph.lgrsync"
+    has_snapshots = canonical_snapshot.is_file()
+    orphaned_sync_files = (
+        sorted(path for path in snapshot_folder.glob("*.lgrsync") if path != canonical_snapshot)
+        if snapshot_folder.is_dir() else []
+    )
+    if not has_snapshots and orphaned_sync_files:
+        names = ", ".join(path.name for path in orphaned_sync_files[:3])
+        raise cloud_sync.SyncError(
+            "Основной файл lifegraph.lgrsync отсутствует, но найдены другие файлы "
+            f"синхронизации: {names}. Автоматическая инициализация запрещена."
+        )
     legacy_root = (
         (folder / "lifegraph.lgrsync").is_file()
         or any(folder.glob("lifegraph.lgrsync.seg-*"))
@@ -102,7 +113,7 @@ def prepare_cloud_session(cfg, *, interactive_setup: bool, remember_password: bo
                 raise cloud_sync.SyncError("Создание общей истории отменено.")
         elif not has_snapshots:
             raise cloud_sync.SyncError(
-                "В каталоге новой истории пока нет снимков. Сначала создайте историю на основном ПК."
+                "В каталоге новой истории пока нет основного файла. Сначала создайте историю на основном ПК."
             )
 
     if initialize and not cfg.db_path.is_file():
@@ -187,7 +198,7 @@ def main() -> None:
     print(f"Данные:   {cfg.data_dir}")
     print(f"Адрес:    {url}")
     if args.cloud_sync:
-        print("Синхронизация: неизменяемые зашифрованные снимки с трёхсторонним слиянием.")
+        print("Синхронизация: один зашифрованный снимок с атомарной заменой и трёхсторонним слиянием.")
         print("Обновляется один файл lifegraph.lgrsync через атомарную замену.")
         print("Временный файл удаляется после записи; дождитесь завершения Dropbox перед сменой ПК.")
         print("Локальная библиотека ИИ не передаётся.")
