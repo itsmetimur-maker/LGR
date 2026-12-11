@@ -298,6 +298,52 @@ def test_same_day_records_merge_both_directions(pair):
     assert len(list(sync.snapshot_folder(folder).glob("*.lgrsync")))==5
 
 
+def test_snapshot_sync_is_independent_of_cloned_incremental_device_id(pair):
+    from lifegraph import repo
+
+    a, b, folder = pair
+    with db.session(a) as conn:
+        repo.apply_sync(conn, {"nodes": {"upsert": [
+            {"id": "shared-work", "type": "sphere", "title": "Работа"}
+        ]}})
+    exchange(a, folder, initialize=True)
+    exchange(b, folder)
+
+    # Reproduce two copied databases that retained the same old journal actor.
+    with db.reader(a) as conn:
+        actor = conn.execute(
+            "SELECT value FROM sync_local_meta WHERE key='device_id'"
+        ).fetchone()[0]
+    with db.session(b) as conn:
+        conn.execute(
+            "UPDATE sync_local_meta SET value=? WHERE key='device_id'",
+            (actor,),
+        )
+    with db.reader(b) as conn:
+        assert conn.execute(
+            "SELECT value FROM sync_local_meta WHERE key='device_id'"
+        ).fetchone()[0] == actor
+
+    def add_note(cfg, ident, value):
+        with db.session(cfg) as conn:
+            repo.apply_sync(conn, {"inbox": {"upsert": [{
+                "id": ident, "text": value, "date": "2026-12-11",
+                "type": "thought", "t": 1700000000000,
+                "updated": 1700000000000, "nodeIds": ["shared-work"],
+            }]}})
+
+    add_note(a, "duplicate-actor-a", "Запись с первого ПК")
+    add_note(b, "duplicate-actor-b", "Запись со второго ПК")
+    exchange(a, folder)
+    exchange(b, folder)
+    exchange(a, folder)
+
+    for cfg in (a, b):
+        with db.reader(cfg) as conn:
+            texts = {item["text"] for item in repo.list_inbox(conn)}
+        assert texts == {"Запись с первого ПК", "Запись со второго ПК"}
+
+
 def test_conflicting_record_edit_is_not_overwritten(pair):
     from lifegraph import repo
     a,b,folder=pair
