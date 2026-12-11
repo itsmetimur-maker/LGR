@@ -59,7 +59,7 @@ def remember(cfg, meta, source):
             if s.fingerprint(p)[0] != meta["hash"]:
                 raise s.SyncError("Не удалось проверить исходную версию.")
             os.replace(p, dest)
-    s.mark(cfg, meta)
+    s.atomic_json(s.snapshot_baseline_path(cfg), {"id": meta["id"], "hash": meta["hash"]})
     # Keep one verified baseline; prior recovery copies are independent.
     for p in dest.parent.glob("*.db"):
         if p != dest:
@@ -772,7 +772,7 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         raise s.SyncError("Пароль должен содержать не менее 12 символов.")
     if not folder.is_dir():
         raise s.SyncError("Облачная папка недоступна.")
-    baseline=s.read_json(s.baseline_path(cfg))
+    baseline=s.read_json(s.snapshot_baseline_path(cfg))
     versions,heads,salt,cipher,legacy=scan_history(folder,password)
     current_path=folder/NAME
     current=current_path.exists()
@@ -823,7 +823,7 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
                 raise s.SyncError("Нет общей истории. Проверьте папку или создайте её на основном ПК.")
             new=publish(folder,local,logical,schema,None,salt,cipher,device,stamp,None)
             remember(cfg,new,local)
-            return "Создан актуальный файл lifegraph.lgrsync."
+            return "Создан первый неизменяемый снимок новой истории."
 
         s.load_payload(version,cipher,incoming_raw)
         sync_payload.shared_snapshot(incoming_raw, incoming)
@@ -854,7 +854,7 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         if baseline and baseline.get("id")==m["id"]:
             new=publish(folder,local,logical,schema,m,salt,cipher,device,stamp,legacy_head)
             remember(cfg,new,local)
-            return "Актуальный файл lifegraph.lgrsync обновлён."
+            return "Новый неизменяемый снимок опубликован."
 
         clean=baseline and logical==baseline.get("hash")
         if logical is None or clean or (adopt and not baseline):
@@ -901,7 +901,7 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         new=publish(folder,output,merged_hash,merged_schema,m,salt,cipher,device,stamp,legacy_head)
         receive(cfg,output,merged_hash,local,logical)
         remember(cfg,new,output)
-        result="Записи с обоих компьютеров объединены. Актуальный файл lifegraph.lgrsync обновлён."
+        result="Изменения объединены. Новый неизменяемый снимок опубликован."
         if decisions:
             result+=f" Разрешено расхождений связей и настроек: {len(decisions)}. Исходные варианты и отчёт сохранены в sync-recovery."
         return result
