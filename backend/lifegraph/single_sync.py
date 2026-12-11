@@ -239,23 +239,38 @@ def publish(folder, source, logical, schema, prior, salt, cipher, device,
     return meta
 
 def scan_history(folder, password):
-    """Validate the permanent file and its retained predecessor history."""
+    """Validate one canonical file and any provider-generated conflict copy."""
     current_path = folder / NAME
     if not current_path.exists():
+        extras = sorted(folder.glob("*" + s.EXT))
+        if extras:
+            names = ", ".join(path.name for path in extras[:3])
+            raise s.SyncError(
+                "Основной файл lifegraph.lgrsync отсутствует, но в каталоге "
+                f"найдены другие файлы синхронизации: {names}. "
+                "Автоматическая инициализация запрещена; сохраните их для проверки."
+            )
         versions, heads, salt, cipher = s.scan(folder, password)
         return versions, heads, salt, cipher, {}
 
     current, salt, cipher, stamp = read_current(current_path, password)
     handled_conflicts = validate_provider_conflict_copies(folder, current, salt, cipher)
 
-    # All other .lgrsync files are the retained, read-only predecessor chain.
-    # This includes both legacy snapshots and the former immutableVersion=2
-    # format. Their chain must be complete and must end at legacyHead.
-    legacy, legacy_heads, old_salt, _ = s.scan(
-        folder, password, legacy_only=True, exclude_names=handled_conflicts,
+    # The active folder has one canonical file. Only a byte-identical provider
+    # duplicate is tolerated; every other additional .lgrsync file is ambiguous.
+    extras = sorted(
+        path for path in folder.glob("*" + s.EXT)
+        if path != current_path and path.name not in handled_conflicts
     )
-    if legacy and old_salt != salt:
-        raise s.SyncError("Старые и актуальный снимки используют разные истории шифрования.")
+    if extras:
+        names = ", ".join(path.name for path in extras[:3])
+        raise s.SyncError(
+            "В каталоге кроме основного файла обнаружены дополнительные файлы "
+            f"синхронизации: {names}. Ничего не удалено; требуется проверка."
+        )
+    legacy = {}
+    legacy_heads = []
+    old_salt = salt
 
     expected_legacy_head = current["meta"].get("legacyHead")
     if expected_legacy_head:
