@@ -5,6 +5,7 @@ on:
       - feature/snapshot-sync-stabilization
       - feature/incremental-sync-finance
       - feature/finance-income-categories-final
+      - feature/finance-operations-history-snapshot-sync
   pull_request:
     branches:
       - feature/finance-deposit-interest-entry
