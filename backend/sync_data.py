@@ -50,10 +50,10 @@ def main():
 
             if args.command == "status":
                 state = sync.status(cfg)
-                count = len(list(target.glob("*.lgrsync"))) if target.is_dir() else 0
+                canonical = target / "lifegraph.lgrsync"
                 print("Локальная база:", cfg.db_path)
-                print("Каталог новой истории:", target)
-                print("Снимков:", count)
+                print("Файл общей истории:", canonical)
+                print("Состояние файла:", "доступен" if canonical.is_file() else "не создан")
                 print("Локальная привязка:", "есть" if state["linked"] else "нет")
                 print("Последний обмен:", state.get("last", {}).get("message", "не выполнялся"))
                 print("Получение Dropbox подтверждено:", "нет (проверяется облачным клиентом)")
@@ -63,7 +63,7 @@ def main():
                 raise sync.SyncError("Общая папка недоступна. Проверьте путь и состояние Dropbox.")
 
             if args.command == "init":
-                print("Будет создан первый неизменяемый снимок новой истории.")
+                print("Будет создан или перезаписан один постоянный файл общей истории.")
                 print("Сначала убедитесь, что выбранная локальная база содержит все нужные данные.")
             elif args.command == "adopt":
                 print("ВНИМАНИЕ: локальная общая часть базы будет заменена данными новой облачной истории.")
