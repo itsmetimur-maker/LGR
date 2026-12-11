@@ -2,10 +2,12 @@ name: Cloud sync acceptance tests — permanent file
 on:
   push:
     branches:
+      - feature/snapshot-sync-stabilization
       - feature/incremental-sync-finance
       - feature/finance-income-categories-final
   pull_request:
     branches:
+      - feature/finance-deposit-interest-entry
       - feature/finance-json-export-import
       - feature/finance-income-categories-final
   workflow_dispatch:
