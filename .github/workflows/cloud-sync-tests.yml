@@ -10,6 +10,7 @@ on:
       - feature/finance-deposit-interest-entry
       - feature/finance-json-export-import
       - feature/finance-income-categories-final
+      - feature/snapshot-sync-stabilization
   workflow_dispatch:
 concurrency:
   group: cloud-sync-${{ github.event.pull_request.number || github.ref }}
