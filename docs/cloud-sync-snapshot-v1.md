@@ -1,62 +1,67 @@
-# LGR encrypted snapshot synchronization v1
+# LGR encrypted single-snapshot synchronization v1
 
 ## Scope
 
-The active cloud exchange uses full encrypted SQLite snapshots and a three-way merge.
+The active cloud exchange uses one encrypted SQLite snapshot and a three-way merge.
 It does not replay the former per-device event journal. The old root-level
 `lifegraph.lgrsync`, `lifegraph.lgrsync.seg-*`, and the old local
 `cloud-sync-state.json` are legacy data and are not modified by this protocol.
 
-New protocol files live only in:
+The new protocol uses a dedicated folder containing one persistent canonical file:
 
 ```text
-<configured Dropbox folder>/lifegraph-snapshots-v1/
+<configured Dropbox folder>/lifegraph-snapshots-v1/lifegraph.lgrsync
 ```
 
-This separation is intentional. The new client must never interpret an old
-incremental journal as a snapshot or try to compact, migrate, or delete it.
+No UUID-named version files are accumulated. A short-lived temporary sibling is
+created only while writing a replacement and is removed after the atomic rename.
 
-## Publication and conflict safety
+## Atomic replacement
 
-Each publication is a new encrypted file named by a random UUIDv4 version ID.
-Its authenticated metadata contains the parent version ID, the shared database
-fingerprint, the schema version, and a checksum of the encrypted payload.
+Each new version contains authenticated metadata with a random version ID,
+the shared database fingerprint, schema version, payload checksum, and a
+bounded list of authenticated ancestor IDs and hashes.
 
-Published files are immutable. The client creates a new file without replacing
-an existing file. A stale or concurrent writer can therefore create a second
-child of the same parent, but cannot overwrite the other child. The next exchange
-detects multiple heads and stops without modifying either branch or the local
-database.
+The program creates the complete encrypted payload, writes and flushes a temporary
+file beside the canonical file, and then atomically replaces
+`lifegraph.lgrsync`. The previous permanent file is replaced, not retained as
+another LGR-managed cloud file. The temporary file is cleaned up.
 
-A missing parent is treated as an incomplete Dropbox transfer. The exchange stops
-until the full history has arrived. It never interprets a partial history as the
-latest complete version.
+A local digest check prevents publishing after the canonical file has changed
+since it was read. This is a stale-read guard on one machine, not a distributed
+lock or an atomic compare-and-swap across Dropbox clients.
 
-When one computer has advanced the history and the other has independent local
-changes, the client uses the verified common base for a three-way merge.
+## Dropbox concurrency requirement
+
+The configured Dropbox folder is an asynchronous file transport. It does not
+provide this application with a distributed lock or conditional atomic write.
+Therefore devices must exchange sequentially:
+
+1. Finish the LifeGraph session and publish from one PC.
+2. Wait until Dropbox has fully uploaded the canonical `lifegraph.lgrsync`.
+3. Only then start the next PC and let it download/merge/publish.
+4. Wait for its upload before switching back.
+
+Do not run synchronization simultaneously on two PCs. A provider-generated
+conflict copy with different content is detected and stops the exchange; the
+program does not select a winner or delete the conflict copy. Partial or damaged
+files fail authentication or checksum/database validation before they can replace
+the local database.
+
+## Three-way merge
+
+When one computer has advanced the shared snapshot and the other has independent
+local changes, the client uses the verified common base for a three-way merge.
 Independent record changes can be combined. Conflicting edits to the same record,
-settings, or unsupported shared tables stop the exchange and preserve both
-databases.
+settings, or unsupported shared tables stop the exchange and preserve the local
+database and current cloud file.
 
 ## Device-local data
 
 The cloud projection excludes the local AI library, its derived indexes, local
 suggestions/messages/queues, the audit log, and incremental-journal tables.
-Receiving a snapshot restores the receiving computer's own local-only tables.
+Receiving a snapshot restores the receiving device's own local-only tables.
 The local Overview layout is retained per computer.
-
-## Operating procedure
-
-1. Close LifeGraph on the computer that is about to exchange data.
-2. Run `start-sync.bat` or `sync.bat`.
-3. Wait until Dropbox has finished uploading or downloading the complete contents
-   of `lifegraph-snapshots-v1` before switching to the other computer.
-4. If the client reports an incomplete history or parallel branches, stop.
-   Do not delete, rename, or manually select snapshot files. Keep both local
-   databases and the complete cloud folder for diagnosis.
-
-The protocol does not claim that a local write is a Dropbox delivery receipt.
-The user must wait for the cloud client to finish transferring the version files.
 
 ## First initialization and recovery
 
@@ -64,10 +69,10 @@ Initialize the new history only from a local database that has already been
 reconciled and backed up. The new history starts independently; it does not
 automatically import or merge the old incremental event journal.
 
-The `adopt` command is destructive to the live local shared data, but it creates
-a verified local recovery copy before accepting the cloud snapshot. Use it only
-after confirming that the cloud history is authoritative.
+The `adopt` command replaces the local shared data with the cloud version, but
+creates a verified local recovery copy before accepting the snapshot. Use it
+only after confirming that the cloud history is authoritative.
 
-No automatic compaction or deletion of historical snapshots is performed.
-History cleanup requires a separate protocol that can prove every active device
-has safely accepted the retained checkpoint.
+LGR maintains only the current canonical cloud file. It does not accumulate a
+cloud archive of every publication. Use the cloud provider's own file version
+history if older provider-side versions need to be restored.
