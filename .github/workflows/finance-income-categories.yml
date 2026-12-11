@@ -3,10 +3,12 @@ on:
   push:
     branches:
       - feature/finance-income-categories-final
+      - feature/finance-operations-history-snapshot-sync
   pull_request:
     branches:
       - feature/overview-intentions-dashboard
       - feature/finance-income-categories-final
+      - feature/snapshot-sync-stabilization
   workflow_dispatch:
 permissions:
   contents: read

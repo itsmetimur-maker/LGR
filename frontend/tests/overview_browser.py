@@ -116,6 +116,7 @@ with tempfile.TemporaryDirectory() as work:
             assert saved["deadlineHistory"][-1]["reason"]=="Цель переведена в режим без фиксированной даты"
             page.locator('#panel [data-act="ptab"][data-v="hist"]').click()
             expect(page.locator("#panel")).to_contain_text("Срок снят")
+            page.locator('#panel [data-act="panelClose"]').click()
             # Test the AI indicator synchronously; background AI refreshes may update it between browser assertions.
             indicator_state = page.evaluate("""() => {
                 const saved = {
@@ -261,6 +262,8 @@ with tempfile.TemporaryDirectory() as work:
                     "account_id":main_account_id,"category_id":"rule_exp_pitanie","note":note,
                 })
             page.locator('#toolbar [data-fin="reload"]').click()
+            # Date filters belong to the dedicated full-history screen, not the dashboard preview.
+            page.locator('[data-fin="show-history"]').click()
             page.locator('#finDateFrom').fill(range_start)
             page.locator('#finDateTo').fill(range_end)
             expect(page.locator('#finOperations')).to_contain_text("В периоде")
