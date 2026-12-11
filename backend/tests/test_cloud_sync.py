@@ -417,6 +417,33 @@ def test_legacy_root_files_are_isolated_and_never_modified(pair):
     assert len(list(snapshots.glob("*.lgrsync"))) == 1
 
 
+def test_orphan_or_extra_sync_file_is_not_treated_as_cloud_history(pair):
+    a, _, folder = pair
+    put(a, "authoritative local data")
+    snapshots = sync.snapshot_folder(folder)
+    snapshots.mkdir(parents=True, exist_ok=True)
+    orphan = snapshots / "old-random-version.lgrsync"
+    orphan.write_bytes(b"not a canonical LGR snapshot")
+
+    with pytest.raises(sync.SyncError, match="Основной файл lifegraph.lgrsync отсутствует"):
+        exchange(a, folder, initialize=True)
+    assert get(a)[0] == "authoritative local data"
+    canonical = snapshots / "lifegraph.lgrsync"
+    assert not canonical.exists()
+
+    orphan.unlink()
+    exchange(a, folder, initialize=True)
+    canonical_bytes = canonical.read_bytes()
+    extra = snapshots / "unexpected-extra.lgrsync"
+    extra.write_bytes(b"not a Dropbox conflict copy")
+
+    with pytest.raises(sync.SyncError, match="дополнительные файлы синхронизации"):
+        exchange(a, folder)
+    assert canonical.read_bytes() == canonical_bytes
+    assert extra.is_file()
+    assert get(a)[0] == "authoritative local data"
+
+
 def test_dropbox_conflict_copy_is_detected_without_creating_version_chain(pair, tmp_path):
     from lifegraph import single_sync, sync_payload
 
