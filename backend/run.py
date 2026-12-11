@@ -121,7 +121,7 @@ def prepare_cloud_session(cfg, *, interactive_setup: bool, remember_password: bo
     ))
 
     if initialize:
-        print("Начальный неизменяемый снимок создан.")
+        print("Создан основной файл новой общей истории.")
         print("Подключите второй компьютер через start-sync.bat.")
         print("Перед переходом на другой компьютер дождитесь полной передачи файла")
         print("lifegraph-snapshots-v1/lifegraph.lgrsync в Dropbox.")
