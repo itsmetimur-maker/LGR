@@ -595,7 +595,7 @@ def find_initial_base(cfg, meta, legacy, cipher, dest, schema, versions=None):
     if not hashes:
         return False
     candidates = []
-    for folder in (cfg.backups_dir, cfg.data_dir/"sync-recovery", cfg.data_dir/"sync-base"):
+    for folder in (cfg.backups_dir, cfg.data_dir/"sync-recovery", cfg.data_dir/"snapshot-sync-base", cfg.data_dir/"sync-base"):
         if folder.is_dir():
             candidates.extend(folder.glob("*.db"))
     for path in sorted(candidates, key=lambda p:p.stat().st_mtime, reverse=True):
