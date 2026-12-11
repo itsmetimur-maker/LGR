@@ -1,8 +1,8 @@
-"""Immutable encrypted cloud snapshots with a verified local three-way merge base.
+"""Append-only encrypted snapshots with a verified local three-way merge base.
 
-Each publication is a new file linked to its parent snapshot. Dropbox is transport,
-not a distributed lock or a delivery receipt. Parallel or incomplete histories are
-preserved and rejected; legacy mutable snapshots remain read-only during migration.
+Every publication is a new immutable file linked to its parent snapshot. Dropbox
+is transport, not a distributed lock or delivery receipt. Concurrent publications
+form a detectable fork; incomplete histories are rejected without deleting data.
 """
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def digest(path):
 def base_file(cfg, ident):
     if not isinstance(ident, str) or not re.fullmatch(r"[a-f0-9]{32}", ident):
         raise s.SyncError("Некорректная исходная версия синхронизации.")
-    return cfg.data_dir / "sync-base" / (ident + ".db")
+    return cfg.data_dir / "snapshot-sync-base" / (ident + ".db")
 
 
 def remember(cfg, meta, source):
@@ -202,36 +202,32 @@ def build_ancestors(prior, legacy_head):
 
 def publish(folder, source, logical, schema, prior, salt, cipher, device,
             expected=None, legacy_head=None):
-    """Atomically replace the one permanent encrypted cloud snapshot.
+    """Publish a new immutable snapshot without replacing any existing file.
 
-    The expected digest prevents replacing a file that changed after it was read.
-    The local cloud client may briefly observe the temporary sibling, which is
-    removed after os.replace completes.
+    A stale writer may still append to an older parent if Dropbox has not
+    delivered a newer snapshot yet. That creates two heads, which the next
+    exchange detects and preserves; it cannot silently erase the other branch.
     """
-    path = folder / NAME
-    ancestors = build_ancestors(prior, legacy_head)
     payload = source.read_bytes()
+    ident = uuid.uuid4().hex
     meta = {
-        "id": uuid.uuid4().hex,
-        "parent": None,
-        "single": 1,
+        "id": ident,
+        "parent": prior["id"] if prior else None,
         "hash": logical,
         "schema": schema,
         "payload": hashlib.sha256(payload).hexdigest(),
         "created": dt.datetime.now(dt.timezone.utc).isoformat(),
         "device": device,
-        "ancestors": ancestors,
-        "legacyHead": legacy_head,
     }
     encoded = s._encode(cipher, salt, meta, payload)
-    if digest(path) != expected:
-        raise s.SyncError("Облачный файл изменился во время обмена. Повторите синхронизацию.")
+    path = folder / (ident + s.EXT)
     try:
-        s.atomic_bytes(path, encoded, replace=expected is not None)
+        # Atomic create-if-absent: an existing immutable version is never replaced.
+        s.atomic_bytes(path, encoded, replace=False)
     except OSError as exc:
         raise s.SyncError(
-            "Не удалось атомарно обновить lifegraph.lgrsync. "
-            "Прежний облачный файл сохранён; проверьте доступность папки."
+            "Не удалось создать новый неизменяемый снимок. "
+            "Существующие версии сохранены; проверьте доступность Dropbox."
         ) from exc
     return meta
 
@@ -850,17 +846,10 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
 
         remote_hash, remote_schema = s.fingerprint(incoming)
         if logical == remote_hash or sync_payload.database_equal(local, incoming):
-            if current and m.get("single") == 1 and m.get("hash") == remote_hash:
-                new = m
-            else:
-                # The legacy checkpoint may include local AI library rows that
-                # are deliberately absent from the shared projection.
-                new = publish(
-                    folder, incoming, remote_hash, remote_schema, m,
-                    salt, cipher, device, stamp, legacy_head,
-                )
-            remember(cfg,new,incoming)
-            return "Данные совпадают. Актуальный файл lifegraph.lgrsync проверен."
+            # A no-op exchange must not append another full database snapshot.
+            # The authenticated head is already the shared state.
+            remember(cfg, m, incoming)
+            return "Данные совпадают. Актуальный снимок проверен."
 
         if baseline and baseline.get("id")==m["id"]:
             new=publish(folder,local,logical,schema,m,salt,cipher,device,stamp,legacy_head)
