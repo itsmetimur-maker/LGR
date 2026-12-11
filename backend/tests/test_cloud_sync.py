@@ -507,15 +507,17 @@ def test_recover_after_publish_before_baseline_update(pair, monkeypatch):
     exchange(a, folder, initialize=True)
     exchange(b, folder)
     put(a, "next")
-    real_mark = sync.mark
+    real_atomic_json = sync.atomic_json
 
-    def fail_mark(*args, **kwargs):
-        raise OSError("simulated interrupted baseline update")
+    def fail_snapshot_baseline(path, data):
+        if Path(path) == sync.snapshot_baseline_path(a):
+            raise OSError("simulated interrupted snapshot baseline update")
+        return real_atomic_json(path, data)
 
-    monkeypatch.setattr(sync, "mark", fail_mark)
+    monkeypatch.setattr(sync, "atomic_json", fail_snapshot_baseline)
     with pytest.raises(OSError):
         exchange(a, folder)
-    monkeypatch.setattr(sync, "mark", real_mark)
+    monkeypatch.setattr(sync, "atomic_json", real_atomic_json)
     exchange(a, folder)
     versions, heads, _, _ = sync.scan(sync.snapshot_folder(folder), PASSWORD)
     assert len(versions) == 2 and len(heads) == 1
