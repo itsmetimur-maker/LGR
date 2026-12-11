@@ -153,7 +153,7 @@ def test_independent_databases_require_explicit_adoption(pair):
         exchange(b, folder, adopt=True)
 
 
-def test_concurrent_edits_preserve_branches(pair):
+def test_unmergeable_edits_preserve_local_and_cloud_databases(pair):
     a,b,folder=pair
     put(a,"base")
     exchange(a,folder,initialize=True)
@@ -275,7 +275,7 @@ def test_three_way_merge_rejects_conflicting_app_property(tmp_path):
 
 
 def test_same_day_records_merge_both_directions(pair):
-    from lifegraph import repo
+    from lifegraph import repo, single_sync
     a,b,folder=pair
     with db.session(a) as conn:
         repo.apply_sync(conn,{"nodes":{"upsert":[{"id":"work","type":"sphere","title":"Работа"}]}})
@@ -301,7 +301,7 @@ def test_same_day_records_merge_both_directions(pair):
         with db.reader(cfg) as conn:
             assert {r["id"] for r in repo.list_inbox(conn)}=={"a","b","c","d"}
             assert all(r["nodeIds"]==["work"] for r in repo.list_inbox(conn))
-    versions,heads,_,_,legacy=__import__("lifegraph.single_sync",fromlist=["scan_history"]).scan_history(
+    versions,heads,_,_,legacy=single_sync.scan_history(
         sync.snapshot_folder(folder), PASSWORD
     )
     assert len(versions)==1 and len(heads)==1 and not legacy
@@ -520,6 +520,7 @@ def test_restore_failure_rolls_back_previous_database(pair, monkeypatch):
 
 
 def test_recover_after_publish_before_baseline_update(pair, monkeypatch):
+    from lifegraph import single_sync
     a, b, folder = pair
     put(a, "base")
     exchange(a, folder, initialize=True)
@@ -537,7 +538,7 @@ def test_recover_after_publish_before_baseline_update(pair, monkeypatch):
         exchange(a, folder)
     monkeypatch.setattr(sync, "atomic_json", real_atomic_json)
     exchange(a, folder)
-    versions, heads, _, _, legacy = __import__("lifegraph.single_sync",fromlist=["scan_history"]).scan_history(
+    versions, heads, _, _, legacy = single_sync.scan_history(
         sync.snapshot_folder(folder), PASSWORD
     )
     assert len(versions) == 1 and len(heads) == 1 and not legacy
