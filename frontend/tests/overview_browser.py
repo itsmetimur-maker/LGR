@@ -116,6 +116,7 @@ with tempfile.TemporaryDirectory() as work:
             assert saved["deadlineHistory"][-1]["reason"]=="Цель переведена в режим без фиксированной даты"
             page.locator('#panel [data-act="ptab"][data-v="hist"]').click()
             expect(page.locator("#panel")).to_contain_text("Срок снят")
+            page.locator('#panel [data-act="panelClose"]').click()
             # Test the AI indicator synchronously; background AI refreshes may update it between browser assertions.
             indicator_state = page.evaluate("""() => {
                 const saved = {
