@@ -111,12 +111,15 @@ def test_sequential_exchange_and_device_settings(pair):
     exchange(b, folder)
     assert get(b) == ("home first", b"\x00\xff")
     assert '"off"' in (b.data_dir / "device.json").read_text()
-    put(b, "work next")
-    exchange(b, folder)
-    exchange(a, folder)
-    assert get(a) == get(b) == ("work next", b"\x00\xff")
     snapshots = sync.snapshot_folder(folder)
     canonical = snapshots / "lifegraph.lgrsync"
+    initial_publication = canonical.read_bytes()
+    put(b, "work next")
+    exchange(b, folder)
+    assert canonical.read_bytes() != initial_publication
+    assert len(list(snapshots.glob("*.lgrsync"))) == 1
+    exchange(a, folder)
+    assert get(a) == get(b) == ("work next", b"\x00\xff")
     assert canonical.is_file()
     first_publication = canonical.read_bytes()
     assert len(list(snapshots.glob("*.lgrsync"))) == 1
