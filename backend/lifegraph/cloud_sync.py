@@ -102,16 +102,13 @@ def folder_config(cfg: Config) -> Path:
 
 
 def baseline_path(cfg: Config) -> Path:
-    """State for the active immutable snapshot protocol.
-
-    The previous incremental protocol state is deliberately left untouched.
-    """
-    return cfg.data_dir / "snapshot-sync-state.json"
-
-
-def legacy_baseline_path(cfg: Config) -> Path:
-    """Read-only location of the retired incremental protocol state."""
+    """State used only by the retired incremental protocol."""
     return cfg.data_dir / "cloud-sync-state.json"
+
+
+def snapshot_baseline_path(cfg: Config) -> Path:
+    """Independent state for the active immutable snapshot protocol."""
+    return cfg.data_dir / "snapshot-sync-state.json"
 
 
 def snapshot_folder(folder: Path) -> Path:
@@ -128,7 +125,9 @@ def configure(cfg: Config, folder: Path):
     if not folder.is_dir():
         raise SyncError("Папка не существует. Создайте её в клиенте облачного диска.")
     previous = read_json(folder_config(cfg)).get("folder")
-    if previous and Path(previous).resolve() != folder and baseline_path(cfg).exists():
+    if previous and Path(previous).resolve() != folder and (
+        baseline_path(cfg).exists() or snapshot_baseline_path(cfg).exists()
+    ):
         raise SyncError("Папка уже связана с историей синхронизации. Перенос хранилища пока не поддержан.")
     atomic_json(folder_config(cfg), {"folder": str(folder)})
 
@@ -390,7 +389,7 @@ def record_status(cfg: Config, outcome: str, message: str):
 
 def status(cfg: Config) -> dict:
     settings = read_json(folder_config(cfg))
-    baseline = read_json(baseline_path(cfg))
+    baseline = read_json(snapshot_baseline_path(cfg))
     receipt = read_json(status_path(cfg))
     folder = settings.get("folder")
     return {"configured": bool(folder), "folder": folder or "",
