@@ -123,8 +123,8 @@ def prepare_cloud_session(cfg, *, interactive_setup: bool, remember_password: bo
     if initialize:
         print("Начальный неизменяемый снимок создан.")
         print("Подключите второй компьютер через start-sync.bat.")
-        print("Перед переходом на другой компьютер дождитесь полной передачи всех файлов")
-        print("из каталога lifegraph-snapshots-v1 в Dropbox.")
+        print("Перед переходом на другой компьютер дождитесь полной передачи файла")
+        print("lifegraph-snapshots-v1/lifegraph.lgrsync в Dropbox.")
 
     if saved is None and remember_password and cloud_secret.supported():
         if input("Запомнить пароль для текущего пользователя Windows? (ДА/нет): ").strip().casefold() == "да":
@@ -188,7 +188,8 @@ def main() -> None:
     print(f"Адрес:    {url}")
     if args.cloud_sync:
         print("Синхронизация: неизменяемые зашифрованные снимки с трёхсторонним слиянием.")
-        print("Каждая версия хранится отдельным файлом; параллельные ветви не перезаписываются.")
+        print("Обновляется один файл lifegraph.lgrsync через атомарную замену.")
+        print("Временный файл удаляется после записи; дождитесь завершения Dropbox перед сменой ПК.")
         print("Локальная библиотека ИИ не передаётся.")
     else:
         print("Облачная синхронизация: выключена (локальный режим).")
