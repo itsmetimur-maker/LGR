@@ -93,7 +93,7 @@ def main():
             print(result)
             if args.command == "init":
                 print("Теперь подключите второй компьютер через start-sync.bat.")
-                print("Дождитесь загрузки всех файлов каталога lifegraph-snapshots-v1.")
+                print("Дождитесь полной передачи файла lifegraph-sync-v1/lifegraph.lgrsync.")
             return 0
 
     except (sync.SyncError, OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
