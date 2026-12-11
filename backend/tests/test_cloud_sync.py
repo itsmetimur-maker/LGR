@@ -115,12 +115,13 @@ def test_sequential_exchange_and_device_settings(pair):
     exchange(b, folder)
     exchange(a, folder)
     assert get(a) == get(b) == ("work next", b"\x00\xff")
-    assert len(list(folder.glob("*.lgrsync"))) == 1
+    snapshots = sync.snapshot_folder(folder)
+    assert len(list(snapshots.glob("*.lgrsync"))) == 2
     exchange(a, folder)
-    assert len(list(folder.glob("*.lgrsync"))) == 1
+    assert len(list(snapshots.glob("*.lgrsync"))) == 2
     assert list((a.data_dir / "sync-recovery").glob("*.db"))
-    assert not list(folder.glob("*.db*"))
-    for file in folder.glob("*.lgrsync"):
+    assert not list(folder.rglob("*.db*"))
+    for file in snapshots.glob("*.lgrsync"):
         data = file.read_bytes()
         assert b"SQLite format 3" not in data and b"work next" not in data
 
@@ -153,12 +154,12 @@ def test_concurrent_edits_preserve_branches(pair):
     put(a,"home change")
     put(b,"work change")
     exchange(a,folder)
-    before={p.name:p.read_bytes() for p in folder.glob("*.lgrsync")}
+    before={p.name:p.read_bytes() for p in sync.snapshot_folder(folder).glob("*.lgrsync")}
     with pytest.raises(sync.SyncError,match="вне записей"):
         exchange(b,folder)
     assert get(a)[0]=="home change" and get(b)[0]=="work change"
-    assert {p.name:p.read_bytes() for p in folder.glob("*.lgrsync")}==before
-    assert len(before)==1
+    assert {p.name:p.read_bytes() for p in sync.snapshot_folder(folder).glob("*.lgrsync")}==before
+    assert len(before)==2
 
 
 def _settings_merge_triplet(tmp_path):
@@ -292,9 +293,9 @@ def test_same_day_records_merge_both_directions(pair):
         with db.reader(cfg) as conn:
             assert {r["id"] for r in repo.list_inbox(conn)}=={"a","b","c","d"}
             assert all(r["nodeIds"]==["work"] for r in repo.list_inbox(conn))
-    versions,heads,_,_=sync.scan(folder,PASSWORD)
-    assert len(versions)==1 and len(heads)==1
-    assert [p.name for p in folder.glob("*.lgrsync")]==["lifegraph.lgrsync"]
+    versions,heads,_,_=sync.scan(sync.snapshot_folder(folder),PASSWORD)
+    assert len(versions)==5 and len(heads)==1
+    assert len(list(sync.snapshot_folder(folder).glob("*.lgrsync")))==5
 
 
 def test_conflicting_record_edit_is_not_overwritten(pair):
@@ -325,7 +326,7 @@ def test_wrong_password_and_corruption_do_not_replace_local(pair):
     with pytest.raises(sync.SyncError, match="Неверный пароль"):
         sync.synchronize(b, folder, "different-password", "work")
     assert get(b)[0] == "base"
-    versions, heads, *_ = sync.scan(folder, PASSWORD)
+    versions, heads, *_ = sync.scan(sync.snapshot_folder(folder), PASSWORD)
     path = versions[heads[0]]["path"]
     path.write_bytes(path.read_bytes()[:-32])
     with pytest.raises(sync.SyncError, match="повреждён"):
@@ -333,131 +334,85 @@ def test_wrong_password_and_corruption_do_not_replace_local(pair):
     assert get(b)[0] == "base"
 
 
-def test_legacy_history_conversion_preserves_files(pair):
-    from lifegraph import single_sync
-
-    a,b,folder=pair
-    put(a,"legacy")
-    old,old_path=create_legacy_append_only_snapshot(a,folder)
-    exchange(a,folder)
-    assert old_path.exists()
-    assert (folder/"lifegraph.lgrsync").exists()
-    exchange(b,folder)
-    put(b,"updated")
-    exchange(b,folder)
-    exchange(a,folder)
-    assert get(a)[0]=="updated"
-    versions,heads,_,_,legacy=single_sync.scan_history(folder,PASSWORD)
-    assert len(versions)==1 and len(heads)==1
-    assert old["id"] in legacy
-    assert old_path.exists()
-    assert len(list(folder.glob("*.lgrsync")))==2
-
-def test_immutable_v2_history_migrates_and_older_device_catches_up(pair,tmp_path):
-    import datetime as dt
-    import hashlib
-    import uuid
-    from lifegraph import single_sync
-
-    a,b,folder=pair
-    db.migrate(b)
-    _,_,salt,cipher=sync.scan(folder,PASSWORD)
-
-    def snapshot(cfg, parent, *, fixed_root=False):
-        source=tmp_path/(uuid.uuid4().hex+".db")
-        sync.snapshot(cfg.db_path,source)
-        logical,schema=sync.fingerprint(source)
-        payload=source.read_bytes()
-        meta={
-            "id":uuid.uuid4().hex,
-            "parent":parent,
-            "immutableVersion":2,
-            "hash":logical,
-            "schema":schema,
-            "payload":hashlib.sha256(payload).hexdigest(),
-            "created":dt.datetime.now(dt.timezone.utc).isoformat(),
-            "device":cfg.data_dir.name,
-        }
-        path=folder/(meta["id"]+sync.EXT)
-        sync.atomic_bytes(path,sync._encode(cipher,salt,meta,payload))
-        if fixed_root:
-            fixed=folder/"lifegraph.lgrsync"
-            path.rename(fixed)
-            path=fixed
-        sync.mark(cfg,meta)
-        return meta,path
-
-    put(a,"first")
-    root,root_path=snapshot(a,None,fixed_root=True)
-    sync.snapshot(a.db_path,b.db_path)
-    sync.mark(b,root)
-
-    put(a,"second")
-    middle,_=snapshot(a,root["id"])
-    put(a,"latest")
-    head,_=snapshot(a,middle["id"])
-
-    # Convert the old fixed-name root to its authenticated ID filename.
-    retained=folder/(root["id"]+sync.EXT)
-    root_path.rename(retained)
-    retained_bytes=retained.read_bytes()
-
-    # Main device is already at the verified old head; it creates the new
-    # permanent file without deleting or rewriting any old snapshot.
-    assert "Данные совпадают" in exchange(a,folder)
-    current,_,_,_=single_sync.read_current(folder/"lifegraph.lgrsync",PASSWORD)
-    assert current["meta"]["legacyHead"]==head["id"]
-    assert retained.exists() and retained.read_bytes()==retained_bytes
-    assert len(list(folder.glob("*.lgrsync")))==4
-
-    # A second device whose baseline is two generations behind still proves
-    # ancestry through the retained immutable v2 chain and receives latest data.
-    result = exchange(b,folder)
-    assert (
-        "Облачная версия получена" in result
-        or "Записи с обоих компьютеров объединены" in result
-    )
-    assert get(a)[0]==get(b)[0]=="latest"
-    assert sync.status(a)["linked"] and sync.status(b)["linked"]
-
-    # Once both devices have adopted the permanent file, the old chain can
-    # be removed; the permanent file remains independently verifiable.
-    for path in folder.glob("*.lgrsync"):
-        if path.name!="lifegraph.lgrsync":
-            path.unlink()
-    assert "Данные совпадают" in exchange(a,folder)
-    assert "Данные совпадают" in exchange(b,folder)
-    versions,heads,_,_,legacy=single_sync.scan_history(folder,PASSWORD)
-    assert len(versions)==1 and len(heads)==1 and not legacy
-    assert list(folder.glob("*.lgrsync"))==[folder/"lifegraph.lgrsync"]
-
-def test_legacy_fixed_name_root_is_preserved_before_single_file_conversion(pair):
-    from lifegraph import single_sync
-
+def test_legacy_root_files_are_isolated_and_never_modified(pair):
     a, _, folder = pair
-    put(a, "legacy fixed-name root")
-    legacy, legacy_path = create_legacy_append_only_snapshot(a, folder)
+    legacy_checkpoint = folder / "lifegraph.lgrsync"
+    legacy_segment = folder / "lifegraph.lgrsync.seg-old-device-0001"
+    checkpoint_bytes = b"legacy incremental checkpoint - preserve"
+    segment_bytes = b"legacy segment - preserve"
+    legacy_checkpoint.write_bytes(checkpoint_bytes)
+    legacy_segment.write_bytes(segment_bytes)
 
-    fixed_path = folder / "lifegraph.lgrsync"
-    legacy_path.rename(fixed_path)
-    old_bytes = fixed_path.read_bytes()
+    put(a, "new snapshot protocol")
+    exchange(a, folder, initialize=True)
 
-    # The old fixed-name snapshot is not the new single-file format. Refuse to
-    # overwrite it until it has been retained under its authenticated snapshot ID.
-    with pytest.raises(sync.SyncError, match="Неизвестный формат актуального снимка"):
-        exchange(a, folder)
-    assert fixed_path.read_bytes() == old_bytes
+    assert legacy_checkpoint.read_bytes() == checkpoint_bytes
+    assert legacy_segment.read_bytes() == segment_bytes
+    snapshots = sync.snapshot_folder(folder)
+    versions, heads, *_ = sync.scan(snapshots, PASSWORD)
+    assert len(versions) == 1 and len(heads) == 1
+    assert len(list(snapshots.glob("*.lgrsync"))) == 1
 
-    retained_path = folder / (legacy["id"] + sync.EXT)
-    fixed_path.rename(retained_path)
-    assert "Данные совпадают" in exchange(a, folder)
 
-    assert retained_path.exists()
-    assert retained_path.read_bytes() == old_bytes
-    current, _, _, _ = single_sync.read_current(folder / "lifegraph.lgrsync", PASSWORD)
-    assert current["meta"]["single"] == 1
-    assert current["meta"]["legacyHead"] == legacy["id"]
-    assert [legacy["id"], legacy["hash"]] in current["meta"]["ancestors"]
+def test_parallel_publications_from_same_parent_create_detectable_fork(pair, tmp_path):
+    from lifegraph import single_sync, sync_payload
+
+    a, b, folder = pair
+    put(a, "base")
+    exchange(a, folder, initialize=True)
+    exchange(b, folder)
+
+    snapshots = sync.snapshot_folder(folder)
+    versions, heads, salt, cipher = sync.scan(snapshots, PASSWORD)
+    assert len(heads) == 1
+    root_id = heads[0]
+    root_meta = versions[root_id]["meta"]
+
+    put(a, "home branch")
+    put(b, "work branch")
+    exchange(a, folder)
+
+    # Simulate the second computer publishing after reading the same old head.
+    # A unique immutable filename preserves both children instead of replacing one.
+    work_payload = tmp_path / "work-shared.db"
+    sync_payload.shared_snapshot(b.db_path, work_payload)
+    logical, schema = sync.fingerprint(work_payload)
+    second = single_sync.publish(
+        snapshots, work_payload, logical, schema, root_meta,
+        salt, cipher, "work",
+    )
+    assert second["parent"] == root_id
+
+    with pytest.raises(sync.SyncError, match="параллельные ветви снимков"):
+        exchange(b, folder)
+
+    versions, heads, *_ = sync.scan(snapshots, PASSWORD)
+    assert len(versions) == 3
+    assert len(heads) == 2
+    assert root_id in versions
+    assert {versions[head]["meta"]["parent"] for head in heads} == {root_id}
+    assert get(a)[0] == "home branch"
+    assert get(b)[0] == "work branch"
+
+
+def test_incomplete_snapshot_history_blocks_exchange_without_replacing_local(pair):
+    a, b, folder = pair
+    put(a, "base")
+    exchange(a, folder, initialize=True)
+    exchange(b, folder)
+    put(a, "next")
+    exchange(a, folder)
+
+    snapshots = sync.snapshot_folder(folder)
+    versions, heads, *_ = sync.scan(snapshots, PASSWORD)
+    assert len(versions) == 2 and len(heads) == 1
+    root = next(item for item in versions.values() if item["meta"]["parent"] is None)
+    root["path"].unlink()
+
+    with pytest.raises(sync.SyncError, match="история загружена не полностью"):
+        exchange(b, folder)
+    assert get(b)[0] == "base"
+
 
 def test_local_lock_prevents_exchange_while_running(pair):
     a, _, _ = pair
