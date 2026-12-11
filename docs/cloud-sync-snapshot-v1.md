@@ -10,7 +10,7 @@ It does not replay the former per-device event journal. The old root-level
 The new protocol uses a dedicated folder containing one persistent canonical file:
 
 ```text
-<configured Dropbox folder>/lifegraph-snapshots-v1/lifegraph.lgrsync
+<configured Dropbox folder>/lifegraph-sync-v1/lifegraph.lgrsync
 ```
 
 No UUID-named version files are accumulated. A short-lived temporary sibling is
