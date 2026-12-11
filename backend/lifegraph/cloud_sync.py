@@ -1,6 +1,7 @@
-"""Encrypted, append-only snapshots exchanged through a local cloud folder.
+"""Encrypted SQLite snapshot exchange through a local cloud-client folder.
 
-Never puts a live SQLite database into a cloud folder. No provider API required.
+The active protocol atomically replaces one canonical snapshot file. It never
+places a live SQLite database into the cloud folder and requires no provider API.
 Only run while LifeGraph is stopped (run.py and this CLI share a local lock).
 """
 from __future__ import annotations
