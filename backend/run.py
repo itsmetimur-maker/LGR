@@ -49,7 +49,7 @@ def prepare_cloud_session(cfg, *, interactive_setup: bool, remember_password: bo
     from lifegraph.config import Config
 
     settings = cloud_sync.read_json(cloud_sync.folder_config(cfg))
-    linked = cloud_sync.baseline_path(cfg).is_file()
+    linked = cloud_sync.snapshot_baseline_path(cfg).is_file()
     if not settings.get("folder"):
         if not interactive_setup or linked:
             raise cloud_sync.SyncError("Сначала настройте синхронизацию командой sync.bat setup.")
