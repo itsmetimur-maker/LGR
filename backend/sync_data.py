@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import socket
 import sqlite3
 import sys
 from pathlib import Path
@@ -39,7 +40,8 @@ def main():
                 print("Папка настроена. Старые файлы синхронизации не изменены.")
                 return 0
 
-            db.migrate(cfg)
+            if args.command != "status":
+                db.migrate(cfg)
             settings = sync.read_json(sync.folder_config(cfg))
             if not settings.get("folder"):
                 raise sync.SyncError("Сначала выполните sync.bat setup.")
@@ -84,7 +86,7 @@ def main():
                 cfg,
                 folder,
                 password,
-                __import__("socket").gethostname(),
+                socket.gethostname(),
                 initialize=args.command == "init",
                 adopt=args.command == "adopt",
             )
