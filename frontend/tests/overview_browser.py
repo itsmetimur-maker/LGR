@@ -261,6 +261,8 @@ with tempfile.TemporaryDirectory() as work:
                     "account_id":main_account_id,"category_id":"rule_exp_pitanie","note":note,
                 })
             page.locator('#toolbar [data-fin="reload"]').click()
+            # Date filters belong to the dedicated full-history screen, not the dashboard preview.
+            page.locator('[data-fin="show-history"]').click()
             page.locator('#finDateFrom').fill(range_start)
             page.locator('#finDateTo').fill(range_end)
             expect(page.locator('#finOperations')).to_contain_text("В периоде")
