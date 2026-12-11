@@ -21,6 +21,7 @@ from .config import Config
 
 MAGIC = b"LGRSYNC1"
 EXT = ".lgrsync"
+SNAPSHOT_DIR_NAME = "lifegraph-snapshots-v1"
 
 
 class SyncError(RuntimeError):
@@ -101,7 +102,21 @@ def folder_config(cfg: Config) -> Path:
 
 
 def baseline_path(cfg: Config) -> Path:
+    """State for the active immutable snapshot protocol.
+
+    The previous incremental protocol state is deliberately left untouched.
+    """
+    return cfg.data_dir / "snapshot-sync-state.json"
+
+
+def legacy_baseline_path(cfg: Config) -> Path:
+    """Read-only location of the retired incremental protocol state."""
     return cfg.data_dir / "cloud-sync-state.json"
+
+
+def snapshot_folder(folder: Path) -> Path:
+    """Dedicated Dropbox subfolder; legacy journals and segments stay untouched."""
+    return folder / SNAPSHOT_DIR_NAME
 
 
 def configure(cfg: Config, folder: Path):
@@ -385,20 +400,23 @@ def status(cfg: Config) -> dict:
 
 
 def synchronize(cfg: Config, folder: Path, password: str, device: str, *, initialize=False, adopt=False, publish_only=False) -> str:
-    """Exchange and persist a local receipt. Caller must hold the local lock."""
+    """Exchange immutable full snapshots. Caller must hold the local lock.
+
+    A dedicated subfolder isolates the new protocol from all files created by
+    the retired incremental journal. Every publication has a unique filename;
+    concurrent writers therefore create a detectable fork instead of
+    replacing one another's data.
+    """
     try:
-        current_path = folder / "lifegraph.lgrsync"
-        with current_path.open("rb") if current_path.is_file() else contextlib.nullcontext(None) as current_file:
-            header = current_file.read(8) if current_file else b""
-        if current_path.is_file():
-            from .incremental_log import MAGIC as INCREMENTAL_MAGIC
-            if header == INCREMENTAL_MAGIC:
-                from .incremental_sync import exchange
-            else:
-                from .single_sync import exchange
-        else:
-            from .single_sync import exchange
-        result = exchange(cfg, folder, password, device, initialize=initialize, adopt=adopt, publish_only=publish_only)
+        if not folder.is_dir():
+            raise SyncError("Облачная папка недоступна. Проверьте подключение Dropbox.")
+        target = snapshot_folder(folder)
+        target.mkdir(parents=True, exist_ok=True)
+        from .single_sync import exchange
+        result = exchange(
+            cfg, target, password, device,
+            initialize=initialize, adopt=adopt, publish_only=publish_only,
+        )
     except (SyncError, OSError, ValueError, sqlite3.Error) as exc:
         # Do not log password, key or payload. Only domain errors have safe public messages.
         message = str(exc) if isinstance(exc, SyncError) else "Ошибка чтения, записи или проверки базы. Подробности в консоли."
