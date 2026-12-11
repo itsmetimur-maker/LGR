@@ -436,6 +436,7 @@ def test_dropbox_conflict_copy_is_detected_without_creating_version_chain(pair, 
 
     # Simulate Dropbox creating one provider conflict copy from device B,
     # which had edited against the earlier common snapshot.
+    put(b, "work branch")
     second_device_folder = tmp_path / "second-device-cloud"
     second_device_folder.mkdir()
     second_canonical = second_device_folder / "lifegraph.lgrsync"
@@ -457,7 +458,7 @@ def test_dropbox_conflict_copy_is_detected_without_creating_version_chain(pair, 
     assert conflict_copy.is_file()
     assert len(list(snapshots.glob("*.lgrsync"))) == 2  # canonical + provider conflict only
     assert get(a)[0] == "home branch"
-    assert get(b)[0] == "base"
+    assert get(b)[0] == "work branch"
 
 
 def test_interrupted_or_partial_snapshot_transfer_is_rejected(pair):
