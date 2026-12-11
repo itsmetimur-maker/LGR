@@ -342,12 +342,17 @@ def test_legacy_root_files_are_isolated_and_never_modified(pair):
     segment_bytes = b"legacy segment - preserve"
     legacy_checkpoint.write_bytes(checkpoint_bytes)
     legacy_segment.write_bytes(segment_bytes)
+    legacy_state = sync.baseline_path(a)
+    legacy_state_bytes = b'{"id":"old-incremental-version","hash":"preserve-me"}'
+    legacy_state.write_bytes(legacy_state_bytes)
 
     put(a, "new snapshot protocol")
     exchange(a, folder, initialize=True)
 
     assert legacy_checkpoint.read_bytes() == checkpoint_bytes
     assert legacy_segment.read_bytes() == segment_bytes
+    assert legacy_state.read_bytes() == legacy_state_bytes
+    assert sync.snapshot_baseline_path(a).is_file()
     snapshots = sync.snapshot_folder(folder)
     versions, heads, *_ = sync.scan(snapshots, PASSWORD)
     assert len(versions) == 1 and len(heads) == 1
@@ -466,8 +471,8 @@ def test_recover_after_publish_before_baseline_update(pair, monkeypatch):
         exchange(a, folder)
     monkeypatch.setattr(sync, "mark", real_mark)
     exchange(a, folder)
-    versions, heads, _, _ = sync.scan(folder, PASSWORD)
-    assert len(versions) == 1 and len(heads) == 1
+    versions, heads, _, _ = sync.scan(sync.snapshot_folder(folder), PASSWORD)
+    assert len(versions) == 2 and len(heads) == 1
     exchange(b, folder)
     assert get(b)[0] == "next"
 
