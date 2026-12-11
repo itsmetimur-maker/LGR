@@ -22,7 +22,7 @@ from .config import Config
 
 MAGIC = b"LGRSYNC1"
 EXT = ".lgrsync"
-SNAPSHOT_DIR_NAME = "lifegraph-snapshots-v1"
+SNAPSHOT_DIR_NAME = "lifegraph-sync-v1"
 
 
 class SyncError(RuntimeError):
