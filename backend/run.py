@@ -124,7 +124,7 @@ def prepare_cloud_session(cfg, *, interactive_setup: bool, remember_password: bo
         print("Создан основной файл новой общей истории.")
         print("Подключите второй компьютер через start-sync.bat.")
         print("Перед переходом на другой компьютер дождитесь полной передачи файла")
-        print("lifegraph-snapshots-v1/lifegraph.lgrsync в Dropbox.")
+        print("lifegraph-sync-v1/lifegraph.lgrsync в Dropbox.")
 
     if saved is None and remember_password and cloud_secret.supported():
         if input("Запомнить пароль для текущего пользователя Windows? (ДА/нет): ").strip().casefold() == "да":
