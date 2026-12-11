@@ -18,7 +18,7 @@ incremental journal as a snapshot or try to compact, migrate, or delete it.
 
 ## Publication and conflict safety
 
-Each publication is a new encrypted file named by a random 128-bit version ID.
+Each publication is a new encrypted file named by a random UUIDv4 version ID.
 Its authenticated metadata contains the parent version ID, the shared database
 fingerprint, the schema version, and a checksum of the encrypted payload.
 
