@@ -1,4 +1,4 @@
-"""Запуск локального LifeGraph с необязательной инкрементальной синхронизацией."""
+"""Запуск локального LifeGraph с обменом неизменяемыми снимками."""
 from __future__ import annotations
 
 import argparse
@@ -49,7 +49,7 @@ def prepare_cloud_session(cfg, *, interactive_setup: bool, remember_password: bo
     from lifegraph.config import Config
 
     settings = cloud_sync.read_json(cloud_sync.folder_config(cfg))
-    linked = cloud_sync.baseline_path(cfg).is_file()
+    linked = cloud_sync.snapshot_baseline_path(cfg).is_file()
     if not settings.get("folder"):
         if not interactive_setup or linked:
             raise cloud_sync.SyncError("Сначала настройте синхронизацию командой sync.bat setup.")
@@ -69,24 +69,52 @@ def prepare_cloud_session(cfg, *, interactive_setup: bool, remember_password: bo
         raise cloud_sync.SyncError("Общая папка недоступна. Проверьте путь и состояние облачного клиента.")
 
     initialize = False
-    current_file = folder / "lifegraph.lgrsync"
-    if not linked and not current_file.exists():
+    snapshot_folder = cloud_sync.snapshot_folder(folder)
+    canonical_snapshot = snapshot_folder / "lifegraph.lgrsync"
+    has_snapshots = canonical_snapshot.is_file()
+    orphaned_sync_files = (
+        sorted(path for path in snapshot_folder.glob("*.lgrsync") if path != canonical_snapshot)
+        if snapshot_folder.is_dir() else []
+    )
+    if not has_snapshots and orphaned_sync_files:
+        names = ", ".join(path.name for path in orphaned_sync_files[:3])
+        raise cloud_sync.SyncError(
+            "Основной файл lifegraph.lgrsync отсутствует, но найдены другие файлы "
+            f"синхронизации: {names}. Автоматическая инициализация запрещена."
+        )
+    legacy_root = (
+        (folder / "lifegraph.lgrsync").is_file()
+        or any(folder.glob("lifegraph.lgrsync.seg-*"))
+    )
+    if legacy_root and not has_snapshots:
+        print("Обнаружены файлы прежнего протокола синхронизации.")
+        print("Они останутся без изменений; новая история будет создана отдельно в:")
+        print(" ", snapshot_folder)
+
+    if linked and not has_snapshots:
+        raise cloud_sync.SyncError(
+            "Локальная привязка новой истории есть, но её облачные снимки не найдены. "
+            "Проверьте Dropbox; старая история не изменена."
+        )
+    if not linked and not has_snapshots:
         if not interactive_setup:
-            raise cloud_sync.SyncError("Общая история ещё не создана. Запустите start-sync.bat для первичной настройки.")
+            raise cloud_sync.SyncError("Новая история ещё не создана. Запустите start-sync.bat для первичной настройки.")
         if not cfg.db_path.is_file():
             raise cloud_sync.SyncError("Локальная база не найдена. Сначала запустите LifeGraph обычным способом.")
-        print("\n1 — Создать общую историю из базы этого компьютера.")
-        print("2 — Подключить этот компьютер к уже существующей истории.")
+        print("\n1 — Создать новую общую историю из базы этого компьютера.")
+        print("2 — Подключить этот компьютер к уже созданной новой истории.")
         choice = input("Выбор (Enter — отмена): ").strip()
         if choice not in ("1", "2"):
             raise cloud_sync.SyncError("Подключение отменено. Локальная база не изменена.")
         initialize = choice == "1"
         if initialize:
             print("Локальная база:", cfg.db_path)
-            if input("Создать общую историю из этой базы? Введите ДА: ").strip().casefold() != "да":
+            if input("Создать новую общую историю из этой базы? Введите ДА: ").strip().casefold() != "да":
                 raise cloud_sync.SyncError("Создание общей истории отменено.")
-        elif not current_file.is_file():
-            raise cloud_sync.SyncError("В общей папке нет lifegraph.lgrsync. Сначала создайте историю на основном ПК.")
+        elif not has_snapshots:
+            raise cloud_sync.SyncError(
+                "В каталоге новой истории пока нет основного файла. Сначала создайте историю на основном ПК."
+            )
 
     if initialize and not cfg.db_path.is_file():
         raise cloud_sync.SyncError("Локальная база не найдена.")
@@ -103,14 +131,11 @@ def prepare_cloud_session(cfg, *, interactive_setup: bool, remember_password: bo
         cfg, folder, password, device, initialize=initialize
     ))
 
-    # Keep the initial snapshot protocol until the second PC has joined.
-    # Incremental migration requires both devices to have a verified common
-    # baseline; migrating immediately here would strand a fresh second device.
     if initialize:
-        print("Общая исходная версия создана.")
-        print("Сначала подключите второй компьютер к этой истории через start-sync.bat.")
-        print("После успешного подключения обоих ПК остановите LifeGraph на обоих устройствах")
-        print("и выполните sync.bat migrate на основном компьютере.")
+        print("Создан основной файл новой общей истории.")
+        print("Подключите второй компьютер через start-sync.bat.")
+        print("Перед переходом на другой компьютер дождитесь полной передачи файла")
+        print("lifegraph-sync-v1/lifegraph.lgrsync в Dropbox.")
 
     if saved is None and remember_password and cloud_secret.supported():
         if input("Запомнить пароль для текущего пользователя Windows? (ДА/нет): ").strip().casefold() == "да":
@@ -130,7 +155,7 @@ def main() -> None:
     parser.add_argument("--data", help="Папка локальных данных")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--cloud-sync", action="store_true",
-                        help="Обмен изменёнными записями до запуска и после штатной остановки")
+                        help="Обмен зашифрованными снимками до запуска и после штатной остановки")
     parser.add_argument("--cloud-setup", action="store_true",
                         help="Интерактивная первичная настройка синхронизации")
     parser.add_argument("--remember-cloud-password", action="store_true",
@@ -173,7 +198,9 @@ def main() -> None:
     print(f"Данные:   {cfg.data_dir}")
     print(f"Адрес:    {url}")
     if args.cloud_sync:
-        print("Синхронизация: инкрементальная; передаются изменённые строки общей базы.")
+        print("Синхронизация: один зашифрованный снимок с атомарной заменой и трёхсторонним слиянием.")
+        print("Обновляется один файл lifegraph.lgrsync через атомарную замену.")
+        print("Временный файл удаляется после записи; дождитесь завершения Dropbox перед сменой ПК.")
         print("Локальная библиотека ИИ не передаётся.")
     else:
         print("Облачная синхронизация: выключена (локальный режим).")

@@ -1,6 +1,7 @@
-"""Encrypted, append-only snapshots exchanged through a local cloud folder.
+"""Encrypted SQLite snapshot exchange through a local cloud-client folder.
 
-Never puts a live SQLite database into a cloud folder. No provider API required.
+The active protocol atomically replaces one canonical snapshot file. It never
+places a live SQLite database into the cloud folder and requires no provider API.
 Only run while LifeGraph is stopped (run.py and this CLI share a local lock).
 """
 from __future__ import annotations
@@ -21,6 +22,7 @@ from .config import Config
 
 MAGIC = b"LGRSYNC1"
 EXT = ".lgrsync"
+SNAPSHOT_DIR_NAME = "lifegraph-sync-v1"
 
 
 class SyncError(RuntimeError):
@@ -101,7 +103,18 @@ def folder_config(cfg: Config) -> Path:
 
 
 def baseline_path(cfg: Config) -> Path:
+    """State used only by the retired incremental protocol."""
     return cfg.data_dir / "cloud-sync-state.json"
+
+
+def snapshot_baseline_path(cfg: Config) -> Path:
+    """Independent state for the active immutable snapshot protocol."""
+    return cfg.data_dir / "snapshot-sync-state.json"
+
+
+def snapshot_folder(folder: Path) -> Path:
+    """Dedicated Dropbox subfolder; legacy journals and segments stay untouched."""
+    return folder / SNAPSHOT_DIR_NAME
 
 
 def configure(cfg: Config, folder: Path):
@@ -113,7 +126,9 @@ def configure(cfg: Config, folder: Path):
     if not folder.is_dir():
         raise SyncError("Папка не существует. Создайте её в клиенте облачного диска.")
     previous = read_json(folder_config(cfg)).get("folder")
-    if previous and Path(previous).resolve() != folder and baseline_path(cfg).exists():
+    if previous and Path(previous).resolve() != folder and (
+        baseline_path(cfg).exists() or snapshot_baseline_path(cfg).exists()
+    ):
         raise SyncError("Папка уже связана с историей синхронизации. Перенос хранилища пока не поддержан.")
     atomic_json(folder_config(cfg), {"folder": str(folder)})
 
@@ -375,7 +390,7 @@ def record_status(cfg: Config, outcome: str, message: str):
 
 def status(cfg: Config) -> dict:
     settings = read_json(folder_config(cfg))
-    baseline = read_json(baseline_path(cfg))
+    baseline = read_json(snapshot_baseline_path(cfg))
     receipt = read_json(status_path(cfg))
     folder = settings.get("folder")
     return {"configured": bool(folder), "folder": folder or "",
@@ -385,20 +400,22 @@ def status(cfg: Config) -> dict:
 
 
 def synchronize(cfg: Config, folder: Path, password: str, device: str, *, initialize=False, adopt=False, publish_only=False) -> str:
-    """Exchange and persist a local receipt. Caller must hold the local lock."""
+    """Exchange one encrypted snapshot by atomic replacement.
+
+    A dedicated subfolder isolates the active protocol from the retired
+    incremental journal. Every publication replaces the same canonical file;
+    only a short-lived temporary sibling is used while writing.
+    """
     try:
-        current_path = folder / "lifegraph.lgrsync"
-        with current_path.open("rb") if current_path.is_file() else contextlib.nullcontext(None) as current_file:
-            header = current_file.read(8) if current_file else b""
-        if current_path.is_file():
-            from .incremental_log import MAGIC as INCREMENTAL_MAGIC
-            if header == INCREMENTAL_MAGIC:
-                from .incremental_sync import exchange
-            else:
-                from .single_sync import exchange
-        else:
-            from .single_sync import exchange
-        result = exchange(cfg, folder, password, device, initialize=initialize, adopt=adopt, publish_only=publish_only)
+        if not folder.is_dir():
+            raise SyncError("Облачная папка недоступна. Проверьте подключение Dropbox.")
+        target = snapshot_folder(folder)
+        target.mkdir(parents=True, exist_ok=True)
+        from .single_sync import exchange
+        result = exchange(
+            cfg, target, password, device,
+            initialize=initialize, adopt=adopt, publish_only=publish_only,
+        )
     except (SyncError, OSError, ValueError, sqlite3.Error) as exc:
         # Do not log password, key or payload. Only domain errors have safe public messages.
         message = str(exc) if isinstance(exc, SyncError) else "Ошибка чтения, записи или проверки базы. Подробности в консоли."

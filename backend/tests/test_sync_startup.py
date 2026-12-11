@@ -10,7 +10,7 @@ from lifegraph import cloud_sync, db
 from lifegraph.config import Config
 
 
-PASSWORD = "startup-incremental-sync-test-password"
+PASSWORD = "startup-snapshot-sync-test-password"
 
 
 def _runner():
@@ -22,7 +22,7 @@ def _runner():
     return module
 
 
-def test_initial_cloud_history_waits_for_second_device_before_migration(tmp_path, monkeypatch):
+def test_initial_snapshot_history_waits_for_second_device(tmp_path, monkeypatch):
     cfg = Config(tmp_path / "device")
     folder = tmp_path / "cloud"
     folder.mkdir()
@@ -45,10 +45,10 @@ def test_initial_cloud_history_waits_for_second_device_before_migration(tmp_path
         cfg, interactive_setup=True, remember_password=False
     )
 
-    # The first PC creates the compatible initial snapshot, but does not
-    # migrate it before the second PC has established the same baseline.
+    # The first PC initializes only the new isolated snapshot directory.
+    # The legacy root and incremental journal are never consulted.
     assert calls == [True]
-    assert not (folder / "lifegraph.lgrsync").exists()
+    assert not cloud_sync.snapshot_folder(folder).exists()
 
     assert exchange() == "mock exchange"
     assert calls == [True, False]

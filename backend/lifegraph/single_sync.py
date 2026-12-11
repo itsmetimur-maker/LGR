@@ -1,8 +1,8 @@
-"""Immutable encrypted cloud snapshots with a verified local three-way merge base.
+"""One atomically replaced encrypted snapshot with a verified three-way merge base.
 
-Each publication is a new file linked to its parent snapshot. Dropbox is transport,
-not a distributed lock or a delivery receipt. Parallel or incomplete histories are
-preserved and rejected; legacy mutable snapshots remain read-only during migration.
+The cloud folder contains one canonical file. A short-lived sibling temp file is
+atomically renamed over it after a complete local write. Dropbox remains transport,
+not a distributed lock or delivery receipt; devices must exchange sequentially.
 """
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def digest(path):
 def base_file(cfg, ident):
     if not isinstance(ident, str) or not re.fullmatch(r"[a-f0-9]{32}", ident):
         raise s.SyncError("Некорректная исходная версия синхронизации.")
-    return cfg.data_dir / "sync-base" / (ident + ".db")
+    return cfg.data_dir / "snapshot-sync-base" / (ident + ".db")
 
 
 def remember(cfg, meta, source):
@@ -59,7 +59,7 @@ def remember(cfg, meta, source):
             if s.fingerprint(p)[0] != meta["hash"]:
                 raise s.SyncError("Не удалось проверить исходную версию.")
             os.replace(p, dest)
-    s.mark(cfg, meta)
+    s.atomic_json(s.snapshot_baseline_path(cfg), {"id": meta["id"], "hash": meta["hash"]})
     # Keep one verified baseline; prior recovery copies are independent.
     for p in dest.parent.glob("*.db"):
         if p != dest:
@@ -202,11 +202,12 @@ def build_ancestors(prior, legacy_head):
 
 def publish(folder, source, logical, schema, prior, salt, cipher, device,
             expected=None, legacy_head=None):
-    """Atomically replace the one permanent encrypted cloud snapshot.
+    """Atomically overwrite the one permanent encrypted snapshot.
 
-    The expected digest prevents replacing a file that changed after it was read.
-    The local cloud client may briefly observe the temporary sibling, which is
-    removed after os.replace completes.
+    The temporary file is created beside the canonical file and atomically
+    replaces it only after the full encrypted payload is written and flushed.
+    The expected digest is a stale-read guard; it is not a distributed lock.
+    Dropbox must finish transferring the file before another device publishes.
     """
     path = folder / NAME
     ancestors = build_ancestors(prior, legacy_head)
@@ -225,34 +226,51 @@ def publish(folder, source, logical, schema, prior, salt, cipher, device,
     }
     encoded = s._encode(cipher, salt, meta, payload)
     if digest(path) != expected:
-        raise s.SyncError("Облачный файл изменился во время обмена. Повторите синхронизацию.")
+        raise s.SyncError("Облачный снимок изменился во время обмена. Повторите синхронизацию.")
     try:
+        # atomic_bytes writes one short-lived sibling temp file, fsyncs it,
+        # then atomically replaces the canonical file. No version file remains.
         s.atomic_bytes(path, encoded, replace=expected is not None)
     except OSError as exc:
         raise s.SyncError(
-            "Не удалось атомарно обновить lifegraph.lgrsync. "
-            "Прежний облачный файл сохранён; проверьте доступность папки."
+            "Не удалось атомарно заменить lifegraph.lgrsync. "
+            "Прежний снимок сохранён; проверьте доступность папки."
         ) from exc
     return meta
 
 def scan_history(folder, password):
-    """Validate the permanent file and its retained predecessor history."""
+    """Validate one canonical file and any provider-generated conflict copy."""
     current_path = folder / NAME
     if not current_path.exists():
+        extras = sorted(folder.glob("*" + s.EXT))
+        if extras:
+            names = ", ".join(path.name for path in extras[:3])
+            raise s.SyncError(
+                "Основной файл lifegraph.lgrsync отсутствует, но в каталоге "
+                f"найдены другие файлы синхронизации: {names}. "
+                "Автоматическая инициализация запрещена; сохраните их для проверки."
+            )
         versions, heads, salt, cipher = s.scan(folder, password)
         return versions, heads, salt, cipher, {}
 
     current, salt, cipher, stamp = read_current(current_path, password)
     handled_conflicts = validate_provider_conflict_copies(folder, current, salt, cipher)
 
-    # All other .lgrsync files are the retained, read-only predecessor chain.
-    # This includes both legacy snapshots and the former immutableVersion=2
-    # format. Their chain must be complete and must end at legacyHead.
-    legacy, legacy_heads, old_salt, _ = s.scan(
-        folder, password, legacy_only=True, exclude_names=handled_conflicts,
+    # The active folder has one canonical file. Only a byte-identical provider
+    # duplicate is tolerated; every other additional .lgrsync file is ambiguous.
+    extras = sorted(
+        path for path in folder.glob("*" + s.EXT)
+        if path != current_path and path.name not in handled_conflicts
     )
-    if legacy and old_salt != salt:
-        raise s.SyncError("Старые и актуальный снимки используют разные истории шифрования.")
+    if extras:
+        names = ", ".join(path.name for path in extras[:3])
+        raise s.SyncError(
+            "В каталоге кроме основного файла обнаружены дополнительные файлы "
+            f"синхронизации: {names}. Ничего не удалено; требуется проверка."
+        )
+    legacy = {}
+    legacy_heads = []
+    old_salt = salt
 
     expected_legacy_head = current["meta"].get("legacyHead")
     if expected_legacy_head:
@@ -599,7 +617,7 @@ def find_initial_base(cfg, meta, legacy, cipher, dest, schema, versions=None):
     if not hashes:
         return False
     candidates = []
-    for folder in (cfg.backups_dir, cfg.data_dir/"sync-recovery", cfg.data_dir/"sync-base"):
+    for folder in (cfg.backups_dir, cfg.data_dir/"sync-recovery", cfg.data_dir/"snapshot-sync-base", cfg.data_dir/"sync-base"):
         if folder.is_dir():
             candidates.extend(folder.glob("*.db"))
     for path in sorted(candidates, key=lambda p:p.stat().st_mtime, reverse=True):
@@ -776,7 +794,7 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         raise s.SyncError("Пароль должен содержать не менее 12 символов.")
     if not folder.is_dir():
         raise s.SyncError("Облачная папка недоступна.")
-    baseline=s.read_json(s.baseline_path(cfg))
+    baseline=s.read_json(s.snapshot_baseline_path(cfg))
     versions,heads,salt,cipher,legacy=scan_history(folder,password)
     current_path=folder/NAME
     current=current_path.exists()
@@ -827,7 +845,7 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
                 raise s.SyncError("Нет общей истории. Проверьте папку или создайте её на основном ПК.")
             new=publish(folder,local,logical,schema,None,salt,cipher,device,stamp,None)
             remember(cfg,new,local)
-            return "Создан актуальный файл lifegraph.lgrsync."
+            return "Создан первый неизменяемый снимок новой истории."
 
         s.load_payload(version,cipher,incoming_raw)
         sync_payload.shared_snapshot(incoming_raw, incoming)
@@ -850,32 +868,24 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
 
         remote_hash, remote_schema = s.fingerprint(incoming)
         if logical == remote_hash or sync_payload.database_equal(local, incoming):
-            if current and m.get("single") == 1 and m.get("hash") == remote_hash:
-                new = m
-            else:
-                # The legacy checkpoint may include local AI library rows that
-                # are deliberately absent from the shared projection.
-                new = publish(
-                    folder, incoming, remote_hash, remote_schema, m,
-                    salt, cipher, device, stamp, legacy_head,
-                )
-            remember(cfg,new,incoming)
-            return "Данные совпадают. Актуальный файл lifegraph.lgrsync проверен."
+            # A no-op exchange must not append another full database snapshot.
+            # The authenticated head is already the shared state.
+            remember(cfg, m, incoming)
+            return "Данные совпадают. Актуальный снимок проверен."
 
         if baseline and baseline.get("id")==m["id"]:
             new=publish(folder,local,logical,schema,m,salt,cipher,device,stamp,legacy_head)
             remember(cfg,new,local)
-            return "Актуальный файл lifegraph.lgrsync обновлён."
+            return "Новый неизменяемый снимок опубликован."
 
         clean=baseline and logical==baseline.get("hash")
         if logical is None or clean or (adopt and not baseline):
             if publish_only:
                 raise s.SyncError("В облаке более новая версия. Завершите работу и запустите LGR с синхронизацией. Локальная база не заменена.")
             receive(cfg,incoming,remote_hash,local,logical)
-            new=m if current and m.get("hash") == remote_hash else publish(
-                folder,incoming,remote_hash,remote_schema,m,salt,cipher,device,stamp,legacy_head
-            )
-            remember(cfg,new,incoming)
+            # Receiving the current head does not create another version.
+            # The next publication happens only after a real local change.
+            remember(cfg,m,incoming)
             return "Облачная версия получена."
 
         if publish_only:
@@ -913,7 +923,7 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         new=publish(folder,output,merged_hash,merged_schema,m,salt,cipher,device,stamp,legacy_head)
         receive(cfg,output,merged_hash,local,logical)
         remember(cfg,new,output)
-        result="Записи с обоих компьютеров объединены. Актуальный файл lifegraph.lgrsync обновлён."
+        result="Изменения объединены. Новый неизменяемый снимок опубликован."
         if decisions:
             result+=f" Разрешено расхождений связей и настроек: {len(decisions)}. Исходные варианты и отчёт сохранены в sync-recovery."
         return result

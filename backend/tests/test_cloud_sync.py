@@ -111,18 +111,26 @@ def test_sequential_exchange_and_device_settings(pair):
     exchange(b, folder)
     assert get(b) == ("home first", b"\x00\xff")
     assert '"off"' in (b.data_dir / "device.json").read_text()
+    snapshots = sync.snapshot_folder(folder)
+    canonical = snapshots / "lifegraph.lgrsync"
+    initial_publication = canonical.read_bytes()
     put(b, "work next")
     exchange(b, folder)
+    assert canonical.read_bytes() != initial_publication
+    assert len(list(snapshots.glob("*.lgrsync"))) == 1
     exchange(a, folder)
     assert get(a) == get(b) == ("work next", b"\x00\xff")
-    assert len(list(folder.glob("*.lgrsync"))) == 1
+    assert canonical.is_file()
+    first_publication = canonical.read_bytes()
+    assert len(list(snapshots.glob("*.lgrsync"))) == 1
     exchange(a, folder)
-    assert len(list(folder.glob("*.lgrsync"))) == 1
+    assert canonical.is_file()
+    assert canonical.read_bytes() == first_publication
+    assert len(list(snapshots.glob("*.lgrsync"))) == 1
     assert list((a.data_dir / "sync-recovery").glob("*.db"))
-    assert not list(folder.glob("*.db*"))
-    for file in folder.glob("*.lgrsync"):
-        data = file.read_bytes()
-        assert b"SQLite format 3" not in data and b"work next" not in data
+    assert not list(folder.rglob("*.db*"))
+    data = canonical.read_bytes()
+    assert b"SQLite format 3" not in data and b"work next" not in data
 
 
 def test_independent_databases_require_explicit_adoption(pair):
@@ -145,7 +153,7 @@ def test_independent_databases_require_explicit_adoption(pair):
         exchange(b, folder, adopt=True)
 
 
-def test_concurrent_edits_preserve_branches(pair):
+def test_unmergeable_edits_preserve_local_and_cloud_databases(pair):
     a,b,folder=pair
     put(a,"base")
     exchange(a,folder,initialize=True)
@@ -153,12 +161,13 @@ def test_concurrent_edits_preserve_branches(pair):
     put(a,"home change")
     put(b,"work change")
     exchange(a,folder)
-    before={p.name:p.read_bytes() for p in folder.glob("*.lgrsync")}
+    canonical = sync.snapshot_folder(folder) / "lifegraph.lgrsync"
+    before = canonical.read_bytes()
     with pytest.raises(sync.SyncError,match="вне записей"):
         exchange(b,folder)
     assert get(a)[0]=="home change" and get(b)[0]=="work change"
-    assert {p.name:p.read_bytes() for p in folder.glob("*.lgrsync")}==before
-    assert len(before)==1
+    assert canonical.read_bytes() == before
+    assert len(list(sync.snapshot_folder(folder).glob("*.lgrsync"))) == 1
 
 
 def _settings_merge_triplet(tmp_path):
@@ -266,7 +275,7 @@ def test_three_way_merge_rejects_conflicting_app_property(tmp_path):
 
 
 def test_same_day_records_merge_both_directions(pair):
-    from lifegraph import repo
+    from lifegraph import repo, single_sync
     a,b,folder=pair
     with db.session(a) as conn:
         repo.apply_sync(conn,{"nodes":{"upsert":[{"id":"work","type":"sphere","title":"Работа"}]}})
@@ -292,9 +301,57 @@ def test_same_day_records_merge_both_directions(pair):
         with db.reader(cfg) as conn:
             assert {r["id"] for r in repo.list_inbox(conn)}=={"a","b","c","d"}
             assert all(r["nodeIds"]==["work"] for r in repo.list_inbox(conn))
-    versions,heads,_,_=sync.scan(folder,PASSWORD)
-    assert len(versions)==1 and len(heads)==1
-    assert [p.name for p in folder.glob("*.lgrsync")]==["lifegraph.lgrsync"]
+    versions,heads,_,_,legacy=single_sync.scan_history(
+        sync.snapshot_folder(folder), PASSWORD
+    )
+    assert len(versions)==1 and len(heads)==1 and not legacy
+    assert len(list(sync.snapshot_folder(folder).glob("*.lgrsync")))==1
+
+
+def test_snapshot_sync_is_independent_of_cloned_incremental_device_id(pair):
+    from lifegraph import repo
+
+    a, b, folder = pair
+    with db.session(a) as conn:
+        repo.apply_sync(conn, {"nodes": {"upsert": [
+            {"id": "shared-work", "type": "sphere", "title": "Работа"}
+        ]}})
+    exchange(a, folder, initialize=True)
+    exchange(b, folder)
+
+    # Reproduce two copied databases that retained the same old journal actor.
+    with db.reader(a) as conn:
+        actor = conn.execute(
+            "SELECT value FROM sync_local_meta WHERE key='device_id'"
+        ).fetchone()[0]
+    with db.session(b) as conn:
+        conn.execute(
+            "UPDATE sync_local_meta SET value=? WHERE key='device_id'",
+            (actor,),
+        )
+    with db.reader(b) as conn:
+        assert conn.execute(
+            "SELECT value FROM sync_local_meta WHERE key='device_id'"
+        ).fetchone()[0] == actor
+
+    def add_note(cfg, ident, value):
+        with db.session(cfg) as conn:
+            repo.apply_sync(conn, {"inbox": {"upsert": [{
+                "id": ident, "text": value, "date": "2026-12-11",
+                "type": "thought", "t": 1700000000000,
+                "updated": 1700000000000, "nodeIds": ["shared-work"],
+            }]}})
+
+    add_note(a, "duplicate-actor-a", "Запись с первого ПК")
+    add_note(b, "duplicate-actor-b", "Запись со второго ПК")
+    exchange(a, folder)
+    exchange(b, folder)
+    exchange(a, folder)
+
+    for cfg in (a, b):
+        with db.reader(cfg) as conn:
+            texts = {item["text"] for item in repo.list_inbox(conn)}
+        assert texts == {"Запись с первого ПК", "Запись со второго ПК"}
 
 
 def test_conflicting_record_edit_is_not_overwritten(pair):
@@ -325,139 +382,133 @@ def test_wrong_password_and_corruption_do_not_replace_local(pair):
     with pytest.raises(sync.SyncError, match="Неверный пароль"):
         sync.synchronize(b, folder, "different-password", "work")
     assert get(b)[0] == "base"
-    versions, heads, *_ = sync.scan(folder, PASSWORD)
-    path = versions[heads[0]]["path"]
+    path = sync.snapshot_folder(folder) / "lifegraph.lgrsync"
     path.write_bytes(path.read_bytes()[:-32])
     with pytest.raises(sync.SyncError, match="повреждён"):
         exchange(b, folder)
     assert get(b)[0] == "base"
 
 
-def test_legacy_history_conversion_preserves_files(pair):
-    from lifegraph import single_sync
-
-    a,b,folder=pair
-    put(a,"legacy")
-    old,old_path=create_legacy_append_only_snapshot(a,folder)
-    exchange(a,folder)
-    assert old_path.exists()
-    assert (folder/"lifegraph.lgrsync").exists()
-    exchange(b,folder)
-    put(b,"updated")
-    exchange(b,folder)
-    exchange(a,folder)
-    assert get(a)[0]=="updated"
-    versions,heads,_,_,legacy=single_sync.scan_history(folder,PASSWORD)
-    assert len(versions)==1 and len(heads)==1
-    assert old["id"] in legacy
-    assert old_path.exists()
-    assert len(list(folder.glob("*.lgrsync")))==2
-
-def test_immutable_v2_history_migrates_and_older_device_catches_up(pair,tmp_path):
-    import datetime as dt
-    import hashlib
-    import uuid
-    from lifegraph import single_sync
-
-    a,b,folder=pair
-    db.migrate(b)
-    _,_,salt,cipher=sync.scan(folder,PASSWORD)
-
-    def snapshot(cfg, parent, *, fixed_root=False):
-        source=tmp_path/(uuid.uuid4().hex+".db")
-        sync.snapshot(cfg.db_path,source)
-        logical,schema=sync.fingerprint(source)
-        payload=source.read_bytes()
-        meta={
-            "id":uuid.uuid4().hex,
-            "parent":parent,
-            "immutableVersion":2,
-            "hash":logical,
-            "schema":schema,
-            "payload":hashlib.sha256(payload).hexdigest(),
-            "created":dt.datetime.now(dt.timezone.utc).isoformat(),
-            "device":cfg.data_dir.name,
-        }
-        path=folder/(meta["id"]+sync.EXT)
-        sync.atomic_bytes(path,sync._encode(cipher,salt,meta,payload))
-        if fixed_root:
-            fixed=folder/"lifegraph.lgrsync"
-            path.rename(fixed)
-            path=fixed
-        sync.mark(cfg,meta)
-        return meta,path
-
-    put(a,"first")
-    root,root_path=snapshot(a,None,fixed_root=True)
-    sync.snapshot(a.db_path,b.db_path)
-    sync.mark(b,root)
-
-    put(a,"second")
-    middle,_=snapshot(a,root["id"])
-    put(a,"latest")
-    head,_=snapshot(a,middle["id"])
-
-    # Convert the old fixed-name root to its authenticated ID filename.
-    retained=folder/(root["id"]+sync.EXT)
-    root_path.rename(retained)
-    retained_bytes=retained.read_bytes()
-
-    # Main device is already at the verified old head; it creates the new
-    # permanent file without deleting or rewriting any old snapshot.
-    assert "Данные совпадают" in exchange(a,folder)
-    current,_,_,_=single_sync.read_current(folder/"lifegraph.lgrsync",PASSWORD)
-    assert current["meta"]["legacyHead"]==head["id"]
-    assert retained.exists() and retained.read_bytes()==retained_bytes
-    assert len(list(folder.glob("*.lgrsync")))==4
-
-    # A second device whose baseline is two generations behind still proves
-    # ancestry through the retained immutable v2 chain and receives latest data.
-    result = exchange(b,folder)
-    assert (
-        "Облачная версия получена" in result
-        or "Записи с обоих компьютеров объединены" in result
-    )
-    assert get(a)[0]==get(b)[0]=="latest"
-    assert sync.status(a)["linked"] and sync.status(b)["linked"]
-
-    # Once both devices have adopted the permanent file, the old chain can
-    # be removed; the permanent file remains independently verifiable.
-    for path in folder.glob("*.lgrsync"):
-        if path.name!="lifegraph.lgrsync":
-            path.unlink()
-    assert "Данные совпадают" in exchange(a,folder)
-    assert "Данные совпадают" in exchange(b,folder)
-    versions,heads,_,_,legacy=single_sync.scan_history(folder,PASSWORD)
-    assert len(versions)==1 and len(heads)==1 and not legacy
-    assert list(folder.glob("*.lgrsync"))==[folder/"lifegraph.lgrsync"]
-
-def test_legacy_fixed_name_root_is_preserved_before_single_file_conversion(pair):
-    from lifegraph import single_sync
-
+def test_legacy_root_files_are_isolated_and_never_modified(pair):
     a, _, folder = pair
-    put(a, "legacy fixed-name root")
-    legacy, legacy_path = create_legacy_append_only_snapshot(a, folder)
+    legacy_checkpoint = folder / "lifegraph.lgrsync"
+    legacy_segment = folder / "lifegraph.lgrsync.seg-old-device-0001"
+    checkpoint_bytes = b"legacy incremental checkpoint - preserve"
+    segment_bytes = b"legacy segment - preserve"
+    legacy_checkpoint.write_bytes(checkpoint_bytes)
+    legacy_segment.write_bytes(segment_bytes)
+    legacy_state = sync.baseline_path(a)
+    legacy_state_bytes = b'{"id":"old-incremental-version","hash":"preserve-me"}'
+    legacy_state.write_bytes(legacy_state_bytes)
 
-    fixed_path = folder / "lifegraph.lgrsync"
-    legacy_path.rename(fixed_path)
-    old_bytes = fixed_path.read_bytes()
+    put(a, "new snapshot protocol")
+    exchange(a, folder, initialize=True)
 
-    # The old fixed-name snapshot is not the new single-file format. Refuse to
-    # overwrite it until it has been retained under its authenticated snapshot ID.
-    with pytest.raises(sync.SyncError, match="Неизвестный формат актуального снимка"):
-        exchange(a, folder)
-    assert fixed_path.read_bytes() == old_bytes
-
-    retained_path = folder / (legacy["id"] + sync.EXT)
-    fixed_path.rename(retained_path)
-    assert "Данные совпадают" in exchange(a, folder)
-
-    assert retained_path.exists()
-    assert retained_path.read_bytes() == old_bytes
-    current, _, _, _ = single_sync.read_current(folder / "lifegraph.lgrsync", PASSWORD)
+    assert legacy_checkpoint.read_bytes() == checkpoint_bytes
+    assert legacy_segment.read_bytes() == segment_bytes
+    assert legacy_state.read_bytes() == legacy_state_bytes
+    assert sync.snapshot_baseline_path(a).is_file()
+    snapshots = sync.snapshot_folder(folder)
+    canonical = snapshots / "lifegraph.lgrsync"
+    current, _, _, _ = __import__("lifegraph.single_sync",fromlist=["read_current"]).read_current(
+        canonical, PASSWORD
+    )
     assert current["meta"]["single"] == 1
-    assert current["meta"]["legacyHead"] == legacy["id"]
-    assert [legacy["id"], legacy["hash"]] in current["meta"]["ancestors"]
+    assert len(list(snapshots.glob("*.lgrsync"))) == 1
+
+
+def test_orphan_or_extra_sync_file_is_not_treated_as_cloud_history(pair):
+    a, _, folder = pair
+    put(a, "authoritative local data")
+    snapshots = sync.snapshot_folder(folder)
+    snapshots.mkdir(parents=True, exist_ok=True)
+    orphan = snapshots / "old-random-version.lgrsync"
+    orphan.write_bytes(b"not a canonical LGR snapshot")
+
+    with pytest.raises(sync.SyncError, match="Основной файл lifegraph.lgrsync отсутствует"):
+        exchange(a, folder, initialize=True)
+    assert get(a)[0] == "authoritative local data"
+    canonical = snapshots / "lifegraph.lgrsync"
+    assert not canonical.exists()
+
+    orphan.unlink()
+    exchange(a, folder, initialize=True)
+    canonical_bytes = canonical.read_bytes()
+    extra = snapshots / "unexpected-extra.lgrsync"
+    extra.write_bytes(b"not a Dropbox conflict copy")
+
+    with pytest.raises(sync.SyncError, match="дополнительные файлы синхронизации"):
+        exchange(a, folder)
+    assert canonical.read_bytes() == canonical_bytes
+    assert extra.is_file()
+    assert get(a)[0] == "authoritative local data"
+
+
+def test_dropbox_conflict_copy_is_detected_without_creating_version_chain(pair, tmp_path):
+    from lifegraph import single_sync, sync_payload
+
+    a, b, folder = pair
+    put(a, "base")
+    exchange(a, folder, initialize=True)
+    exchange(b, folder)
+
+    snapshots = sync.snapshot_folder(folder)
+    canonical = snapshots / "lifegraph.lgrsync"
+    root_bytes = canonical.read_bytes()
+    root, salt, cipher, _ = single_sync.read_current(canonical, PASSWORD)
+
+    # Device A publishes its update by replacing the one canonical file.
+    put(a, "home branch")
+    exchange(a, folder)
+    current_bytes = canonical.read_bytes()
+    assert current_bytes != root_bytes
+    assert len(list(snapshots.glob("*.lgrsync"))) == 1
+
+    # Simulate Dropbox creating one provider conflict copy from device B,
+    # which had edited against the earlier common snapshot.
+    put(b, "work branch")
+    second_device_folder = tmp_path / "second-device-cloud"
+    second_device_folder.mkdir()
+    second_canonical = second_device_folder / "lifegraph.lgrsync"
+    second_canonical.write_bytes(root_bytes)
+    work_payload = tmp_path / "work-shared.db"
+    sync_payload.shared_snapshot(b.db_path, work_payload)
+    logical, schema = sync.fingerprint(work_payload)
+    single_sync.publish(
+        second_device_folder, work_payload, logical, schema, root["meta"],
+        salt, cipher, "work", expected=single_sync.digest(second_canonical),
+    )
+    conflict_copy = snapshots / "lifegraph (conflict copy).lgrsync"
+    conflict_copy.write_bytes(second_canonical.read_bytes())
+
+    with pytest.raises(sync.SyncError, match="Конфликтующая копия Dropbox"):
+        exchange(b, folder)
+
+    assert canonical.read_bytes() == current_bytes
+    assert conflict_copy.is_file()
+    assert len(list(snapshots.glob("*.lgrsync"))) == 2  # canonical + provider conflict only
+    assert get(a)[0] == "home branch"
+    assert get(b)[0] == "work branch"
+
+
+def test_interrupted_or_partial_snapshot_transfer_is_rejected(pair):
+    a, b, folder = pair
+    put(a, "base")
+    exchange(a, folder, initialize=True)
+    exchange(b, folder)
+    put(a, "next")
+    exchange(a, folder)
+
+    canonical = sync.snapshot_folder(folder) / "lifegraph.lgrsync"
+    complete_bytes = canonical.read_bytes()
+    canonical.write_bytes(complete_bytes[:-32])
+
+    with pytest.raises(sync.SyncError, match="повреждён"):
+        exchange(b, folder)
+    assert get(b)[0] == "base"
+    assert canonical.read_bytes() != complete_bytes
+
+
 
 def test_local_lock_prevents_exchange_while_running(pair):
     a, _, _ = pair
@@ -496,23 +547,29 @@ def test_restore_failure_rolls_back_previous_database(pair, monkeypatch):
 
 
 def test_recover_after_publish_before_baseline_update(pair, monkeypatch):
+    from lifegraph import single_sync
     a, b, folder = pair
     put(a, "base")
     exchange(a, folder, initialize=True)
     exchange(b, folder)
     put(a, "next")
-    real_mark = sync.mark
+    real_atomic_json = sync.atomic_json
 
-    def fail_mark(*args, **kwargs):
-        raise OSError("simulated interrupted baseline update")
+    def fail_snapshot_baseline(path, data):
+        if Path(path) == sync.snapshot_baseline_path(a):
+            raise OSError("simulated interrupted snapshot baseline update")
+        return real_atomic_json(path, data)
 
-    monkeypatch.setattr(sync, "mark", fail_mark)
+    monkeypatch.setattr(sync, "atomic_json", fail_snapshot_baseline)
     with pytest.raises(OSError):
         exchange(a, folder)
-    monkeypatch.setattr(sync, "mark", real_mark)
+    monkeypatch.setattr(sync, "atomic_json", real_atomic_json)
     exchange(a, folder)
-    versions, heads, _, _ = sync.scan(folder, PASSWORD)
-    assert len(versions) == 1 and len(heads) == 1
+    versions, heads, _, _, legacy = single_sync.scan_history(
+        sync.snapshot_folder(folder), PASSWORD
+    )
+    assert len(versions) == 1 and len(heads) == 1 and not legacy
+    assert len(list(sync.snapshot_folder(folder).glob("*.lgrsync"))) == 1
     exchange(b, folder)
     assert get(b)[0] == "next"
 
