@@ -400,12 +400,11 @@ def status(cfg: Config) -> dict:
 
 
 def synchronize(cfg: Config, folder: Path, password: str, device: str, *, initialize=False, adopt=False, publish_only=False) -> str:
-    """Exchange immutable full snapshots. Caller must hold the local lock.
+    """Exchange one encrypted snapshot by atomic replacement.
 
-    A dedicated subfolder isolates the new protocol from all files created by
-    the retired incremental journal. Every publication has a unique filename;
-    concurrent writers therefore create a detectable fork instead of
-    replacing one another's data.
+    A dedicated subfolder isolates the active protocol from the retired
+    incremental journal. Every publication replaces the same canonical file;
+    only a short-lived temporary sibling is used while writing.
     """
     try:
         if not folder.is_dir():
