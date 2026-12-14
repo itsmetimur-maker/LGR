@@ -88,16 +88,33 @@
     createRoot(item) {
       if (!item || ownBranches(item.id).some(x => !x.parentBranchId)) return;
       const stamp = now(), branchId = id('tbr'), eventId = id('tev');
+      const marker = 'Рефлексия · Inbox ' + item.id;
+      const historical = (D.s.discoveries || [])
+        .filter(x => x.source === marker)
+        .sort((a, b) => (a.t || 0) - (b.t || 0));
       Store.change('Начато развитие мысли', s => {
         s.thoughtBranches.push({
           id: branchId, thoughtId: item.id, parentBranchId: null, forkEventId: null,
           title: 'Основная линия', status: 'active', created: stamp, updated: stamp
         });
+        const originTime = item.t || stamp;
         s.thoughtEvents.push({
           id: eventId, thoughtId: item.id, branchId, parentEventId: null,
           kind: 'origin', title: 'Исходная мысль', text: item.text,
           author: 'user', sourceBranchId: null, sourceEventId: null,
-          created: stamp, updated: stamp
+          created: originTime, updated: originTime
+        });
+        let previous = eventId, eventTime = originTime;
+        historical.forEach(saved => {
+          eventTime = Math.max(eventTime + 1, saved.t || 0);
+          const savedText = saved.text + (saved.application ? '\n\nПрименение: ' + saved.application : '');
+          s.thoughtEvents.push({
+            id: id('tev'), thoughtId: item.id, branchId, parentEventId: previous,
+            kind: 'conclusion', title: clip(saved.text, 64), text: savedText,
+            author: 'user', sourceBranchId: null, sourceEventId: null,
+            created: eventTime, updated: Math.max(eventTime, saved.updated || eventTime)
+          });
+          previous = s.thoughtEvents[s.thoughtEvents.length - 1].id;
         });
       }, {kind: 'thoughtDevelopment'});
       this.branchId = branchId;
@@ -250,7 +267,7 @@
       });
 
       const branchLabels = layouts.map(({branch, y, lane}) =>
-        '<g class="td-lane-label"><rect x="8" y="' + (y - 5) +
+        '<g class="td-lane-label" data-td-branch="' + escape(branch.id) + '" role="button" tabindex="0"><rect x="8" y="' + (y - 5) +
         '" width="178" height="82" rx="10"/><circle cx="23" cy="' + (y + 13) +
         '" r="4" class="td-status-dot td-status-' + escape(branch.status) +
         '"/><text x="35" y="' + (y + 17) + '">' + escape(clip(branch.title, 20)) +
@@ -451,9 +468,13 @@
         const conclusion = String(state.conclusion || '').trim();
         const application = String(state.application || '').trim();
         if (!conclusion) return originalClick?.();
+        let branch = TD.branch(item.id, TD.branchId) || ownBranches(item.id).find(x => !x.parentBranchId);
+        if (!branch) {
+          TD.createRoot(item);
+          branch = TD.branch(item.id, TD.branchId);
+        }
         const result = originalClick?.();
-        const branch = TD.branch(item.id, TD.branchId) || ownBranches(item.id).find(x => !x.parentBranchId);
-        if (branch && !ownEvents(item.id).some(x => x.branchId === branch.id && x.text === conclusion)) {
+        if (branch) {
           TD.appendEvent(item, branch, 'conclusion',
             clip(conclusion, 64), conclusion + (application ? '\n\nПрименение: ' + application : ''));
         }
