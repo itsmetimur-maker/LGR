@@ -426,7 +426,7 @@
         this.eventId = null;
         App.renderView();
       });
-      $('[data-td-mode]').forEach(el => el.addEventListener('click', () => {
+      $$('[data-td-mode]').forEach(el => el.addEventListener('click', () => {
         this.mode = el.dataset.tdMode; App.renderView();
       }));
       $$('[data-td-event]').forEach(el => {
@@ -441,7 +441,7 @@
         el.addEventListener('click', select);
         el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } });
       });
-      $('[data-td-branch]').forEach(el => {
+      $$('[data-td-branch]').forEach(el => {
         const select = () => {
           this.branchId = el.dataset.tdBranch;
           const branch = this.branch(item.id, this.branchId);
@@ -468,7 +468,7 @@
         const saved = this.appendEvent(item, branch, 'ai_suggestion', clip(reply, 64), reply, {author: 'ai'});
         if (saved) App.renderView();
       });
-      $('[data-td-status]').forEach(el => el.addEventListener('click', () => {
+      $$('[data-td-status]').forEach(el => el.addEventListener('click', () => {
         const status = el.dataset.tdStatus;
         if (status === 'deleted' && !confirm('Пометить ветку как удалённую? История и дочерние ветки сохранятся.')) return;
         this.setBranchStatus(branch, status);
