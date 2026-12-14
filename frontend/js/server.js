@@ -28,6 +28,8 @@ const Server = {
       journal: new Map(Object.entries(s.journal || {}).map(([k, v]) => [k, J(v)])),
       discoveries: new Map((s.discoveries || []).map(x => [x.id, J(x)])),
       inbox: new Map((s.inbox || []).map(x => [x.id, J(x)])),
+      thoughtBranches: new Map((s.thoughtBranches || []).map(x => [x.id, J(x)])),
+      thoughtEvents: new Map((s.thoughtEvents || []).map(x => [x.id, J(x)])),
       reviews: new Map(Object.entries(s.reviews || {}).map(([k, v]) => [k, J(v)])),
       settings: J(s.settings || {}), logKeys: new Set((s.log || []).map(l => l.t + '|' + l.label)),
     };
@@ -49,6 +51,10 @@ const Server = {
     if (dd.up.length || dd.del.length) { const byId = new Map((s.discoveries || []).map(x => [x.id, x])); ops.discoveries = {upsert: dd.up.map(id => byId.get(id)), delete: dd.del}; }
     const ib = mapDiff(prev.inbox, cur.inbox);
     if(ib.up.length || ib.del.length){const byId=new Map((s.inbox || []).map(x=>[x.id,x]));ops.inbox={upsert:ib.up.map(id=>byId.get(id)),delete:ib.del};}
+    const tb = mapDiff(prev.thoughtBranches, cur.thoughtBranches);
+    if(tb.up.length || tb.del.length){const byId=new Map((s.thoughtBranches || []).map(x=>[x.id,x]));ops.thoughtBranches={upsert:tb.up.map(id=>byId.get(id)),delete:tb.del};}
+    const te = mapDiff(prev.thoughtEvents, cur.thoughtEvents);
+    if(te.up.length || te.del.length){const byId=new Map((s.thoughtEvents || []).map(x=>[x.id,x]));ops.thoughtEvents={upsert:te.up.map(id=>byId.get(id)),delete:te.del};}
     const rd = mapDiff(prev.reviews, cur.reviews);
     if (rd.up.length || rd.del.length) ops.reviews = {upsert: Object.fromEntries(rd.up.map(k => [k, s.reviews[k]])), delete: rd.del};
     if (prev.settings !== cur.settings) { ops.settings = s.settings; n++; }
