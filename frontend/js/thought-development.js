@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const FORK_KINDS = new Set(['hypothesis', 'conclusion', 'result']);
+  const FORK_KINDS = new Set(['hypothesis', 'conclusion', 'result', 'merge']);
   const EVENT_TYPES = [
     ['reflection', 'Размышление'],
     ['question', 'Вопрос'],
@@ -391,13 +391,17 @@
         el.addEventListener('click', select);
         el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } });
       });
-      $$('[data-td-branch]').forEach(el => el.addEventListener('click', () => {
-        this.branchId = el.dataset.tdBranch;
-        const branch = this.branch(item.id, this.branchId);
-        const chain = this.branchEvents(item.id, branch);
-        this.eventId = chain.at(-1)?.id || branch?.forkEventId || null;
-        App.renderView();
-      }));
+      $('[data-td-branch]').forEach(el => {
+        const select = () => {
+          this.branchId = el.dataset.tdBranch;
+          const branch = this.branch(item.id, this.branchId);
+          const chain = this.branchEvents(item.id, branch);
+          this.eventId = chain.at(-1)?.id || branch?.forkEventId || null;
+          App.renderView();
+        };
+        el.addEventListener('click', select);
+        el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); } });
+      });
       $('#td-zoom-in')?.addEventListener('click', () => { this.zoom = Math.min(1.7, this.zoom + 0.15); App.renderView(); });
       $('#td-zoom-out')?.addEventListener('click', () => { this.zoom = Math.max(0.65, this.zoom - 0.15); App.renderView(); });
       $('#td-fit')?.addEventListener('click', () => {
@@ -472,6 +476,10 @@
         if (!branch) {
           TD.createRoot(item);
           branch = TD.branch(item.id, TD.branchId);
+        }
+        if (!branch || branch.status !== 'active') {
+          toast('Чтобы сохранить вывод в историю, сначала возобновите выбранную ветку.', 'bad');
+          return;
         }
         const result = originalClick?.();
         if (branch) {
