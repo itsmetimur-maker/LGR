@@ -60,32 +60,16 @@ with tempfile.TemporaryDirectory() as work:
             page.goto(URL)
             expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
 
-            # Reflection feed uses the selected record category for its pictogram.
-            reflection_visual = page.evaluate("""() => {
-                const heading = Views.reflection.render().includes('Поток мыслей');
-                const host = document.createElement('div');
-                host.innerHTML = Views.reflection.list([{
-                    id: 'reflection-icon-test',
-                    type: 'question',
-                    text: 'Тестовая запись-вопрос',
-                    t: Date.now(),
-                    nodeIds: []
-                }]);
-                document.body.appendChild(host);
-                const icon = host.querySelector('.lg-thought-type-icon .lg-glyph');
-                const result = {
-                    heading,
-                    iconType: icon?.getAttribute('data-icon') || null,
-                    iconWidth: icon ? getComputedStyle(icon).width : null,
-                    iconHeight: icon ? getComputedStyle(icon).height : null
-                };
-                host.remove();
-                return result;
-            }""")
-            assert reflection_visual["heading"], reflection_visual
-            assert reflection_visual["iconType"] == "help", reflection_visual
-            assert reflection_visual["iconWidth"] == "18px", reflection_visual
-            assert reflection_visual["iconHeight"] == "18px", reflection_visual
+            # The overview Inbox card is the thought stream; record pictograms follow the category.
+            page.locator("#journalBox").fill("Тестовая запись-вопрос для потока мыслей")
+            page.locator("#recordType").select_option("question")
+            page.locator("#recordAdd").click()
+            inbox_card = page.locator(".ov-inbox-card")
+            expect(inbox_card.locator("h3")).to_contain_text("Поток мыслей")
+            thought_icon = inbox_card.locator(".ov-record-card .ov-record-icon").first
+            expect(thought_icon).to_have_attribute("data-icon", "help")
+            assert thought_icon.evaluate("(el) => getComputedStyle(el).width") == "18px"
+            assert thought_icon.evaluate("(el) => getComputedStyle(el).height") == "18px"
 
             # Dragging a text selection out of a dialog must not dismiss it.
             page.evaluate("UI.createDialog({type:'goal'})")
