@@ -185,14 +185,22 @@ def test_events_cannot_be_added_to_paused_or_archived_branches(client):
     root = branch("root", "thought-1")
     origin = event("origin", "thought-1", "root", "origin",
                    "Исходная мысль", "Начальный текст")
+    conclusion = event("conclusion", "thought-1", "root", "conclusion",
+                       "Промежуточный вывод", "Вывод перед паузой",
+                       parent="origin", created=1500)
     assert client.post("/api/sync", json={
         "thoughtBranches": {"upsert": [root]},
-        "thoughtEvents": {"upsert": [origin]},
+        "thoughtEvents": {"upsert": [origin, conclusion]},
     }).status_code == 200
     paused = {**root, "status": "paused", "updated": 2000}
     assert client.post("/api/sync", json={"thoughtBranches": {"upsert": [paused]}}).status_code == 200
+    blocked_branch = branch("blocked-branch", "thought-1", parent="root",
+                            fork="conclusion", created=2500, title="Запрещённая ветка")
+    response = client.post("/api/sync", json={"thoughtBranches": {"upsert": [blocked_branch]}})
+    assert response.status_code == 400
+    assert "активной родительской ветки" in response.json()["error"]
     next_event = event("blocked", "thought-1", "root", "reflection",
-                       "Продолжение", "Не должно сохраниться", parent="origin", created=3000)
+                       "Продолжение", "Не должно сохраниться", parent="conclusion", created=3000)
     response = client.post("/api/sync", json={"thoughtEvents": {"upsert": [next_event]}})
     assert response.status_code == 400
     assert all(x["id"] != "blocked" for x in saved(client)[1])
