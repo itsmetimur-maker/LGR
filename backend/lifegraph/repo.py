@@ -720,7 +720,16 @@ def validate_thought_development(conn: sqlite3.Connection) -> None:
 def restore_thought_development(conn: sqlite3.Connection, state: dict) -> None:
     branches = state.get("thoughtBranches") or []
     events = state.get("thoughtEvents") or []
-    pending = {b.get("id"): b for b in branches if isinstance(b, dict)}
+    if not isinstance(branches, list) or not isinstance(events, list):
+        raise ValidationError("История развития мысли должна содержать списки веток и этапов")
+    pending = {}
+    for branch in branches:
+        if not isinstance(branch, dict):
+            raise ValidationError("Некорректная запись ветки в резервной копии")
+        ident = _thought_id(branch.get("id"), "ветки в резервной копии")
+        if ident in pending:
+            raise ValidationError("В резервной копии повторяется идентификатор ветки")
+        pending[ident] = branch
     while pending:
         progressed = False
         for ident, branch in list(pending.items()):
@@ -734,7 +743,14 @@ def restore_thought_development(conn: sqlite3.Connection, state: dict) -> None:
         if not progressed:
             raise ValidationError("Не удалось восстановить иерархию веток: отсутствует родитель или есть цикл")
 
-    by_id = {e.get("id"): e for e in events if isinstance(e, dict)}
+    by_id = {}
+    for event in events:
+        if not isinstance(event, dict):
+            raise ValidationError("Некорректная запись этапа в резервной копии")
+        ident = _thought_id(event.get("id"), "этапа в резервной копии")
+        if ident in by_id:
+            raise ValidationError("В резервной копии повторяется идентификатор этапа")
+        by_id[ident] = event
     depths, visiting = {}, set()
 
     def depth(ident):
