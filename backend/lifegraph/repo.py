@@ -559,8 +559,7 @@ def upsert_thought_branch(conn: sqlite3.Connection, item: dict, *, defer_refs: b
 
 
 def upsert_thought_event(
-    conn: sqlite3.Connection, item: dict, *, defer_merge_refs: bool = False,
-    allow_inactive: bool = False,
+    conn: sqlite3.Connection, item: dict, *, allow_inactive: bool = False
 ) -> None:
     if not isinstance(item, dict):
         raise ValidationError("Этап развития мысли должен быть объектом")
@@ -629,14 +628,11 @@ def upsert_thought_event(
         source_event = conn.execute(
             "SELECT thought_id, branch_id FROM thought_events WHERE id=?", (source_event_id,)
         ).fetchone()
-        if not defer_merge_refs:
-            if (source_branch is None or source_branch["thought_id"] != thought_id
-                    or source_event is None or source_event["thought_id"] != thought_id
-                    or source_event["branch_id"] != source_branch_id
-                    or source_branch_id == branch_id):
-                raise ValidationError("Слияние должно ссылаться на этап другой ветки этой же мысли")
-        elif source_branch is None or source_branch["thought_id"] != thought_id:
-            raise ValidationError("Ветка-источник слияния не найдена")
+        if (source_branch is None or source_branch["thought_id"] != thought_id
+                or source_event is None or source_event["thought_id"] != thought_id
+                or source_event["branch_id"] != source_branch_id
+                or source_branch_id == branch_id):
+            raise ValidationError("Слияние должно ссылаться на этап другой ветки этой же мысли")
     conn.execute(
         "INSERT INTO thought_events "
         "(id, thought_id, branch_id, parent_event_id, kind, title, text, author, "
