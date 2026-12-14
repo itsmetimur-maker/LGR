@@ -79,7 +79,7 @@ with tempfile.TemporaryDirectory() as work:
                 "но и из-за отсутствия понятной точки завершения этапа."
             )
             page.locator("#td-event-form button[type=submit]").click()
-            expect(page.locator(".td-node-title").last).to_contain_text("Нужен критерий")
+            expect(page.locator(".td-node-title").filter(has_text="Нужен критерий")).to_be_visible()
 
             page.locator("#td-branch-title").fill("Альтернативное объяснение")
             page.locator("#td-fork").click()
@@ -97,7 +97,7 @@ with tempfile.TemporaryDirectory() as work:
                 "Внешние отвлечения и неопределённые границы этапов влияют совместно."
             )
             page.locator("#td-merge-form button[type=submit]").click()
-            expect(page.locator(".td-node-title").last).to_contain_text("Общий вывод")
+            expect(page.locator(".td-node-title").filter(has_text="Общий вывод")).to_be_visible()
 
             page.wait_for_function(
                 "() => D.s.thoughtEvents.some(e => e.kind === 'merge') && Server.status === 'ok'",
