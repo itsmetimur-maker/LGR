@@ -488,9 +488,6 @@ html[data-theme=dark] #app.overview-active #main{background:#121920}
 .lg-reflection-workspace{grid-template-columns:minmax(0,1.35fr) minmax(0,1.65fr)}
 .lg-thought-row{display:flex;align-items:stretch;gap:6px;margin:4px 0;min-width:0}
 .lg-thought-row .lg-list-item{flex:1;min-width:0;width:auto;margin:0}
-.lg-thought-content{display:flex;align-items:flex-start;gap:8px;min-width:0}
-.lg-thought-type-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;margin-top:1px;color:var(--muted)}
-.lg-thought-type-icon .lg-glyph{width:18px;height:18px;color:inherit}
 .lg-thought-preview{display:block;flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .lg-thought-wand{flex:none;position:relative;width:38px;min-height:38px;padding:4px;display:inline-flex;align-items:center;justify-content:center;align-self:center;border:1px solid var(--border);border-radius:8px;color:var(--text);background:var(--surface2)}
 .lg-thought-wand .lg-glyph{width:20px;height:20px}
@@ -1369,6 +1366,9 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
   outline-offset:2px;
 }
 .ov-record-open .ov-intention-meta{width:100%}
+.ov-record-content{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.ov-record-icon{display:inline-block;width:18px;height:18px;flex:none;margin-top:1px;color:var(--muted)}
+.ov-record-content .ov-record-text{flex:1;min-width:0}
 .ov-record-text{
   display:block;
   color:var(--text);
