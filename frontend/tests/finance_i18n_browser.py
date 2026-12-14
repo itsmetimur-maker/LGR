@@ -183,6 +183,8 @@ with tempfile.TemporaryDirectory() as work:
             # Income has its own localized catalog; the most-used category appears first.
             page.locator('[data-fin="new-op"][data-kind="income"]').click()
             expect(page.locator("#finAmount")).to_be_visible()
+            expect(page.locator("#finAmount")).to_have_attribute("autocomplete", "off")
+            expect(page.locator("#finNote")).to_have_attribute("autocomplete", "off")
             income_picker=page.locator('#modal .fin-category-picker[data-fin-category-field="operationCategory"]')
             expect(income_picker).to_be_visible()
             income_picker.locator("[data-fin-category-toggle]").click()

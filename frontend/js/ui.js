@@ -872,9 +872,32 @@ const Ch = {
   importMd: t => { t.files[0] && IO.importMd(t.files[0]); t.value = ''; },
 };
 
+// Disable browser-stored form history for ordinary text-entry fields.
+// Keep explicit datalist controls intact; they are application-provided choices.
+const disableBrowserInputHistory = root => {
+  const selector = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="password"]), textarea';
+  const fields = [];
+  if (root instanceof Element && root.matches(selector)) fields.push(root);
+  if (root.querySelectorAll) fields.push(...root.querySelectorAll(selector));
+  fields.forEach(field => {
+    if (!field.hasAttribute('list')) field.setAttribute('autocomplete', 'off');
+  });
+};
+disableBrowserInputHistory(document.body);
+const inputHistoryObserver = new MutationObserver(records => {
+  records.forEach(record => record.addedNodes.forEach(node => {
+    if (node.nodeType === Node.ELEMENT_NODE) disableBrowserInputHistory(node);
+  }));
+});
+inputHistoryObserver.observe(document.body, {childList:true, subtree:true});
+
+document.addEventListener('pointerdown', e => {
+  // Dismiss only when the press starts on the backdrop itself. A text-selection
+  // drag that begins inside .dlg and ends outside it must not close the dialog.
+  if (e.target.id === 'modal' && e.button === 0) UI.close();
+});
 document.addEventListener('click', e => {
   if (e.target.closest('[data-close]')) return UI.close();
-  if (e.target.id === 'modal') return UI.close();
   const t = e.target.closest('[data-act]'); if (!t) return;
   if (t.tagName === 'A') e.preventDefault();
   const f = Act[t.dataset.act]; if (f) f(t.dataset, t, e);

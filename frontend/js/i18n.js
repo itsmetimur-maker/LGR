@@ -41,7 +41,7 @@ const I18n = (() => {
     'overview.quickEntry':'Quick entry',
     'overview.quickAction':'Quick action',
     'overview.goals':'Long-term goals',
-    'overview.inbox':'Incoming thoughts',
+    'overview.inbox':'Thought stream',
     'overview.inboxDescription':'Long-term direction and thoughts worth revisiting.',
     'finance.kind.expense':'Expense',
     'finance.kind.income':'Income',

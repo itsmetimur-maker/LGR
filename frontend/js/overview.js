@@ -209,7 +209,7 @@
     return '<article class="ov-intention-card ov-record-card">'+
       '<button type="button" class="ov-record-open" data-act="inboxEdit" '+attr+' title="'+esc(item.text)+'">'+
       '<span class="ov-intention-meta"><span>'+esc(JOURNAL_TYPES[type]||'запись')+'</span><time>'+esc(dateLabel(recordDate(item)))+'</time></span>'+
-      '<span class="ov-record-text">'+esc(short(item.text,190))+'</span>'+linked+'</button></article>';
+      '<span class="ov-record-content">'+recordGlyph(type,'lg-glyph ov-record-icon')+'<span class="ov-record-text">'+esc(short(item.text,190))+'</span></span>'+linked+'</button></article>';
   };
   const ovDiscoveryCard=(item,day)=>{
     const nodes=(item.nodeIds||[]).map(id=>D.node(id)).filter(Boolean);
@@ -220,7 +220,7 @@
     return '<article class="ov-intention-card ov-record-card ov-discovery-card">'+
       '<button type="button" class="ov-record-open" data-act="discoveryEdit" '+attr+' title="'+esc(item.text)+'">'+
       '<span class="ov-intention-meta"><span>Открытие / инсайт</span><time>'+esc(dateLabel(item.date))+'</time></span>'+
-      '<span class="ov-record-text">'+esc(short(item.text,190))+'</span>'+
+      '<span class="ov-record-content">'+recordGlyph('discovery','lg-glyph ov-record-icon')+'<span class="ov-record-text">'+esc(short(item.text,190))+'</span></span>'+
       (item.source?'<span class="ov-record-detail">Источник: '+esc(short(item.source,100))+'</span>':'')+
       (item.application?'<span class="ov-record-detail">Применение: '+esc(short(item.application,120))+'</span>':'')+
       linked+'</button></article>';
@@ -482,7 +482,7 @@
           '<div class="ov-card-list">'+(longIdeas.length?'<div class="ov-subhead">Идеи на перспективу</div>':'')+goalHtml+'</div>'+
           '<div class="ov-card-link">'+link('tree','Все цели')+'</div></section>',
         inbox:'<section class="ov-card ov-grid-block ov-inbox-card" data-ov-block="inbox">'+
-          overviewBlockHead('inbox',I18n.t('overview.inbox','Входящие мысли'),horizons.inbox.length+' записей')+
+          overviewBlockHead('inbox',I18n.t('overview.inbox','Поток мыслей'),horizons.inbox.length+' записей')+
           '<div class="ov-card-list">'+inboxHtml+'</div>'+
           '<div class="ov-card-link">'+link('knowledge','Все записи')+'</div></section>'
       };

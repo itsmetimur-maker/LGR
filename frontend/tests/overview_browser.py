@@ -59,6 +59,33 @@ with tempfile.TemporaryDirectory() as work:
             page.on("pageerror",log_page_error)
             page.goto(URL)
             expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
+
+            # The overview Inbox card is the thought stream; record pictograms follow the category.
+            page.locator("#journalBox").fill("Тестовая запись-вопрос для потока мыслей")
+            page.locator("#recordType").select_option("question")
+            page.locator("#recordAdd").click()
+            inbox_card = page.locator(".ov-inbox-card")
+            expect(inbox_card.locator("h3")).to_contain_text("Поток мыслей")
+            thought_icon = inbox_card.locator(".ov-record-card .ov-record-icon").first
+            expect(thought_icon).to_have_attribute("data-icon", "help")
+            assert thought_icon.evaluate("(el) => getComputedStyle(el).width") == "18px"
+            assert thought_icon.evaluate("(el) => getComputedStyle(el).height") == "18px"
+
+            # Dragging a text selection out of a dialog must not dismiss it.
+            page.evaluate("UI.createDialog({type:'goal'})")
+            expect(page.locator("#modal .dlg")).to_be_visible()
+            label_box = page.locator("#modal label[for='cTitle'], #modal .fld span").first.bounding_box()
+            assert label_box, "The dialog input label is not visible"
+            page.mouse.move(label_box["x"] + label_box["width"] / 2,
+                            label_box["y"] + label_box["height"] / 2)
+            page.mouse.down()
+            page.mouse.move(8, 8, steps=8)
+            page.mouse.up()
+            expect(page.locator("#modal .dlg")).to_be_visible()
+
+            # A deliberate press on the backdrop still dismisses the dialog.
+            page.mouse.click(8, 8)
+            expect(page.locator("#modal")).to_be_hidden()
             page.wait_for_function("() => !AI.checking", timeout=10000)
             # Open goal list: active, idea and paused goals are visible; closed and archived are not.
             goals_card=page.locator(".ov-goals-card")
