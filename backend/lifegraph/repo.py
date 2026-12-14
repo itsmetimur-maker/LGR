@@ -426,6 +426,329 @@ def apply_inbox(conn: sqlite3.Connection, changes: dict) -> int:
     return len(up) + len(delete)
 
 
+
+# ---------------------------------------------------------------- развитие мыслей
+THOUGHT_BRANCH_STATUSES = {"active", "paused", "archived", "deleted"}
+THOUGHT_EVENT_KINDS = {
+    "origin", "reflection", "question", "hypothesis", "conclusion",
+    "experiment", "result", "merge", "ai_suggestion",
+}
+THOUGHT_FORK_KINDS = {"hypothesis", "conclusion", "result"}
+
+
+def list_thought_branches(conn: sqlite3.Connection) -> list[dict]:
+    return [{
+        "id": r["id"], "thoughtId": r["thought_id"],
+        "parentBranchId": r["parent_branch_id"], "forkEventId": r["fork_event_id"],
+        "title": r["title"], "status": r["status"],
+        "created": r["created"], "updated": r["updated"],
+    } for r in conn.execute("SELECT * FROM thought_branches ORDER BY created, id")]
+
+
+def list_thought_events(conn: sqlite3.Connection) -> list[dict]:
+    return [{
+        "id": r["id"], "thoughtId": r["thought_id"], "branchId": r["branch_id"],
+        "parentEventId": r["parent_event_id"], "kind": r["kind"],
+        "title": r["title"], "text": r["text"], "author": r["author"],
+        "sourceBranchId": r["source_branch_id"], "sourceEventId": r["source_event_id"],
+        "created": r["created"], "updated": r["updated"],
+    } for r in conn.execute("SELECT * FROM thought_events ORDER BY created, id")]
+
+
+def _thought_id(value: object, label: str) -> str:
+    if not isinstance(value, str) or not value or len(value) > 64:
+        raise ValidationError(f"Некорректный идентификатор: {label}")
+    return value
+
+
+def _thought_time(created: object, updated: object) -> tuple[int, int]:
+    if (type(created) is not int or type(updated) is not int
+            or not 0 < created <= updated <= 9223372036854775807):
+        raise ValidationError("Некорректное время этапа развития мысли")
+    return created, updated
+
+
+def _thought_branch_head(conn: sqlite3.Connection, branch: sqlite3.Row) -> str | None:
+    parent = branch["fork_event_id"]
+    while True:
+        row = conn.execute(
+            "SELECT id FROM thought_events WHERE branch_id=? AND parent_event_id IS ?",
+            (branch["id"], parent),
+        ).fetchone()
+        if row is None:
+            return parent
+        parent = row["id"]
+
+
+def upsert_thought_branch(conn: sqlite3.Connection, item: dict, *, defer_refs: bool = False) -> None:
+    if not isinstance(item, dict):
+        raise ValidationError("Ветка мысли должна быть объектом")
+    ident = _thought_id(item.get("id"), "ветки")
+    thought_id = _thought_id(item.get("thoughtId"), "мысли")
+    parent_id, fork_id = item.get("parentBranchId"), item.get("forkEventId")
+    if parent_id is not None:
+        parent_id = _thought_id(parent_id, "родительской ветки")
+        fork_id = _thought_id(fork_id, "точки ответвления")
+    elif fork_id is not None:
+        raise ValidationError("Корневая ветка не может иметь точку ответвления")
+    title = item.get("title")
+    if not isinstance(title, str) or not title.strip() or len(title.strip()) > 64:
+        raise ValidationError("Название ветки должно содержать от 1 до 64 символов")
+    status = item.get("status", "active")
+    if status not in THOUGHT_BRANCH_STATUSES:
+        raise ValidationError("Неизвестное состояние ветки мысли")
+    created, updated = _thought_time(item.get("created"), item.get("updated"))
+    if not conn.execute("SELECT 1 FROM inbox WHERE id=?", (thought_id,)).fetchone():
+        raise ValidationError("Исходная мысль не найдена")
+
+    if parent_id is None:
+        existing_root = conn.execute(
+            "SELECT 1 FROM thought_branches WHERE thought_id=? AND parent_branch_id IS NULL AND id<>?",
+            (thought_id, ident),
+        ).fetchone()
+        if existing_root:
+            raise ValidationError("У мысли уже есть корневая ветка")
+    else:
+        parent = conn.execute(
+            "SELECT thought_id FROM thought_branches WHERE id=?", (parent_id,)
+        ).fetchone()
+        if parent is None or parent["thought_id"] != thought_id:
+            raise ValidationError("Родительская ветка должна принадлежать той же мысли")
+        cursor, seen = parent_id, {ident}
+        while cursor:
+            if cursor in seen:
+                raise ValidationError("Циклическая иерархия веток недопустима")
+            seen.add(cursor)
+            row = conn.execute(
+                "SELECT parent_branch_id FROM thought_branches WHERE id=?", (cursor,)
+            ).fetchone()
+            cursor = row["parent_branch_id"] if row else None
+        fork = conn.execute(
+            "SELECT thought_id, branch_id, kind FROM thought_events WHERE id=?", (fork_id,)
+        ).fetchone()
+        if fork is None:
+            if not defer_refs:
+                raise ValidationError("Точка ответвления не найдена")
+        elif (fork["thought_id"] != thought_id or fork["branch_id"] != parent_id
+              or fork["kind"] not in THOUGHT_FORK_KINDS):
+            raise ValidationError("Ответвление разрешено только от вывода, гипотезы или результата родительской ветки")
+
+    old = conn.execute("SELECT * FROM thought_branches WHERE id=?", (ident,)).fetchone()
+    if old is not None:
+        immutable = (
+            old["thought_id"] == thought_id
+            and old["parent_branch_id"] == parent_id
+            and old["fork_event_id"] == fork_id
+            and old["created"] == created
+        )
+        if not immutable:
+            raise ValidationError("Происхождение созданной ветки нельзя изменить")
+        conn.execute(
+            "UPDATE thought_branches SET title=?, status=?, updated=? WHERE id=?",
+            (title.strip(), status, updated, ident),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO thought_branches "
+            "(id, thought_id, parent_branch_id, fork_event_id, title, status, created, updated) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (ident, thought_id, parent_id, fork_id, title.strip(), status, created, updated),
+        )
+
+
+def upsert_thought_event(conn: sqlite3.Connection, item: dict, *, defer_merge_refs: bool = False) -> None:
+    if not isinstance(item, dict):
+        raise ValidationError("Этап развития мысли должен быть объектом")
+    ident = _thought_id(item.get("id"), "этапа")
+    thought_id = _thought_id(item.get("thoughtId"), "мысли")
+    branch_id = _thought_id(item.get("branchId"), "ветки")
+    parent_event_id = item.get("parentEventId")
+    if parent_event_id is not None:
+        parent_event_id = _thought_id(parent_event_id, "предыдущего этапа")
+    kind = item.get("kind")
+    if kind not in THOUGHT_EVENT_KINDS:
+        raise ValidationError("Неизвестный тип этапа развития мысли")
+    title, text = item.get("title"), item.get("text")
+    if not isinstance(title, str) or not title.strip() or len(title.strip()) > 64:
+        raise ValidationError("Тезис этапа должен содержать от 1 до 64 символов")
+    if not isinstance(text, str) or not text.strip() or len(text) > 20000:
+        raise ValidationError("Текст этапа должен содержать от 1 до 20000 символов")
+    author = item.get("author", "user")
+    if author not in {"user", "ai", "system"}:
+        raise ValidationError("Неизвестный автор этапа")
+    source_branch_id, source_event_id = item.get("sourceBranchId"), item.get("sourceEventId")
+    if kind == "merge":
+        source_branch_id = _thought_id(source_branch_id, "ветки-источника слияния")
+        source_event_id = _thought_id(source_event_id, "этапа-источника слияния")
+    elif source_branch_id is not None or source_event_id is not None:
+        raise ValidationError("Ссылки на другую ветку допускаются только у этапа слияния")
+    created, updated = _thought_time(item.get("created"), item.get("updated"))
+
+    branch = conn.execute("SELECT * FROM thought_branches WHERE id=?", (branch_id,)).fetchone()
+    if branch is None or branch["thought_id"] != thought_id:
+        raise ValidationError("Ветка этапа не найдена или относится к другой мысли")
+    values = (
+        thought_id, branch_id, parent_event_id, kind, title.strip(), text.strip(),
+        author, source_branch_id, source_event_id, created, updated,
+    )
+    old = conn.execute("SELECT * FROM thought_events WHERE id=?", (ident,)).fetchone()
+    if old is not None:
+        current = (
+            old["thought_id"], old["branch_id"], old["parent_event_id"], old["kind"],
+            old["title"], old["text"], old["author"], old["source_branch_id"],
+            old["source_event_id"], old["created"], old["updated"],
+        )
+        if current != values:
+            raise ValidationError("Сохранённые этапы неизменяемы: добавьте новый этап вместо редактирования")
+        return
+
+    expected_parent = _thought_branch_head(conn, branch)
+    if parent_event_id != expected_parent:
+        raise ValidationError("Этап должен продолжать текущую историю выбранной ветки")
+    if kind == "origin" and (branch["parent_branch_id"] is not None or expected_parent is not None):
+        raise ValidationError("Исходная мысль может быть только первым этапом корневой ветки")
+    if kind != "origin" and expected_parent is None and branch["parent_branch_id"] is None:
+        raise ValidationError("Первым этапом корневой ветки должна быть исходная мысль")
+    if expected_parent is not None:
+        previous = conn.execute(
+            "SELECT thought_id FROM thought_events WHERE id=?", (expected_parent,)
+        ).fetchone()
+        if previous is None or previous["thought_id"] != thought_id:
+            raise ValidationError("Предыдущий этап должен принадлежать той же мысли")
+    if kind == "merge":
+        source_branch = conn.execute(
+            "SELECT thought_id FROM thought_branches WHERE id=?", (source_branch_id,)
+        ).fetchone()
+        source_event = conn.execute(
+            "SELECT thought_id, branch_id FROM thought_events WHERE id=?", (source_event_id,)
+        ).fetchone()
+        if not defer_merge_refs:
+            if (source_branch is None or source_branch["thought_id"] != thought_id
+                    or source_event is None or source_event["thought_id"] != thought_id
+                    or source_event["branch_id"] != source_branch_id
+                    or source_branch_id == branch_id):
+                raise ValidationError("Слияние должно ссылаться на этап другой ветки этой же мысли")
+        elif source_branch is None or source_branch["thought_id"] != thought_id:
+            raise ValidationError("Ветка-источник слияния не найдена")
+    conn.execute(
+        "INSERT INTO thought_events "
+        "(id, thought_id, branch_id, parent_event_id, kind, title, text, author, "
+        "source_branch_id, source_event_id, created, updated) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (ident, *values),
+    )
+
+
+def validate_thought_development(conn: sqlite3.Connection) -> None:
+    branches = {r["id"]: r for r in conn.execute("SELECT * FROM thought_branches")}
+    events = {r["id"]: r for r in conn.execute("SELECT * FROM thought_events")}
+    for branch in branches.values():
+        if not conn.execute("SELECT 1 FROM inbox WHERE id=?", (branch["thought_id"],)).fetchone():
+            raise ValidationError("У ветки отсутствует исходная мысль")
+        if branch["parent_branch_id"] is None:
+            if branch["fork_event_id"] is not None:
+                raise ValidationError("Корневая ветка не может иметь точку ответвления")
+        else:
+            parent = branches.get(branch["parent_branch_id"])
+            fork = events.get(branch["fork_event_id"])
+            if parent is None or parent["thought_id"] != branch["thought_id"]:
+                raise ValidationError("Родительская ветка отсутствует или относится к другой мысли")
+            if (fork is None or fork["thought_id"] != branch["thought_id"]
+                    or fork["branch_id"] != parent["id"]
+                    or fork["kind"] not in THOUGHT_FORK_KINDS):
+                raise ValidationError("Некорректная точка ответвления")
+        cursor, seen = branch["parent_branch_id"], {branch["id"]}
+        while cursor:
+            if cursor in seen:
+                raise ValidationError("Циклическая иерархия веток недопустима")
+            seen.add(cursor)
+            parent = branches.get(cursor)
+            cursor = parent["parent_branch_id"] if parent else None
+
+    for branch in branches.values():
+        own = {e["id"]: e for e in events.values() if e["branch_id"] == branch["id"]}
+        expected = branch["fork_event_id"] if branch["parent_branch_id"] else None
+        visited = set()
+        while True:
+            following = [e for e in own.values() if e["parent_event_id"] == expected]
+            if not following:
+                break
+            if len(following) != 1:
+                raise ValidationError("Внутри одной ветки обнаружено несколько продолжений одного этапа")
+            event = following[0]
+            if event["thought_id"] != branch["thought_id"]:
+                raise ValidationError("Этап относится к другой мысли")
+            visited.add(event["id"])
+            expected = event["id"]
+        if len(visited) != len(own):
+            raise ValidationError("История ветки содержит разрыв или циклическую ссылку")
+        if branch["parent_branch_id"] is None and own:
+            roots = [e for e in own.values() if e["parent_event_id"] is None]
+            if len(roots) != 1 or roots[0]["kind"] != "origin":
+                raise ValidationError("Корневая ветка должна начинаться с исходной мысли")
+        if branch["parent_branch_id"] is not None:
+            if any(e["parent_event_id"] is None for e in own.values()):
+                raise ValidationError("Дочерняя ветка должна продолжать точку ответвления")
+
+    for event in events.values():
+        branch = branches.get(event["branch_id"])
+        if branch is None or branch["thought_id"] != event["thought_id"]:
+            raise ValidationError("Этап связан с отсутствующей веткой")
+        if event["parent_event_id"] is not None:
+            parent = events.get(event["parent_event_id"])
+            if parent is None or parent["thought_id"] != event["thought_id"]:
+                raise ValidationError("Предыдущий этап отсутствует или относится к другой мысли")
+        if event["kind"] == "origin" and branch["parent_branch_id"] is not None:
+            raise ValidationError("Исходная мысль не может повторяться в дочерней ветке")
+        if event["kind"] == "merge":
+            source_branch = branches.get(event["source_branch_id"])
+            source_event = events.get(event["source_event_id"])
+            if (source_branch is None or source_branch["thought_id"] != event["thought_id"]
+                    or source_event is None or source_event["branch_id"] != source_branch["id"]
+                    or source_event["thought_id"] != event["thought_id"]
+                    or source_branch["id"] == event["branch_id"]):
+                raise ValidationError("Некорректная ссылка на источник слияния")
+
+
+def restore_thought_development(conn: sqlite3.Connection, state: dict) -> None:
+    branches = state.get("thoughtBranches") or []
+    events = state.get("thoughtEvents") or []
+    pending = {b.get("id"): b for b in branches if isinstance(b, dict)}
+    while pending:
+        progressed = False
+        for ident, branch in list(pending.items()):
+            parent_id = branch.get("parentBranchId")
+            if parent_id is None or conn.execute(
+                "SELECT 1 FROM thought_branches WHERE id=?", (parent_id,)
+            ).fetchone():
+                upsert_thought_branch(conn, branch, defer_refs=True)
+                pending.pop(ident)
+                progressed = True
+        if not progressed:
+            raise ValidationError("Не удалось восстановить иерархию веток: отсутствует родитель или есть цикл")
+
+    by_id = {e.get("id"): e for e in events if isinstance(e, dict)}
+    depths, visiting = {}, set()
+
+    def depth(ident):
+        if ident in depths:
+            return depths[ident]
+        if ident in visiting or ident not in by_id:
+            raise ValidationError("История этапов содержит цикл или отсутствующего родителя")
+        visiting.add(ident)
+        parent_id = by_id[ident].get("parentEventId")
+        value = 0 if parent_id is None else depth(parent_id) + 1
+        visiting.remove(ident)
+        depths[ident] = value
+        return value
+
+    for ident in by_id:
+        depth(ident)
+    for event in sorted(by_id.values(), key=lambda e: (depth(e["id"]), e.get("created", 0), e["id"])):
+        upsert_thought_event(conn, event, defer_merge_refs=True)
+    validate_thought_development(conn)
+
+
 # ---------------------------------------------------------------- полное состояние (формат интерфейса)
 def load_state(conn: sqlite3.Connection) -> dict:
     checks = {f"{r['date']}|{r['node_id']}": {"result": r["result"], "t": r["t"] or 0}
@@ -452,8 +775,9 @@ def load_state(conn: sqlite3.Connection) -> dict:
            for r in conn.execute("SELECT * FROM change_log ORDER BY t DESC, id DESC LIMIT ?", (LOG_LIMIT,))]
     srow = conn.execute("SELECT value FROM settings WHERE key = 'app'").fetchone()
     return {"version": 1, "nodes": list_nodes(conn), "edges": list_edges(conn), "checks": checks,
-            "metricValues": mv, "journal": journal, "discoveries": list_discoveries(conn), "inbox": list_inbox(conn), "reviews": reviews, "log": log,
-            "settings": json.loads(srow["value"]) if srow else {}}
+            "metricValues": mv, "journal": journal, "discoveries": list_discoveries(conn), "inbox": list_inbox(conn),
+            "thoughtBranches": list_thought_branches(conn), "thoughtEvents": list_thought_events(conn),
+            "reviews": reviews, "log": log, "settings": json.loads(srow["value"]) if srow else {}}
 
 
 def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
@@ -530,6 +854,18 @@ def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
     for w, v in (rv.get("upsert") or {}).items():
         conn.execute("INSERT OR REPLACE INTO reviews (week, data) VALUES (?, ?)", (w, json.dumps(v, ensure_ascii=False)))
 
+    thought_branches = ops.get("thoughtBranches") or {}
+    for ident in thought_branches.get("delete") or []:
+        conn.execute("DELETE FROM thought_branches WHERE id=?", (ident,))
+    for item in thought_branches.get("upsert") or []:
+        upsert_thought_branch(conn, item)
+
+    thought_events = ops.get("thoughtEvents") or {}
+    for ident in thought_events.get("delete") or []:
+        conn.execute("DELETE FROM thought_events WHERE id=?", (ident,))
+    for item in sorted(thought_events.get("upsert") or [], key=lambda e: (e.get("created", 0), e.get("id", ""))):
+        upsert_thought_event(conn, item)
+
     if isinstance(ops.get("settings"), dict):
         conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('app', ?)", (json.dumps(ops["settings"], ensure_ascii=False),))
 
@@ -537,6 +873,7 @@ def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
         add_log(conn, entry.get("label", ""), entry.get("ids"), entry.get("origin", "user"), entry.get("t")); stats["log"] += 1
 
     validate_graph(conn)
+    validate_thought_development(conn)
     return stats
 
 
@@ -549,7 +886,7 @@ def replace_all(conn: sqlite3.Connection, state: dict) -> dict:
     """Полная замена данных (импорт JSON). Связи с отсутствующими узлами пропускаются."""
     if not isinstance(state.get("nodes"), list) or not isinstance(state.get("edges"), list):
         raise ValidationError("В файле нет списков nodes и edges")
-    for t in ("change_log", "reviews", "inbox", "discoveries", "journal", "metric_values", "checks", "edges", "nodes", "settings"):
+    for t in ("change_log", "reviews", "thought_events", "thought_branches", "inbox", "discoveries", "journal", "metric_values", "checks", "edges", "nodes", "settings"):
         conn.execute(f"DELETE FROM {t}")
     ids = {n.get("id") for n in state["nodes"]}
     skipped = sum(1 for e in state["edges"] if e.get("source") not in ids or e.get("target") not in ids)
@@ -566,6 +903,9 @@ def replace_all(conn: sqlite3.Connection, state: dict) -> dict:
         "log": list(reversed(state.get("log") or [])),
     }
     stats = apply_sync(conn, ops)
+    restore_thought_development(conn, state)
+    stats["thoughtBranches"] = len(state.get("thoughtBranches") or [])
+    stats["thoughtEvents"] = len(state.get("thoughtEvents") or [])
     stats["skippedEdges"] = skipped
     return stats
 
