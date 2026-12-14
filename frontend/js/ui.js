@@ -872,9 +872,13 @@ const Ch = {
   importMd: t => { t.files[0] && IO.importMd(t.files[0]); t.value = ''; },
 };
 
+document.addEventListener('pointerdown', e => {
+  // Dismiss only when the press starts on the backdrop itself. A text-selection
+  // drag that begins inside .dlg and ends outside it must not close the dialog.
+  if (e.target.id === 'modal' && e.button === 0) UI.close();
+});
 document.addEventListener('click', e => {
   if (e.target.closest('[data-close]')) return UI.close();
-  if (e.target.id === 'modal') return UI.close();
   const t = e.target.closest('[data-act]'); if (!t) return;
   if (t.tagName === 'A') e.preventDefault();
   const f = Act[t.dataset.act]; if (f) f(t.dataset, t, e);
