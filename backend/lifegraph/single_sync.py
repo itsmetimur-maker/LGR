@@ -25,7 +25,8 @@ MAX_ANCESTORS = 256
 RECORDS = {"inbox": ("id", "inbox_nodes", "inbox_id"),
            "discoveries": ("id", "discovery_nodes", "discovery_id"),
            "journal": ("date", "journal_nodes", "date")}
-SPECIAL = set(RECORDS) | {v[1] for v in RECORDS.values()} | {
+THOUGHT_TABLES = ("thought_branches", "thought_events")
+SPECIAL = set(RECORDS) | {v[1] for v in RECORDS.values()} | set(THOUGHT_TABLES) | {
     "checks", "change_log", "settings", "sqlite_sequence",
     "sync_local_meta", "sync_events", "sync_applied", "ai_suggestions",
     "ai_messages", "ai_summaries", "ai_queue",
@@ -329,6 +330,14 @@ def tables(conn):
         "SELECT name,sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
 
 
+def _tables_for_validation(conn):
+    return {
+        row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        )
+    }
+
+
 def quote(name):
     return '"' + name.replace('"','""') + '"'
 
@@ -466,6 +475,121 @@ def merged_records(base, local, remote, label):
     return result
 
 
+def merge_thought_development_rows(conns):
+    """Three-way merge append-only thought branches and events by stable IDs."""
+    present = [
+        {table for table in THOUGHT_TABLES
+         if conn.execute(
+             "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+             (table,),
+         ).fetchone()}
+        for conn in conns
+    ]
+    if not any(present):
+        return {}
+    if any(tableset != set(THOUGHT_TABLES) for tableset in present):
+        raise s.SyncError("Несовместимая схема истории веток мыслей. Обе базы сохранены.")
+
+    merged = {}
+    for table in THOUGHT_TABLES:
+        maps = [
+            {row[0]: tuple(row) for row in conn.execute("SELECT * FROM " + quote(table))}
+            for conn in conns
+        ]
+        merged[table] = merged_records(*maps, table)
+
+    branches = merged["thought_branches"]
+    events = merged["thought_events"]
+
+    # Two independent roots for one source thought cannot be silently selected.
+    root_by_thought = {}
+    for ident, row in branches.items():
+        thought_id, parent_branch_id = row[1], row[2]
+        if parent_branch_id is None:
+            previous = root_by_thought.setdefault(thought_id, ident)
+            if previous != ident:
+                raise s.SyncError(
+                    "Оба компьютера начали отдельную основную линию одной мысли. "
+                    "Обе базы сохранены; выберите одну основную линию вручную."
+                )
+
+    # A branch is a single sequence. Concurrent continuations from the same
+    # parent are a genuine reasoning conflict, not a list that can be flattened.
+    successor_by_parent = {}
+    for ident, row in events.items():
+        key = (row[2], row[3])
+        previous = successor_by_parent.setdefault(key, ident)
+        if previous != ident:
+            raise s.SyncError(
+                "Оба компьютера продолжили одну ветку от одного и того же узла. "
+                "Обе базы сохранены; разведите варианты по разным веткам и повторите обмен."
+            )
+    return merged
+
+
+def insert_thought_development_rows(conn, rows):
+    """Insert a merged thought graph in branch and event dependency order."""
+    if not rows:
+        return
+    branches = rows.get("thought_branches", {})
+    events = rows.get("thought_events", {})
+    conn.execute("PRAGMA defer_foreign_keys=ON")
+    # Remove dependent records first; ON DELETE CASCADE also clears descendants.
+    conn.execute("DELETE FROM thought_events")
+    conn.execute("DELETE FROM thought_branches")
+
+    pending_branches = dict(branches)
+    inserted_branches = set()
+    while pending_branches:
+        progressed = False
+        for ident, row in list(pending_branches.items()):
+            parent_id = row[2]
+            if parent_id is not None and parent_id not in inserted_branches:
+                continue
+            conn.execute(
+                "INSERT INTO thought_branches VALUES (" +
+                ",".join("?" for _ in row) + ")",
+                row,
+            )
+            inserted_branches.add(ident)
+            pending_branches.pop(ident)
+            progressed = True
+        if not progressed:
+            raise s.SyncError(
+                "В объединённой истории обнаружена циклическая или отсутствующая родительская ветка."
+            )
+
+    pending_events = dict(events)
+    inserted_events = set()
+    while pending_events:
+        progressed = False
+        for ident, row in list(pending_events.items()):
+            branch_id, parent_event_id = row[2], row[3]
+            source_branch_id, source_event_id = row[8], row[9]
+            if branch_id not in inserted_branches:
+                continue
+            if parent_event_id is not None and parent_event_id not in inserted_events:
+                continue
+            if source_branch_id is not None and source_branch_id not in inserted_branches:
+                continue
+            if source_event_id is not None and source_event_id not in inserted_events:
+                continue
+            conn.execute(
+                "INSERT INTO thought_events VALUES (" +
+                ",".join("?" for _ in row) + ")",
+                row,
+            )
+            inserted_events.add(ident)
+            pending_events.pop(ident)
+            progressed = True
+        if not progressed:
+            raise s.SyncError(
+                "В объединённой истории обнаружена циклическая или отсутствующая ссылка на этап мысли."
+            )
+
+    repo.validate_thought_development(conn)
+
+
 def resolve_check(local, remote):
     """Same date/node: timestamps represent the user's most recent mark.
     A timestamp-only difference is not a conflict. An ambiguous tie is.
@@ -570,6 +694,7 @@ def merge(base, local, incoming, output):
                 if any(table not in schema for schema in schemas):
                     raise s.SyncError("Несовместимые таблицы модулей.")
                 module_rows[table]=merged_records(*({row[0]:row for row in conn.execute("SELECT * FROM "+quote(table))} for conn in conns), table)
+        thought_rows = merge_thought_development_rows(conns)
         logs = set()
         for conn in conns:
             logs.update(conn.execute("SELECT t,label,ids,origin FROM change_log"))
@@ -591,6 +716,7 @@ def merge(base, local, incoming, output):
                     for table,rows in module_rows.items():
                         for row in rows.values():
                             out.execute("INSERT INTO "+quote(table)+" VALUES ("+",".join("?" for _ in row)+")",row)
+                    insert_thought_development_rows(out, thought_rows)
                     out.execute("DELETE FROM settings")
                     out.executemany(
                         "INSERT INTO settings (key, value) VALUES (?, ?)",
@@ -748,6 +874,8 @@ def initial_union(local,incoming,output,decisions=None):
                 if out.execute("PRAGMA foreign_key_check").fetchone():
                     raise s.SyncError("На этом ПК самостоятельная база: при объединении нарушаются привязки. Обе базы сохранены.")
                 repo.validate_graph(out)
+                if "thought_branches" in _tables_for_validation(out):
+                    repo.validate_thought_development(out)
                 modules.validate(out)
         except (sqlite3.IntegrityError,repo.ValidationError) as e:
             raise s.SyncError("На этом ПК самостоятельная база: объединение нарушает целостность графа. Обе базы сохранены.") from e

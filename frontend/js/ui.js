@@ -14,7 +14,7 @@ function download(data, name, type='application/octet-stream'){
 
 const PRIMARY_VIEWS = ['overview','reflection','development','knowledge','graph'];
 const VIEW_ORDER = [...PRIMARY_VIEWS,'today','tree','metrics','journal','analytics','settings'];
-const NAV = {reflection:['✎','Рефлексия'],development:['✦','Развитие'],overview:['⌂','Обзор'],knowledge:['◇','Знания'],today:['☀','Сегодня'], graph:['⬡','Граф'], tree:['◆','Цели и навыки'], journal:['✎','Журнал'], metrics:['∿','Метрики'], analytics:['▦','Аналитика'], settings:['⚙','Настройки']};
+const NAV = {reflection:['✎','Мои мысли'],development:['✦','Развитие'],overview:['⌂','Обзор'],knowledge:['◇','Знания'],today:['☀','Сегодня'], graph:['⬡','Граф'], tree:['◆','Цели и навыки'], journal:['✎','Журнал'], metrics:['∿','Метрики'], analytics:['▦','Аналитика'], settings:['⚙','Настройки']};
 
 for(const m of Modules.list()){NAV[m.id]=['',m.label];VIEW_ORDER.push(m.id);}
 

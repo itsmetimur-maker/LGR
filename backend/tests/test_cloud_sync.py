@@ -274,6 +274,167 @@ def test_three_way_merge_rejects_conflicting_app_property(tmp_path):
     assert not output.exists()
 
 
+def _thought_merge_triplet(tmp_path):
+    from lifegraph import repo
+
+    seed = Config(tmp_path / "thought-seed")
+    db.migrate(seed)
+    thought_id = "thought-sync-1"
+    with db.session(seed) as conn:
+        repo.apply_sync(conn, {
+            "inbox": {"upsert": [{
+                "id": thought_id,
+                "text": "Исходная мысль для проверки синхронизации веток",
+                "type": "thought",
+                "t": 1000,
+                "updated": 1000,
+            }]},
+            "thoughtBranches": {"upsert": [{
+                "id": "branch-root",
+                "thoughtId": thought_id,
+                "parentBranchId": None,
+                "forkEventId": None,
+                "title": "Основная линия",
+                "status": "active",
+                "created": 1000,
+                "updated": 1000,
+            }]},
+            "thoughtEvents": {"upsert": [
+                {
+                    "id": "event-origin",
+                    "thoughtId": thought_id,
+                    "branchId": "branch-root",
+                    "parentEventId": None,
+                    "kind": "origin",
+                    "title": "Исходная мысль",
+                    "text": "Начальное наблюдение",
+                    "author": "user",
+                    "sourceBranchId": None,
+                    "sourceEventId": None,
+                    "created": 1000,
+                    "updated": 1000,
+                },
+                {
+                    "id": "event-conclusion",
+                    "thoughtId": thought_id,
+                    "branchId": "branch-root",
+                    "parentEventId": "event-origin",
+                    "kind": "conclusion",
+                    "title": "Промежуточный вывод",
+                    "text": "Есть два направления проверки",
+                    "author": "user",
+                    "sourceBranchId": None,
+                    "sourceEventId": None,
+                    "created": 2000,
+                    "updated": 2000,
+                },
+            ]},
+        })
+    paths = [tmp_path / name for name in (
+        "thought-base.db", "thought-local.db", "thought-cloud.db"
+    )]
+    for path in paths:
+        sync.snapshot(seed.db_path, path)
+    return paths, thought_id
+
+
+def _add_thought_branch(path, thought_id, branch_id, event_id, title, thesis):
+    from lifegraph import repo
+
+    branch = {
+        "id": branch_id,
+        "thoughtId": thought_id,
+        "parentBranchId": "branch-root",
+        "forkEventId": "event-conclusion",
+        "title": title,
+        "status": "active",
+        "created": 3000,
+        "updated": 3000,
+    }
+    event = {
+        "id": event_id,
+        "thoughtId": thought_id,
+        "branchId": branch_id,
+        "parentEventId": "event-conclusion",
+        "kind": "hypothesis",
+        "title": title,
+        "text": thesis,
+        "author": "user",
+        "sourceBranchId": None,
+        "sourceEventId": None,
+        "created": 4000,
+        "updated": 4000,
+    }
+    with sqlite3.connect(path) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        repo.apply_sync(conn, {
+            "thoughtBranches": {"upsert": [branch]},
+            "thoughtEvents": {"upsert": [event]},
+        })
+
+
+def test_snapshot_three_way_merge_combines_independent_thought_branches(tmp_path):
+    from lifegraph import repo, single_sync
+
+    (base, local, incoming), thought_id = _thought_merge_triplet(tmp_path)
+    _add_thought_branch(
+        local, thought_id, "branch-local", "event-local",
+        "Проверка поведения", "Проверю влияние внешних отвлечений",
+    )
+    _add_thought_branch(
+        incoming, thought_id, "branch-cloud", "event-cloud",
+        "Проверка условий", "Проверю влияние неясных границ этапа",
+    )
+
+    output = tmp_path / "thought-merged.db"
+    single_sync.merge(base, local, incoming, output)
+
+    with sqlite3.connect(output) as conn:
+        conn.row_factory = sqlite3.Row
+        branches = repo.list_thought_branches(conn)
+        events = repo.list_thought_events(conn)
+        repo.validate_thought_development(conn)
+    assert {x["id"] for x in branches} == {
+        "branch-root", "branch-local", "branch-cloud"
+    }
+    assert {x["id"] for x in events} == {
+        "event-origin", "event-conclusion", "event-local", "event-cloud"
+    }
+
+
+def test_snapshot_merge_rejects_parallel_continuations_in_same_thought_branch(tmp_path):
+    from lifegraph import repo, single_sync
+
+    (base, local, incoming), thought_id = _thought_merge_triplet(tmp_path)
+    for path, event_id, title in (
+        (local, "event-local-next", "Вывод на домашнем ПК"),
+        (incoming, "event-cloud-next", "Вывод на рабочем ПК"),
+    ):
+        with sqlite3.connect(path) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
+            repo.apply_sync(conn, {"thoughtEvents": {"upsert": [{
+                "id": event_id,
+                "thoughtId": thought_id,
+                "branchId": "branch-root",
+                "parentEventId": "event-conclusion",
+                "kind": "hypothesis",
+                "title": title,
+                "text": "Два одновременных продолжения одной ветки",
+                "author": "user",
+                "sourceBranchId": None,
+                "sourceEventId": None,
+                "created": 5000,
+                "updated": 5000,
+            }]}})
+
+    output = tmp_path / "thought-conflict.db"
+    with pytest.raises(sync.SyncError, match="продолжили одну ветку"):
+        single_sync.merge(base, local, incoming, output)
+    assert not output.exists()
+
+
 def test_same_day_records_merge_both_directions(pair):
     from lifegraph import repo, single_sync
     a,b,folder=pair
