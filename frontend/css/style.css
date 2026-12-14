@@ -1658,3 +1658,8 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 @media(max-width:700px){.td-forms{grid-template-columns:1fr}.td-graph-scroll{height:62vh;min-height:460px}.td-panel{padding:12px}.td-tree-branch{margin-left:calc(var(--td-depth)*10px)}.td-workbench-heading{align-items:flex-start}}
 .td-lane-label{cursor:pointer}
 .td-lane-label:hover rect{stroke:var(--accent);stroke-width:1.8}
+
+.td-panel-tools{display:flex;align-items:flex-end;justify-content:flex-end;gap:12px;flex-wrap:wrap}
+.td-thought-picker{display:flex;flex-direction:column;gap:4px;min-width:min(360px,100%);max-width:500px;font-size:.78rem;color:var(--muted)}
+.td-thought-picker .inp{min-width:240px;max-width:100%;font-size:.88rem;color:var(--text)}
+@media(max-width:700px){.td-panel-tools{width:100%;justify-content:stretch}.td-thought-picker{width:100%;max-width:none}.td-view-tools{width:100%}}
