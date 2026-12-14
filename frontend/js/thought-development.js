@@ -272,7 +272,7 @@
         '<g class="td-lane-label" data-td-branch="' + escape(branch.id) + '" role="button" tabindex="0"><rect x="8" y="' + (y - 5) +
         '" width="178" height="82" rx="10"/><circle cx="23" cy="' + (y + 13) +
         '" r="4" class="td-status-dot td-status-' + escape(branch.status) +
-        '"/><text x="35" y="' + (y + 17) + '">' + escape(clip(branch.title, 20)) +
+        '"/><text x="35" y="' + (y + 17) + '">' + escape(clip(branch.title, 18)) +
         '</text><text class="td-lane-meta" x="20" y="' + (y + 43) + '">' +
         escape(STATUS_LABELS[branch.status] || branch.status) + '</text></g>'
       ).join('');
@@ -284,9 +284,9 @@
             '" y="' + (y + 40) + '">Добавьте этап</text></g>';
         }
         return nodes.map(({event, point}) => {
-          const title = clip(event.title, 46);
-          const first = title.slice(0, 22);
-          const second = title.length > 22 ? clip(title.slice(22), 22) : '';
+          const title = clip(event.title, 38);
+          const first = title.slice(0, 18);
+          const second = title.length > 18 ? clip(title.slice(18), 18) : '';
           return '<g class="td-node ' + (event.id === this.eventId ? 'selected' : '') +
             (branch.status === 'archived' || branch.status === 'deleted' ? ' td-node-muted' : '') +
             '" data-td-event="' + escape(event.id) + '" role="button" tabindex="0" aria-label="' +
