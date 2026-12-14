@@ -183,3 +183,28 @@ def test_events_cannot_be_added_to_paused_or_archived_branches(client):
     response = client.post("/api/sync", json={"thoughtEvents": {"upsert": [next_event]}})
     assert response.status_code == 400
     assert all(x["id"] != "blocked" for x in saved(client)[1])
+
+
+def test_sync_applies_same_timestamp_events_in_parent_order(client):
+    add_thought(client)
+    root = branch("root", "thought-1")
+    origin = event("origin", "thought-1", "root", "origin",
+                   "Исходная мысль", "Начальный текст")
+    assert client.post("/api/sync", json={
+        "thoughtBranches": {"upsert": [root]},
+        "thoughtEvents": {"upsert": [origin]},
+    }).status_code == 200
+
+    parent = event("z-parent", "thought-1", "root", "hypothesis",
+                   "Рабочая гипотеза", "Сначала проверим эту гипотезу",
+                   parent="origin", created=2000)
+    child = event("a-child", "thought-1", "root", "conclusion",
+                  "Промежуточный вывод", "Вывод следует из гипотезы",
+                  parent="z-parent", created=2000)
+    response = client.post("/api/sync", json={
+        "thoughtEvents": {"upsert": [child, parent]},
+    })
+    assert response.status_code == 200, response.text
+    events = {x["id"]: x for x in saved(client)[1]}
+    assert events["z-parent"]["parentEventId"] == "origin"
+    assert events["a-child"]["parentEventId"] == "z-parent"
