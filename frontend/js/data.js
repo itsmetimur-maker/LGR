@@ -163,6 +163,8 @@ function migrate(s){
   }
   s.discoveries = Array.isArray(s.discoveries) ? s.discoveries : [];
   s.inbox = Array.isArray(s.inbox) ? s.inbox : [];
+  s.thoughtBranches = Array.isArray(s.thoughtBranches) ? s.thoughtBranches : [];
+  s.thoughtEvents = Array.isArray(s.thoughtEvents) ? s.thoughtEvents : [];
   for(const item of s.inbox){if(Array.isArray(item.nodeIds))item.nodeIds=[...new Set(item.nodeIds.filter(id=>nodeIds.has(id)))].sort();}
   for (const item of s.discoveries) item.nodeIds = [...new Set((item.nodeIds || []).filter(id => nodeIds.has(id)))].sort();
   s.views = s.views || [];
@@ -393,7 +395,12 @@ const Ops = {
   },
   removeInbox(id){
     if(!D.s.inbox.some(x=>x.id===id)) return;
-    Store.change('Удалена запись', s=>{s.inbox=s.inbox.filter(x=>x.id!==id);}, {kind:'inbox',ids:D.s.inbox.find(x=>x.id===id)?.nodeIds||[]});
+    Store.change('Удалена запись', s=>{
+      s.inbox=s.inbox.filter(x=>x.id!==id);
+      const branchIds=new Set((s.thoughtBranches||[]).filter(b=>b.thoughtId===id).map(b=>b.id));
+      s.thoughtEvents=(s.thoughtEvents||[]).filter(e=>e.thoughtId!==id&&!branchIds.has(e.branchId));
+      s.thoughtBranches=(s.thoughtBranches||[]).filter(b=>b.thoughtId!==id);
+    }, {kind:'inbox',ids:D.s.inbox.find(x=>x.id===id)?.nodeIds||[]});
   },
   saveDiscovery({id=null, date, text, source='', application='', nodeIds=[]}){
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || iso(parseISO(date)) !== date || date > todayISO()) return false;
