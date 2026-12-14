@@ -53,7 +53,7 @@
     return items.map(x=>'<div class="lg-result"><div class="small muted">'+esc(fmtDateY(x.date))+(ExternalAI.isSource(x.source)?' · '+esc(x.source):'')+'</div><div class="lg-preserve">'+esc(x.text)+'</div>'+(x.application?'<div class="small muted">Применение: '+esc(x.application)+'</div>':'')+'<button class="btn sm ghost" data-act="discoveryEdit" data-id="'+esc(x.id)+'">Открыть / изменить</button></div>').join('')||empty('Пока нет сохранённых выводов.');
   }
   Views.reflection={
-    title:'Рефлексия',selected:null,states:new Map(),draft:'',search:'',
+    title:'Мои мысли',selected:null,states:new Map(),draft:'',search:'',
     toolbar(){return '<div class="ov-toolbar">'+link('journal','Рабочие и личные заметки')+link('knowledge','Накопленные знания')+link('analytics','Анализ периода')+'</div>';},
     render(){
       const all=[...(D.s.inbox||[])].sort(byRecent);
