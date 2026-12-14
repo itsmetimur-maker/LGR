@@ -18,7 +18,7 @@ CREATE TABLE thought_branches (
         OR
         (parent_branch_id IS NOT NULL AND fork_event_id IS NOT NULL)
     ),
-    FOREIGN KEY (fork_event_id) REFERENCES thought_events(id)
+    FOREIGN KEY (fork_event_id) REFERENCES thought_events(id) ON DELETE CASCADE
         DEFERRABLE INITIALLY DEFERRED
 );
 
@@ -32,7 +32,7 @@ CREATE TABLE thought_events (
     id TEXT PRIMARY KEY,
     thought_id TEXT NOT NULL REFERENCES inbox(id) ON DELETE CASCADE,
     branch_id TEXT NOT NULL REFERENCES thought_branches(id) ON DELETE CASCADE,
-    parent_event_id TEXT REFERENCES thought_events(id)
+    parent_event_id TEXT REFERENCES thought_events(id) ON DELETE CASCADE
         DEFERRABLE INITIALLY DEFERRED,
     kind TEXT NOT NULL CHECK (
         kind IN (
@@ -44,8 +44,8 @@ CREATE TABLE thought_events (
     text TEXT NOT NULL,
     author TEXT NOT NULL DEFAULT 'user'
         CHECK (author IN ('user', 'ai', 'system')),
-    source_branch_id TEXT REFERENCES thought_branches(id),
-    source_event_id TEXT REFERENCES thought_events(id),
+    source_branch_id TEXT REFERENCES thought_branches(id) ON DELETE CASCADE,
+    source_event_id TEXT REFERENCES thought_events(id) ON DELETE CASCADE,
     created INTEGER NOT NULL,
     updated INTEGER NOT NULL,
     CHECK (
