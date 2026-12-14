@@ -506,6 +506,27 @@
     return saved;
   };
 
+  const originalSaveDiscovery = Ops.saveDiscovery;
+  Ops.saveDiscovery = function (payload = {}) {
+    const previous = payload.id ? (D.s.discoveries || []).find(x => x.id === payload.id) : null;
+    const saved = originalSaveDiscovery.call(this, payload);
+    if (saved && previous && (previous.text !== saved.text || previous.application !== saved.application)) {
+      const item = (D.s.inbox || []).find(x =>
+        saved.source === 'Рефлексия · Inbox ' + x.id ||
+        ExternalAI.isSource(saved.source, 'Рефлексия · Inbox ' + x.id)
+      );
+      if (item && ownBranches(item.id).length) {
+        const current = TD.branch(item.id, TD.branchId);
+        const target = current?.status === 'active' ? current :
+          ownBranches(item.id).find(x => !x.parentBranchId && x.status === 'active') ||
+          ownBranches(item.id).find(x => x.status === 'active');
+        if (target) TD.appendEvent(item, target, 'conclusion', 'Уточнённый вывод',
+          saved.text + (saved.application ? '\n\nПрименение: ' + saved.application : ''));
+      }
+    }
+    return saved;
+  };
+
   const reflection = Views.reflection;
   const originalRender = reflection.render;
   const originalAfter = reflection.after;
