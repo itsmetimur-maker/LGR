@@ -107,8 +107,13 @@ def test_single_parent_fork_and_merge_roundtrip(client):
     response = client.post("/api/sync", json={"thoughtEvents": {"upsert": [merge]}})
     assert response.status_code == 200, response.text
 
+    follow_up = branch("after-merge", "thought-1", parent="root", fork="merge-result",
+                       created=6000, title="Проверка синтеза")
+    response = client.post("/api/sync", json={"thoughtBranches": {"upsert": [follow_up]}})
+    assert response.status_code == 200, response.text
+
     branches, events = saved(client)
-    assert {x["id"] for x in branches} == {"root", "alternative"}
+    assert {x["id"] for x in branches} == {"root", "alternative", "after-merge"}
     assert next(x for x in branches if x["id"] == "alternative")["forkEventId"] == "conclusion"
     saved_merge = next(x for x in events if x["id"] == "merge-result")
     assert saved_merge["parentEventId"] == "conclusion"
