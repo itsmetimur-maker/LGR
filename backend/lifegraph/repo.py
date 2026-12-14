@@ -874,18 +874,45 @@ def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
         conn.execute("INSERT OR REPLACE INTO reviews (week, data) VALUES (?, ?)", (w, json.dumps(v, ensure_ascii=False)))
 
     thought_branches = ops.get("thoughtBranches") or {}
+    thought_events = ops.get("thoughtEvents") or {}
+    if not isinstance(thought_branches, dict) or not isinstance(thought_events, dict):
+        raise ValidationError("Ветки и этапы развития мысли должны передаваться отдельными списками")
     for ident in thought_branches.get("delete") or []:
         conn.execute("DELETE FROM thought_branches WHERE id=?", (ident,))
-    for item in thought_branches.get("upsert") or []:
-        upsert_thought_branch(conn, item)
-
-    thought_events = ops.get("thoughtEvents") or {}
     for ident in thought_events.get("delete") or []:
         conn.execute("DELETE FROM thought_events WHERE id=?", (ident,))
+
+    pending_branches = list(thought_branches.get("upsert") or [])
     pending_events = list(thought_events.get("upsert") or [])
-    while pending_events:
+    if not all(isinstance(item, dict) for item in pending_branches + pending_events):
+        raise ValidationError("Некорректная запись ветки или этапа развития мысли")
+    while pending_branches or pending_events:
         progressed = False
+
+        # A child branch may refer to a conclusion created in this same
+        # debounced sync batch. Insert it only after its parent and fork event.
+        for item in list(pending_branches):
+            parent_id, fork_id = item.get("parentBranchId"), item.get("forkEventId")
+            if parent_id and not conn.execute(
+                "SELECT 1 FROM thought_branches WHERE id=?", (parent_id,)
+            ).fetchone():
+                continue
+            if fork_id and not conn.execute(
+                "SELECT 1 FROM thought_events WHERE id=?", (fork_id,)
+            ).fetchone():
+                continue
+            upsert_thought_branch(conn, item)
+            pending_branches.remove(item)
+            progressed = True
+
+        # Event dependencies include both the branch-local previous event
+        # and, for a merge, the referenced event in the source branch.
         for item in sorted(pending_events, key=lambda e: (e.get("created", 0), e.get("id", ""))):
+            branch_id = item.get("branchId")
+            if not conn.execute(
+                "SELECT 1 FROM thought_branches WHERE id=?", (branch_id,)
+            ).fetchone():
+                continue
             refs = [item.get("parentEventId")]
             if item.get("kind") == "merge":
                 refs.append(item.get("sourceEventId"))
@@ -896,8 +923,11 @@ def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
             upsert_thought_event(conn, item)
             pending_events.remove(item)
             progressed = True
+
         if not progressed:
-            raise ValidationError("Не удалось упорядочить этапы: отсутствует предшествующий или объединяемый этап")
+            raise ValidationError(
+                "Не удалось упорядочить ветки и этапы: отсутствует предшествующая запись или есть циклическая ссылка"
+            )
 
     if isinstance(ops.get("settings"), dict):
         conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('app', ?)", (json.dumps(ops["settings"], ensure_ascii=False),))
