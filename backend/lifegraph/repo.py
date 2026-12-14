@@ -865,8 +865,22 @@ def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
     thought_events = ops.get("thoughtEvents") or {}
     for ident in thought_events.get("delete") or []:
         conn.execute("DELETE FROM thought_events WHERE id=?", (ident,))
-    for item in sorted(thought_events.get("upsert") or [], key=lambda e: (e.get("created", 0), e.get("id", ""))):
-        upsert_thought_event(conn, item)
+    pending_events = list(thought_events.get("upsert") or [])
+    while pending_events:
+        progressed = False
+        for item in sorted(pending_events, key=lambda e: (e.get("created", 0), e.get("id", ""))):
+            refs = [item.get("parentEventId")]
+            if item.get("kind") == "merge":
+                refs.append(item.get("sourceEventId"))
+            if any(ref and not conn.execute(
+                "SELECT 1 FROM thought_events WHERE id=?", (ref,)
+            ).fetchone() for ref in refs):
+                continue
+            upsert_thought_event(conn, item)
+            pending_events.remove(item)
+            progressed = True
+        if not progressed:
+            raise ValidationError("Не удалось упорядочить этапы: отсутствует предшествующий или объединяемый этап")
 
     if isinstance(ops.get("settings"), dict):
         conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('app', ?)", (json.dumps(ops["settings"], ensure_ascii=False),))
