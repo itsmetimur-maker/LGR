@@ -1656,3 +1656,5 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .td-branch-actions .danger{color:#b85b5b}
 @media(max-width:1050px){.td-forms{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.td-forms{grid-template-columns:1fr}.td-graph-scroll{height:62vh;min-height:460px}.td-panel{padding:12px}.td-tree-branch{margin-left:calc(var(--td-depth)*10px)}.td-workbench-heading{align-items:flex-start}}
+.td-lane-label{cursor:pointer}
+.td-lane-label:hover rect{stroke:var(--accent);stroke-width:1.8}
