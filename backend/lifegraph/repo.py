@@ -510,7 +510,7 @@ def upsert_thought_branch(conn: sqlite3.Connection, item: dict, *, defer_refs: b
             raise ValidationError("У мысли уже есть корневая ветка")
     else:
         parent = conn.execute(
-            "SELECT thought_id FROM thought_branches WHERE id=?", (parent_id,)
+            "SELECT thought_id, status FROM thought_branches WHERE id=?", (parent_id,)
         ).fetchone()
         if parent is None or parent["thought_id"] != thought_id:
             raise ValidationError("Родительская ветка должна принадлежать той же мысли")
@@ -534,6 +534,8 @@ def upsert_thought_branch(conn: sqlite3.Connection, item: dict, *, defer_refs: b
             raise ValidationError("Ответвление разрешено только от вывода, гипотезы или результата родительской ветки")
 
     old = conn.execute("SELECT * FROM thought_branches WHERE id=?", (ident,)).fetchone()
+    if old is None and parent_id is not None and parent["status"] != "active" and not defer_refs:
+        raise ValidationError("Новую ветку можно ответвить только от активной родительской ветки")
     if old is not None:
         immutable = (
             old["thought_id"] == thought_id
