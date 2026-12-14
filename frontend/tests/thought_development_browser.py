@@ -61,12 +61,15 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
             page.evaluate("App.setView('reflection')")
             expect(page.locator("#td-start")).to_be_visible(timeout=10000)
+            expect(page.locator("#td-thought-select")).to_be_visible()
             page.locator("#td-start").click()
 
             graph = page.locator(".td-graph-scroll")
             expect(graph).to_be_visible()
             assert graph.evaluate("(el) => el.getBoundingClientRect().height") >= 560
             assert int(page.locator(".td-graph-svg").get_attribute("width")) >= 1160
+            assert all(len(text) <= 18 for text in page.locator(".td-node-title").all_text_contents())
+            assert all(len(text) <= 18 for text in page.locator(".td-lane-label text:first-of-type").all_text_contents())
             expect(page.locator(".td-node-title").first).to_contain_text("Исходная мысль")
 
             page.locator("#td-event-kind").select_option("conclusion")
