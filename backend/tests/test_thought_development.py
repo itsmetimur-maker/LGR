@@ -189,6 +189,13 @@ def test_events_cannot_be_added_to_paused_or_archived_branches(client):
     assert response.status_code == 400
     assert all(x["id"] != "blocked" for x in saved(client)[1])
 
+    exported = client.get("/api/export").json()
+    restored = client.post("/api/import", json=exported)
+    assert restored.status_code == 200, restored.text
+    branches, events = saved(client)
+    assert branches[0]["status"] == "paused"
+    assert [x["id"] for x in events] == ["origin"]
+
 
 def test_sync_applies_same_timestamp_events_in_parent_order(client):
     add_thought(client)
