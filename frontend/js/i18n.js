@@ -2,7 +2,7 @@
 'use strict';
 const I18n = (() => {
   const EN = Object.freeze({
-    'nav.reflection':'Reflection',
+    'nav.reflection':'My Thoughts',
     'nav.development':'Development',
     'nav.overview':'Overview',
     'nav.knowledge':'Knowledge',
@@ -15,7 +15,7 @@ const I18n = (() => {
     'nav.settings':'Settings',
     'module.finance':'Finance',
     'module.finance.description':'Accounts, income, expenses, transfers and categories',
-    'view.reflection':'Reflection',
+    'view.reflection':'My Thoughts',
     'view.development':'Development',
     'view.overview':'Overview',
     'view.knowledge':'Knowledge',
