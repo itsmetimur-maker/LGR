@@ -229,23 +229,39 @@
           .forEach(b => { ordered.push(b); visit(b.id); });
       };
       visit(null);
-      const positions = new Map(), layouts = [];
-      let maxX = 0;
-      ordered.forEach((branch, lane) => {
-        const chain = this.branchEvents(item.id, branch);
-        const forkPosition = branch.forkEventId ? positions.get(branch.forkEventId) : null;
-        const startX = branch.parentBranchId ? (forkPosition ? forkPosition.x + 205 : 210) : 205;
-        const y = 52 + lane * 132;
-        const nodes = [];
-        chain.forEach((event, index) => {
-          const point = {x: startX + index * 190, y, w: 154, h: 72};
-          positions.set(event.id, point);
-          nodes.push({event, point});
-          maxX = Math.max(maxX, point.x + point.w);
+      const layouts = ordered.map((branch, lane) => ({
+        branch, lane, y: 52 + lane * 132, chain: this.branchEvents(item.id, branch), nodes: []
+      }));
+      let positions = new Map(), maxX = 0;
+      // Reflow a few times so a merge node is placed after its source result,
+      // even when that source lives on a lower branch lane.
+      for (let pass = 0; pass < 3; pass++) {
+        const previousPositions = positions;
+        positions = new Map();
+        maxX = 0;
+        layouts.forEach(layout => {
+          const {branch, chain, y} = layout;
+          const forkPosition = branch.forkEventId
+            ? positions.get(branch.forkEventId) || previousPositions.get(branch.forkEventId)
+            : null;
+          let x = branch.parentBranchId ? (forkPosition ? forkPosition.x + 205 : 210) : 205;
+          const nodes = [];
+          chain.forEach(event => {
+            if (event.kind === 'merge') {
+              const sourcePosition = positions.get(event.sourceEventId) || previousPositions.get(event.sourceEventId);
+              if (sourcePosition) x = Math.max(x, sourcePosition.x + sourcePosition.w + 45);
+            }
+            const point = {x, y, w: 154, h: 72};
+            positions.set(event.id, point);
+            nodes.push({event, point});
+            maxX = Math.max(maxX, point.x + point.w);
+            x += 190;
+          });
+          if (!nodes.length) maxX = Math.max(maxX, x + 160);
+          layout.startX = branch.parentBranchId ? (forkPosition ? forkPosition.x + 205 : 210) : 205;
+          layout.nodes = nodes;
         });
-        if (!nodes.length) maxX = Math.max(maxX, startX + 160);
-        layouts.push({branch, lane, y, startX, nodes});
-      });
+      }
 
       const line = (a, b, dashed = false) => {
         if (!a || !b) return '';
