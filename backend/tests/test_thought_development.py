@@ -1,6 +1,25 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import sys
+from pathlib import Path
+
+import pytest
+from starlette.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backend"))
+
+from lifegraph.app import create_app
+from lifegraph.config import Config
+
+
+@pytest.fixture()
+def client(tmp_path):
+    cfg = Config(tmp_path / "data")
+    app = create_app(cfg, static_dir=tmp_path / "no-frontend")
+    with TestClient(app) as test_client:
+        yield test_client
 
 
 def add_thought(client, thought_id="thought-1"):
