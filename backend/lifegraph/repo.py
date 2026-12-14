@@ -556,7 +556,10 @@ def upsert_thought_branch(conn: sqlite3.Connection, item: dict, *, defer_refs: b
         )
 
 
-def upsert_thought_event(conn: sqlite3.Connection, item: dict, *, defer_merge_refs: bool = False) -> None:
+def upsert_thought_event(
+    conn: sqlite3.Connection, item: dict, *, defer_merge_refs: bool = False,
+    allow_inactive: bool = False,
+) -> None:
     if not isinstance(item, dict):
         raise ValidationError("Этап развития мысли должен быть объектом")
     ident = _thought_id(item.get("id"), "этапа")
@@ -587,8 +590,6 @@ def upsert_thought_event(conn: sqlite3.Connection, item: dict, *, defer_merge_re
     branch = conn.execute("SELECT * FROM thought_branches WHERE id=?", (branch_id,)).fetchone()
     if branch is None or branch["thought_id"] != thought_id:
         raise ValidationError("Ветка этапа не найдена или относится к другой мысли")
-    if branch["status"] != "active":
-        raise ValidationError("Нельзя добавлять этапы в приостановленную, архивную или удалённую ветку")
     values = (
         thought_id, branch_id, parent_event_id, kind, title.strip(), text.strip(),
         author, source_branch_id, source_event_id, created, updated,
@@ -603,6 +604,8 @@ def upsert_thought_event(conn: sqlite3.Connection, item: dict, *, defer_merge_re
         if current != values:
             raise ValidationError("Сохранённые этапы неизменяемы: добавьте новый этап вместо редактирования")
         return
+    if branch["status"] != "active" and not allow_inactive:
+        raise ValidationError("Нельзя добавлять этапы в приостановленную, архивную или удалённую ветку")
 
     expected_parent = _thought_branch_head(conn, branch)
     if parent_event_id != expected_parent:
@@ -747,7 +750,7 @@ def restore_thought_development(conn: sqlite3.Connection, state: dict) -> None:
     for ident in by_id:
         depth(ident)
     for event in sorted(by_id.values(), key=lambda e: (depth(e["id"]), e.get("created", 0), e["id"])):
-        upsert_thought_event(conn, event, defer_merge_refs=True)
+        upsert_thought_event(conn, event, defer_merge_refs=True, allow_inactive=True)
     validate_thought_development(conn)
 
 
