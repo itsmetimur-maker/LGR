@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(graph).to_be_visible()
             assert graph.evaluate("(el) => el.getBoundingClientRect().height") >= 560
             assert int(page.locator(".td-graph-svg").get_attribute("width")) >= 1160
-            expect(page.locator(".td-node-title")).to_contain_text("Исходная мысль")
+            expect(page.locator(".td-node-title").first).to_contain_text("Исходная мысль")
 
             page.locator("#td-event-kind").select_option("conclusion")
             page.locator("#td-event-title").fill("Нужен критерий переключения")
@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory() as work:
                 "но и из-за отсутствия понятной точки завершения этапа."
             )
             page.locator("#td-event-form button[type=submit]").click()
-            expect(page.locator(".td-node-title")).to_contain_text("Нужен критерий")
+            expect(page.locator(".td-node-title").last).to_contain_text("Нужен критерий")
 
             page.locator("#td-branch-title").fill("Альтернативное объяснение")
             page.locator("#td-fork").click()
@@ -94,7 +94,7 @@ with tempfile.TemporaryDirectory() as work:
                 "Внешние отвлечения и неопределённые границы этапов влияют совместно."
             )
             page.locator("#td-merge-form button[type=submit]").click()
-            expect(page.locator(".td-node-title")).to_contain_text("Общий вывод")
+            expect(page.locator(".td-node-title").last).to_contain_text("Общий вывод")
 
             page.wait_for_function(
                 "() => D.s.thoughtEvents.some(e => e.kind === 'merge') && Server.status === 'ok'",
