@@ -1,0 +1,120 @@
+"""Browser acceptance for the full-width thought branch graph and merge workflow."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright, expect
+
+
+ROOT = Path(__file__).resolve().parents[2]
+URL = "http://127.0.0.1:8896/"
+
+
+def api(path, body=None):
+    data = None if body is None else json.dumps(body, ensure_ascii=False).encode()
+    request = urllib.request.Request(
+        URL + "api/" + path,
+        data=data,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=5) as response:
+        return json.load(response)
+
+
+with tempfile.TemporaryDirectory() as work:
+    server = subprocess.Popen(
+        [sys.executable, str(ROOT / "backend/run.py"), "--data", work, "--port", "8896", "--no-browser"],
+        cwd=ROOT,
+    )
+    try:
+        for _ in range(80):
+            if server.poll() is not None:
+                raise RuntimeError("LifeGraph server exited before becoming ready")
+            try:
+                api("health")
+                break
+            except OSError:
+                time.sleep(0.2)
+        else:
+            raise RuntimeError("LifeGraph server did not become ready")
+
+        now = int(time.time() * 1000)
+        api("sync", {"inbox": {"upsert": [{
+            "id": "thought-branch-browser",
+            "text": "Проверить, как управление переключением влияет на концентрацию",
+            "type": "thought",
+            "t": now,
+            "updated": now,
+        }]}})
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page_errors = []
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.goto(URL)
+            expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
+            page.evaluate("App.setView('reflection')")
+            expect(page.locator("#td-start")).to_be_visible(timeout=10000)
+            expect(page.locator("#td-thought-select")).to_be_visible()
+            page.locator("#td-start").click()
+
+            graph = page.locator(".td-graph-scroll")
+            expect(graph).to_be_visible()
+            assert graph.evaluate("(el) => el.getBoundingClientRect().height") >= 560
+            assert int(page.locator(".td-graph-svg").get_attribute("width")) >= 1160
+            assert all(len(text) <= 18 for text in page.locator(".td-node-title").all_text_contents())
+            assert all(len(text) <= 18 for text in page.locator(".td-lane-label text:first-of-type").all_text_contents())
+            expect(page.locator(".td-node-title").first).to_contain_text("Исходная мысль")
+
+            page.locator("#td-event-kind").select_option("conclusion")
+            page.locator("#td-event-title").fill("Нужен критерий переключения")
+            page.locator("#td-event-text").fill(
+                "Похоже, я теряю концентрацию не только из-за отвлечений, "
+                "но и из-за отсутствия понятной точки завершения этапа."
+            )
+            page.locator("#td-event-form button[type=submit]").click()
+            expect(page.locator(".td-node-title").filter(has_text="Нужен критерий")).to_be_visible()
+
+            page.locator("#td-branch-title").fill("Альтернативное объяснение")
+            page.locator("#td-fork").click()
+            expect(page.locator(".td-lane-label")).to_have_count(2)
+
+            page.locator("#td-event-kind").select_option("result")
+            page.locator("#td-event-title").fill("Проверка среды")
+            page.locator("#td-event-text").fill("После отключения уведомлений переключений стало меньше.")
+            page.locator("#td-event-form button[type=submit]").click()
+
+            page.locator(".td-lane-label").filter(has_text="Основная линия").click()
+            page.locator("#td-merge-source").select_option(label="Альтернативное объяснение")
+            page.locator("#td-merge-title").fill("Общий вывод")
+            page.locator("#td-merge-text").fill(
+                "Внешние отвлечения и неопределённые границы этапов влияют совместно."
+            )
+            page.locator("#td-merge-form button[type=submit]").click()
+            expect(page.locator(".td-node-title").filter(has_text="Общий вывод")).to_be_visible()
+
+            page.wait_for_function(
+                "() => D.s.thoughtEvents.some(e => e.kind === 'merge') && Server.status === 'ok'",
+                timeout=10000,
+            )
+            state = api("state")
+            assert len(state["thoughtBranches"]) == 2
+            merge = next(x for x in state["thoughtEvents"] if x["kind"] == "merge")
+            assert merge["sourceBranchId"] == next(
+                x["id"] for x in state["thoughtBranches"] if x["title"] == "Альтернативное объяснение"
+            )
+            assert merge["sourceEventId"] in {x["id"] for x in state["thoughtEvents"]}
+            assert not page_errors, page_errors
+            browser.close()
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()

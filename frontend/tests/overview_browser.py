@@ -60,6 +60,13 @@ with tempfile.TemporaryDirectory() as work:
             page.goto(URL)
             expect(page.locator(".ov-dashboard")).to_be_visible(timeout=15000)
 
+            # The Reflection workspace is named "Мои мысли" in navigation and page title.
+            page.locator('#navItems [data-v="reflection"]').click()
+            expect(page.locator('#navItems [data-v="reflection"]')).to_contain_text("Мои мысли")
+            expect(page.locator("#viewTitle")).to_contain_text("Мои мысли")
+            page.locator('#navItems [data-v="overview"]').click()
+            expect(page.locator(".ov-dashboard")).to_be_visible()
+
             # The overview Inbox card is the thought stream; record pictograms follow the category.
             page.locator("#journalBox").fill("Тестовая запись-вопрос для потока мыслей")
             page.locator("#recordType").select_option("question")
