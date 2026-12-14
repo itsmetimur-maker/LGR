@@ -146,6 +146,10 @@
 
     appendEvent(item, branch, kind, title, text, extra = {}) {
       if (!item || !branch || !title.trim() || !text.trim()) return null;
+      if (text.trim().length > 20000) {
+        toast('Содержание этапа не должно превышать 20 000 символов', 'bad');
+        return null;
+      }
       if (branch.status !== 'active') {
         toast('Продолжение доступно только в активной ветке. Сначала возобновите её.', 'bad');
         return null;
@@ -343,6 +347,9 @@
       const statusAction = branch.status === 'active'
         ? '<button class="btn sm" data-td-status="paused">Приостановить</button><button class="btn sm" data-td-status="archived">В архив</button>'
         : '<button class="btn sm primary" data-td-status="active">Возобновить</button>';
+      const aiReply = String(Views.reflection.states.get(item.id)?.reply || '').trim();
+      const aiSaveButton = aiReply
+        ? '<button class="btn sm" id="td-save-ai">Сохранить ответ ИИ в историю</button>' : '';
       return '<section class="card td-panel">' +
         '<div class="td-panel-head"><div><h3>Развитие мысли</h3><p>Одна ветка — одна линия истории. Ответвление начинается от выбранного вывода, гипотезы или результата.</p></div>' +
         '<div class="td-view-tools"><button class="btn sm ' + (this.mode === 'graph' ? 'primary' : '') + '" data-td-mode="graph">Граф</button>' +
@@ -356,7 +363,7 @@
         '<div class="td-workbench-heading"><div><h4>' + escape(branch.title) + '</h4><span class="td-status-chip td-status-' + escape(branch.status) + '">' +
         escape(STATUS_LABELS[branch.status]) + '</span></div><div class="td-branch-actions">' + statusAction +
         (branch.status !== 'deleted' ? '<button class="btn sm danger" data-td-status="deleted">Удалить ветку</button>' : '') +
-        '</div></div>' +
+        '</div>' + aiSaveButton + '</div>' +
         (event ? selectedDetail : selectedDetail) +
         '<div class="td-forms">' +
         '<form id="td-event-form" class="td-form"><h4>Добавить этап</h4>' +
@@ -417,7 +424,13 @@
       });
       const branch = this.branch(item.id, this.branchId);
       if (!branch) return;
-      $$('[data-td-status]').forEach(el => el.addEventListener('click', () => {
+      $('#td-save-ai')?.addEventListener('click', () => {
+        const reply = String(Views.reflection.states.get(item.id)?.reply || '').trim();
+        if (!reply) return;
+        const saved = this.appendEvent(item, branch, 'ai_suggestion', clip(reply, 64), reply, {author: 'ai'});
+        if (saved) App.renderView();
+      });
+      $('[data-td-status]').forEach(el => el.addEventListener('click', () => {
         const status = el.dataset.tdStatus;
         if (status === 'deleted' && !confirm('Пометить ветку как удалённую? История и дочерние ветки сохранятся.')) return;
         this.setBranchStatus(branch, status);
@@ -470,6 +483,26 @@
     TD.bind(item);
     if (!item) return;
     const state = this.states.get(item.id);
+    const questionField = $('#reflectionQuestion');
+    if (questionField) {
+      const holder = questionField.closest('.fld') || questionField.parentElement;
+      const saveQuestion = document.createElement('button');
+      saveQuestion.type = 'button';
+      saveQuestion.className = 'btn sm';
+      saveQuestion.textContent = 'Сохранить вопрос в историю';
+      saveQuestion.addEventListener('click', () => {
+        const question = String(questionField.value || '').trim();
+        if (!question) return questionField.focus();
+        const activeBranch = TD.branch(item.id, TD.branchId) || ownBranches(item.id).find(x => !x.parentBranchId);
+        if (!activeBranch) {
+          toast('Сначала нажмите «Начать развитие мысли»', 'bad');
+          return;
+        }
+        const saved = TD.appendEvent(item, activeBranch, 'question', clip(question, 64), question);
+        if (saved) App.renderView();
+      });
+      holder?.after(saveQuestion);
+    }
     const save = $('#reflectionSave');
     if (save && state) {
       const originalClick = save.onclick;
