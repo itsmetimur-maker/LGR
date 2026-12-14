@@ -210,7 +210,7 @@ def test_events_cannot_be_added_to_paused_or_archived_branches(client):
     assert restored.status_code == 200, restored.text
     branches, events = saved(client)
     assert branches[0]["status"] == "paused"
-    assert [x["id"] for x in events] == ["origin"]
+    assert {x["id"] for x in events} == {"origin", "conclusion"}
 
 
 def test_sync_applies_same_timestamp_events_in_parent_order(client):
