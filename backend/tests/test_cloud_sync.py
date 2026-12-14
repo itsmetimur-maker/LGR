@@ -366,6 +366,7 @@ def _add_thought_branch(path, thought_id, branch_id, event_id, title, thesis):
         "updated": 4000,
     }
     with sqlite3.connect(path) as conn:
+        conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
         repo.apply_sync(conn, {
             "thoughtBranches": {"upsert": [branch]},
@@ -390,6 +391,7 @@ def test_snapshot_three_way_merge_combines_independent_thought_branches(tmp_path
     single_sync.merge(base, local, incoming, output)
 
     with sqlite3.connect(output) as conn:
+        conn.row_factory = sqlite3.Row
         branches = repo.list_thought_branches(conn)
         events = repo.list_thought_events(conn)
         repo.validate_thought_development(conn)
@@ -410,6 +412,7 @@ def test_snapshot_merge_rejects_parallel_continuations_in_same_thought_branch(tm
         (incoming, "event-cloud-next", "Вывод на рабочем ПК"),
     ):
         with sqlite3.connect(path) as conn:
+            conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys=ON")
             repo.apply_sync(conn, {"thoughtEvents": {"upsert": [{
                 "id": event_id,
