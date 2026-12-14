@@ -751,24 +751,24 @@ def restore_thought_development(conn: sqlite3.Connection, state: dict) -> None:
         if ident in by_id:
             raise ValidationError("В резервной копии повторяется идентификатор этапа")
         by_id[ident] = event
-    depths, visiting = {}, set()
-
-    def depth(ident):
-        if ident in depths:
-            return depths[ident]
-        if ident in visiting or ident not in by_id:
-            raise ValidationError("История этапов содержит цикл или отсутствующего родителя")
-        visiting.add(ident)
-        parent_id = by_id[ident].get("parentEventId")
-        value = 0 if parent_id is None else depth(parent_id) + 1
-        visiting.remove(ident)
-        depths[ident] = value
-        return value
-
-    for ident in by_id:
-        depth(ident)
-    for event in sorted(by_id.values(), key=lambda e: (depth(e["id"]), e.get("created", 0), e["id"])):
-        upsert_thought_event(conn, event, defer_merge_refs=True, allow_inactive=True)
+    pending_events = dict(by_id)
+    inserted = set()
+    while pending_events:
+        progressed = False
+        for ident, event in sorted(
+            pending_events.items(), key=lambda pair: (pair[1].get("created", 0), pair[0])
+        ):
+            dependencies = [event.get("parentEventId")]
+            if event.get("kind") == "merge":
+                dependencies.append(event.get("sourceEventId"))
+            if any(dependency and dependency not in inserted for dependency in dependencies):
+                continue
+            upsert_thought_event(conn, event, allow_inactive=True)
+            inserted.add(ident)
+            pending_events.pop(ident)
+            progressed = True
+        if not progressed:
+            raise ValidationError("История содержит цикл или ссылку на отсутствующий этап")
     validate_thought_development(conn)
 
 
