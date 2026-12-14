@@ -433,7 +433,7 @@ THOUGHT_EVENT_KINDS = {
     "origin", "reflection", "question", "hypothesis", "conclusion",
     "experiment", "result", "merge", "ai_suggestion",
 }
-THOUGHT_FORK_KINDS = {"hypothesis", "conclusion", "result"}
+THOUGHT_FORK_KINDS = {"hypothesis", "conclusion", "result", "merge"}
 
 
 def list_thought_branches(conn: sqlite3.Connection) -> list[dict]:
@@ -587,6 +587,8 @@ def upsert_thought_event(conn: sqlite3.Connection, item: dict, *, defer_merge_re
     branch = conn.execute("SELECT * FROM thought_branches WHERE id=?", (branch_id,)).fetchone()
     if branch is None or branch["thought_id"] != thought_id:
         raise ValidationError("Ветка этапа не найдена или относится к другой мысли")
+    if branch["status"] != "active":
+        raise ValidationError("Нельзя добавлять этапы в приостановленную, архивную или удалённую ветку")
     values = (
         thought_id, branch_id, parent_event_id, kind, title.strip(), text.strip(),
         author, source_branch_id, source_event_id, created, updated,
@@ -682,7 +684,7 @@ def validate_thought_development(conn: sqlite3.Connection) -> None:
             expected = event["id"]
         if len(visited) != len(own):
             raise ValidationError("История ветки содержит разрыв или циклическую ссылку")
-        if branch["parent_branch_id"] is None and own:
+        if branch["parent_branch_id"] is None:
             roots = [e for e in own.values() if e["parent_event_id"] is None]
             if len(roots) != 1 or roots[0]["kind"] != "origin":
                 raise ValidationError("Корневая ветка должна начинаться с исходной мысли")
