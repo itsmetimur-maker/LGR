@@ -90,7 +90,7 @@
       const stamp = now(), branchId = id('tbr'), eventId = id('tev');
       const marker = 'Рефлексия · Inbox ' + item.id;
       const historical = (D.s.discoveries || [])
-        .filter(x => x.source === marker)
+        .filter(x => x.source === marker || ExternalAI.isSource(x.source, marker))
         .sort((a, b) => (a.t || 0) - (b.t || 0));
       Store.change('Начато развитие мысли', s => {
         s.thoughtBranches.push({
@@ -110,8 +110,10 @@
           const savedText = saved.text + (saved.application ? '\n\nПрименение: ' + saved.application : '');
           s.thoughtEvents.push({
             id: id('tev'), thoughtId: item.id, branchId, parentEventId: previous,
-            kind: 'conclusion', title: clip(saved.text, 64), text: savedText,
-            author: 'user', sourceBranchId: null, sourceEventId: null,
+            kind: ExternalAI.isSource(saved.source, marker) ? 'ai_suggestion' : 'conclusion',
+            title: clip(saved.text, 64), text: savedText,
+            author: ExternalAI.isSource(saved.source, marker) ? 'ai' : 'user',
+            sourceBranchId: null, sourceEventId: null,
             created: eventTime, updated: Math.max(eventTime, saved.updated || eventTime)
           });
           previous = s.thoughtEvents[s.thoughtEvents.length - 1].id;
