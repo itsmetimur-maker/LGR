@@ -228,3 +228,33 @@ def test_sync_applies_same_timestamp_events_in_parent_order(client):
     events = {x["id"]: x for x in saved(client)[1]}
     assert events["z-parent"]["parentEventId"] == "origin"
     assert events["a-child"]["parentEventId"] == "z-parent"
+
+
+def test_fork_and_first_child_event_can_share_one_debounced_sync_batch(client):
+    add_thought(client)
+    root = branch("root", "thought-1")
+    origin = event("origin", "thought-1", "root", "origin",
+                   "Исходная мысль", "Начальный текст")
+    assert client.post("/api/sync", json={
+        "thoughtBranches": {"upsert": [root]},
+        "thoughtEvents": {"upsert": [origin]},
+    }).status_code == 200
+
+    conclusion = event("conclusion", "thought-1", "root", "conclusion",
+                       "Промежуточный вывод", "Появился новый вывод",
+                       parent="origin", created=2000)
+    child = branch("child", "thought-1", parent="root", fork="conclusion",
+                   created=3000, title="Проверка второго объяснения")
+    child_event = event("child-event", "thought-1", "child", "hypothesis",
+                        "Альтернативная гипотеза", "Проверим другой механизм",
+                        parent="conclusion", created=4000)
+    response = client.post("/api/sync", json={
+        "thoughtBranches": {"upsert": [child]},
+        "thoughtEvents": {"upsert": [child_event, conclusion]},
+    })
+    assert response.status_code == 200, response.text
+    branches, events = saved(client)
+    assert {x["id"] for x in branches} == {"root", "child"}
+    by_id = {x["id"]: x for x in events}
+    assert by_id["child-event"]["parentEventId"] == "conclusion"
+    assert by_id["child-event"]["branchId"] == "child"
