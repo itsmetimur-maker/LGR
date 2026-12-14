@@ -100,10 +100,18 @@ def test_single_parent_fork_and_merge_roundtrip(client):
         "thoughtEvents": {"upsert": [child_result]},
     }).status_code == 200
 
+    deep = branch("deep-branch", "thought-1", parent="alternative",
+                  fork="alternative-result", created=4500, title="Углублённая проверка")
+    assert client.post("/api/sync", json={"thoughtBranches": {"upsert": [deep]}}).status_code == 200
+    deep_result = event("deep-result", "thought-1", "deep-branch", "result",
+                        "Уточнённый результат", "Результат более глубокого исследования",
+                        parent="alternative-result", created=4600)
+    assert client.post("/api/sync", json={"thoughtEvents": {"upsert": [deep_result]}}).status_code == 200
+
     merge = event("merge-result", "thought-1", "root", "merge",
                   "Общий вывод", "Синтез двух направлений",
                   parent="conclusion", created=5000,
-                  source_branch="alternative", source_event="alternative-result")
+                  source_branch="deep-branch", source_event="deep-result")
     response = client.post("/api/sync", json={"thoughtEvents": {"upsert": [merge]}})
     assert response.status_code == 200, response.text
 
@@ -113,12 +121,12 @@ def test_single_parent_fork_and_merge_roundtrip(client):
     assert response.status_code == 200, response.text
 
     branches, events = saved(client)
-    assert {x["id"] for x in branches} == {"root", "alternative", "after-merge"}
+    assert {x["id"] for x in branches} == {"root", "alternative", "deep-branch", "after-merge"}
     assert next(x for x in branches if x["id"] == "alternative")["forkEventId"] == "conclusion"
     saved_merge = next(x for x in events if x["id"] == "merge-result")
     assert saved_merge["parentEventId"] == "conclusion"
-    assert saved_merge["sourceBranchId"] == "alternative"
-    assert saved_merge["sourceEventId"] == "alternative-result"
+    assert saved_merge["sourceBranchId"] == "deep-branch"
+    assert saved_merge["sourceEventId"] == "deep-result"
 
     exported = client.get("/api/export").json()
     assert exported["thoughtBranches"] == branches
