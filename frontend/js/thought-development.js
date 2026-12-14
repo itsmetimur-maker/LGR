@@ -321,7 +321,10 @@
       }
       const branch = this.branch(item.id, this.branchId) || branches[0];
       const chain = this.branchEvents(item.id, branch);
-      const event = chain.find(x => x.id === this.eventId) || chain.at(-1) || null;
+      const inheritedFork = branch.parentBranchId
+        ? ownEvents(item.id).find(x => x.id === branch.forkEventId) || null
+        : null;
+      const event = chain.find(x => x.id === this.eventId) || chain.at(-1) || inheritedFork;
       const otherBranches = branches.filter(x => x.id !== branch.id && x.status !== 'deleted');
       const branchChoices = otherBranches.map(x => '<option value="' + escape(x.id) + '">' +
         escape(clip(x.title, 40)) + ' · ' + escape(STATUS_LABELS[x.status]) + '</option>').join('');
@@ -331,7 +334,7 @@
           ' · ' + escape(new Date(event.created).toLocaleString('ru-RU')) + '</div><h4>' + escape(event.title) +
           '</h4><p>' + escape(event.text) + '</p></div>'
         : '<div class="td-selected-event td-muted">Ветка пока наследует точку ответвления. Добавьте первый этап.</div>';
-      const forkAllowed = event && FORK_KINDS.has(event.kind) && branch.status === 'active';
+      const forkAllowed = event && event.branchId === branch.id && FORK_KINDS.has(event.kind) && branch.status === 'active';
       const sourceBranches = otherBranches.filter(x => this.branchEvents(item.id, x).length > 0);
       const sourceOptions = sourceBranches.map(x => '<option value="' + escape(x.id) + '">' +
         escape(clip(x.title, 40)) + '</option>').join('');
