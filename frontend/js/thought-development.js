@@ -364,8 +364,12 @@
         ? '<button class="btn sm" data-td-status="paused">Приостановить</button><button class="btn sm" data-td-status="archived">В архив</button>'
         : '<button class="btn sm primary" data-td-status="active">Возобновить</button>';
       const aiReply = String(Views.reflection.states.get(item.id)?.reply || '').trim();
+      const aiAlreadySaved = aiReply && ownEvents(item.id).some(x =>
+        x.branchId === branch.id && x.kind === 'ai_suggestion' && x.text === aiReply
+      );
       const aiSaveButton = aiReply
-        ? '<button class="btn sm" id="td-save-ai">Сохранить ответ ИИ в историю</button>' : '';
+        ? '<button class="btn sm" id="td-save-ai" ' + (aiAlreadySaved ? 'disabled' : '') + '>' +
+          (aiAlreadySaved ? 'Ответ ИИ сохранён' : 'Сохранить ответ ИИ в историю') + '</button>' : '';
       return '<section class="card td-panel">' +
         '<div class="td-panel-head"><div><h3>Развитие мысли</h3><p>Одна ветка — одна линия истории. Ответвление начинается от выбранного вывода, гипотезы или результата.</p></div>' +
         '<div class="td-view-tools"><button class="btn sm ' + (this.mode === 'graph' ? 'primary' : '') + '" data-td-mode="graph">Граф</button>' +
@@ -483,6 +487,23 @@
     if (!item) return false;
     TD.createRoot(item);
     return true;
+  };
+
+  // Editing the source note does not rewrite the immutable origin event:
+  // it appends a visible clarification to the currently active line.
+  const originalSaveInbox = Ops.saveInbox;
+  Ops.saveInbox = function (text, itemId = null, extra = {}) {
+    const previous = itemId ? (D.s.inbox || []).find(x => x.id === itemId) : null;
+    const saved = originalSaveInbox.call(this, text, itemId, extra);
+    if (saved && previous && previous.text !== saved.text && ownBranches(saved.id).length) {
+      const current = TD.branch(saved.id, TD.branchId);
+      const target = current?.status === 'active' ? current :
+        ownBranches(saved.id).find(x => !x.parentBranchId && x.status === 'active') ||
+        ownBranches(saved.id).find(x => x.status === 'active');
+      if (target) TD.appendEvent(saved, target, 'reflection', 'Уточнение исходной мысли',
+        'Новая формулировка исходной мысли:\n\n' + saved.text);
+    }
+    return saved;
   };
 
   const reflection = Views.reflection;
