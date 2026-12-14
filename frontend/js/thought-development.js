@@ -45,6 +45,15 @@
       return ownBranches(thoughtId).find(x => x.id === branchId) || null;
     },
 
+    thoughtSelector(item) {
+      const options = [...(D.s.inbox || [])]
+        .sort((a, b) => (b.t || 0) - (a.t || 0))
+        .map(x => '<option value="' + escape(x.id) + '" ' + (x.id === item.id ? 'selected' : '') + '>' +
+          escape(clip(x.text, 72)) + '</option>').join('');
+      return '<label class="td-thought-picker"><span>Мысль</span><select id="td-thought-select" class="inp">' +
+        options + '</select></label>';
+    },
+
     branchEvents(thoughtId, branch) {
       if (!branch) return [];
       const events = ownEvents(thoughtId).filter(x => x.branchId === branch.id);
@@ -338,7 +347,8 @@
       const branches = ownBranches(item.id);
       if (!branches.length) {
         return '<section class="card td-panel"><div class="td-panel-head"><div><h3>Развитие мысли</h3>' +
-          '<p>Создайте основную линию. Исходная запись станет первым узлом истории.</p></div></div>' +
+          '<p>Создайте основную линию. Исходная запись станет первым узлом истории.</p></div>' +
+          this.thoughtSelector(item) + '</div>' +
           '<button class="btn primary" id="td-start">Начать развитие мысли</button></section>';
       }
       const branch = this.branch(item.id, this.branchId) || branches[0];
@@ -372,8 +382,9 @@
           (aiAlreadySaved ? 'Ответ ИИ сохранён' : 'Сохранить ответ ИИ в историю') + '</button>' : '';
       return '<section class="card td-panel">' +
         '<div class="td-panel-head"><div><h3>Развитие мысли</h3><p>Одна ветка — одна линия истории. Ответвление начинается от выбранного вывода, гипотезы или результата.</p></div>' +
+        '<div class="td-panel-tools">' + this.thoughtSelector(item) +
         '<div class="td-view-tools"><button class="btn sm ' + (this.mode === 'graph' ? 'primary' : '') + '" data-td-mode="graph">Граф</button>' +
-        '<button class="btn sm ' + (this.mode === 'tree' ? 'primary' : '') + '" data-td-mode="tree">Дерево</button></div></div>' +
+        '<button class="btn sm ' + (this.mode === 'tree' ? 'primary' : '') + '" data-td-mode="tree">Дерево</button></div></div></div>' +
         '<div class="td-map-toolbar">' + (this.mode === 'graph' ?
           '<button class="btn sm" id="td-zoom-out" aria-label="Уменьшить">−</button><button class="btn sm" id="td-zoom-in" aria-label="Увеличить">+</button><button class="btn sm" id="td-fit">Обзор</button>' : '') +
           '<span class="small muted">' + branches.length + ' веток · ' + ownEvents(item.id).length + ' этапов</span></div>' +
@@ -408,7 +419,14 @@
       this.ensureSelection(item);
       const start = $('#td-start');
       if (start) start.onclick = () => { this.createRoot(item); App.renderView(); };
-      $$('[data-td-mode]').forEach(el => el.addEventListener('click', () => {
+      $('#td-thought-select')?.addEventListener('change', e => {
+        Views.reflection.selected = e.target.value;
+        this.thoughtId = e.target.value;
+        this.branchId = null;
+        this.eventId = null;
+        App.renderView();
+      });
+      $('[data-td-mode]').forEach(el => el.addEventListener('click', () => {
         this.mode = el.dataset.tdMode; App.renderView();
       }));
       $$('[data-td-event]').forEach(el => {
