@@ -16,6 +16,13 @@
     hypothesis: 'Гипотеза', conclusion: 'Вывод', experiment: 'Эксперимент',
     result: 'Результат', merge: 'Слияние', ai_suggestion: 'Предложение ИИ'
   };
+  // Stable semantic palette for event nodes in the thought-development graph.
+  const EVENT_NODE_TYPES = {
+    origin: 'origin', reflection: 'reflection', question: 'question',
+    hypothesis: 'hypothesis', conclusion: 'conclusion', experiment: 'experiment',
+    result: 'result', merge: 'merge', ai_suggestion: 'ai'
+  };
+  const eventNodeClass = kind => 'td-node-type-' + (EVENT_NODE_TYPES[kind] || 'other');
   const STATUS_LABELS = {
     active: 'Активна', paused: 'Приостановлена',
     archived: 'В архиве', deleted: 'Удалена'
@@ -216,7 +223,7 @@
         .map(branch => {
           const chain = this.branchEvents(thoughtId, branch);
           const events = chain.map(event =>
-            '<button type="button" class="td-tree-event ' + (event.id === this.eventId ? 'selected' : '') +
+            '<button type="button" class="td-tree-event ' + eventNodeClass(event.kind) + ' ' + (event.id === this.eventId ? 'selected' : '') +
             '" data-td-event="' + escape(event.id) + '"><span>' + escape(EVENT_LABELS[event.kind] || event.kind) +
             '</span><strong>' + escape(clip(event.title, 46)) + '</strong></button>'
           ).join('') || '<span class="td-tree-empty">Пока нет собственных этапов</span>';
@@ -316,7 +323,7 @@
           const title = clip(event.title, 38);
           const first = title.slice(0, 18);
           const second = title.length > 18 ? clip(title.slice(18), 18) : '';
-          return '<g class="td-node ' + (event.id === this.eventId ? 'selected' : '') +
+          return '<g class="td-node ' + eventNodeClass(event.kind) + ' ' + (event.id === this.eventId ? 'selected' : '') +
             (branch.status === 'archived' || branch.status === 'deleted' ? ' td-node-muted' : '') +
             '" data-td-event="' + escape(event.id) + '" role="button" tabindex="0" aria-label="' +
             escape(EVENT_LABELS[event.kind] + ': ' + event.title) + '">' +
