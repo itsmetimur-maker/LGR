@@ -382,6 +382,15 @@
     reflectionPanel(item) {
       const view = Views.reflection;
       const state = view.states.get(item.id) || {busy:false,reply:'',sources:[],error:'',conclusion:'',application:'',input:'',mode:'auto',replyProvider:''};
+      const activeBranch = this.branch(item.id,this.branchId) ||
+        ownBranches(item.id).find(x => !x.parentBranchId && x.status === 'active');
+      const aiAlreadySaved = !!(activeBranch && ownEvents(item.id).some(x =>
+        x.branchId === activeBranch.id && x.kind === 'ai_suggestion' && x.text === state.reply
+      ));
+      const aiSaveButton = state.reply && activeBranch && activeBranch.status === 'active' && !aiAlreadySaved
+        ? '<button class="btn sm" id="td-ai-save-open">Сохранить ответ ИИ в историю</button>' : '';
+      const questionSaveButton = state.input.trim()
+        ? '<button class="btn sm" id="td-question-save-open">Сохранить вопрос в историю</button>' : '';
       const marker = 'Рефлексия · Inbox ' + item.id;
       const saved = (D.s.discoveries || []).filter(x =>
         x.source === marker || ExternalAI.isSource(x.source, marker)
@@ -407,11 +416,12 @@
           '<section class="card"><h3>Осмысление с ИИ</h3>' +
             '<label class="fld"><span>Что хотелось бы понять? (необязательно)</span>' +
               '<textarea id="reflectionQuestion" class="inp" rows="3" maxlength="4000">' + escape(state.input) + '</textarea></label>' +
+            '<div class="row wrap">' + questionSaveButton + '</div>' +
             ExternalAI.modeHtml(state) +
             '<div class="row wrap"><button class="btn primary" id="reflectionAsk" ' + (state.busy ? 'disabled' : '') +
               '>Обсудить с ИИ</button><button class="btn" id="reflectionWeb" ' +
               (state.busy || !AI.status?.web ? 'disabled' : '') + '>С внешним поиском</button></div>' +
-            '<div class="td-ai-response">' + answer + '</div></section>' +
+            '<div class="td-ai-response">' + answer + '</div>' + aiSaveButton + '</section>' +
           '<section class="card"><h3>Мой вывод</h3>' +
             '<label class="fld"><span>Что я сам понял?</span><textarea class="inp" rows="5" id="reflectionConclusion" maxlength="20000" ' +
               'placeholder="Сформулируйте собственный вывод…">' + escape(state.conclusion) + '</textarea></label>' +
@@ -429,7 +439,7 @@
       const branches = ownBranches(item.id);
       const events = ownEvents(item.id);
       const branch = this.branch(item.id, this.branchId) || branches[0] || null;
-      const tab = this.tab === 'reflection' ? 'reflection' : 'development';
+      const tab = view.tab === 'reflection' ? 'reflection' : 'development';
       const tabBar = '<nav class="td-workspace-tabs" aria-label="Рабочие режимы">' +
         '<button type="button" class="' + (tab === 'development' ? 'active' : '') + '" data-td-tab="development">' +
           LGRIcons.glyph('development') + ' Развитие</button>' +
@@ -533,6 +543,37 @@
         const text = $('#td-event-text').value.trim();
         if (!title || !text) return;
         const event = this.appendEvent(item, branch, kind, title, text);
+        if (event) {
+          UI.close();
+          App.renderView();
+        }
+      };
+    },
+
+    openPreparedEventModal(item, branch, kind, title, text, heading) {
+      if (!branch || branch.status !== 'active') return toast('Сначала возобновите выбранную ветку.', 'bad');
+      const options = EVENT_TYPES.map(([value,label]) =>
+        '<option value="' + value + '"' + (value === kind ? ' selected' : '') + '>' + label + '</option>'
+      ).join('') + (kind === 'ai_suggestion' ? '<option value="ai_suggestion" selected>Предложение ИИ</option>' : '');
+      UI.open('<div class="td-modal-body"><h3>' + escape(heading) + '</h3>' +
+        '<form id="td-prepared-event-form" class="td-modal-form">' +
+          '<label class="fld"><span>Тип этапа</span><select id="td-prepared-kind" class="inp">' + options + '</select></label>' +
+          '<label class="fld"><span>Тезис для узла (до 64 символов)</span>' +
+            '<input id="td-prepared-title" class="inp" maxlength="64" required autofocus value="' + escape(title) + '"></label>' +
+          '<label class="fld"><span>Содержание</span><textarea id="td-prepared-text" class="inp" rows="6" maxlength="20000" required>' +
+            escape(text) + '</textarea></label>' +
+          '<div class="actions"><button type="button" class="btn" id="td-modal-cancel">Отмена</button>' +
+          '<button type="submit" class="btn primary">Добавить в историю</button></div></form></div>');
+      $('#td-modal-cancel').onclick = () => UI.close();
+      $('#td-prepared-event-form').onsubmit = e => {
+        e.preventDefault();
+        const eventKind = $('#td-prepared-kind').value;
+        const eventTitle = $('#td-prepared-title').value.trim();
+        const eventText = $('#td-prepared-text').value.trim();
+        if (!eventTitle || !eventText) return;
+        const event = this.appendEvent(item,branch,eventKind,eventTitle,eventText,{
+          author:eventKind === 'ai_suggestion' ? 'ai' : 'user'
+        });
         if (event) {
           UI.close();
           App.renderView();
@@ -735,6 +776,26 @@
           }
         })();
       };
+      $('#td-question-save-open')?.addEventListener('click', () => {
+        const branch = this.branch(item.id,this.branchId) ||
+          ownBranches(item.id).find(x => !x.parentBranchId && x.status === 'active');
+        const question = String(state.input || '').trim();
+        if (!question) return;
+        if (!branch || branch.status !== 'active') {
+          toast('Для сохранения вопроса сначала создайте или возобновите активную ветку.', 'bad');
+          return;
+        }
+        this.openPreparedEventModal(item,branch,'question',clip(question,64),question,'Сохранить вопрос в историю');
+      });
+      $('#td-ai-save-open')?.addEventListener('click', () => {
+        const branch = this.branch(item.id,this.branchId) ||
+          ownBranches(item.id).find(x => !x.parentBranchId && x.status === 'active');
+        if (!branch || branch.status !== 'active' || !String(state.reply || '').trim()) {
+          toast('Для сохранения ответа ИИ нужна активная ветка.', 'bad');
+          return;
+        }
+        this.openPreparedEventModal(item,branch,'ai_suggestion',clip(state.reply,64),state.reply,'Сохранить ответ ИИ в историю');
+      });
       $('#reflectionAsk')?.addEventListener('click', () => run(false));
       $('#reflectionWeb')?.addEventListener('click', () => run(true));
       $('#reflectionSave')?.addEventListener('click', () => {
