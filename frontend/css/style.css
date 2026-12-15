@@ -1962,3 +1962,19 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
   .td-workspace-map .td-graph-scroll,.td-workspace-map .td-tree-view{min-height:420px}
   .td-branch-reader{flex:none;min-height:220px;max-height:45vh}
 }
+
+
+/* Readable branch descriptions and explicit editing affordances. */
+.td-tree-branch-description{
+  display:block;margin:4px 0 0 18px;color:var(--muted);
+  font-size:.75rem;font-weight:400;line-height:1.35;white-space:normal;
+}
+.td-branch-reader-modal{width:min(920px,94vw);max-height:82vh;overflow:auto}
+.td-branch-reader-modal .td-branch-reader{
+  min-height:180px;max-height:60vh;overflow:hidden;margin:12px 0;
+}
+.td-branch-reader-modal .td-branch-reader-list{max-height:52vh}
+.td-branch-reader-modal .actions{margin-top:12px}
+.td-lane-label{cursor:pointer}
+.td-lane-label .td-lane-preview{font-size:9px}
+.td-tree-branch-title{cursor:pointer}
