@@ -100,6 +100,8 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".td-tree-kind-origin .td-tree-kind-icon")).to_have_attribute("data-icon", "discovery")
             tree_style = page.locator(".td-tree-kind-origin").get_attribute("style")
             assert "BACKGROUND:#EAF1FB" in tree_style.upper(), tree_style
+            page.locator('.td-tree-branch-title').filter(has_text="Альтернативное объяснение").click()
+            expect(page.locator(".td-branch-reader")).to_contain_text("Проверка среды")
             page.locator('[data-td-mode="graph"]').click()
 
             page.locator("#td-event-kind").select_option("conclusion")
@@ -117,14 +119,26 @@ with tempfile.TemporaryDirectory() as work:
             page.locator("#td-fork").click()
             expect(page.locator(".td-lane-label")).to_have_count(2)
 
+            # Selecting a branch opens its complete readable lineage, including the fork point.
+            reader = page.locator(".td-branch-reader")
+            page.locator(".td-lane-label").filter(has_text="Альтернативное объяснение").click()
+            expect(reader).to_contain_text("Содержание выбранной ветки")
+            expect(reader).to_contain_text("Нужен критерий переключения")
+            expect(reader).to_contain_text("Похоже, я теряю концентрацию")
+            expect(reader).to_contain_text("Унаследовано")
+
             page.locator("#td-event-kind").select_option("result")
             page.locator("#td-event-title").fill("Проверка среды")
             page.locator("#td-event-text").fill("После отключения уведомлений переключений стало меньше.")
             page.locator("#td-event-form button[type=submit]").click()
             expect(page.locator(".td-node-type-result")).to_have_count(1)
             expect(page.locator(".td-node-type-result .td-node-icon")).to_have_attribute("data-icon", "action")
+            expect(reader).to_contain_text("Проверка среды")
+            expect(reader).to_contain_text("После отключения уведомлений переключений стало меньше.")
 
+            # Switching back to the root shows only its own timeline, not child-only events.
             page.locator(".td-lane-label").filter(has_text="Основная линия").click()
+            expect(reader).not_to_contain_text("После отключения уведомлений переключений стало меньше.")
             page.locator("#td-merge-source").select_option(label="Альтернативное объяснение")
             page.locator("#td-merge-title").fill("Общий вывод")
             page.locator("#td-merge-text").fill(
