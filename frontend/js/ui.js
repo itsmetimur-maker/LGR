@@ -617,7 +617,7 @@ const Act = {
   overviewPlan: ()=>{App.day=todayISO();UI.planDay();},
   dayCreateNode: (d, t, e)=>e?.shiftKey?UI.planDay(d.due||App.day):UI.createDialog({type:'action',due:d.due||App.day}),
   overviewHistory: d=>{App.select(d.id);App.panelTab='hist';App.renderPanel();},
-  view: d => App.setView(d.v), sel: d => App.select(d.id), selEdge: d => App.selectEdge(d.id), ptab: d => { App.panelTab = d.v; App.renderPanel(); },
+  view: d => { if(d.v==='reflection') Views.reflection.screen='library'; App.setView(d.v); }, sel: d => App.select(d.id), selEdge: d => App.selectEdge(d.id), ptab: d => { App.panelTab = d.v; App.renderPanel(); },
   new: d => UI.createDialog({type: d.type || 'goal', parent: App.sel?.kind === 'node' && ['goal','sphere'].includes(D.node(App.sel.id)?.type) && d.type !== 'sphere' && d.type !== 'metric' ? App.sel.id : null, due: d.due}),
   addChild: d => UI.createDialog({type: D.node(d.id).type === 'sphere' ? 'goal' : 'action', parent: d.id}),
   graphLayout: d => { Graph.setLayout(d.v); App.renderView(); },
