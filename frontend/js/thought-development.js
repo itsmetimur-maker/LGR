@@ -1295,7 +1295,6 @@
         };
         button.addEventListener('click', e => {
           select();
-          if (e.detail === 2) this.openBranchReaderModal(item, this.branch(item.id, button.dataset.tdBranch));
         });
         button.addEventListener('dblclick', e => {
           e.preventDefault();
@@ -1322,7 +1321,6 @@
         };
         button.addEventListener('click', e => {
           select();
-          if (e.detail === 2) this.eventModal(item, ownEvents(item.id).find(x => x.id === button.dataset.tdEvent));
         });
         button.addEventListener('dblclick', e => {
           e.preventDefault();
