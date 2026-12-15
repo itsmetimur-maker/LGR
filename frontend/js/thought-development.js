@@ -168,6 +168,70 @@
       return chain;
     },
 
+    // Full chronological path of a branch: inherited history through the fork point,
+    // followed by the events authored inside the selected branch.
+    branchLineageEvents(thoughtId, branch, seen = new Set()) {
+      if (!branch || seen.has(branch.id)) return [];
+      const nextSeen = new Set(seen);
+      nextSeen.add(branch.id);
+      const own = this.branchEvents(thoughtId, branch);
+      if (!branch.parentBranchId) return own;
+      const parent = this.branch(thoughtId, branch.parentBranchId);
+      if (!parent || parent.status === 'deleted') return own;
+      const parentHistory = this.branchLineageEvents(thoughtId, parent, nextSeen);
+      const forkIndex = parentHistory.findIndex(event => event.id === branch.forkEventId);
+      const inherited = forkIndex >= 0 ? parentHistory.slice(0, forkIndex + 1) : [];
+      return inherited.concat(own);
+    },
+
+    branchReader(item, branch) {
+      if (!item || !branch) return '';
+      const ownChain = this.branchEvents(item.id, branch);
+      const ownIds = new Set(ownChain.map(event => event.id));
+      const history = this.branchLineageEvents(item.id, branch);
+      const inheritedCount = history.filter(event => !ownIds.has(event.id)).length;
+      const forkEvent = branch.parentBranchId
+        ? ownEvents(item.id).find(event => event.id === branch.forkEventId)
+        : null;
+      const parent = branch.parentBranchId
+        ? this.branch(item.id, branch.parentBranchId)
+        : null;
+      const rows = history.map(event => {
+        const inherited = !ownIds.has(event.id);
+        const palette = EVENT_PALETTE[event.kind] || EVENT_PALETTE.reflection;
+        const source = event.sourceBranchId ? this.branch(item.id, event.sourceBranchId) : null;
+        return '<article class="td-reader-event' + (inherited ? ' is-inherited' : '') +
+          '" style="border-left-color:' + palette.border + '">' +
+          '<div class="td-reader-event-meta">' +
+            '<span class="td-reader-event-kind" style="color:' + palette.border + '">' +
+              escape(EVENT_LABELS[event.kind] || event.kind) + '</span>' +
+            '<span class="td-reader-event-origin">' +
+              (inherited ? 'Унаследовано' : (branch.parentBranchId ? 'Этап этой ветки' : 'Этап основной линии')) +
+            '</span>' +
+            '<time>' + escape(new Date(event.created || 0).toLocaleString('ru-RU')) + '</time>' +
+          '</div>' +
+          '<strong class="td-reader-event-title">' + escape(event.title) + '</strong>' +
+          '<div class="td-reader-event-text">' + escape(event.text) + '</div>' +
+          (source ? '<div class="td-reader-event-source">Источник слияния: ' + escape(source.title) + '</div>' : '') +
+        '</article>';
+      }).join('');
+      const forkDescription = forkEvent
+        ? 'Ответвление от «' + escape(parent?.title || 'родительская ветка') +
+          '» · точка: «' + escape(forkEvent.title) + '»'
+        : 'Основная линия';
+      return '<aside class="td-branch-reader" aria-label="Содержание выбранной ветки">' +
+        '<header class="td-branch-reader-heading">' +
+          '<div><div class="small muted">Содержание выбранной ветки</div>' +
+            '<h3>' + escape(branch.title) + '</h3>' +
+            '<div class="small muted">' + forkDescription + '</div></div>' +
+          '<span class="td-branch-reader-count">' + inheritedCount + ' унаследовано · ' +
+            ownChain.length + ' собственных</span>' +
+        '</header>' +
+        '<div class="td-branch-reader-list">' +
+          (rows || '<p class="muted small">В этой ветке пока нет записанных этапов.</p>') +
+        '</div></aside>';
+    },
+
     head(thoughtId, branch) {
       const chain = this.branchEvents(thoughtId, branch);
       return chain.length ? chain[chain.length - 1].id : (branch?.forkEventId || null);
@@ -334,9 +398,10 @@
               '<strong>' + escape(clip(event.title, 46)) + '</strong></button>';
           }).join('') || '<span class="td-tree-empty">Пока нет собственных этапов</span>';
           return '<section class="td-tree-branch" style="--td-depth:' + depth + '">' +
-            '<button class="td-tree-branch-title" type="button" data-td-branch="' + escape(branch.id) + '">' +
+            '<button class="td-tree-branch-title ' + (branch.id === this.branchId ? 'selected' : '') +
+              '" type="button" data-td-branch="' + escape(branch.id) + '" aria-label="Выбрать ветку ' + escape(branch.title) + '">' +
             '<span class="td-status-dot td-status-' + escape(branch.status) + '"></span>' +
-            escape(clip(branch.title, 38)) + '<small>' + escape(STATUS_LABELS[branch.status] || branch.status) + '</small></button>' +
+            escape(clip(branch.title, 64)) + '<small>' + escape(STATUS_LABELS[branch.status] || branch.status) + '</small></button>' +
             '<div class="td-tree-events">' + events + '</div>' +
             this.branchTree(branches, branch.id, thoughtId, depth + 1) + '</section>';
         }).join('');
@@ -410,14 +475,25 @@
         }
       });
 
-      const branchLabels = layouts.map(({branch, y, lane}) =>
-        '<g class="td-lane-label" data-td-branch="' + escape(branch.id) + '" role="button" tabindex="0"><rect x="8" y="' + (y - 5) +
-        '" width="178" height="82" rx="10"/><circle cx="23" cy="' + (y + 13) +
-        '" r="4" class="td-status-dot td-status-' + escape(branch.status) +
-        '"/><text x="35" y="' + (y + 17) + '">' + escape(clip(branch.title, 18)) +
-        '</text><text class="td-lane-meta" x="20" y="' + (y + 43) + '">' +
-        escape(STATUS_LABELS[branch.status] || branch.status) + '</text></g>'
-      ).join('');
+      const branchLabels = layouts.map(({branch, y}) => {
+        const ownChain = this.branchEvents(item.id, branch);
+        const forkEvent = branch.parentBranchId
+          ? ownEvents(item.id).find(event => event.id === branch.forkEventId)
+          : null;
+        const descriptor = ownChain.length
+          ? ownChain[0].title
+          : (forkEvent ? 'От: ' + forkEvent.title : 'Основная линия');
+        return '<g class="td-lane-label' + (branch.id === this.branchId ? ' selected' : '') +
+          '" data-td-branch="' + escape(branch.id) + '" role="button" tabindex="0" aria-label="Выбрать ветку ' +
+          escape(branch.title) + '"><title>' + escape(branch.title) + '</title><rect x="8" y="' + (y - 5) +
+          '" width="178" height="82" rx="10"/><circle cx="23" cy="' + (y + 13) +
+          '" r="4" class="td-status-dot td-status-' + escape(branch.status) +
+          '"/><text x="35" y="' + (y + 17) + '">' + escape(clip(branch.title, 18)) +
+          '</text><text class="td-lane-meta" x="20" y="' + (y + 43) + '">' +
+          escape(STATUS_LABELS[branch.status] || branch.status) +
+          '</text><text class="td-lane-preview" x="20" y="' + (y + 64) + '">' +
+          escape(clip(descriptor, 22)) + '</text></g>';
+      }).join('');
 
       const nodesHtml = layouts.map(({branch, nodes, startX, y}) => {
         if (!nodes.length) {
@@ -730,7 +806,8 @@
             escape(STATUS_LABELS[branch.status] || branch.status) + '</span>' +
             '<span class="small muted">' + branches.length + ' видимых веток · ' + events.length + ' этапов</span></div>' +
           modeTools + zoomTools + actions + '</div>' + selected +
-          '<div class="td-workspace-map">' + map + '</div></section>' +
+          '<div class="td-development-content"><div class="td-workspace-map">' + map +
+          '</div>' + this.branchReader(item, branch) + '</div></section>' +
           this.deletedBranchesPanel(item, deletedBranches) + '</div>';
     },
 
