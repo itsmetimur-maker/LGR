@@ -580,7 +580,8 @@ const Act = {
   recordAdd: d=>RecordComposer.add(d.d),
   recordNewDiscovery: d=>{const date=d.d||todayISO();RecordComposer.state(date).type='discovery';App.setView('today');App.day=date;App.renderView();$('#journalBox')?.focus();},
   recordUnlink: d=>{const x=D.s.inbox.find(x=>x.id===d.id);if(x)Ops.saveInbox(x.text,x.id,{nodeIds:(x.nodeIds||[]).filter(id=>id!==d.n)});},
-  reflectNote: d=>{Views.reflection.selected=d.id;App.setView('reflection');},
+  reflectNote: d=>{Views.reflection.selected=d.id;Views.reflection.screen='workspace';Views.reflection.tab='development';App.setView('reflection');},
+  thoughtBack: ()=>{Views.reflection.screen='library';App.renderView();},
   convertThought: d=>{
     Views.reflection.selected=d.id;
     const result=Ops.convertThought(d.id);
