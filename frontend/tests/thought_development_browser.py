@@ -167,14 +167,14 @@ with tempfile.TemporaryDirectory() as work:
 
             # The same branch content remains readable when navigating from the tree.
             page.locator('[data-td-mode="tree"]').click()
-            page.locator('.td-tree-branch-title').filter(has_text="Альтернативное объяснение").click()
+            page.locator('.td-tree-branch-title').filter(has_text="Альтернативная гипотеза").click()
             expect(reader).to_contain_text("Проверка среды")
             page.locator('[data-td-mode="graph"]').click()
 
             # Switching back to the root shows only its own timeline, not child-only events.
             page.locator(".td-lane-label").filter(has_text="Основная линия").click()
             expect(reader).not_to_contain_text("После отключения уведомлений переключений стало меньше.")
-            page.locator("#td-merge-source").select_option(label="Альтернативное объяснение")
+            page.locator("#td-merge-source").select_option(label="Альтернативная гипотеза")
             page.locator("#td-merge-title").fill("Общий вывод")
             page.locator("#td-merge-text").fill(
                 "Внешние отвлечения и неопределённые границы этапов влияют совместно."
@@ -200,7 +200,7 @@ with tempfile.TemporaryDirectory() as work:
             assert len(state["thoughtBranches"]) == 2
             merge = next(x for x in state["thoughtEvents"] if x["kind"] == "merge")
             assert merge["sourceBranchId"] == next(
-                x["id"] for x in state["thoughtBranches"] if x["title"] == "Альтернативное объяснение"
+                x["id"] for x in state["thoughtBranches"] if x["title"] == "Альтернативная гипотеза"
             )
             assert merge["sourceEventId"] in {x["id"] for x in state["thoughtEvents"]}
 
@@ -225,7 +225,7 @@ with tempfile.TemporaryDirectory() as work:
             assert page.evaluate("""() => {
                 const branches = D.s.thoughtBranches;
                 const root = branches.find(x => x.title === "Основная линия");
-                const child = branches.find(x => x.title === "Альтернативное объяснение");
+                const child = branches.find(x => x.title === "Альтернативная гипотеза");
                 return root?.status === "active" && child?.status === "active";
             }""")
             assert not page_errors, page_errors
