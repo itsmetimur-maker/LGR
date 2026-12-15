@@ -71,6 +71,10 @@ with tempfile.TemporaryDirectory() as work:
             assert all(len(text) <= 18 for text in page.locator(".td-node-title").all_text_contents())
             assert all(len(text) <= 18 for text in page.locator(".td-lane-label text:first-of-type").all_text_contents())
             expect(page.locator(".td-node-title").first).to_contain_text("Исходная мысль")
+            expect(page.locator(".td-node-type-origin")).to_have_count(1)
+            origin_fill = page.locator(".td-node-type-origin rect").evaluate(
+                "(el) => getComputedStyle(el).fill"
+            )
 
             page.locator("#td-event-kind").select_option("conclusion")
             page.locator("#td-event-title").fill("Нужен критерий переключения")
@@ -80,6 +84,7 @@ with tempfile.TemporaryDirectory() as work:
             )
             page.locator("#td-event-form button[type=submit]").click()
             expect(page.locator(".td-node-title").filter(has_text="Нужен критерий")).to_be_visible()
+            expect(page.locator(".td-node-type-conclusion")).to_have_count(1)
 
             page.locator("#td-branch-title").fill("Альтернативное объяснение")
             page.locator("#td-fork").click()
@@ -89,6 +94,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator("#td-event-title").fill("Проверка среды")
             page.locator("#td-event-text").fill("После отключения уведомлений переключений стало меньше.")
             page.locator("#td-event-form button[type=submit]").click()
+            expect(page.locator(".td-node-type-result")).to_have_count(1)
 
             page.locator(".td-lane-label").filter(has_text="Основная линия").click()
             page.locator("#td-merge-source").select_option(label="Альтернативное объяснение")
@@ -98,6 +104,15 @@ with tempfile.TemporaryDirectory() as work:
             )
             page.locator("#td-merge-form button[type=submit]").click()
             expect(page.locator(".td-node-title").filter(has_text="Общий вывод")).to_be_visible()
+            expect(page.locator(".td-node-type-merge")).to_have_count(1)
+            fills = page.locator(".td-node rect").evaluate_all(
+                "(els) => [...new Set(els.map(el => getComputedStyle(el).fill))]"
+            )
+            assert len(fills) >= 4, f"Expected distinct event-kind colors, got: {fills}"
+            conclusion_fill = page.locator(".td-node-type-conclusion rect").evaluate(
+                "(el) => getComputedStyle(el).fill"
+            )
+            assert origin_fill != conclusion_fill, "Origin and conclusion nodes must use different colors"
 
             page.wait_for_function(
                 "() => D.s.thoughtEvents.some(e => e.kind === 'merge') && Server.status === 'ok'",
