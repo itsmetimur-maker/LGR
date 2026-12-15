@@ -74,6 +74,75 @@
       return ownBranches(thoughtId).find(x => x.id === branchId) || null;
     },
 
+    // Hide deleted branches and all descendants under a deleted ancestor.
+    // Persistent branch and event records are retained.
+    visibleBranches(thoughtId) {
+      const branches = ownBranches(thoughtId);
+      const byId = new Map(branches.map(branch => [branch.id, branch]));
+      return branches.filter(branch => {
+        if (branch.status === 'deleted') return false;
+        let parentId = branch.parentBranchId || null;
+        const seen = new Set([branch.id]);
+        while (parentId) {
+          if (seen.has(parentId)) return false;
+          seen.add(parentId);
+          const parent = byId.get(parentId);
+          if (!parent || parent.status === 'deleted') return false;
+          parentId = parent.parentBranchId || null;
+        }
+        return true;
+      });
+    },
+
+    deletedBranchesPanel(item, deletedBranches) {
+      if (!deletedBranches.length) return '';
+      const rows = [...deletedBranches]
+        .sort((a, b) => (b.updated || b.created || 0) - (a.updated || a.created || 0))
+        .map(branch => {
+          const count = ownEvents(item.id).filter(x => x.branchId === branch.id).length;
+          return '<div class="td-deleted-branch-row">' +
+            '<div class="td-deleted-branch-info"><strong>' + escape(branch.title) + '</strong>' +
+            '<div class="small muted">' + (branch.parentBranchId ? 'Дочерняя ветка' : 'Основная линия') +
+            ' · ' + count + ' этапов · удалена</div></div>' +
+            '<button type="button" class="btn sm" data-td-restore="' + escape(branch.id) + '">Восстановить</button>' +
+          '</div>';
+        }).join('');
+      return '<section class="card td-deleted-branches">' +
+        '<h3>Удалённые ветки · ' + deletedBranches.length + '</h3>' +
+        '<p class="small muted">История сохранена. Восстановление вернёт ветку и необходимые родительские ветки в граф и дерево.</p>' +
+        rows +
+      '</section>';
+    },
+
+    restoreBranch(item, branch) {
+      if (!item || !branch) return;
+      const all = ownBranches(item.id);
+      if (!all.some(x => x.id === branch.id)) return;
+      const byId = new Map(all.map(x => [x.id, x]));
+      const restoreIds = new Set();
+      const seen = new Set();
+      let current = branch;
+      while (current && !seen.has(current.id)) {
+        seen.add(current.id);
+        if (current.status === 'deleted') restoreIds.add(current.id);
+        current = current.parentBranchId ? byId.get(current.parentBranchId) : null;
+      }
+      if (!restoreIds.size) return;
+      const stamp = now();
+      Store.change('Восстановлена ветка «' + branch.title + '»', s => {
+        for (const candidate of s.thoughtBranches) {
+          if (candidate.thoughtId === item.id && restoreIds.has(candidate.id)) {
+            candidate.status = 'active';
+            candidate.updated = stamp;
+          }
+        }
+      }, {kind:'thoughtDevelopment'});
+      this.branchId = branch.id;
+      this.eventId = null;
+      App.renderView();
+      toast('Ветка восстановлена. История сохранена.', null, true);
+    },
+
     thoughtSelector(item) {
       const options = [...(D.s.inbox || [])]
         .sort((a, b) => (b.t || 0) - (a.t || 0))
@@ -111,16 +180,24 @@
         this.branchId = null;
         this.eventId = null;
       }
-      const branches = ownBranches(item.id);
-      if (!branches.length) return;
+      const branches = this.visibleBranches(item.id);
+      if (!branches.length) {
+        this.branchId = null;
+        this.eventId = null;
+        return;
+      }
       let selected = this.branch(item.id, this.branchId);
-      if (!selected) {
+      if (!selected || !branches.some(x => x.id === selected.id)) {
         selected = branches.find(x => !x.parentBranchId && x.status === 'active')
-          || branches.find(x => !x.parentBranchId) || branches[0];
+          || branches.find(x => x.status === 'active')
+          || branches.find(x => !x.parentBranchId)
+          || branches[0];
         this.branchId = selected.id;
       }
       const chain = this.branchEvents(item.id, selected);
-      if (!chain.some(x => x.id === this.eventId)) this.eventId = chain.at(-1)?.id || selected.forkEventId || null;
+      if (!chain.some(x => x.id === this.eventId)) {
+        this.eventId = chain.at(-1)?.id || selected.forkEventId || null;
+      }
     },
 
     createRoot(item) {
@@ -394,8 +471,7 @@
       const all = [...(D.s.inbox || [])].sort((a, b) => (b.t || 0) - (a.t || 0));
       const items = all.filter(x => !view.search || norm(x.text).includes(norm(view.search)));
       const rows = items.map(item => {
-        const branches = ownBranches(item.id);
-        const liveBranches = branches.filter(x => x.status !== 'deleted');
+        const liveBranches = this.visibleBranches(item.id);
         const events = ownEvents(item.id);
         const node = Ops.thoughtElement(item.id);
         const label = node ? (node.archived ? 'Открыть архивный элемент' : 'Открыть элемент на графе') : 'Преобразовать мысль в элемент графа';
@@ -430,8 +506,10 @@
     reflectionPanel(item) {
       const view = Views.reflection;
       const state = view.states.get(item.id) || {busy:false,reply:'',sources:[],error:'',conclusion:'',application:'',input:'',mode:'auto',replyProvider:''};
-      const activeBranch = this.branch(item.id,this.branchId) ||
-        ownBranches(item.id).find(x => !x.parentBranchId && x.status === 'active');
+      const visibleBranches = this.visibleBranches(item.id);
+      const activeBranch = visibleBranches.find(x => x.id === this.branchId && x.status === 'active') ||
+        visibleBranches.find(x => !x.parentBranchId && x.status === 'active') ||
+        visibleBranches.find(x => x.status === 'active');
       const aiAlreadySaved = !!(activeBranch && ownEvents(item.id).some(x =>
         x.branchId === activeBranch.id && x.kind === 'ai_suggestion' && x.text === state.reply
       ));
@@ -587,7 +665,9 @@
         '<div class="empty">Эта мысль больше не найдена.</div></div>';
       this.ensureSelection(item);
       const view = Views.reflection;
-      const branches = ownBranches(item.id);
+      const allBranches = ownBranches(item.id);
+      const branches = this.visibleBranches(item.id);
+      const deletedBranches = allBranches.filter(x => x.status === 'deleted');
       const events = ownEvents(item.id);
       const branch = this.branch(item.id, this.branchId) || branches[0] || null;
       const tab = view.tab === 'reflection' ? 'reflection' : 'development';
@@ -604,6 +684,13 @@
         return '<div class="td-workspace-page">' + header + tabBar + this.desiredOutcomePanel(item) + this.reflectionPanel(item) + '</div>';
       }
       if (!branches.length) {
+        if (allBranches.length) {
+          return '<div class="td-workspace-page">' + header + tabBar +
+            this.desiredOutcomePanel(item) +
+            '<section class="card td-no-visible-branches"><h3>Нет видимых веток</h3>' +
+            '<p class="muted">Все ветки этой мысли удалены или находятся внутри удалённой ветки. История не потеряна.</p></section>' +
+            this.deletedBranchesPanel(item, deletedBranches) + '</div>';
+        }
         return '<div class="td-workspace-page">' + header + tabBar +
           this.desiredOutcomePanel(item) +
           '<section class="td-start-development"><div class="td-start-icon">' + LGRIcons.glyph('development') + '</div>' +
@@ -615,7 +702,7 @@
         chain.at(-1) || (branch.parentBranchId ? events.find(x => x.id === branch.forkEventId) : null);
       const forkAllowed = !!(selectedEvent && selectedEvent.branchId === branch.id &&
         FORK_KINDS.has(selectedEvent.kind) && branch.status === 'active');
-      const otherBranches = branches.filter(x => x.id !== branch.id && x.status !== 'deleted');
+      const otherBranches = branches.filter(x => x.id !== branch.id);
       const sourceBranches = otherBranches.filter(x => this.branchEvents(item.id, x).length > 0);
       const modeTools = '<div class="td-mode-tools">' +
         '<button type="button" class="btn sm ' + (this.mode === 'graph' ? 'primary' : '') + '" data-td-mode="graph">Граф</button>' +
@@ -641,9 +728,10 @@
           '<div class="td-active-branch"><span class="td-status-dot td-status-' + escape(branch.status) + '"></span>' +
             '<strong>' + escape(branch.title) + '</strong><span class="td-status-chip td-status-' + escape(branch.status) + '">' +
             escape(STATUS_LABELS[branch.status] || branch.status) + '</span>' +
-            '<span class="small muted">' + branches.filter(x => x.status !== 'deleted').length + ' веток · ' + events.length + ' этапов</span></div>' +
+            '<span class="small muted">' + branches.length + ' видимых веток · ' + events.length + ' этапов</span></div>' +
           modeTools + zoomTools + actions + '</div>' + selected +
-          '<div class="td-workspace-map">' + map + '</div></section></div>';
+          '<div class="td-workspace-map">' + map + '</div></section>' +
+          this.deletedBranchesPanel(item, deletedBranches) + '</div>';
     },
 
     eventModal(item, event) {
@@ -719,8 +807,10 @@
         const text = $('#td-conclusion-text').value.trim();
         const application = $('#td-conclusion-application').value.trim();
         if (!text) return;
-        let target = this.branch(item.id,this.branchId) ||
-          ownBranches(item.id).find(x => !x.parentBranchId && x.status === 'active');
+        const visibleBranches = this.visibleBranches(item.id);
+        let target = visibleBranches.find(x => x.id === this.branchId && x.status === 'active') ||
+          visibleBranches.find(x => !x.parentBranchId && x.status === 'active') ||
+          visibleBranches.find(x => x.status === 'active');
         if (!target) {
           this.createRoot(item);
           target = this.branch(item.id,this.branchId);
@@ -885,7 +975,7 @@
         const items = [...(D.s.inbox || [])].sort((a,b) => (b.t || 0) - (a.t || 0));
         const filtered = items.filter(x => !view.search || norm(x.text).includes(norm(view.search)));
         const rows = filtered.map(item => {
-          const branches = ownBranches(item.id).filter(x => x.status !== 'deleted');
+          const branches = this.visibleBranches(item.id);
           const node = Ops.thoughtElement(item.id);
           const label = node ? (node.archived ? 'Открыть архивный элемент' : 'Открыть элемент на графе') : 'Преобразовать мысль в элемент графа';
           return '<article class="td-library-row"><button type="button" class="td-library-open" data-act="reflectNote" data-id="' +
@@ -972,8 +1062,10 @@
         })();
       };
       $('#td-question-save-open')?.addEventListener('click', () => {
-        const branch = this.branch(item.id,this.branchId) ||
-          ownBranches(item.id).find(x => !x.parentBranchId && x.status === 'active');
+        const visibleBranches = this.visibleBranches(item.id);
+        const branch = visibleBranches.find(x => x.id === this.branchId && x.status === 'active') ||
+          visibleBranches.find(x => !x.parentBranchId && x.status === 'active') ||
+          visibleBranches.find(x => x.status === 'active');
         const question = String(state.input || '').trim();
         if (!question) return;
         if (!branch || branch.status !== 'active') {
@@ -983,8 +1075,10 @@
         this.openPreparedEventModal(item,branch,'question',clip(question,64),question,'Сохранить вопрос в историю');
       });
       $('#td-ai-save-open')?.addEventListener('click', () => {
-        const branch = this.branch(item.id,this.branchId) ||
-          ownBranches(item.id).find(x => !x.parentBranchId && x.status === 'active');
+        const visibleBranches = this.visibleBranches(item.id);
+        const branch = visibleBranches.find(x => x.id === this.branchId && x.status === 'active') ||
+          visibleBranches.find(x => !x.parentBranchId && x.status === 'active') ||
+          visibleBranches.find(x => x.status === 'active');
         if (!branch || branch.status !== 'active' || !String(state.reply || '').trim()) {
           toast('Для сохранения ответа ИИ нужна активная ветка.', 'bad');
           return;
@@ -1010,7 +1104,13 @@
         return;
       }
       $('#td-root-open')?.addEventListener('click', () => this.openRootModal(item));
-      const branches = ownBranches(item.id);
+      $$('[data-td-restore]').forEach(button => {
+        button.addEventListener('click', () => {
+          const deleted = this.branch(item.id, button.dataset.tdRestore);
+          if (deleted) this.restoreBranch(item, deleted);
+        });
+      });
+      const branches = this.visibleBranches(item.id);
       const branch = this.branch(item.id,this.branchId) || branches[0] || null;
       if (!branch) return;
       $$('[data-td-mode]').forEach(button => button.addEventListener('click', () => {
@@ -1086,11 +1186,12 @@
   Ops.saveInbox = function (text, itemId = null, extra = {}) {
     const previous = itemId ? (D.s.inbox || []).find(x => x.id === itemId) : null;
     const saved = originalSaveInbox.call(this, text, itemId, extra);
-    if (saved && previous && previous.text !== saved.text && ownBranches(saved.id).length) {
-      const current = TD.branch(saved.id, TD.branchId);
+    if (saved && previous && previous.text !== saved.text && TD.visibleBranches(saved.id).length) {
+      const visible = TD.visibleBranches(saved.id);
+      const current = visible.find(x => x.id === TD.branchId);
       const target = current?.status === 'active' ? current :
-        ownBranches(saved.id).find(x => !x.parentBranchId && x.status === 'active') ||
-        ownBranches(saved.id).find(x => x.status === 'active');
+        visible.find(x => !x.parentBranchId && x.status === 'active') ||
+        visible.find(x => x.status === 'active');
       if (target) TD.appendEvent(saved, target, 'reflection', 'Уточнение исходной мысли',
         'Новая формулировка исходной мысли:\n\n' + saved.text);
     }
@@ -1106,11 +1207,12 @@
         saved.source === 'Рефлексия · Inbox ' + x.id ||
         ExternalAI.isSource(saved.source, 'Рефлексия · Inbox ' + x.id)
       );
-      if (item && ownBranches(item.id).length) {
-        const current = TD.branch(item.id, TD.branchId);
+      if (item && TD.visibleBranches(item.id).length) {
+        const visible = TD.visibleBranches(item.id);
+        const current = visible.find(x => x.id === TD.branchId);
         const target = current?.status === 'active' ? current :
-          ownBranches(item.id).find(x => !x.parentBranchId && x.status === 'active') ||
-          ownBranches(item.id).find(x => x.status === 'active');
+          visible.find(x => !x.parentBranchId && x.status === 'active') ||
+          visible.find(x => x.status === 'active');
         if (target) TD.appendEvent(item, target, 'conclusion', 'Уточнённый вывод',
           saved.text + (saved.application ? '\n\nПрименение: ' + saved.application : ''));
       }

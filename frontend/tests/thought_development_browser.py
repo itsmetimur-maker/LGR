@@ -154,6 +154,31 @@ with tempfile.TemporaryDirectory() as work:
                 x["id"] for x in state["thoughtBranches"] if x["title"] == "Альтернативное объяснение"
             )
             assert merge["sourceEventId"] in {x["id"] for x in state["thoughtEvents"]}
+
+            # Deleting a parent hides that branch and all descendants without deleting history.
+            page.evaluate("""() => {
+                const root = D.s.thoughtBranches.find(x => x.title === "Основная линия");
+                if (!root) throw new Error("Root branch was not found");
+                Store.change("Тестовое удаление основной ветки", s => {
+                    const target = s.thoughtBranches.find(x => x.id === root.id);
+                    target.status = "deleted";
+                }, {kind: "thoughtDevelopment"});
+                App.renderView();
+            }""")
+            expect(page.locator(".td-lane-label")).to_have_count(0)
+            expect(page.locator(".td-no-visible-branches")).to_be_visible()
+            expect(page.locator(".td-deleted-branches")).to_be_visible()
+            deleted_row = page.locator(".td-deleted-branch-row").filter(has_text="Основная линия")
+            expect(deleted_row.locator("[data-td-restore]")).to_be_visible()
+            deleted_row.locator("[data-td-restore]").click()
+            expect(page.locator(".td-lane-label")).to_have_count(2)
+            expect(page.locator(".td-deleted-branches")).to_have_count(0)
+            assert page.evaluate("""() => {
+                const branches = D.s.thoughtBranches;
+                const root = branches.find(x => x.title === "Основная линия");
+                const child = branches.find(x => x.title === "Альтернативное объяснение");
+                return root?.status === "active" && child?.status === "active";
+            }""")
             assert not page_errors, page_errors
             browser.close()
     finally:

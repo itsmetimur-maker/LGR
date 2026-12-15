@@ -1875,3 +1875,22 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
   .td-goal-panel{padding:9px 10px}
   .td-goal-panel-head{align-items:flex-start}
 }
+
+
+/* Deleted thought branches: retained history with explicit restore action. */
+.td-deleted-branches{flex:none;margin-top:12px;padding:12px 14px}
+.td-deleted-branches h3{margin:0 0 4px}
+.td-deleted-branches>p{margin:0 0 4px}
+.td-deleted-branch-row{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:10px 0;border-top:1px solid var(--border)
+}
+.td-deleted-branch-info{min-width:0}
+.td-deleted-branch-info strong{display:block;overflow-wrap:anywhere}
+.td-no-visible-branches{margin:10px 0;padding:14px}
+.td-no-visible-branches h3{margin:0 0 5px}
+.td-no-visible-branches p{margin:0}
+@media(max-width:600px){
+  .td-deleted-branch-row{align-items:flex-start}
+  .td-deleted-branch-row .btn{flex:none}
+}
