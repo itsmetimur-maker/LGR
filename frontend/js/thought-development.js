@@ -432,9 +432,9 @@
       const tab = this.tab === 'reflection' ? 'reflection' : 'development';
       const tabBar = '<nav class="td-workspace-tabs" aria-label="Рабочие режимы">' +
         '<button type="button" class="' + (tab === 'development' ? 'active' : '') + '" data-td-tab="development">' +
-          LGRIcons.glyph('git-branch') + ' Развитие</button>' +
+          LGRIcons.glyph('development') + ' Развитие</button>' +
         '<button type="button" class="' + (tab === 'reflection' ? 'active' : '') + '" data-td-tab="reflection">' +
-          LGRIcons.glyph('brain') + ' Осмысление</button></nav>';
+          LGRIcons.glyph('ai') + ' Осмысление</button></nav>';
       const header = '<header class="td-workspace-header"><button type="button" class="btn sm td-back-button" data-act="thoughtBack">← Все мысли</button>' +
         '<div class="td-workspace-source"><span class="small muted">Рабочее пространство мысли</span>' +
           '<div class="td-workspace-thought">' + escape(clip(item.text, 260)) + '</div></div>' +
@@ -444,7 +444,7 @@
       }
       if (!branches.length) {
         return '<div class="td-workspace-page">' + header + tabBar +
-          '<section class="td-start-development"><div class="td-start-icon">' + LGRIcons.glyph('git-branch') + '</div>' +
+          '<section class="td-start-development"><div class="td-start-icon">' + LGRIcons.glyph('development') + '</div>' +
           '<h3>История развития ещё не начата</h3><p>Создайте основную линию. Исходная мысль станет первым неизменяемым этапом истории.</p>' +
           '<button class="btn primary" id="td-root-open">Начать развитие мысли</button></section></div>';
       }
