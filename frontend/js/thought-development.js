@@ -1001,7 +1001,7 @@
       this.ensureSelection(item);
       const view = Views.reflection;
       this.bindDesiredOutcome(item);
-      $('[data-td-tab]').forEach(button => button.addEventListener('click', () => {
+      $$('[data-td-tab]').forEach(button => button.addEventListener('click', () => {
         view.tab = button.dataset.tdTab;
         App.renderView();
       }));
