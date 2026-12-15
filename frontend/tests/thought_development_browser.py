@@ -100,8 +100,6 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".td-tree-kind-origin .td-tree-kind-icon")).to_have_attribute("data-icon", "discovery")
             tree_style = page.locator(".td-tree-kind-origin").get_attribute("style")
             assert "BACKGROUND:#EAF1FB" in tree_style.upper(), tree_style
-            page.locator('.td-tree-branch-title').filter(has_text="Альтернативное объяснение").click()
-            expect(page.locator(".td-branch-reader")).to_contain_text("Проверка среды")
             page.locator('[data-td-mode="graph"]').click()
 
             page.locator("#td-event-kind").select_option("conclusion")
@@ -135,6 +133,12 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".td-node-type-result .td-node-icon")).to_have_attribute("data-icon", "action")
             expect(reader).to_contain_text("Проверка среды")
             expect(reader).to_contain_text("После отключения уведомлений переключений стало меньше.")
+
+            # The same branch content remains readable when navigating from the tree.
+            page.locator('[data-td-mode="tree"]').click()
+            page.locator('.td-tree-branch-title').filter(has_text="Альтернативное объяснение").click()
+            expect(reader).to_contain_text("Проверка среды")
+            page.locator('[data-td-mode="graph"]').click()
 
             # Switching back to the root shows only its own timeline, not child-only events.
             page.locator(".td-lane-label").filter(has_text="Основная линия").click()
