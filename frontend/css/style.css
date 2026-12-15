@@ -1617,11 +1617,25 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .td-status-archived{fill:#89909a}
 .td-status-deleted{fill:#b35c5c}
 .td-node{cursor:pointer;outline:none}
-.td-node rect{fill:var(--surface);stroke:var(--border);stroke-width:1.5;transition:stroke .12s,filter .12s}
+/* Event-kind accents are mixed with the active surface, so the palette works in light and dark themes. */
+.td-node-type-origin{--td-node-accent:#668bb6}
+.td-node-type-reflection{--td-node-accent:#398ca5}
+.td-node-type-question{--td-node-accent:#8970bd}
+.td-node-type-hypothesis{--td-node-accent:#bc8a35}
+.td-node-type-conclusion{--td-node-accent:#4b9865}
+.td-node-type-experiment{--td-node-accent:#3295a7}
+.td-node-type-result{--td-node-accent:#3b9984}
+.td-node-type-merge{--td-node-accent:#aa6a9c}
+.td-node-type-ai{--td-node-accent:#7773b9}
+.td-node-type-other{--td-node-accent:#858d98}
+.td-node rect{fill:color-mix(in srgb,var(--td-node-accent,var(--border)) 16%,var(--surface));stroke:var(--td-node-accent,var(--border));stroke-width:1.5;transition:stroke .12s,filter .12s}
 .td-node:hover rect,.td-node:focus rect{stroke:var(--accent);stroke-width:2.2}
 .td-node.selected rect{stroke:var(--accent);stroke-width:2.8;filter:drop-shadow(0 2px 4px rgba(0,0,0,.12))}
-.td-node-kind{font-size:9px;fill:var(--muted);font-weight:550}
+.td-node-kind{font-size:9px;fill:var(--td-node-accent,var(--muted));font-weight:650}
 .td-node-title{font-size:12px;fill:var(--text);font-weight:650}
+.td-tree-event{border-color:var(--td-node-accent,var(--border));background:color-mix(in srgb,var(--td-node-accent,var(--border)) 10%,var(--surface2))}
+.td-tree-event span{color:var(--td-node-accent,var(--muted))}
+.td-tree-event.selected{border-color:var(--accent)}
 .td-node-muted{opacity:.55}
 .td-empty-node rect{fill:var(--surface);stroke:var(--border);stroke-dasharray:5 4}
 .td-empty-node text{font-size:11px;fill:var(--muted);text-anchor:middle}
