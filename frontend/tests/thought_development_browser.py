@@ -64,6 +64,22 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator("#td-thought-select")).to_be_visible()
             page.locator("#td-start").click()
 
+            # Desired outcome is optional, stored per thought, and retained while disabled.
+            expect(page.locator(".td-goal-panel")).to_be_visible()
+            page.locator("#td-goal-toggle").click()
+            goal_text = "Установить причины повторяемости дефектов и разработать механизм предупреждения."
+            page.locator("#td-goal-text").fill(goal_text)
+            page.locator("#td-goal-save").click()
+            assert page.evaluate("() => D.s.settings?.thoughtGoals?.['thought-branch-browser']?.text") == goal_text
+            page.locator("#td-goal-toggle").click()
+            expect(page.locator("#td-goal-text")).to_have_count(0)
+            expect(page.locator(".td-goal-saved-text")).to_contain_text(goal_text)
+            page.locator("#td-goal-toggle").click()
+            expect(page.locator("#td-goal-text")).to_have_value(goal_text)
+            page.locator('[data-td-tab="reflection"]').click()
+            expect(page.locator(".td-goal-panel")).to_be_visible()
+            page.locator('[data-td-tab="development"]').click()
+
             graph = page.locator(".td-graph-scroll")
             expect(graph).to_be_visible()
             assert graph.evaluate("(el) => el.getBoundingClientRect().height") >= 560
@@ -75,6 +91,16 @@ with tempfile.TemporaryDirectory() as work:
             origin_fill = page.locator(".td-node-type-origin rect").evaluate(
                 "(el) => getComputedStyle(el).fill"
             )
+            origin_style = page.locator(".td-node-type-origin rect").get_attribute("style")
+            assert "FILL:#EAF1FB" in origin_style.upper(), origin_style
+            expect(page.locator(".td-node-type-origin .td-node-icon")).to_have_attribute("data-icon", "discovery")
+
+            # The tree representation keeps the same semantic icon and palette.
+            page.locator('[data-td-mode="tree"]').click()
+            expect(page.locator(".td-tree-kind-origin .td-tree-kind-icon")).to_have_attribute("data-icon", "discovery")
+            tree_style = page.locator(".td-tree-kind-origin").get_attribute("style")
+            assert "BACKGROUND:#EAF1FB" in tree_style.upper(), tree_style
+            page.locator('[data-td-mode="graph"]').click()
 
             page.locator("#td-event-kind").select_option("conclusion")
             page.locator("#td-event-title").fill("Нужен критерий переключения")
@@ -85,19 +111,70 @@ with tempfile.TemporaryDirectory() as work:
             page.locator("#td-event-form button[type=submit]").click()
             expect(page.locator(".td-node-title").filter(has_text="Нужен критерий")).to_be_visible()
             expect(page.locator(".td-node-type-conclusion")).to_have_count(1)
+            expect(page.locator(".td-node-type-conclusion .td-node-icon")).to_have_attribute("data-icon", "goal")
 
             page.locator("#td-branch-title").fill("Альтернативное объяснение")
             page.locator("#td-fork").click()
             expect(page.locator(".td-lane-label")).to_have_count(2)
+
+            # Selecting a branch opens its complete readable lineage, including the fork point.
+            reader = page.locator(".td-branch-reader")
+            page.locator(".td-lane-label").filter(has_text="Альтернативное объяснение").click()
+            expect(reader).to_contain_text("Содержание выбранной ветки")
+            expect(reader).to_contain_text("Нужен критерий переключения")
+            expect(reader).to_contain_text("Похоже, я теряю концентрацию")
+            expect(reader).to_contain_text("Унаследовано")
+
+            # A single click selects the branch; a double click opens its complete history.
+            page.locator(".td-lane-label").filter(has_text="Альтернативное объяснение").dblclick()
+            expect(page.locator(".td-branch-reader-modal")).to_be_visible()
+            expect(page.locator(".td-branch-reader-modal")).to_contain_text("Похоже, я теряю концентрацию")
+            page.locator("#td-reader-close").click()
+
+            # Branch title and description are editable without changing its fork point.
+            page.locator("#td-branch-manage").click()
+            page.locator("#td-branch-edit").click()
+            page.locator("#td-edit-branch-title").fill("Альтернативная гипотеза")
+            page.locator("#td-edit-branch-description").fill("Проверить другое объяснение наблюдаемого эффекта.")
+            page.locator("#td-edit-branch-form button[type=submit]").click()
+            expect(page.locator(".td-lane-label")).to_contain_text("Альтернативная гипотеза")
+            assert page.evaluate("""() => {
+                const b = D.s.thoughtBranches.find(x => x.title === "Альтернативная гипотеза");
+                return b?.description === "Проверить другое объяснение наблюдаемого эффекта." && !!b?.forkEventId;
+            }""")
 
             page.locator("#td-event-kind").select_option("result")
             page.locator("#td-event-title").fill("Проверка среды")
             page.locator("#td-event-text").fill("После отключения уведомлений переключений стало меньше.")
             page.locator("#td-event-form button[type=submit]").click()
             expect(page.locator(".td-node-type-result")).to_have_count(1)
+            expect(page.locator(".td-node-type-result .td-node-icon")).to_have_attribute("data-icon", "action")
+            expect(reader).to_contain_text("Проверка среды")
+            expect(reader).to_contain_text("После отключения уведомлений переключений стало меньше.")
 
+            # Double-clicking a node opens its text; editing changes only that node.
+            page.locator(".td-node-result").dblclick()
+            expect(page.locator("#td-event-edit")).to_be_visible()
+            page.locator("#td-event-edit").click()
+            page.locator("#td-edit-event-title").fill("Проверка среды — уточнено")
+            page.locator("#td-edit-event-text").fill("После отключения уведомлений переключений стало меньше; результат повторён.")
+            page.locator("#td-edit-event-form button[type=submit]").click()
+            expect(page.locator(".td-node-title").filter(has_text="Проверка среды")).to_be_visible()
+            assert page.evaluate("""() => {
+                const e = D.s.thoughtEvents.find(x => x.title === "Проверка среды — уточнено");
+                return e?.text.includes("результат повторён") && !!e?.parentEventId;
+            }""")
+
+            # The same branch content remains readable when navigating from the tree.
+            page.locator('[data-td-mode="tree"]').click()
+            page.locator('.td-tree-branch-title').filter(has_text="Альтернативная гипотеза").click()
+            expect(reader).to_contain_text("Проверка среды")
+            page.locator('[data-td-mode="graph"]').click()
+
+            # Switching back to the root shows only its own timeline, not child-only events.
             page.locator(".td-lane-label").filter(has_text="Основная линия").click()
-            page.locator("#td-merge-source").select_option(label="Альтернативное объяснение")
+            expect(reader).not_to_contain_text("После отключения уведомлений переключений стало меньше.")
+            page.locator("#td-merge-source").select_option(label="Альтернативная гипотеза")
             page.locator("#td-merge-title").fill("Общий вывод")
             page.locator("#td-merge-text").fill(
                 "Внешние отвлечения и неопределённые границы этапов влияют совместно."
@@ -105,6 +182,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator("#td-merge-form button[type=submit]").click()
             expect(page.locator(".td-node-title").filter(has_text="Общий вывод")).to_be_visible()
             expect(page.locator(".td-node-type-merge")).to_have_count(1)
+            expect(page.locator(".td-node-type-merge .td-node-icon")).to_have_attribute("data-icon", "graph")
             fills = page.locator(".td-node rect").evaluate_all(
                 "(els) => [...new Set(els.map(el => getComputedStyle(el).fill))]"
             )
@@ -122,9 +200,34 @@ with tempfile.TemporaryDirectory() as work:
             assert len(state["thoughtBranches"]) == 2
             merge = next(x for x in state["thoughtEvents"] if x["kind"] == "merge")
             assert merge["sourceBranchId"] == next(
-                x["id"] for x in state["thoughtBranches"] if x["title"] == "Альтернативное объяснение"
+                x["id"] for x in state["thoughtBranches"] if x["title"] == "Альтернативная гипотеза"
             )
             assert merge["sourceEventId"] in {x["id"] for x in state["thoughtEvents"]}
+
+            # Deleting a parent hides that branch and all descendants without deleting history.
+            page.evaluate("""() => {
+                const root = D.s.thoughtBranches.find(x => x.title === "Основная линия");
+                if (!root) throw new Error("Root branch was not found");
+                Store.change("Тестовое удаление основной ветки", s => {
+                    const target = s.thoughtBranches.find(x => x.id === root.id);
+                    target.status = "deleted";
+                }, {kind: "thoughtDevelopment"});
+                App.renderView();
+            }""")
+            expect(page.locator(".td-lane-label")).to_have_count(0)
+            expect(page.locator(".td-no-visible-branches")).to_be_visible()
+            expect(page.locator(".td-deleted-branches")).to_be_visible()
+            deleted_row = page.locator(".td-deleted-branch-row").filter(has_text="Основная линия")
+            expect(deleted_row.locator("[data-td-restore]")).to_be_visible()
+            deleted_row.locator("[data-td-restore]").click()
+            expect(page.locator(".td-lane-label")).to_have_count(2)
+            expect(page.locator(".td-deleted-branches")).to_have_count(0)
+            assert page.evaluate("""() => {
+                const branches = D.s.thoughtBranches;
+                const root = branches.find(x => x.title === "Основная линия");
+                const child = branches.find(x => x.title === "Альтернативная гипотеза");
+                return root?.status === "active" && child?.status === "active";
+            }""")
             assert not page_errors, page_errors
             browser.close()
     finally:

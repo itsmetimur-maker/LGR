@@ -1617,24 +1617,26 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .td-status-archived{fill:#89909a}
 .td-status-deleted{fill:#b35c5c}
 .td-node{cursor:pointer;outline:none}
-/* Event-kind accents are mixed with the active surface, so the palette works in light and dark themes. */
-.td-node-type-origin{--td-node-accent:#668bb6}
-.td-node-type-reflection{--td-node-accent:#398ca5}
-.td-node-type-question{--td-node-accent:#8970bd}
-.td-node-type-hypothesis{--td-node-accent:#bc8a35}
-.td-node-type-conclusion{--td-node-accent:#4b9865}
-.td-node-type-experiment{--td-node-accent:#3295a7}
-.td-node-type-result{--td-node-accent:#3b9984}
-.td-node-type-merge{--td-node-accent:#aa6a9c}
-.td-node-type-ai{--td-node-accent:#7773b9}
-.td-node-type-other{--td-node-accent:#858d98}
-.td-node rect{fill:color-mix(in srgb,var(--td-node-accent,var(--border)) 16%,var(--surface));stroke:var(--td-node-accent,var(--border));stroke-width:1.5;transition:stroke .12s,filter .12s}
-.td-node:hover rect,.td-node:focus rect{stroke:var(--accent);stroke-width:2.2}
-.td-node.selected rect{stroke:var(--accent);stroke-width:2.8;filter:drop-shadow(0 2px 4px rgba(0,0,0,.12))}
-.td-node-kind{font-size:9px;fill:var(--td-node-accent,var(--muted));font-weight:650}
-.td-node-title{font-size:12px;fill:var(--text);font-weight:650}
-.td-tree-event{border-color:var(--td-node-accent,var(--border));background:color-mix(in srgb,var(--td-node-accent,var(--border)) 10%,var(--surface2))}
-.td-tree-event span{color:var(--td-node-accent,var(--muted))}
+/* Original thought-event palette: matching accents in graph and tree. */
+.td-node-type-origin{--td-node-accent:#668DC6}
+.td-node-type-reflection{--td-node-accent:#8B97A5}
+.td-node-type-question{--td-node-accent:#54A0A2}
+.td-node-type-hypothesis{--td-node-accent:#D4A04A}
+.td-node-type-experiment{--td-node-accent:#977CBE}
+.td-node-type-result{--td-node-accent:#75A578}
+.td-node-type-conclusion{--td-node-accent:#479B89}
+.td-node-type-merge{--td-node-accent:#8095B1}
+.td-node-type-ai{--td-node-accent:#A08AB8}
+.td-node-type-other{--td-node-accent:#8B97A5}
+.td-node rect{transition:filter .12s}
+.td-node:hover rect,.td-node:focus rect{filter:brightness(.985)}
+.td-node.selected rect{filter:drop-shadow(0 2px 4px rgba(0,0,0,.12))}
+.td-node-kind{font-size:9px;fill:#66758A;font-weight:650}
+.td-node-title{font-size:12px;fill:#263447;font-weight:650}
+.td-tree-event{border-color:var(--td-node-accent,var(--border))}
+.td-tree-event span{font-size:.72rem;color:var(--td-node-accent,var(--muted))}
+.td-tree-event-kind{display:flex;align-items:center;gap:7px}
+.td-tree-kind-icon{display:inline-block;width:16px;height:16px;flex:0 0 16px}
 .td-tree-event.selected{border-color:var(--accent)}
 .td-node-muted{opacity:.55}
 .td-empty-node rect{fill:var(--surface);stroke:var(--border);stroke-dasharray:5 4}
@@ -1850,3 +1852,132 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
   .td-branch-toolbar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
   #modal .dlg:has(.td-modal-body){padding:16px}
 }
+
+
+/* Optional desired outcome for an individual thought. */
+.td-goal-panel{
+  flex:none;display:flex;flex-direction:column;gap:9px;
+  margin:3px 0 2px;padding:11px 13px;
+  border-left:4px solid #668DC6;min-width:0;
+}
+.td-goal-panel-head{
+  display:flex;align-items:center;justify-content:space-between;
+  gap:12px;flex-wrap:wrap;
+}
+.td-goal-panel-title{font-weight:650;color:var(--text)}
+.td-goal-field{display:block;margin:0}
+.td-goal-field>span{display:block;margin-bottom:5px;font-size:.82rem;color:var(--muted)}
+.td-goal-field textarea{width:100%;box-sizing:border-box;min-width:0;resize:vertical;min-height:64px}
+.td-goal-actions{display:flex;justify-content:flex-end}
+.td-goal-saved{min-width:0}
+.td-goal-saved-text{margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;color:var(--text)}
+@media(max-width:600px){
+  .td-goal-panel{padding:9px 10px}
+  .td-goal-panel-head{align-items:flex-start}
+}
+
+
+/* Deleted thought branches: retained history with explicit restore action. */
+.td-deleted-branches{flex:none;margin-top:12px;padding:12px 14px}
+.td-deleted-branches h3{margin:0 0 4px}
+.td-deleted-branches>p{margin:0 0 4px}
+.td-deleted-branch-row{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:10px 0;border-top:1px solid var(--border)
+}
+.td-deleted-branch-info{min-width:0}
+.td-deleted-branch-info strong{display:block;overflow-wrap:anywhere}
+.td-no-visible-branches{margin:10px 0;padding:14px}
+.td-no-visible-branches h3{margin:0 0 5px}
+.td-no-visible-branches p{margin:0}
+@media(max-width:600px){
+  .td-deleted-branch-row{align-items:flex-start}
+  .td-deleted-branch-row .btn{flex:none}
+}
+
+
+/* Branch reading pane: show inherited context and the complete text of every stage. */
+.td-development-content{
+  flex:1 1 auto;display:grid;
+  grid-template-columns:minmax(0,1.25fr) minmax(300px,.85fr);
+  gap:10px;min-height:0;min-width:0;
+}
+.td-workspace-map{
+  min-height:0;min-width:0;overflow:hidden;
+  border:1px solid var(--border);border-radius:10px;background:var(--surface2);
+}
+.td-branch-reader{
+  display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;
+  border:1px solid var(--border);border-radius:10px;background:var(--surface2);
+}
+.td-branch-reader-heading{
+  flex:none;display:flex;align-items:flex-start;justify-content:space-between;
+  gap:10px;padding:12px;border-bottom:1px solid var(--border);background:var(--surface);
+}
+.td-branch-reader-heading h3{
+  margin:2px 0 4px;font-size:1rem;line-height:1.3;overflow-wrap:anywhere;
+}
+.td-branch-reader-count{
+  flex:none;max-width:125px;padding:4px 7px;border-radius:7px;
+  background:var(--surface2);color:var(--muted);font-size:.72rem;text-align:right;
+}
+.td-branch-reader-list{
+  flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;
+  display:flex;flex-direction:column;gap:8px;padding:9px;scrollbar-width:thin;
+}
+.td-reader-event{
+  flex:none;min-width:0;padding:10px 11px;
+  border:1px solid var(--border);border-left:4px solid var(--accent);
+  border-radius:8px;background:var(--surface);
+}
+.td-reader-event.is-inherited{background:var(--surface2)}
+.td-reader-event-meta{
+  display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:5px;
+  font-size:.72rem;color:var(--muted);
+}
+.td-reader-event-kind{font-weight:700}
+.td-reader-event-origin{
+  padding:2px 6px;border-radius:5px;background:var(--surface2);
+}
+.td-reader-event-meta time{margin-left:auto}
+.td-reader-event-title{display:block;font-size:.9rem;line-height:1.35;overflow-wrap:anywhere}
+.td-reader-event-text{
+  margin-top:7px;color:var(--text);font-size:.86rem;line-height:1.5;
+  white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.td-reader-event-source{margin-top:7px;font-size:.75rem;color:var(--muted)}
+.td-tree-branch-title.selected{color:var(--accent)}
+.td-tree-branch-title{max-width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.td-lane-label.selected rect{stroke:var(--accent);stroke-width:2.5}
+.td-lane-label .td-lane-preview{font-size:10px;fill:var(--muted)}
+@media(max-width:1000px){
+  .td-development-content{grid-template-columns:minmax(0,1fr) minmax(270px,.9fr)}
+  .td-branch-reader-heading{padding:9px}
+  .td-branch-reader-list{padding:7px}
+}
+@media(max-width:760px){
+  .td-development-workspace{overflow:auto}
+  .td-development-content{display:flex;flex-direction:column;overflow:visible;flex:none}
+  .td-workspace-map{flex:none;min-height:420px}
+  .td-workspace-map .td-graph-scroll,.td-workspace-map .td-tree-view{min-height:420px}
+  .td-branch-reader{flex:none;min-height:220px;max-height:45vh}
+}
+
+
+/* Readable branch descriptions and explicit editing affordances. */
+.td-tree-branch-description{
+  display:block;margin:4px 0 0 18px;color:var(--muted);
+  font-size:.75rem;font-weight:400;line-height:1.35;white-space:normal;
+}
+.td-branch-reader-modal{width:min(920px,94vw);max-height:82vh;overflow:auto}
+.td-branch-reader-modal .td-branch-reader{
+  min-height:180px;max-height:60vh;overflow:hidden;margin:12px 0;
+}
+.td-branch-reader-modal .td-branch-reader-list{max-height:52vh}
+.td-branch-reader-modal .actions{margin-top:12px}
+.td-lane-label{cursor:pointer}
+.td-lane-label .td-lane-preview{font-size:9px}
+.td-tree-branch-title{cursor:pointer}
+
+#td-branch-reader-container{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+#td-branch-reader-container>.td-branch-reader{flex:1 1 auto}
