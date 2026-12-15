@@ -423,11 +423,8 @@
               (state.busy || !AI.status?.web ? 'disabled' : '') + '>С внешним поиском</button></div>' +
             '<div class="td-ai-response">' + answer + '</div>' + aiSaveButton + '</section>' +
           '<section class="card"><h3>Мой вывод</h3>' +
-            '<label class="fld"><span>Что я сам понял?</span><textarea class="inp" rows="5" id="reflectionConclusion" maxlength="20000" ' +
-              'placeholder="Сформулируйте собственный вывод…">' + escape(state.conclusion) + '</textarea></label>' +
-            '<label class="fld"><span>Как применить в жизни? (необязательно)</span>' +
-              '<textarea id="reflectionApplication" rows="3" class="inp" maxlength="4000">' + escape(state.application) + '</textarea></label>' +
-            '<button class="btn primary" id="reflectionSave">Сохранить вывод в знания</button></section>' +
+            '<p class="muted small">Сформулируйте собственный вывод и, при необходимости, способ его применения. Он сохранится в знаниях и станет отдельным этапом истории мысли.</p>' +
+            '<button class="btn primary" id="td-conclusion-open">Оформить вывод</button></section>' +
         '</div><section class="card"><h3>Сохранённые выводы</h3>' + history + '</section></div>';
     },
 
@@ -547,6 +544,51 @@
           UI.close();
           App.renderView();
         }
+      };
+    },
+
+    openConclusionModal(item, state) {
+      UI.open('<div class="td-modal-body"><h3>Зафиксировать собственный вывод</h3>' +
+        '<p class="muted">Вывод будет сохранён в «Знаниях» и добавлен отдельным этапом в активную ветку мысли.</p>' +
+        '<form id="td-conclusion-form" class="td-modal-form">' +
+          '<label class="fld"><span>Что я сам понял?</span><textarea id="td-conclusion-text" class="inp" rows="6" maxlength="20000" required autofocus>' +
+            escape(state.conclusion) + '</textarea></label>' +
+          '<label class="fld"><span>Как применить в жизни? (необязательно)</span>' +
+            '<textarea id="td-conclusion-application" class="inp" rows="3" maxlength="4000">' +
+            escape(state.application) + '</textarea></label>' +
+          '<div class="actions"><button type="button" class="btn" id="td-modal-cancel">Отмена</button>' +
+          '<button type="submit" class="btn primary">Сохранить вывод</button></div></form></div>');
+      $('#td-modal-cancel').onclick = () => UI.close();
+      $('#td-conclusion-form').onsubmit = e => {
+        e.preventDefault();
+        const text = $('#td-conclusion-text').value.trim();
+        const application = $('#td-conclusion-application').value.trim();
+        if (!text) return;
+        let target = this.branch(item.id,this.branchId) ||
+          ownBranches(item.id).find(x => !x.parentBranchId && x.status === 'active');
+        if (!target) {
+          this.createRoot(item);
+          target = this.branch(item.id,this.branchId);
+        }
+        if (!target || target.status !== 'active') {
+          toast('Чтобы сохранить вывод в историю, сначала возобновите активную ветку.', 'bad');
+          return;
+        }
+        if (!Ops.saveDiscovery({date:todayISO(),text,source:'Рефлексия · Inbox ' + item.id,application})) {
+          toast('Не удалось сохранить вывод', 'bad');
+          return;
+        }
+        const savedText = text + (application ? '\n\nПрименение: ' + application : '');
+        const saved = this.appendEvent(item,target,'conclusion',clip(text,64),savedText);
+        if (!saved) {
+          toast('Вывод сохранён в знаниях, но не удалось добавить этап в ветку.', 'bad');
+          return;
+        }
+        state.conclusion = '';
+        state.application = '';
+        UI.close();
+        App.renderView();
+        toast('Вывод сохранён в знаниях и истории мысли', null, true);
       };
     },
 
@@ -717,8 +759,6 @@
       };
       ExternalAI.bindMode(state);
       bind('reflectionQuestion','input');
-      bind('reflectionConclusion','conclusion');
-      bind('reflectionApplication','application');
       const run = web => {
         if (state.busy) return;
         const marker = 'Рефлексия · Inbox ' + item.id;
@@ -798,31 +838,7 @@
       });
       $('#reflectionAsk')?.addEventListener('click', () => run(false));
       $('#reflectionWeb')?.addEventListener('click', () => run(true));
-      $('#reflectionSave')?.addEventListener('click', () => {
-        if (!state.conclusion.trim()) return $('#reflectionConclusion')?.focus();
-        let target = this.branch(item.id, this.branchId) ||
-          ownBranches(item.id).find(x => !x.parentBranchId && x.status === 'active');
-        if (!target) {
-          this.createRoot(item);
-          target = this.branch(item.id, this.branchId);
-        }
-        if (!target || target.status !== 'active') {
-          toast('Чтобы сохранить вывод в историю, сначала возобновите выбранную ветку.', 'bad');
-          return;
-        }
-        const text = state.conclusion;
-        const application = state.application;
-        if (!Ops.saveDiscovery({date:todayISO(),text,source:'Рефлексия · Inbox ' + item.id,application})) {
-          toast('Не удалось сохранить вывод', 'bad');
-          return;
-        }
-        const savedText = text + (application ? '\n\nПрименение: ' + application : '');
-        this.appendEvent(item,target,'conclusion',clip(text,64),savedText);
-        state.conclusion = '';
-        state.application = '';
-        App.renderView();
-        toast('Вывод сохранён в знаниях и истории мысли', null, true);
-      });
+      $('#td-conclusion-open')?.addEventListener('click', () => this.openConclusionModal(item,state));
     },
 
     bindWorkspace(item) {
