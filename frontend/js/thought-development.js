@@ -16,7 +16,29 @@
     hypothesis: 'Гипотеза', conclusion: 'Вывод', experiment: 'Эксперимент',
     result: 'Результат', merge: 'Слияние', ai_suggestion: 'Предложение ИИ'
   };
-  // Stable semantic palette for event nodes in the thought-development graph.
+  // Original semantic palette for thought-development event cards.
+  const EVENT_PALETTE = {
+    origin:        {background:'#EAF1FB', border:'#668DC6'},
+    reflection:    {background:'#F0F2F5', border:'#8B97A5'},
+    question:      {background:'#E9F5F5', border:'#54A0A2'},
+    hypothesis:    {background:'#FFF4DF', border:'#D4A04A'},
+    experiment:    {background:'#F1ECF8', border:'#977CBE'},
+    result:        {background:'#EAF4EA', border:'#75A578'},
+    conclusion:    {background:'#E8F4F0', border:'#479B89'},
+    merge:         {background:'#EAF0F7', border:'#8095B1'},
+    ai_suggestion: {background:'#F2EDF7', border:'#A08AB8'}
+  };
+  const EVENT_ICONS = {
+    origin: 'discovery',
+    reflection: 'reflection',
+    question: 'help',
+    hypothesis: 'discovery',
+    experiment: 'analytics',
+    result: 'action',
+    conclusion: 'goal',
+    merge: 'graph',
+    ai_suggestion: 'ai'
+  };
   const EVENT_NODE_TYPES = {
     origin: 'origin', reflection: 'reflection', question: 'question',
     hypothesis: 'hypothesis', conclusion: 'conclusion', experiment: 'experiment',
@@ -222,11 +244,18 @@
         .sort((a, b) => a.created - b.created || a.id.localeCompare(b.id))
         .map(branch => {
           const chain = this.branchEvents(thoughtId, branch);
-          const events = chain.map(event =>
-            '<button type="button" class="td-tree-event ' + eventNodeClass(event.kind) + ' ' + (event.id === this.eventId ? 'selected' : '') +
-            '" data-td-event="' + escape(event.id) + '"><span>' + escape(EVENT_LABELS[event.kind] || event.kind) +
-            '</span><strong>' + escape(clip(event.title, 46)) + '</strong></button>'
-          ).join('') || '<span class="td-tree-empty">Пока нет собственных этапов</span>';
+          const events = chain.map(event => {
+            const palette = EVENT_PALETTE[event.kind] || EVENT_PALETTE.reflection;
+            const icon = LGRIcons.glyph(EVENT_ICONS[event.kind] || 'element', 'td-tree-kind-icon')
+              .replace('<svg ', '<svg width="16" height="16" style="width:16px;height:16px;flex:0 0 16px" ');
+            return '<button type="button" class="td-tree-event ' + eventNodeClass(event.kind) + ' td-tree-kind-' +
+              escape(event.kind) + ' ' + (event.id === this.eventId ? 'selected' : '') +
+              '" style="background:' + palette.background + ';border-color:' + palette.border +
+              ';border-left:4px solid ' + palette.border + ';color:#263447" data-td-event="' + escape(event.id) + '">' +
+              '<span class="td-tree-event-kind" style="color:' + palette.border + '">' + icon +
+                '<span>' + escape(EVENT_LABELS[event.kind] || event.kind) + '</span></span>' +
+              '<strong>' + escape(clip(event.title, 46)) + '</strong></button>';
+          }).join('') || '<span class="td-tree-empty">Пока нет собственных этапов</span>';
           return '<section class="td-tree-branch" style="--td-depth:' + depth + '">' +
             '<button class="td-tree-branch-title" type="button" data-td-branch="' + escape(branch.id) + '">' +
             '<span class="td-status-dot td-status-' + escape(branch.status) + '"></span>' +
@@ -323,16 +352,28 @@
           const title = clip(event.title, 38);
           const first = title.slice(0, 18);
           const second = title.length > 18 ? clip(title.slice(18), 18) : '';
-          return '<g class="td-node ' + eventNodeClass(event.kind) + ' ' + (event.id === this.eventId ? 'selected' : '') +
+          const palette = EVENT_PALETTE[event.kind] || EVENT_PALETTE.reflection;
+          const selected = event.id === this.eventId;
+          const icon = LGRIcons.glyph(EVENT_ICONS[event.kind] || 'element', 'td-node-icon')
+            .replace('<svg ', '<svg x="' + (point.x + 10) + '" y="' + (point.y + 9) +
+              '" width="16" height="16" style="width:16px;height:16px;color:' + palette.border +
+              ';pointer-events:none" ');
+          return '<g class="td-node ' + eventNodeClass(event.kind) + ' td-node-' + escape(event.kind) + ' ' +
+            (selected ? 'selected' : '') +
             (branch.status === 'archived' || branch.status === 'deleted' ? ' td-node-muted' : '') +
             '" data-td-event="' + escape(event.id) + '" role="button" tabindex="0" aria-label="' +
             escape(EVENT_LABELS[event.kind] + ': ' + event.title) + '">' +
             '<rect x="' + point.x + '" y="' + (point.y + 3) + '" width="' + point.w +
-            '" height="' + point.h + '" rx="10"/><text class="td-node-kind" x="' +
-            (point.x + 12) + '" y="' + (point.y + 19) + '">' +
-            escape(EVENT_LABELS[event.kind] || event.kind) + '</text><text class="td-node-title" x="' +
+            '" height="' + point.h + '" rx="10" style="fill:' + palette.background +
+            ';stroke:' + palette.border + ';stroke-width:' + (selected ? '3' : '1.6') + '"/>' +
+            '<rect x="' + point.x + '" y="' + (point.y + 3) + '" width="5" height="' +
+            point.h + '" rx="2" style="fill:' + palette.border + ';stroke:none"/>' +
+            icon +
+            '<text class="td-node-kind" style="fill:#66758A" x="' +
+            (point.x + 34) + '" y="' + (point.y + 19) + '">' +
+            escape(EVENT_LABELS[event.kind] || event.kind) + '</text><text class="td-node-title" style="fill:#263447" x="' +
             (point.x + 12) + '" y="' + (point.y + 41) + '">' + escape(first) +
-            (second ? '</text><text class="td-node-title" x="' + (point.x + 12) +
+            (second ? '</text><text class="td-node-title" style="fill:#263447" x="' + (point.x + 12) +
             '" y="' + (point.y + 58) + '">' + escape(second) : '') +
             '</text></g>';
         }).join('');
@@ -435,6 +476,112 @@
         '</div><section class="card"><h3>Сохранённые выводы</h3>' + history + '</section></div>';
     },
 
+    desiredOutcomePanel(item) {
+      const goals = D.s.settings?.thoughtGoals || {};
+      const goal = goals[item.id] || {};
+      const enabled = goal.enabled === true;
+      const savedText = String(goal.text || '');
+
+      return '<section class="card td-goal-panel" aria-label="Желаемый результат">' +
+        '<div class="td-goal-panel-head"><div>' +
+          '<div class="td-goal-panel-title">Желаемый результат</div>' +
+          '<div class="small muted">' + (enabled ? 'Ориентир развития этой мысли' : 'Свободное развитие мысли') + '</div>' +
+        '</div>' +
+        '<button type="button" class="btn sm ' + (enabled ? '' : 'primary') + '" id="td-goal-toggle">' +
+          (enabled ? 'Отключить ориентир' : 'Задать результат') +
+        '</button></div>' +
+        (enabled
+          ? '<label class="fld td-goal-field"><span>К чему мы хотим прийти?</span>' +
+              '<textarea id="td-goal-text" class="inp" rows="3" maxlength="4000" ' +
+              'placeholder="Опиши полезный результат, которого хотелось бы достичь...">' +
+                escape(savedText) +
+              '</textarea></label>' +
+              '<div class="td-goal-actions">' +
+                '<button type="button" class="btn primary" id="td-goal-save">Зафиксировать результат</button>' +
+              '</div>'
+          : '<div class="td-goal-saved">' +
+              (savedText
+                ? '<div class="small muted">Сохранённый ориентир (сейчас отключён)</div>' +
+                  '<div class="td-goal-saved-text">' + escape(savedText) + '</div>'
+                : '<div class="small muted">Цель не задана. Мысль может развиваться свободно.</div>') +
+            '</div>') +
+      '</section>';
+    },
+
+    bindDesiredOutcome(item) {
+      const toggle = $('#td-goal-toggle');
+      const save = $('#td-goal-save');
+
+      if (toggle) {
+        toggle.onclick = () => {
+          const previous = D.s.settings?.thoughtGoals?.[item.id] || {};
+          const input = $('#td-goal-text');
+          const text = input ? input.value : String(previous.text || '');
+          const stamp = now();
+          const enabled = previous.enabled !== true;
+
+          Store.change(
+            enabled ? 'Включён желаемый результат мысли' : 'Отключён желаемый результат мысли',
+            s => {
+              s.settings = s.settings || {};
+              const goals = Object.assign({}, s.settings.thoughtGoals || {});
+              const old = goals[item.id] || {};
+
+              goals[item.id] = {
+                enabled,
+                text,
+                created: old.created || stamp,
+                updated: stamp
+              };
+
+              s.settings = Object.assign({}, s.settings, {thoughtGoals: goals});
+            },
+            {kind:'thoughtDevelopment'}
+          );
+
+          App.renderView();
+        };
+      }
+
+      if (save) {
+        save.onclick = () => {
+          const input = $('#td-goal-text');
+          const text = String(input?.value || '').trim();
+
+          if (!text) {
+            toast('Сначала сформулируй желаемый результат.', 'bad');
+            input?.focus();
+            return;
+          }
+
+          if (text.length > 4000) {
+            toast('Текст не должен превышать 4000 символов.', 'bad');
+            return;
+          }
+
+          const stamp = now();
+
+          Store.change('Зафиксирован желаемый результат мысли', s => {
+            s.settings = s.settings || {};
+            const goals = Object.assign({}, s.settings.thoughtGoals || {});
+            const old = goals[item.id] || {};
+
+            goals[item.id] = {
+              enabled: true,
+              text,
+              created: old.created || stamp,
+              updated: stamp
+            };
+
+            s.settings = Object.assign({}, s.settings, {thoughtGoals: goals});
+          }, {kind:'thoughtDevelopment'});
+
+          App.renderView();
+          toast('Желаемый результат зафиксирован.', null, true);
+        };
+      }
+    },
+
     workspacePanel(item) {
       if (!item) return '<div class="td-workspace-empty"><button class="btn" data-act="thoughtBack">← Все мысли</button>' +
         '<div class="empty">Эта мысль больше не найдена.</div></div>';
@@ -454,10 +601,11 @@
           '<div class="td-workspace-thought">' + escape(clip(item.text, 260)) + '</div></div>' +
         '<button type="button" class="btn sm" data-act="inboxEdit" data-id="' + escape(item.id) + '">Изменить мысль</button></header>';
       if (tab === 'reflection') {
-        return '<div class="td-workspace-page">' + header + tabBar + this.reflectionPanel(item) + '</div>';
+        return '<div class="td-workspace-page">' + header + tabBar + this.desiredOutcomePanel(item) + this.reflectionPanel(item) + '</div>';
       }
       if (!branches.length) {
         return '<div class="td-workspace-page">' + header + tabBar +
+          this.desiredOutcomePanel(item) +
           '<section class="td-start-development"><div class="td-start-icon">' + LGRIcons.glyph('development') + '</div>' +
           '<h3>История развития ещё не начата</h3><p>Создайте основную линию. Исходная мысль станет первым неизменяемым этапом истории.</p>' +
           '<button class="btn primary" id="td-root-open">Начать развитие мысли</button></section></div>';
@@ -488,7 +636,7 @@
       const map = this.mode === 'graph'
         ? this.graphSvg(item, branches)
         : '<div class="td-tree-view">' + this.branchTree(branches, null, item.id) + '</div>';
-      return '<div class="td-workspace-page">' + header + tabBar +
+      return '<div class="td-workspace-page">' + header + tabBar + this.desiredOutcomePanel(item) +
         '<section class="td-development-workspace"><div class="td-development-toolbar">' +
           '<div class="td-active-branch"><span class="td-status-dot td-status-' + escape(branch.status) + '"></span>' +
             '<strong>' + escape(branch.title) + '</strong><span class="td-status-chip td-status-' + escape(branch.status) + '">' +
@@ -852,7 +1000,8 @@
       if (!item) return;
       this.ensureSelection(item);
       const view = Views.reflection;
-      $$('[data-td-tab]').forEach(button => button.addEventListener('click', () => {
+      this.bindDesiredOutcome(item);
+      $('[data-td-tab]').forEach(button => button.addEventListener('click', () => {
         view.tab = button.dataset.tdTab;
         App.renderView();
       }));

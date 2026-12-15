@@ -64,6 +64,22 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator("#td-thought-select")).to_be_visible()
             page.locator("#td-start").click()
 
+            # Desired outcome is optional, stored per thought, and retained while disabled.
+            expect(page.locator(".td-goal-panel")).to_be_visible()
+            page.locator("#td-goal-toggle").click()
+            goal_text = "Установить причины повторяемости дефектов и разработать механизм предупреждения."
+            page.locator("#td-goal-text").fill(goal_text)
+            page.locator("#td-goal-save").click()
+            assert page.evaluate("() => D.s.settings?.thoughtGoals?.['thought-branch-browser']?.text") == goal_text
+            page.locator("#td-goal-toggle").click()
+            expect(page.locator("#td-goal-text")).to_have_count(0)
+            expect(page.locator(".td-goal-saved-text")).to_contain_text(goal_text)
+            page.locator("#td-goal-toggle").click()
+            expect(page.locator("#td-goal-text")).to_have_value(goal_text)
+            page.locator('[data-td-tab="reflection"]').click()
+            expect(page.locator(".td-goal-panel")).to_be_visible()
+            page.locator('[data-td-tab="development"]').click()
+
             graph = page.locator(".td-graph-scroll")
             expect(graph).to_be_visible()
             assert graph.evaluate("(el) => el.getBoundingClientRect().height") >= 560
@@ -75,6 +91,16 @@ with tempfile.TemporaryDirectory() as work:
             origin_fill = page.locator(".td-node-type-origin rect").evaluate(
                 "(el) => getComputedStyle(el).fill"
             )
+            origin_style = page.locator(".td-node-type-origin rect").get_attribute("style")
+            assert "FILL:#EAF1FB" in origin_style.upper(), origin_style
+            expect(page.locator(".td-node-type-origin .td-node-icon")).to_have_attribute("data-icon", "discovery")
+
+            # The tree representation keeps the same semantic icon and palette.
+            page.locator('[data-td-mode="tree"]').click()
+            expect(page.locator(".td-tree-kind-origin .td-tree-kind-icon")).to_have_attribute("data-icon", "discovery")
+            tree_style = page.locator(".td-tree-kind-origin").get_attribute("style")
+            assert "BACKGROUND:#EAF1FB" in tree_style.upper(), tree_style
+            page.locator('[data-td-mode="graph"]').click()
 
             page.locator("#td-event-kind").select_option("conclusion")
             page.locator("#td-event-title").fill("Нужен критерий переключения")
@@ -85,6 +111,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator("#td-event-form button[type=submit]").click()
             expect(page.locator(".td-node-title").filter(has_text="Нужен критерий")).to_be_visible()
             expect(page.locator(".td-node-type-conclusion")).to_have_count(1)
+            expect(page.locator(".td-node-type-conclusion .td-node-icon")).to_have_attribute("data-icon", "goal")
 
             page.locator("#td-branch-title").fill("Альтернативное объяснение")
             page.locator("#td-fork").click()
@@ -95,6 +122,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator("#td-event-text").fill("После отключения уведомлений переключений стало меньше.")
             page.locator("#td-event-form button[type=submit]").click()
             expect(page.locator(".td-node-type-result")).to_have_count(1)
+            expect(page.locator(".td-node-type-result .td-node-icon")).to_have_attribute("data-icon", "action")
 
             page.locator(".td-lane-label").filter(has_text="Основная линия").click()
             page.locator("#td-merge-source").select_option(label="Альтернативное объяснение")
@@ -105,6 +133,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator("#td-merge-form button[type=submit]").click()
             expect(page.locator(".td-node-title").filter(has_text="Общий вывод")).to_be_visible()
             expect(page.locator(".td-node-type-merge")).to_have_count(1)
+            expect(page.locator(".td-node-type-merge .td-node-icon")).to_have_attribute("data-icon", "graph")
             fills = page.locator(".td-node rect").evaluate_all(
                 "(els) => [...new Set(els.map(el => getComputedStyle(el).fill))]"
             )
