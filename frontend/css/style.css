@@ -1978,3 +1978,6 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .td-lane-label{cursor:pointer}
 .td-lane-label .td-lane-preview{font-size:9px}
 .td-tree-branch-title{cursor:pointer}
+
+#td-branch-reader-container{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+#td-branch-reader-container>.td-branch-reader{flex:1 1 auto}
