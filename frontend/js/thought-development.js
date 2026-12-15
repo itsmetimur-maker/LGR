@@ -1095,7 +1095,7 @@
         '</div><div class="actions"><button class="btn" id="td-manager-close">Закрыть</button></div></div>');
       $('#td-manager-close').onclick = () => UI.close();
       $('#td-branch-edit')?.addEventListener('click', () => { UI.close(); this.openEditBranchModal(item, branch); });
-      $('[data-td-modal-status]').forEach(button => button.onclick = async () => {
+      $$('[data-td-modal-status]').forEach(button => button.onclick = async () => {
         const status = button.dataset.tdModalStatus;
         if (status === 'deleted') {
           UI.close();
@@ -1274,14 +1274,14 @@
         this.mode = button.dataset.tdMode;
         App.renderView();
       }));
-      $('[data-td-branch]').forEach(button => {
+      $$('[data-td-branch]').forEach(button => {
         const select = () => {
           const selected = this.branch(item.id, button.dataset.tdBranch);
           if (!selected) return;
           this.branchId = selected.id;
           const chain = this.branchEvents(item.id, selected);
           this.eventId = chain.at(-1)?.id || selected.forkEventId || null;
-          $('.td-lane-label, .td-tree-branch-title').forEach(el =>
+          $$('.td-lane-label, .td-tree-branch-title').forEach(el =>
             el.classList.toggle('selected', el.dataset.tdBranch === selected.id));
           const reader = $('#td-branch-reader-container');
           if (reader) reader.innerHTML = this.branchReader(item, selected);
@@ -1305,13 +1305,13 @@
           if (e.key === 'F2') { e.preventDefault(); this.openEditBranchModal(item, this.branch(item.id, button.dataset.tdBranch)); }
         });
       });
-      $('[data-td-event]').forEach(button => {
+      $$('[data-td-event]').forEach(button => {
         const select = () => {
           const event = ownEvents(item.id).find(x => x.id === button.dataset.tdEvent);
           if (!event) return;
           this.eventId = event.id;
           this.branchId = event.branchId;
-          $('.td-node, .td-tree-event').forEach(el =>
+          $$('.td-node, .td-tree-event').forEach(el =>
             el.classList.toggle('selected', el.dataset.tdEvent === event.id));
           const selected = $('#td-selection-summary');
           if (selected) selected.innerHTML = '<span class="td-selection-kind">' +
