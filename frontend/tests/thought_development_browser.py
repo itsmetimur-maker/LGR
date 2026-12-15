@@ -125,6 +125,24 @@ with tempfile.TemporaryDirectory() as work:
             expect(reader).to_contain_text("Похоже, я теряю концентрацию")
             expect(reader).to_contain_text("Унаследовано")
 
+            # A single click selects the branch; a double click opens its complete history.
+            page.locator(".td-lane-label").filter(has_text="Альтернативное объяснение").dblclick()
+            expect(page.locator(".td-branch-reader-modal")).to_be_visible()
+            expect(page.locator(".td-branch-reader-modal")).to_contain_text("Похоже, я теряю концентрацию")
+            page.locator("#td-reader-close").click()
+
+            # Branch title and description are editable without changing its fork point.
+            page.locator("#td-branch-manage").click()
+            page.locator("#td-branch-edit").click()
+            page.locator("#td-edit-branch-title").fill("Альтернативная гипотеза")
+            page.locator("#td-edit-branch-description").fill("Проверить другое объяснение наблюдаемого эффекта.")
+            page.locator("#td-edit-branch-form button[type=submit]").click()
+            expect(page.locator(".td-lane-label")).to_contain_text("Альтернативная гипотеза")
+            assert page.evaluate("""() => {
+                const b = D.s.thoughtBranches.find(x => x.title === "Альтернативная гипотеза");
+                return b?.description === "Проверить другое объяснение наблюдаемого эффекта." && !!b?.forkEventId;
+            }""")
+
             page.locator("#td-event-kind").select_option("result")
             page.locator("#td-event-title").fill("Проверка среды")
             page.locator("#td-event-text").fill("После отключения уведомлений переключений стало меньше.")
@@ -133,6 +151,19 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator(".td-node-type-result .td-node-icon")).to_have_attribute("data-icon", "action")
             expect(reader).to_contain_text("Проверка среды")
             expect(reader).to_contain_text("После отключения уведомлений переключений стало меньше.")
+
+            # Double-clicking a node opens its text; editing changes only that node.
+            page.locator(".td-node-result").dblclick()
+            expect(page.locator("#td-event-edit")).to_be_visible()
+            page.locator("#td-event-edit").click()
+            page.locator("#td-edit-event-title").fill("Проверка среды — уточнено")
+            page.locator("#td-edit-event-text").fill("После отключения уведомлений переключений стало меньше; результат повторён.")
+            page.locator("#td-edit-event-form button[type=submit]").click()
+            expect(page.locator(".td-node-title").filter(has_text="Проверка среды")).to_be_visible()
+            assert page.evaluate("""() => {
+                const e = D.s.thoughtEvents.find(x => x.title === "Проверка среды — уточнено");
+                return e?.text.includes("результат повторён") && !!e?.parentEventId;
+            }""")
 
             # The same branch content remains readable when navigating from the tree.
             page.locator('[data-td-mode="tree"]').click()
