@@ -274,7 +274,7 @@
       Store.change('Начато развитие мысли', s => {
         s.thoughtBranches.push({
           id: branchId, thoughtId: item.id, parentBranchId: null, forkEventId: null,
-          title: 'Основная линия', status: 'active', created: stamp, updated: stamp
+          title: 'Основная линия', description: '', status: 'active', created: stamp, updated: stamp
         });
         const originTime = item.t || stamp;
         s.thoughtEvents.push({
@@ -303,7 +303,7 @@
       this.thoughtId = item.id;
     },
 
-    addBranch(item, parentBranch, forkEventId, title) {
+    addBranch(item, parentBranch, forkEventId, title, description = '') {
       if (!item || !parentBranch || !forkEventId || !title.trim()) return false;
       const fork = ownEvents(item.id).find(x => x.id === forkEventId);
       if (!fork || fork.branchId !== parentBranch.id || !FORK_KINDS.has(fork.kind)) {
@@ -314,7 +314,7 @@
       Store.change('Создана ветка мысли', s => {
         s.thoughtBranches.push({
           id: branchId, thoughtId: item.id, parentBranchId: parentBranch.id,
-          forkEventId, title: clip(title, 64), status: 'active',
+          forkEventId, title: clip(title, 64), description: String(description || '').trim().slice(0, 1000), status: 'active',
           created: stamp, updated: stamp
         });
       }, {kind: 'thoughtDevelopment'});
@@ -401,7 +401,8 @@
             '<button class="td-tree-branch-title ' + (branch.id === this.branchId ? 'selected' : '') +
               '" type="button" data-td-branch="' + escape(branch.id) + '" aria-label="Выбрать ветку ' + escape(branch.title) + '">' +
             '<span class="td-status-dot td-status-' + escape(branch.status) + '"></span>' +
-            escape(clip(branch.title, 64)) + '<small>' + escape(STATUS_LABELS[branch.status] || branch.status) + '</small></button>' +
+            escape(clip(branch.title, 64)) + '<small>' + escape(STATUS_LABELS[branch.status] || branch.status) + '</small>' +
+            (branch.description ? '<span class="td-tree-branch-description">' + escape(clip(branch.description, 120)) + '</span>' : '') + '</button>' +
             '<div class="td-tree-events">' + events + '</div>' +
             this.branchTree(branches, branch.id, thoughtId, depth + 1) + '</section>';
         }).join('');
@@ -480,9 +481,9 @@
         const forkEvent = branch.parentBranchId
           ? ownEvents(item.id).find(event => event.id === branch.forkEventId)
           : null;
-        const descriptor = ownChain.length
-          ? ownChain[0].title
-          : (forkEvent ? 'От: ' + forkEvent.title : 'Основная линия');
+        const descriptor = forkEvent
+          ? 'От: ' + clip(forkEvent.text || forkEvent.title, 30)
+          : (ownChain[0] ? clip(ownChain[0].text || ownChain[0].title, 30) : 'Основная линия');
         return '<g class="td-lane-label' + (branch.id === this.branchId ? ' selected' : '') +
           '" data-td-branch="' + escape(branch.id) + '" role="button" tabindex="0" aria-label="Выбрать ветку ' +
           escape(branch.title) + '"><title>' + escape(branch.title) + '</title><rect x="8" y="' + (y - 5) +
@@ -793,7 +794,7 @@
         '<button class="btn" id="td-merge-open" ' + (!sourceBranches.length || branch.status !== 'active' ? 'disabled' : '') + '>Слить ветку</button>' +
         '<button class="btn" id="td-branch-manage">Управление веткой</button></div>';
       const selected = selectedEvent
-        ? '<div class="td-selection-summary"><span class="td-selection-kind">' + escape(EVENT_LABELS[selectedEvent.kind] || selectedEvent.kind) +
+        ? '<div class="td-selection-summary" id="td-selection-summary"><span class="td-selection-kind">' + escape(EVENT_LABELS[selectedEvent.kind] || selectedEvent.kind) +
           '</span><strong>' + escape(selectedEvent.title) + '</strong><button class="btn sm ghost" id="td-event-details">Подробнее</button></div>'
         : '<div class="td-selection-summary muted">Выберите узел графа, чтобы открыть его содержание.</div>';
       const map = this.mode === 'graph'
@@ -807,8 +808,83 @@
             '<span class="small muted">' + branches.length + ' видимых веток · ' + events.length + ' этапов</span></div>' +
           modeTools + zoomTools + actions + '</div>' + selected +
           '<div class="td-development-content"><div class="td-workspace-map">' + map +
-          '</div>' + this.branchReader(item, branch) + '</div></section>' +
+          '</div><div id="td-branch-reader-container">' + this.branchReader(item, branch) + '</div></div></section>' +
           this.deletedBranchesPanel(item, deletedBranches) + '</div>';
+    },
+
+    openEditEventModal(item, event) {
+      if (!item || !event) return;
+      const options = Object.entries(EVENT_LABELS).map(([value,label]) =>
+        '<option value="' + escape(value) + '"' + (event.kind === value ? ' selected' : '') + '>' + escape(label) + '</option>'
+      ).join('');
+      UI.open('<div class="td-modal-body"><h3>Редактировать узел</h3>' +
+        '<p class="muted small">Изменения затронут только этот узел. Его место в последовательности и связи с другими ветками сохранятся.</p>' +
+        '<form id="td-edit-event-form" class="td-modal-form">' +
+          '<label class="fld"><span>Тип узла</span><select id="td-edit-event-kind" class="inp">' + options + '</select></label>' +
+          '<label class="fld"><span>Краткий тезис (до 64 символов)</span><input id="td-edit-event-title" class="inp" maxlength="64" required value="' + escape(event.title) + '"></label>' +
+          '<label class="fld"><span>Полный текст</span><textarea id="td-edit-event-text" class="inp" rows="8" maxlength="20000" required>' + escape(event.text) + '</textarea></label>' +
+          '<div class="actions"><button type="button" class="btn" id="td-edit-event-cancel">Отмена</button><button type="submit" class="btn primary">Сохранить изменения</button></div></form></div>');
+      $('#td-edit-event-cancel').onclick = () => UI.close();
+      $('#td-edit-event-form').onsubmit = e => {
+        e.preventDefault();
+        const kind = $('#td-edit-event-kind').value;
+        const title = $('#td-edit-event-title').value.trim();
+        const text = $('#td-edit-event-text').value.trim();
+        if (!title || !text) return;
+        const stamp = now();
+        Store.change('Изменён узел «' + event.title + '»', state => {
+          const target = state.thoughtEvents.find(x => x.id === event.id && x.thoughtId === item.id);
+          if (!target) return;
+          target.kind = kind;
+          target.title = clip(title, 64);
+          target.text = text;
+          target.updated = stamp;
+        }, {kind:'thoughtDevelopment'});
+        this.branchId = event.branchId;
+        this.eventId = event.id;
+        UI.close();
+        App.renderView();
+        toast('Узел обновлён. Связи и история ветвления сохранены.', null, true);
+      };
+    },
+
+    openEditBranchModal(item, branch) {
+      if (!item || !branch || branch.status === 'deleted') return;
+      UI.open('<div class="td-modal-body"><h3>Редактировать ответвление</h3>' +
+        '<p class="muted small">Изменяются только название и описание. Точка ответвления и история остаются прежними.</p>' +
+        '<form id="td-edit-branch-form" class="td-modal-form">' +
+          '<label class="fld"><span>Название ветки</span><input id="td-edit-branch-title" class="inp" maxlength="64" required value="' + escape(branch.title) + '"></label>' +
+          '<label class="fld"><span>Описание направления</span><textarea id="td-edit-branch-description" class="inp" rows="4" maxlength="1000">' + escape(branch.description || '') + '</textarea></label>' +
+          '<div class="actions"><button type="button" class="btn" id="td-edit-branch-cancel">Отмена</button><button type="submit" class="btn primary">Сохранить</button></div></form></div>');
+      $('#td-edit-branch-cancel').onclick = () => UI.close();
+      $('#td-edit-branch-form').onsubmit = e => {
+        e.preventDefault();
+        const title = $('#td-edit-branch-title').value.trim();
+        const description = $('#td-edit-branch-description').value.trim();
+        if (!title) return;
+        const stamp = now();
+        Store.change('Изменено ответвление «' + branch.title + '»', state => {
+          const target = state.thoughtBranches.find(x => x.id === branch.id && x.thoughtId === item.id);
+          if (!target) return;
+          target.title = clip(title, 64);
+          target.description = description.slice(0, 1000);
+          target.updated = stamp;
+        }, {kind:'thoughtDevelopment'});
+        this.branchId = branch.id;
+        UI.close();
+        App.renderView();
+        toast('Название и описание ветки обновлены.', null, true);
+      };
+    },
+
+    openBranchReaderModal(item, branch) {
+      if (!item || !branch) return;
+      const body = this.branchReader(item, branch);
+      UI.open('<div class="td-modal-body td-branch-reader-modal"><div class="td-modal-kicker">Двойной щелчок · полная история ветки</div>' +
+        body + '<div class="actions"><button class="btn" id="td-reader-close">Закрыть</button>' +
+        '<button class="btn primary" id="td-reader-edit-branch">Редактировать ветку</button></div></div>');
+      $('#td-reader-close').onclick = () => UI.close();
+      $('#td-reader-edit-branch').onclick = () => { UI.close(); this.openEditBranchModal(item, branch); };
     },
 
     eventModal(item, event) {
@@ -819,9 +895,11 @@
         escape(EVENT_LABELS[event.kind] || event.kind) + ' · ' + escape(new Date(event.created).toLocaleString('ru-RU')) +
         '</div><h3>' + escape(event.title) + '</h3><div class="td-modal-content">' + escape(event.text) + '</div>' +
         '<div class="actions"><button class="btn" id="td-event-close">Закрыть</button>' +
+        '<button class="btn" id="td-event-edit">Редактировать узел</button>' +
         (canFork ? '<button class="btn primary" id="td-event-fork">Ответвить от этого этапа</button>' : '') +
         '</div></div>');
       $('#td-event-close').onclick = () => UI.close();
+      $('#td-event-edit')?.addEventListener('click', () => { UI.close(); this.openEditEventModal(item, event); });
       $('#td-event-fork')?.addEventListener('click', () => {
         UI.close();
         this.openForkModal(item, branch, event);
@@ -955,6 +1033,7 @@
           escape(EVENT_LABELS[event.kind] || event.kind) + ': ' + escape(event.title) + '</strong></div>' +
         '<form id="td-fork-form"><label class="fld"><span>Название новой ветки</span>' +
           '<input id="td-branch-title" class="inp" maxlength="64" required autofocus placeholder="Например: Альтернативное объяснение"></label>' +
+          '<label class="fld"><span>Описание направления (необязательно)</span><textarea id="td-branch-description" class="inp" rows="3" maxlength="1000" placeholder="Что именно исследует это ответвление?"></textarea></label>' +
           '<div class="actions"><button type="button" class="btn" id="td-modal-cancel">Отмена</button>' +
           '<button type="submit" class="btn primary">Создать ветку</button></div></form></div>');
       $('#td-modal-cancel').onclick = () => UI.close();
@@ -962,7 +1041,7 @@
         e.preventDefault();
         const title = $('#td-branch-title').value.trim();
         if (!title) return;
-        if (this.addBranch(item, branch, event.id, title)) {
+        if (this.addBranch(item, branch, event.id, title, $('#td-branch-description').value)) {
           UI.close();
           App.renderView();
         }
@@ -1010,12 +1089,13 @@
       UI.open('<div class="td-modal-body"><h3>Управление веткой</h3>' +
         '<div class="td-branch-manager-name"><strong>' + escape(branch.title) + '</strong>' +
           '<span class="td-status-chip td-status-' + escape(branch.status) + '">' + escape(STATUS_LABELS[branch.status]) + '</span></div>' +
-        '<p class="muted small">Удаление — мягкое: ветка помечается удалённой, её история и дочерние ветки сохраняются.</p>' +
-        '<div class="td-manager-actions">' + controls +
+        '<p class="muted small">' + escape(branch.description || 'Описание ветки не задано.') + '</p>' +
+        '<div class="td-manager-actions"><button class="btn" id="td-branch-edit">Изменить название и описание</button>' + controls +
           (branch.status !== 'deleted' ? '<button class="btn danger" data-td-modal-status="deleted">Удалить ветку</button>' : '') +
         '</div><div class="actions"><button class="btn" id="td-manager-close">Закрыть</button></div></div>');
       $('#td-manager-close').onclick = () => UI.close();
-      $$('[data-td-modal-status]').forEach(button => button.onclick = async () => {
+      $('#td-branch-edit')?.addEventListener('click', () => { UI.close(); this.openEditBranchModal(item, branch); });
+      $('[data-td-modal-status]').forEach(button => button.onclick = async () => {
         const status = button.dataset.tdModalStatus;
         if (status === 'deleted') {
           UI.close();
@@ -1194,31 +1274,67 @@
         this.mode = button.dataset.tdMode;
         App.renderView();
       }));
-      $$('[data-td-branch]').forEach(button => {
+      $('[data-td-branch]').forEach(button => {
         const select = () => {
-          this.branchId = button.dataset.tdBranch;
-          const selected = this.branch(item.id,this.branchId);
-          const chain = this.branchEvents(item.id,selected);
-          this.eventId = chain.at(-1)?.id || selected?.forkEventId || null;
-          App.renderView();
+          const selected = this.branch(item.id, button.dataset.tdBranch);
+          if (!selected) return;
+          this.branchId = selected.id;
+          const chain = this.branchEvents(item.id, selected);
+          this.eventId = chain.at(-1)?.id || selected.forkEventId || null;
+          $('.td-lane-label, .td-tree-branch-title').forEach(el =>
+            el.classList.toggle('selected', el.dataset.tdBranch === selected.id));
+          const reader = $('#td-branch-reader-container');
+          if (reader) reader.innerHTML = this.branchReader(item, selected);
+          const active = $('.td-active-branch strong');
+          if (active) active.textContent = selected.title;
+          const status = $('.td-active-branch .td-status-chip');
+          if (status) {
+            status.textContent = STATUS_LABELS[selected.status] || selected.status;
+            status.className = 'td-status-chip td-status-' + selected.status;
+          }
         };
-        button.addEventListener('click',select);
+        button.addEventListener('click', e => {
+          select();
+          if (e.detail === 2) this.openBranchReaderModal(item, this.branch(item.id, button.dataset.tdBranch));
+        });
+        button.addEventListener('dblclick', e => {
+          e.preventDefault();
+          this.openBranchReaderModal(item, this.branch(item.id, button.dataset.tdBranch));
+        });
         button.addEventListener('keydown',e => {
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); }
+          if (e.key === 'F2') { e.preventDefault(); this.openEditBranchModal(item, this.branch(item.id, button.dataset.tdBranch)); }
         });
       });
-      $$('[data-td-event]').forEach(button => {
+      $('[data-td-event]').forEach(button => {
         const select = () => {
           const event = ownEvents(item.id).find(x => x.id === button.dataset.tdEvent);
           if (!event) return;
           this.eventId = event.id;
           this.branchId = event.branchId;
-          App.renderView();
-          this.eventModal(item,event);
+          $('.td-node, .td-tree-event').forEach(el =>
+            el.classList.toggle('selected', el.dataset.tdEvent === event.id));
+          const selected = $('#td-selection-summary');
+          if (selected) selected.innerHTML = '<span class="td-selection-kind">' +
+            escape(EVENT_LABELS[event.kind] || event.kind) + '</span><strong>' + escape(event.title) +
+            '</strong><button class="btn sm ghost" id="td-event-details">Подробнее</button>';
+          $('#td-event-details')?.addEventListener('click', () => this.eventModal(item,event));
         };
-        button.addEventListener('click',select);
+        button.addEventListener('click', e => {
+          select();
+          if (e.detail === 2) this.eventModal(item, ownEvents(item.id).find(x => x.id === button.dataset.tdEvent));
+        });
+        button.addEventListener('dblclick', e => {
+          e.preventDefault();
+          this.eventModal(item, ownEvents(item.id).find(x => x.id === button.dataset.tdEvent));
+        });
         button.addEventListener('keydown',e => {
           if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); }
+          if (e.key === 'F2') {
+            e.preventDefault();
+            const event = ownEvents(item.id).find(x => x.id === button.dataset.tdEvent);
+            if (event) this.openEditEventModal(item,event);
+          }
         });
       });
       $('#td-zoom-in')?.addEventListener('click',() => {
