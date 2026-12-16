@@ -9,6 +9,7 @@ on:
       - feature/storage-provider-abstraction-20261216
   pull_request:
     branches:
+      - fix/restore-thought-goal-palette-icons-20261215
       - lgr-stable
       - feature/finance-deposit-interest-entry
       - feature/finance-json-export-import

@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - fix/single-computer-stable
+      - fix/restore-thought-goal-palette-icons-20261215
       - lgr-stable
   push:
     branches:
