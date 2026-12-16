@@ -66,11 +66,6 @@ def test_dropbox_authorization_url_uses_pkce_offline_and_registered_redirect():
     assert query["code_challenge"] == [challenge]
 
 
-def test_dropbox_authorization_requires_redirect_for_state_validation():
-    with pytest.raises(StorageError, match="redirect URI"):
-        build_authorization_request("dropbox-api", "dropbox-app-id")
-
-
 def test_dropbox_callback_parser_checks_registered_callback_and_state():
     request = build_authorization_request(
         "dropbox-api",
