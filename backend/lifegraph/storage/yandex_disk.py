@@ -230,6 +230,27 @@ class YandexDiskStorage(StorageProvider):
             ) from exc
         return lock_key, owner
 
+    def _wait_operation(self, href: str) -> None:
+        import time
+        from urllib.parse import urlparse
+
+        parsed = urlparse(href)
+        if parsed.scheme != "https" or parsed.netloc != "cloud-api.yandex.net":
+            raise StorageLocked("Яндекс Диск вернул неожиданный адрес операции удаления.")
+        for _ in range(60):
+            response = self._transport.request(
+                "GET", href, headers=self._headers(), timeout=self._timeout
+            )
+            if response.status < 200 or response.status >= 300:
+                raise StorageLocked("Не удалось проверить завершение операции Яндекс Диска.")
+            state = self._json(response, "operation status").get("status")
+            if state == "success":
+                return
+            if state in ("failed", "error"):
+                raise StorageLocked("Яндекс Диск не смог завершить удаление блокировки.")
+            time.sleep(1)
+        raise StorageLocked("Истекло время ожидания удаления облачной блокировки.")
+
     def _release_lock(self, lock_key: str, owner: str) -> None:
         import tempfile
 
@@ -250,8 +271,15 @@ class YandexDiskStorage(StorageProvider):
             "/resources",
             params={"path": self._path(lock_key), "permanently": "true"},
         )
-        if response.status not in (200, 202, 204, 404):
+        if response.status == 202:
+            href = self._json(response, "lock deletion").get("href")
+            if not isinstance(href, str):
+                raise StorageLocked("Яндекс Диск не вернул статус операции удаления блокировки.")
+            self._wait_operation(href)
+        elif response.status not in (200, 204, 404):
             raise StorageLocked("Запись завершена, но облачную блокировку не удалось снять.")
+        if self.stat(lock_key) is not None:
+            raise StorageLocked("Яндекс Диск подтвердил запрос, но блокировка всё ещё существует.")
 
     def publish(
         self,
