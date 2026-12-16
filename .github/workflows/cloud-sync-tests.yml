@@ -6,8 +6,10 @@ on:
       - feature/incremental-sync-finance
       - feature/finance-income-categories-final
       - feature/finance-operations-history-snapshot-sync
+      - feature/storage-provider-abstraction-20261216
   pull_request:
     branches:
+      - lgr-stable
       - feature/finance-deposit-interest-entry
       - feature/finance-json-export-import
       - feature/finance-income-categories-final
@@ -35,10 +37,7 @@ jobs:
       - name: Compile backend modules
         run: python -m compileall -q backend
       - name: Isolated cloud sync tests
-        run: python -m pytest backend/tests/test_cloud_sync.py backend/tests/test_sync_payload.py backend/tests/test_sync_journal.py backend/tests/test_sync_journal_apply.py backend/tests/test_incremental_sync.py backend/tests/test_finance_incremental_sync.py backend/tests/test_sync_startup.py -q
-      # The base branch has an unrelated Windows-only AI cancellation test
-      # failure; run the full backend regression suite on Linux and the
-      # cloud-sync acceptance suite on both operating systems.
+        run: python -m pytest backend/tests/test_cloud_sync.py backend/tests/test_sync_payload.py backend/tests/test_sync_journal.py backend/tests/test_sync_journal_apply.py backend/tests/test_incremental_sync.py backend/tests/test_finance_incremental_sync.py backend/tests/test_sync_startup.py backend/tests/test_storage_providers.py -q
       - name: Existing backend tests (Linux)
         if: runner.os == 'Linux'
         run: python -m pytest backend/tests -q --ignore=backend/tests/test_cloud_sync.py

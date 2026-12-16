@@ -1,0 +1,192 @@
+"""Dropbox API adapter with server-side revision-conditional writes.
+
+Uses the official files API directly. It does not depend on the Dropbox desktop
+client or on the local Dropbox synchronization state.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from urllib.parse import quote
+
+from .base import (
+    ProviderCapabilities,
+    StorageConflict,
+    StorageError,
+    StorageMetadata,
+    StorageProvider,
+    StorageUnavailable,
+    ensure_file,
+    normalize_key,
+)
+from .http import UrllibTransport
+
+
+class DropboxApiStorage(StorageProvider):
+    provider_id = "dropbox-api"
+    capabilities = ProviderCapabilities(
+        compare_and_swap=True,
+        create_only=True,
+        cooperative_lock=False,
+        multi_device_safe=True,
+    )
+
+    API = "https://api.dropboxapi.com/2"
+    CONTENT = "https://content.dropboxapi.com/2"
+
+    def __init__(self, access_token: str, *, root: str = "", transport=None, timeout: float = 45.0):
+        if not isinstance(access_token, str) or not access_token.strip():
+            raise ValueError("Dropbox access token is required.")
+        self._token = access_token.strip()
+        self._root = "/" + root.strip("/") if root.strip("/") else ""
+        self._transport = transport or UrllibTransport()
+        self._timeout = timeout
+        self._closed = False
+
+    def _path(self, key: str) -> str:
+        value = normalize_key(key)
+        return self._root + "/" + value
+
+    def _headers(self, **extra: str) -> dict[str, str]:
+        result = {
+            "Authorization": "Bearer " + self._token,
+            "Accept": "application/json",
+        }
+        result.update(extra)
+        return result
+
+    @staticmethod
+    def _json(response, operation: str) -> dict:
+        try:
+            result = json.loads(response.body.decode("utf-8"))
+        except (UnicodeError, ValueError) as exc:
+            raise StorageError(f"Dropbox вернул некорректный ответ ({operation}).") from exc
+        if not isinstance(result, dict):
+            raise StorageError(f"Dropbox вернул неожиданный ответ ({operation}).")
+        return result
+
+    @staticmethod
+    def _metadata(key: str, value: dict) -> StorageMetadata:
+        revision = value.get("rev")
+        if not isinstance(revision, str) or not revision:
+            raise StorageError("Dropbox не вернул ревизию файла.")
+        return StorageMetadata(
+            key=key,
+            revision=revision,
+            size=int(value.get("size", 0)),
+            content_hash=value.get("content_hash"),
+            modified=value.get("server_modified"),
+        )
+
+    def stat(self, key: str) -> StorageMetadata | None:
+        self._ensure_open()
+        key = normalize_key(key)
+        response = self._transport.request(
+            "POST",
+            self.API + "/files/get_metadata",
+            headers=self._headers(**{"Content-Type": "application/json"}),
+            body=json.dumps({"path": self._path(key)}, separators=(",", ":")).encode(),
+            timeout=self._timeout,
+        )
+        if response.status == 409:
+            detail = response.body.decode("utf-8", "replace")
+            if "not_found" in detail or "path/not_found" in detail:
+                return None
+            raise StorageConflict("Dropbox не подтвердил доступность файла.")
+        if response.status in (401, 403):
+            raise StorageError("Dropbox отклонил авторизацию или права доступа.")
+        if response.status < 200 or response.status >= 300:
+            raise StorageUnavailable(f"Ошибка чтения метаданных Dropbox (HTTP {response.status}).")
+        return self._metadata(key, self._json(response, "get_metadata"))
+
+    def download(self, key: str, destination: Path) -> StorageMetadata:
+        self._ensure_open()
+        key = normalize_key(key)
+        args = json.dumps({"path": self._path(key)}, separators=(",", ":"))
+        response = self._transport.request(
+            "POST",
+            self.CONTENT + "/files/download",
+            headers=self._headers(**{
+                "Dropbox-API-Arg": args,
+                "Content-Type": "application/octet-stream",
+            }),
+            body=b"",
+            timeout=self._timeout,
+        )
+        if response.status == 409:
+            raise StorageConflict("Файл в Dropbox не найден или недоступен.")
+        if response.status in (401, 403):
+            raise StorageError("Dropbox отклонил авторизацию или права доступа.")
+        if response.status < 200 or response.status >= 300:
+            raise StorageUnavailable(f"Ошибка загрузки из Dropbox (HTTP {response.status}).")
+        raw_meta = response.headers.get("dropbox-api-result")
+        if not raw_meta:
+            raise StorageError("Dropbox не вернул метаданные загруженного файла.")
+        try:
+            meta = json.loads(raw_meta)
+        except ValueError as exc:
+            raise StorageError("Dropbox вернул некорректные метаданные файла.") from exc
+        destination = Path(destination)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(response.body)
+        return self._metadata(key, meta)
+
+    def publish(
+        self,
+        key: str,
+        source: Path,
+        *,
+        expected_revision: str | None,
+    ) -> StorageMetadata:
+        self._ensure_open()
+        key = normalize_key(key)
+        source = ensure_file(source)
+        size = source.stat().st_size
+        if size > 150 * 1024 * 1024:
+            raise StorageError(
+                "Снимок превышает лимит прямой загрузки Dropbox API (150 MiB). "
+                "Для больших файлов требуется upload session."
+            )
+        mode = (
+            {".tag": "add"}
+            if expected_revision is None
+            else {".tag": "update", "update": expected_revision}
+        )
+        args = {
+            "path": self._path(key),
+            "mode": mode,
+            "autorename": False,
+            "mute": True,
+            "strict_conflict": True,
+        }
+        response = self._transport.request(
+            "POST",
+            self.CONTENT + "/files/upload",
+            headers=self._headers(**{
+                "Dropbox-API-Arg": json.dumps(args, separators=(",", ":")),
+                "Content-Type": "application/octet-stream",
+            }),
+            body=source.read_bytes(),
+            timeout=self._timeout,
+        )
+        if response.status == 409:
+            raise StorageConflict(
+                "Ревизия Dropbox изменилась или файл уже создан другим клиентом. "
+                "Повторите чтение и слияние; перезапись не выполнена."
+            )
+        if response.status in (401, 403):
+            raise StorageError("Dropbox отклонил авторизацию или права записи.")
+        if response.status < 200 or response.status >= 300:
+            raise StorageUnavailable(f"Ошибка публикации в Dropbox (HTTP {response.status}).")
+        metadata = self._metadata(key, self._json(response, "upload"))
+        if metadata.size != size:
+            raise StorageError("Размер опубликованного файла Dropbox не совпал с исходным.")
+        return metadata
+
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise StorageError("Dropbox storage adapter is already closed.")
+
+    def close(self) -> None:
+        self._closed = True
+        self._token = ""

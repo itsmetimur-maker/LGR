@@ -4,10 +4,12 @@ on:
   pull_request:
     branches:
       - fix/single-computer-stable
+      - lgr-stable
   push:
     branches:
       - feat/goal-deadline-history-overview
       - fix/single-computer-stable
+      - feature/storage-provider-abstraction-20261216
 
 permissions:
   contents: read

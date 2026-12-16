@@ -1,0 +1,256 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from lifegraph.storage import (
+    DropboxApiStorage,
+    LocalFolderStorage,
+    StorageConflict,
+    StorageLocked,
+    YandexDiskStorage,
+)
+from lifegraph.storage.http import HttpResponse
+
+
+class FakeDropboxTransport:
+    def __init__(self):
+        self.objects = {}
+        self.sequence = 0
+
+    def request(self, method, url, *, headers=None, body=None, timeout=30):
+        headers = headers or {}
+        if url.endswith("/files/get_metadata"):
+            path = json.loads(body)["path"]
+            item = self.objects.get(path)
+            if item is None:
+                return HttpResponse(409, {}, b'{"error":{".tag":"path/not_found"}}')
+            return HttpResponse(200, {}, json.dumps(item["meta"]).encode())
+
+        if url.endswith("/files/download"):
+            args = json.loads(headers["Dropbox-API-Arg"])
+            item = self.objects.get(args["path"])
+            if item is None:
+                return HttpResponse(409, {}, b'{"error":{".tag":"path/not_found"}}')
+            return HttpResponse(
+                200,
+                {"dropbox-api-result": json.dumps(item["meta"])},
+                item["body"],
+            )
+
+        if url.endswith("/files/upload"):
+            args = json.loads(headers["Dropbox-API-Arg"])
+            path = args["path"]
+            mode = args["mode"]
+            current = self.objects.get(path)
+            if mode[".tag"] == "add" and current is not None:
+                return HttpResponse(409, {}, b'{"error":{".tag":"path"}}')
+            if mode[".tag"] == "update":
+                if current is None or current["meta"]["rev"] != mode["update"]:
+                    return HttpResponse(409, {}, b'{"error":{".tag":"path"}}')
+            self.sequence += 1
+            metadata = {
+                "rev": f"rev-{self.sequence}",
+                "size": len(body),
+                "content_hash": hashlib.sha256(body).hexdigest(),
+                "server_modified": "2026-12-16T00:00:00Z",
+            }
+            self.objects[path] = {"meta": metadata, "body": body}
+            return HttpResponse(200, {}, json.dumps(metadata).encode())
+
+        raise AssertionError(f"Unexpected Dropbox request: {method} {url}")
+
+
+class FakeYandexTransport:
+    def __init__(self):
+        self.objects = {}
+        self.sequence = 0
+
+    def request(self, method, url, *, headers=None, body=None, timeout=30):
+        parsed = urlparse(url)
+        path = parsed.path
+        params = parse_qs(parsed.query)
+
+        if parsed.netloc == "upload.test" and method == "PUT":
+            key = unquote(path.lstrip("/"))
+            overwrite = params.get("overwrite", ["false"])[0] == "true"
+            if key in self.objects and not overwrite:
+                return HttpResponse(409, {}, b'{"error":"PathExistsError"}')
+            self.sequence += 1
+            self.objects[key] = {"body": body or b"", "revision": self.sequence}
+            return HttpResponse(201, {}, b"")
+
+        if parsed.netloc == "download.test" and method == "GET":
+            key = unquote(path.lstrip("/"))
+            item = self.objects.get(key)
+            if item is None:
+                return HttpResponse(404, {}, b"{}")
+            return HttpResponse(200, {}, item["body"])
+
+        if parsed.netloc != "cloud-api.yandex.net":
+            raise AssertionError(f"Unexpected Yandex URL: {url}")
+
+        if path.endswith("/resources") and method == "GET":
+            key = params["path"][0]
+            item = self.objects.get(key)
+            if item is None:
+                return HttpResponse(404, {}, b'{"error":"DiskNotFoundError"}')
+            data = {
+                "name": key.rsplit("/", 1)[-1],
+                "path": key,
+                "size": len(item["body"]),
+                "sha256": hashlib.sha256(item["body"]).hexdigest(),
+                "revision": item["revision"],
+                "modified": "2026-12-16T00:00:00Z",
+                "type": "file",
+            }
+            return HttpResponse(200, {}, json.dumps(data).encode())
+
+        if path.endswith("/resources/download") and method == "GET":
+            key = params["path"][0]
+            if key not in self.objects:
+                return HttpResponse(404, {}, b"{}")
+            href = "https://download.test/" + quote_path(key)
+            return HttpResponse(200, {}, json.dumps({"href": href}).encode())
+
+        if path.endswith("/resources/upload") and method == "GET":
+            key = params["path"][0]
+            overwrite = params.get("overwrite", ["false"])[0] == "true"
+            if key in self.objects and not overwrite:
+                return HttpResponse(409, {}, b'{"error":"DiskPathPointsToExistentFileError"}')
+            href = (
+                "https://upload.test/" + quote_path(key)
+                + "?overwrite=" + ("true" if overwrite else "false")
+            )
+            return HttpResponse(200, {}, json.dumps({"href": href}).encode())
+
+        if path.endswith("/resources") and method == "DELETE":
+            key = params["path"][0]
+            self.objects.pop(key, None)
+            return HttpResponse(204, {}, b"")
+
+        raise AssertionError(f"Unexpected Yandex request: {method} {url}")
+
+
+def quote_path(value: str) -> str:
+    from urllib.parse import quote
+    return quote(value, safe="")
+
+
+def test_local_folder_provider_is_explicitly_not_multi_device_safe(tmp_path):
+    root = tmp_path / "cloud"
+    root.mkdir()
+    provider = LocalFolderStorage(root)
+
+    assert not provider.capabilities.multi_device_safe
+    assert not provider.capabilities.compare_and_swap
+
+    source = tmp_path / "source.bin"
+    source.write_bytes(b"first")
+    metadata = provider.publish("lifegraph-sync-v1/lifegraph.lgrsync", source,
+                                expected_revision=None)
+
+    replacement = tmp_path / "replacement.bin"
+    replacement.write_bytes(b"second")
+    updated = provider.publish("lifegraph-sync-v1/lifegraph.lgrsync", replacement,
+                               expected_revision=metadata.revision)
+    assert updated.revision != metadata.revision
+
+    with pytest.raises(StorageConflict):
+        provider.publish("lifegraph-sync-v1/lifegraph.lgrsync", source,
+                         expected_revision=metadata.revision)
+
+
+def test_dropbox_provider_uses_server_revision_for_compare_and_swap(tmp_path):
+    transport = FakeDropboxTransport()
+    provider = DropboxApiStorage("test-token", root="/Apps/LifeGraph", transport=transport)
+    source = tmp_path / "snapshot.bin"
+    source.write_bytes(b"first encrypted snapshot")
+
+    first = provider.publish("lifegraph-sync-v1/lifegraph.lgrsync", source,
+                             expected_revision=None)
+    assert first.revision == "rev-1"
+
+    downloaded = tmp_path / "downloaded.bin"
+    fetched = provider.download("lifegraph-sync-v1/lifegraph.lgrsync", downloaded)
+    assert downloaded.read_bytes() == source.read_bytes()
+    assert fetched.revision == first.revision
+
+    source.write_bytes(b"second encrypted snapshot")
+    second = provider.publish("lifegraph-sync-v1/lifegraph.lgrsync", source,
+                              expected_revision=first.revision)
+    assert second.revision == "rev-2"
+
+    with pytest.raises(StorageConflict):
+        provider.publish("lifegraph-sync-v1/lifegraph.lgrsync", source,
+                         expected_revision=first.revision)
+
+    assert transport.objects["/Apps/LifeGraph/lifegraph-sync-v1/lifegraph.lgrsync"]["body"] == source.read_bytes()
+
+
+def test_yandex_provider_serializes_writers_and_checks_revision_under_lock(tmp_path):
+    transport = FakeYandexTransport()
+    provider = YandexDiskStorage(
+        "test-token", root="disk:/Apps/LifeGraph", transport=transport,
+        device_name="test-device",
+    )
+    source = tmp_path / "snapshot.bin"
+    source.write_bytes(b"first encrypted snapshot")
+
+    first = provider.publish("lifegraph-sync-v1/lifegraph.lgrsync", source,
+                             expected_revision=None)
+    assert first.revision == "2"
+    assert not any(key.endswith(".lgrsync.lock") for key in transport.objects)
+
+    source.write_bytes(b"second encrypted snapshot")
+    second = provider.publish("lifegraph-sync-v1/lifegraph.lgrsync", source,
+                              expected_revision=first.revision)
+    assert second.revision == "4"
+
+    with pytest.raises(StorageConflict):
+        provider.publish("lifegraph-sync-v1/lifegraph.lgrsync", source,
+                         expected_revision=first.revision)
+
+    final = tmp_path / "final.bin"
+    provider.download("lifegraph-sync-v1/lifegraph.lgrsync", final)
+    assert final.read_bytes() == source.read_bytes()
+    assert not any(key.endswith(".lgrsync.lock") for key in transport.objects)
+
+
+def test_yandex_provider_fails_closed_when_an_orphan_lock_exists(tmp_path):
+    transport = FakeYandexTransport()
+    provider = YandexDiskStorage(
+        "test-token", root="disk:/Apps/LifeGraph", transport=transport,
+        device_name="test-device",
+    )
+    lock_path = "disk:/Apps/LifeGraph/lifegraph-sync-v1/lifegraph.lgrsync.lgr-lock"
+    transport.objects[lock_path] = {
+        "body": b'{"owner":"another-device","device":"other","created":"2026-12-16T00:00:00Z"}',
+        "revision": 1,
+    }
+
+    source = tmp_path / "snapshot.bin"
+    source.write_bytes(b"must not publish")
+
+    with pytest.raises(StorageLocked):
+        provider.publish("lifegraph-sync-v1/lifegraph.lgrsync", source,
+                         expected_revision=None)
+
+    assert "disk:/Apps/LifeGraph/lifegraph-sync-v1/lifegraph.lgrsync" not in transport.objects
+    assert lock_path in transport.objects
+
+
+def test_storage_key_rejects_parent_traversal():
+    from lifegraph.storage.base import normalize_key
+
+    with pytest.raises(ValueError):
+        normalize_key("../outside.lgrsync")
+    with pytest.raises(ValueError):
+        normalize_key("folder/../../outside.lgrsync")

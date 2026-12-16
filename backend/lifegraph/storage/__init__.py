@@ -1,0 +1,30 @@
+"""Provider-independent cloud storage adapters for LifeGraph.
+
+The active snapshot protocol is migrated to these adapters in a later step.
+Importing this package has no network or credential side effects.
+"""
+from .base import (
+    ProviderCapabilities,
+    StorageConflict,
+    StorageError,
+    StorageLocked,
+    StorageMetadata,
+    StorageProvider,
+    StorageUnavailable,
+)
+from .dropbox import DropboxApiStorage
+from .local_folder import LocalFolderStorage
+from .yandex_disk import YandexDiskStorage
+
+__all__ = [
+    "ProviderCapabilities",
+    "StorageConflict",
+    "StorageError",
+    "StorageLocked",
+    "StorageMetadata",
+    "StorageProvider",
+    "StorageUnavailable",
+    "DropboxApiStorage",
+    "LocalFolderStorage",
+    "YandexDiskStorage",
+]
