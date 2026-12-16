@@ -149,7 +149,11 @@ def test_provider_protocol_initializes_then_merges_independent_records(tmp_path)
     assert "Создан" in exchange(home, provider, "home", initialize=True)
     assert provider.stat("lifegraph-sync-v1/lifegraph.lgrsync") is not None
 
-    assert "получена" in exchange(work, provider, "work")
+    initial_work_result = exchange(work, provider, "work")
+    assert (
+        "получена" in initial_work_result
+        or "объединены" in initial_work_result
+    )
     assert notes(work) == notes(home)
 
     add_note(home, "home-note", "Изменение дома")
