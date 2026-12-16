@@ -23,10 +23,18 @@ from lifegraph.storage.http import HttpResponse
 class FakeDropboxTransport:
     def __init__(self):
         self.objects = {}
+        self.folders = set()
         self.sequence = 0
 
     def request(self, method, url, *, headers=None, body=None, timeout=30):
         headers = headers or {}
+        if url.endswith("/files/create_folder_v2"):
+            path = json.loads(body)["path"]
+            if path in self.folders:
+                return HttpResponse(409, {}, b'{"error":{".tag":"path"}}')
+            self.folders.add(path)
+            return HttpResponse(200, {}, b'{"metadata":{".tag":"folder"}}')
+
         if url.endswith("/files/get_metadata"):
             path = json.loads(body)["path"]
             item = self.objects.get(path)
@@ -71,6 +79,7 @@ class FakeDropboxTransport:
 class FakeYandexTransport:
     def __init__(self):
         self.objects = {}
+        self.directories = set()
         self.sequence = 0
 
     def request(self, method, url, *, headers=None, body=None, timeout=30):
@@ -96,6 +105,13 @@ class FakeYandexTransport:
 
         if parsed.netloc != "cloud-api.yandex.net":
             raise AssertionError(f"Unexpected Yandex URL: {url}")
+
+        if path.endswith("/resources") and method == "PUT":
+            key = params["path"][0]
+            if key in self.directories:
+                return HttpResponse(409, {}, b'{"error":"DiskPathPointsToExistentDirectoryError"}')
+            self.directories.add(key)
+            return HttpResponse(201, {}, b"")
 
         if path.endswith("/resources") and method == "GET":
             key = params["path"][0]
@@ -193,6 +209,9 @@ def test_dropbox_provider_uses_server_revision_for_compare_and_swap(tmp_path):
                          expected_revision=first.revision)
 
     assert transport.objects["/Apps/LifeGraph/lifegraph-sync-v1/lifegraph.lgrsync"]["body"] == source.read_bytes()
+    assert transport.folders == {
+        "/Apps", "/Apps/LifeGraph", "/Apps/LifeGraph/lifegraph-sync-v1"
+    }
 
 
 def test_yandex_provider_serializes_writers_and_checks_revision_under_lock(tmp_path):
@@ -222,6 +241,9 @@ def test_yandex_provider_serializes_writers_and_checks_revision_under_lock(tmp_p
     provider.download("lifegraph-sync-v1/lifegraph.lgrsync", final)
     assert final.read_bytes() == source.read_bytes()
     assert not any(key.endswith(".lgrsync.lock") for key in transport.objects)
+    assert transport.directories == {
+        "disk:/Apps", "disk:/Apps/LifeGraph", "disk:/Apps/LifeGraph/lifegraph-sync-v1"
+    }
 
 
 def test_yandex_provider_fails_closed_when_an_orphan_lock_exists(tmp_path):

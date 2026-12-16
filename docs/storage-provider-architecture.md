@@ -45,10 +45,16 @@ interactive account-connection UI are separate integration work.
 
 The public Disk REST API exposes the resource `revision` and an upload option
 `overwrite=false`, but the adapter does not assume a server-side
-revision-conditional replacement. To update the canonical snapshot, it creates
-a fixed sibling lock object using create-only upload, reads the current
-resource revision while holding that lock, and only then uploads the replacement.
-All LifeGraph clients must respect the same lock path.
+revision-conditional replacement. It first creates missing parent folders
+idempotently, then creates a fixed sibling lock object using create-only upload,
+reads the current resource revision while holding that lock, and only then
+uploads the replacement. All LifeGraph clients must respect the same lock path.
+
+The adapter waits until the uploaded resource is visible with the exact expected
+size and SHA-256 before releasing the lock. If the upload response is lost, the
+server reports an uncertain result, or the exact bytes cannot be confirmed, the
+lock is deliberately left in place. A later client fails closed instead of
+guessing whether the previous upload committed.
 
 A lock is not automatically expired or removed based on age. If a process
 crashes, the next client stops and reports the lock. An operator must first

@@ -51,8 +51,11 @@ class YandexDiskStorage(StorageProvider):
             raise ValueError("Yandex Disk OAuth token is required.")
         if not isinstance(root, str) or not root.startswith("disk:/"):
             raise ValueError("Yandex Disk root must start with 'disk:/'.")
+        root_parts = root[len("disk:/"):].strip("/")
+        if any(part in (".", "..") for part in root_parts.split("/") if part):
+            raise ValueError("Yandex Disk root contains an unsafe path segment.")
         self._token = access_token.strip()
-        self._root = root.rstrip("/")
+        self._root = "disk:/" + root_parts if root_parts else "disk:/"
         self._device = str(device_name)[:100]
         self._transport = transport or UrllibTransport()
         self._timeout = timeout
@@ -106,6 +109,38 @@ class YandexDiskStorage(StorageProvider):
             content_hash=value.get("sha256"),
             modified=value.get("modified"),
         )
+
+    def _ensure_parent(self, key: str) -> None:
+        """Create the configured root and object parent folders idempotently."""
+        parent = self._path(key).rsplit("/", 1)[0]
+        if not parent.startswith("disk:/"):
+            raise StorageError("Недопустимый корневой путь Яндекс Диска.")
+        remainder = parent[len("disk:/"):].strip("/")
+        current = "disk:/"
+        for part in (value for value in remainder.split("/") if value):
+            current = current.rstrip("/") + "/" + part
+            response = self._api(
+                "PUT", "/resources", params={"path": current}
+            )
+            if response.status == 409:
+                # The destination folder already exists.
+                continue
+            if response.status == 202:
+                href = self._json(response, "folder creation").get("href")
+                if not isinstance(href, str):
+                    raise StorageUnavailable(
+                        "Яндекс Диск не вернул статус создания каталога."
+                    )
+                self._wait_operation(href)
+                continue
+            if response.status in (401, 403):
+                raise StorageError(
+                    "Яндекс Диск отклонил создание каталога или права доступа."
+                )
+            if response.status not in (200, 201):
+                raise StorageUnavailable(
+                    f"Не удалось создать каталог Яндекс Диска (HTTP {response.status})."
+                )
 
     def stat(self, key: str) -> StorageMetadata | None:
         key = normalize_key(key)
@@ -323,6 +358,7 @@ class YandexDiskStorage(StorageProvider):
     ) -> StorageMetadata:
         key = normalize_key(key)
         source = ensure_file(source)
+        self._ensure_parent(key)
         body = source.read_bytes()
         lock_key, owner = self._acquire_lock(key)
         result = None

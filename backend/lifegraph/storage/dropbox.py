@@ -38,7 +38,8 @@ class DropboxApiStorage(StorageProvider):
         if not isinstance(access_token, str) or not access_token.strip():
             raise ValueError("Dropbox access token is required.")
         self._token = access_token.strip()
-        self._root = "/" + root.strip("/") if root.strip("/") else ""
+        root_value = root.strip("/")
+        self._root = "/" + normalize_key(root_value) if root_value else ""
         self._transport = transport or UrllibTransport()
         self._timeout = timeout
         self._closed = False
@@ -77,6 +78,33 @@ class DropboxApiStorage(StorageProvider):
             content_hash=value.get("content_hash"),
             modified=value.get("server_modified"),
         )
+
+    def _ensure_parent(self, key: str) -> None:
+        """Create every missing parent folder; existing folders are harmless."""
+        parent = self._path(key).rsplit("/", 1)[0]
+        current = ""
+        for part in (value for value in parent.split("/") if value):
+            current += "/" + part
+            response = self._transport.request(
+                "POST",
+                self.API + "/files/create_folder_v2",
+                headers=self._headers(**{"Content-Type": "application/json"}),
+                body=json.dumps(
+                    {"path": current, "autorename": False},
+                    separators=(",", ":"),
+                ).encode("utf-8"),
+                timeout=self._timeout,
+            )
+            if response.status == 409:
+                # The folder already exists. If the path is a file instead,
+                # the subsequent upload fails without replacing that object.
+                continue
+            if response.status in (401, 403):
+                raise StorageError("Dropbox отклонил создание каталога или права доступа.")
+            if response.status < 200 or response.status >= 300:
+                raise StorageUnavailable(
+                    f"Не удалось создать каталог Dropbox (HTTP {response.status})."
+                )
 
     def stat(self, key: str) -> StorageMetadata | None:
         self._ensure_open()
@@ -141,6 +169,7 @@ class DropboxApiStorage(StorageProvider):
         self._ensure_open()
         key = normalize_key(key)
         source = ensure_file(source)
+        self._ensure_parent(key)
         size = source.stat().st_size
         if size > 150 * 1024 * 1024:
             raise StorageError(
