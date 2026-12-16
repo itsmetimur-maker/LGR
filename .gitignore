@@ -51,6 +51,7 @@ lgr-sync-*/
 cloud-sync-status.json
 
 cloud-sync-secret.bin
+storage-credentials-*.bin
 
 # Локальная парольная защита (не переносить между компьютерами)
 data/local-auth.json

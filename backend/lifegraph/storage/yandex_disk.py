@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from collections.abc import Callable
 from urllib.parse import urlencode
 
 from .base import (
@@ -40,21 +41,23 @@ class YandexDiskStorage(StorageProvider):
 
     def __init__(
         self,
-        access_token: str,
+        access_token: str | Callable[[], str],
         *,
         root: str = "disk:/Apps/LifeGraph",
         device_name: str = "LifeGraph",
         transport=None,
         timeout: float = 45.0,
     ):
-        if not isinstance(access_token, str) or not access_token.strip():
+        if not callable(access_token) and (
+            not isinstance(access_token, str) or not access_token.strip()
+        ):
             raise ValueError("Yandex Disk OAuth token is required.")
         if not isinstance(root, str) or not root.startswith("disk:/"):
             raise ValueError("Yandex Disk root must start with 'disk:/'.")
         root_parts = root[len("disk:/"):].strip("/")
         if any(part in (".", "..") for part in root_parts.split("/") if part):
             raise ValueError("Yandex Disk root contains an unsafe path segment.")
-        self._token = access_token.strip()
+        self._token_source = access_token if callable(access_token) else access_token.strip()
         self._root = "disk:/" + root_parts if root_parts else "disk:/"
         self._device = str(device_name)[:100]
         self._transport = transport or UrllibTransport()
@@ -66,7 +69,7 @@ class YandexDiskStorage(StorageProvider):
 
     def _headers(self, **extra: str) -> dict[str, str]:
         result = {
-            "Authorization": "OAuth " + self._token,
+            "Authorization": "OAuth " + self._current_token(),
             "Accept": "application/json",
         }
         result.update(extra)
@@ -405,10 +408,18 @@ class YandexDiskStorage(StorageProvider):
         assert result is not None
         return result
 
+    def _current_token(self) -> str:
+        if self._closed:
+            raise StorageError("Yandex Disk storage adapter is already closed.")
+        token = self._token_source() if callable(self._token_source) else self._token_source
+        if not isinstance(token, str) or not token:
+            raise StorageError("Yandex Disk OAuth token is unavailable.")
+        return token
+
     def _ensure_open(self) -> None:
         if self._closed:
             raise StorageError("Yandex Disk storage adapter is already closed.")
 
     def close(self) -> None:
         self._closed = True
-        self._token = ""
+        self._token_source = None

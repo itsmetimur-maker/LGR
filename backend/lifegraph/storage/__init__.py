@@ -13,6 +13,8 @@ from .base import (
     StorageUnavailable,
 )
 from .dropbox import DropboxApiStorage
+from .credentials import CredentialVault, OAuthTokenManager
+from .oauth import AuthorizationRequest, build_authorization_request, exchange_authorization_code
 from .local_folder import LocalFolderStorage
 from .yandex_disk import YandexDiskStorage
 
@@ -27,4 +29,9 @@ __all__ = [
     "DropboxApiStorage",
     "LocalFolderStorage",
     "YandexDiskStorage",
+    "CredentialVault",
+    "OAuthTokenManager",
+    "AuthorizationRequest",
+    "build_authorization_request",
+    "exchange_authorization_code",
 ]

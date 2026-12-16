@@ -80,6 +80,12 @@ multi-device-safe provider.
   receive encrypted snapshot bytes only.
 - Access tokens are held in adapter memory and are never included in status
   messages or exception text.
+- OAuth access/refresh tokens and optional app secrets are stored per provider
+  in separate DPAPI CurrentUser-protected blobs named
+  `storage-credentials-<provider>.bin`. Those files are ignored by Git and
+  must not be copied between Windows user profiles or PCs.
+- The token manager refreshes short-lived access tokens before use. Yandex
+  refresh-token rotation is persisted before the new access token is returned.
 - The provider interface does not accept a plaintext database as a cloud
   payload; callers pass the encrypted snapshot artifact.
 - Downloaded objects are still required to pass the existing authenticated
@@ -110,9 +116,19 @@ The existing `start-sync.bat`, `run.py`, and Dropbox-folder launcher are
 intentionally unchanged. Existing installations therefore continue using
 their current configuration and encrypted snapshot. The new API is tested with
 an in-memory revision-CAS provider, while the actual adapters have independent
-HTTP-contract tests. Interactive OAuth connection, refresh-token protection,
-provider selection UI, and end-to-end live-account tests remain for the next
-stage.
+HTTP-contract tests.
+
+PKCE authorization URL and code-exchange helpers are implemented for Dropbox
+and Yandex Disk. They validate OAuth state, require an offline refresh token,
+and store it only after successful code exchange. The protected credential
+vault and refresh-token manager are implemented; adapters accept a token
+supplier so an expired access token can be refreshed transparently.
+
+The interactive browser callback/connection screen, app-registration UX,
+provider-selection UI, and end-to-end live-account tests are still outstanding.
+The code currently expects the app's client ID and a registered redirect URI
+to be supplied by the connection layer. No provider has been connected to a
+real account in CI.
 
 A storage migration between providers must be an explicit copy-and-verify
 operation: read and authenticate the source snapshot, write it create-only to

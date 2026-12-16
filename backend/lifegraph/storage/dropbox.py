@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from collections.abc import Callable
 from urllib.parse import quote
 
 from .base import (
@@ -34,10 +35,12 @@ class DropboxApiStorage(StorageProvider):
     API = "https://api.dropboxapi.com/2"
     CONTENT = "https://content.dropboxapi.com/2"
 
-    def __init__(self, access_token: str, *, root: str = "", transport=None, timeout: float = 45.0):
-        if not isinstance(access_token, str) or not access_token.strip():
+    def __init__(self, access_token: str | Callable[[], str], *, root: str = "", transport=None, timeout: float = 45.0):
+        if not callable(access_token) and (
+            not isinstance(access_token, str) or not access_token.strip()
+        ):
             raise ValueError("Dropbox access token is required.")
-        self._token = access_token.strip()
+        self._token_source = access_token if callable(access_token) else access_token.strip()
         root_value = root.strip("/")
         self._root = "/" + normalize_key(root_value) if root_value else ""
         self._transport = transport or UrllibTransport()
@@ -50,7 +53,7 @@ class DropboxApiStorage(StorageProvider):
 
     def _headers(self, **extra: str) -> dict[str, str]:
         result = {
-            "Authorization": "Bearer " + self._token,
+            "Authorization": "Bearer " + self._current_token(),
             "Accept": "application/json",
         }
         result.update(extra)
@@ -212,10 +215,18 @@ class DropboxApiStorage(StorageProvider):
             raise StorageError("Размер опубликованного файла Dropbox не совпал с исходным.")
         return metadata
 
+    def _current_token(self) -> str:
+        if self._closed:
+            raise StorageError("Dropbox storage adapter is already closed.")
+        token = self._token_source() if callable(self._token_source) else self._token_source
+        if not isinstance(token, str) or not token:
+            raise StorageError("Dropbox OAuth token is unavailable.")
+        return token
+
     def _ensure_open(self) -> None:
         if self._closed:
             raise StorageError("Dropbox storage adapter is already closed.")
 
     def close(self) -> None:
         self._closed = True
-        self._token = ""
+        self._token_source = None

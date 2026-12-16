@@ -25,9 +25,11 @@ class FakeDropboxTransport:
         self.objects = {}
         self.folders = set()
         self.sequence = 0
+        self.authorization_headers = []
 
     def request(self, method, url, *, headers=None, body=None, timeout=30):
         headers = headers or {}
+        self.authorization_headers.append(headers.get("Authorization"))
         if url.endswith("/files/create_folder_v2"):
             path = json.loads(body)["path"]
             if path in self.folders:
@@ -212,6 +214,20 @@ def test_dropbox_provider_uses_server_revision_for_compare_and_swap(tmp_path):
     assert transport.folders == {
         "/Apps", "/Apps/LifeGraph", "/Apps/LifeGraph/lifegraph-sync-v1"
     }
+
+
+def test_dropbox_adapter_uses_a_fresh_token_supplier_for_each_api_call():
+    transport = FakeDropboxTransport()
+    tokens = iter(["token-one", "token-two"])
+    provider = DropboxApiStorage(lambda: next(tokens), transport=transport)
+
+    assert provider.stat("lifegraph-sync-v1/lifegraph.lgrsync") is None
+    assert provider.stat("lifegraph-sync-v1/lifegraph.lgrsync") is None
+
+    assert transport.authorization_headers == [
+        "Bearer token-one",
+        "Bearer token-two",
+    ]
 
 
 def test_yandex_provider_serializes_writers_and_checks_revision_under_lock(tmp_path):
