@@ -104,7 +104,7 @@ def test_yandex_authorization_url_uses_registered_verification_uri_and_pkce():
     query = parse_qs(urlparse(request.authorization_url).query)
 
     assert query["redirect_uri"] == ["https://oauth.yandex.ru/verification_code"]
-    assert query["scope"] == ["cloud_api:disk.read,cloud_api:disk.write"]
+    assert query["scope"] == ["cloud_api:disk.read cloud_api:disk.write"]
     assert query["device_id"] == ["KSU5-OTK-003"]
     assert query["device_name"] == ["LifeGraph work PC"]
     assert query["code_challenge_method"] == ["S256"]
@@ -124,7 +124,7 @@ def test_yandex_authorization_code_exchange_persists_rotating_refresh_token(tmp_
         "access_token": "access-secret",
         "refresh_token": "refresh-secret",
         "expires_in": 3600,
-        "scope": "cloud_api:disk.read,cloud_api:disk.write",
+        "scope": "cloud_api:disk.read cloud_api:disk.write",
     }).encode()))
 
     result = exchange_authorization_code(

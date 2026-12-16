@@ -90,7 +90,7 @@ def build_authorization_request(
             query["scope"] = " ".join(scopes)
     else:
         if scopes:
-            query["scope"] = ",".join(scopes)
+            query["scope"] = " ".join(scopes)
         if device_id:
             query["device_id"] = device_id
         if device_name:
