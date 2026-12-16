@@ -87,7 +87,7 @@ def build_authorization_request(
     if provider == "dropbox-api":
         query["token_access_type"] = "offline"
         if scopes:
-            query["scope"] = " ".join(scopes)
+            query["scope"] = ",".join(scopes)
     else:
         if scopes:
             query["scope"] = " ".join(scopes)
