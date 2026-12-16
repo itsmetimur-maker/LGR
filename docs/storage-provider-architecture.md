@@ -80,10 +80,12 @@ multi-device-safe provider.
   receive encrypted snapshot bytes only.
 - Access tokens are held in adapter memory and are never included in status
   messages or exception text.
-- OAuth access/refresh tokens and optional app secrets are stored per provider
-  in separate DPAPI CurrentUser-protected blobs named
-  `storage-credentials-<provider>.bin`. Those files are ignored by Git and
-  must not be copied between Windows user profiles or PCs.
+- OAuth access/refresh tokens, optional app secrets, and the snapshot
+  encryption passphrase are stored per provider in separate DPAPI
+  CurrentUser-protected blobs named `storage-credentials-<provider>.bin`.
+  Those files are ignored by Git and must not be copied between Windows user
+  profiles or PCs; each PC authorizes separately and enters the same
+  snapshot-encryption passphrase.
 - The token manager refreshes short-lived access tokens before use. Yandex
   refresh-token rotation is persisted before the new access token is returned.
 - The provider interface does not accept a plaintext database as a cloud
@@ -119,11 +121,39 @@ A stale revision, failed publication, or failed read-back leaves the previous
 local baseline untouched. The provider instance and its credentials remain
 owned by the caller; access tokens are not persisted by this layer.
 
-The existing `start-sync.bat`, `run.py`, and Dropbox-folder launcher are
-intentionally unchanged. Existing installations therefore continue using
-their current configuration and encrypted snapshot. The new API is tested with
-an in-memory revision-CAS provider, while the actual adapters have independent
-HTTP-contract tests.
+The legacy `start-sync.bat` / `--cloud-sync` local-folder mode remains
+available and keeps its existing configuration. A separate direct-provider
+mode is wired into `run.py` as `--provider-sync`, with the convenience
+launcher `start-provider-sync.bat`. The two modes are mutually exclusive.
+
+Configure a provider and authorize its account on each Windows PC:
+
+```powershell
+python backend/provider_sync.py setup
+python backend/provider_sync.py connect
+python backend/provider_sync.py status
+```
+
+Then run LifeGraph with `start-provider-sync.bat`. The connection command opens
+the provider's official authorization page, asks the user to paste the full
+registered redirect URL, validates its OAuth `state`, exchanges the one-time
+code using PKCE, and stores the access/refresh tokens and the shared snapshot
+passphrase in a DPAPI CurrentUser-protected provider-specific credential blob.
+The non-secret app/profile settings live separately in
+`data/storage-provider.json`.
+
+A provider session is deliberately blocked if the device still has a legacy
+`cloud-sync.json`, `cloud-sync-state.json`, or `snapshot-sync-state.json`
+link but no checkpoint for the selected provider. That is a migration guard:
+the old histories must first be reconciled, rather than silently forking a
+second independent cloud history. An existing provider history also requires
+an explicit confirmation before an unlinked device is attached; a new history
+requires explicit confirmation before initialization.
+
+The new API is tested with an in-memory revision-CAS provider, while the actual
+adapters and OAuth lifecycle have independent HTTP-contract tests. No real
+provider account has been connected in CI; live-account and app-registration
+checks remain a manual acceptance step.
 
 PKCE authorization URL and code-exchange helpers are implemented for Dropbox
 and Yandex Disk. They validate OAuth state, require an offline refresh token,
@@ -133,12 +163,11 @@ supplier so an expired access token can be refreshed transparently.
 
 The PKCE helpers build provider-specific authorization URLs and exchange
 authorization codes after validating the exact registered redirect URI and
-OAuth `state`. Dropbox requires a pre-registered localhost redirect URI so the
-callback can return `state`; Yandex API-access apps use the verification-code
-redirect URI specified by their app registration. The interactive callback
-listener/connection screen, app-registration UX, provider-selection UI, and
-end-to-end live-account tests are still outstanding. No provider has been
-connected to a real account in CI.
+OAuth `state`. Dropbox requires an app-registered redirect URI; the CLI uses
+copy/paste of the final redirect URL instead of running a local callback server.
+Yandex API-access apps use the verification-code redirect URI specified by
+their app registration. App registration itself remains a one-time manual
+step. No provider has been connected to a real account in CI.
 
 A storage migration between providers must be an explicit copy-and-verify
 operation: read and authenticate the source snapshot, write it create-only to

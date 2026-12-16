@@ -38,7 +38,7 @@ jobs:
       - name: Compile backend modules
         run: python -m compileall -q backend
       - name: Isolated cloud sync tests
-        run: python -m pytest backend/tests/test_cloud_sync.py backend/tests/test_sync_payload.py backend/tests/test_sync_journal.py backend/tests/test_sync_journal_apply.py backend/tests/test_incremental_sync.py backend/tests/test_finance_incremental_sync.py backend/tests/test_sync_startup.py backend/tests/test_storage_providers.py backend/tests/test_provider_exchange.py backend/tests/test_migration_compat.py backend/tests/test_oauth_credentials.py backend/tests/test_oauth_flow.py -q
+        run: python -m pytest backend/tests/test_cloud_sync.py backend/tests/test_sync_payload.py backend/tests/test_sync_journal.py backend/tests/test_sync_journal_apply.py backend/tests/test_incremental_sync.py backend/tests/test_finance_incremental_sync.py backend/tests/test_sync_startup.py backend/tests/test_storage_providers.py backend/tests/test_provider_exchange.py backend/tests/test_migration_compat.py backend/tests/test_oauth_credentials.py backend/tests/test_oauth_flow.py backend/tests/test_storage_profile.py backend/tests/test_provider_session.py -q
       - name: Existing backend tests (Linux)
         if: runner.os == 'Linux'
         run: python -m pytest backend/tests -q --ignore=backend/tests/test_cloud_sync.py

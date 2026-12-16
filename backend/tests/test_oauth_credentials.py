@@ -146,6 +146,32 @@ def test_yandex_refresh_persists_rotated_refresh_token(tmp_path):
     assert saved["expires_at"] == 8200
 
 
+def test_snapshot_password_is_validated_and_stored_only_inside_protected_blob(tmp_path):
+    def protect(raw):
+        return b"sealed:" + bytes(value ^ 0xA7 for value in raw)
+
+    def unprotect(raw):
+        return bytes(value ^ 0xA7 for value in raw.removeprefix(b"sealed:"))
+
+    vault = CredentialVault(tmp_path, protect=protect, unprotect=unprotect)
+    credentials = {
+        "client_id": "provider-app",
+        "access_token": "access-token",
+        "refresh_token": "refresh-token",
+        "expires_at": 2000,
+        "snapshot_password": "shared-snapshot-password",
+    }
+
+    vault.save("dropbox-api", credentials)
+    raw = (tmp_path / "storage-credentials-dropbox-api.bin").read_bytes()
+    assert b"shared-snapshot-password" not in raw
+    assert b"refresh-token" not in raw
+    assert vault.load("dropbox-api")["snapshot_password"] == "shared-snapshot-password"
+
+    with pytest.raises(StorageError, match="12 символов"):
+        vault.save("dropbox-api", {**credentials, "snapshot_password": "too-short"})
+
+
 def test_failed_refresh_does_not_replace_saved_credentials_or_leak_tokens(tmp_path):
     vault = CredentialVault(
         tmp_path,

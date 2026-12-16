@@ -70,6 +70,11 @@ class CredentialVault:
         expires_at = value.get("expires_at", 0)
         if not isinstance(expires_at, (int, float)):
             raise StorageError("Некорректный срок действия OAuth-токена.")
+        snapshot_password = value.get("snapshot_password")
+        if snapshot_password is not None and (
+            not isinstance(snapshot_password, str) or len(snapshot_password) < 12
+        ):
+            raise StorageError("Пароль шифрования снимка должен содержать не менее 12 символов.")
         return {
             **value,
             "provider": provider,
