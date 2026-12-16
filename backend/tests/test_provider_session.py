@@ -65,6 +65,45 @@ def test_provider_session_accepts_existing_provider_checkpoint_without_reusing_l
     assert cloud_sync.read_json(provider_state)["id"] == "provider-id"
 
 
+def test_provider_session_refuses_a_second_unmigrated_provider_history(tmp_path):
+    cfg = Config(tmp_path / "device")
+    db.migrate(cfg)
+    _profile(cfg)
+
+    other_checkpoint = cloud_sync.provider_snapshot_baseline_path(cfg, "dropbox-api")
+    other_checkpoint.write_text(
+        '{"id":"existing-dropbox-history","hash":"existing-hash"}',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(cloud_sync.SyncError, match="другая история прямой синхронизации"):
+        assert_provider_linkage_is_safe(cfg, "yandex-disk")
+
+    assert other_checkpoint.is_file()
+    assert not cloud_sync.provider_snapshot_baseline_path(cfg, "yandex-disk").exists()
+
+
+def test_provider_session_allows_switch_only_when_destination_history_was_migrated(tmp_path):
+    cfg = Config(tmp_path / "device")
+    db.migrate(cfg)
+    _profile(cfg)
+
+    source_checkpoint = cloud_sync.provider_snapshot_baseline_path(cfg, "dropbox-api")
+    destination_checkpoint = cloud_sync.provider_snapshot_baseline_path(cfg, "yandex-disk")
+    source_checkpoint.write_text(
+        '{"id":"dropbox-history","hash":"source-hash"}',
+        encoding="utf-8",
+    )
+    destination_checkpoint.write_text(
+        '{"id":"copied-history","hash":"destination-hash"}',
+        encoding="utf-8",
+    )
+
+    assert_provider_linkage_is_safe(cfg, "yandex-disk")
+    assert source_checkpoint.is_file()
+    assert destination_checkpoint.is_file()
+
+
 def test_invalid_provider_id_cannot_construct_checkpoint_path(tmp_path):
     cfg = Config(tmp_path / "device")
     db.migrate(cfg)

@@ -19,6 +19,18 @@ def assert_provider_linkage_is_safe(cfg, provider_id: str) -> None:
         or legacy_journal.is_file()
         or legacy_folder_config.is_file()
     )
+    other_provider_checkpoints = [
+        path for path in cfg.data_dir.glob("snapshot-sync-state-*.json")
+        if path != provider_checkpoint
+    ]
+    if other_provider_checkpoints and not provider_checkpoint.is_file():
+        other_names = ", ".join(sorted(path.stem.removeprefix("snapshot-sync-state-")
+                                      for path in other_provider_checkpoints))
+        raise cloud_sync.SyncError(
+            "На этом компьютере уже подключена другая история прямой синхронизации "
+            f"({other_names}). Нельзя создавать вторую главную базу. "
+            "Сначала выполните проверенный перенос снимка на новый провайдер."
+        )
     if legacy_linked and not provider_checkpoint.is_file():
         raise cloud_sync.SyncError(
             "На этом компьютере сохранена привязка старой синхронизации через локальную "
