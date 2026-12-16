@@ -84,11 +84,7 @@ def build_profile(
             except ValueError as exc:
                 raise StorageError("Корневой путь Dropbox содержит небезопасный сегмент.") from exc
         redirect = str(redirect_uri or "").strip()
-        if not redirect:
-            raise StorageError(
-                "Для Dropbox укажите зарегистрированный redirect URI."
-            )
-        if not redirect.startswith("http://") and not redirect.startswith("https://"):
+        if redirect and not redirect.startswith("http://") and not redirect.startswith("https://"):
             raise StorageError("Redirect URI Dropbox должен использовать HTTP или HTTPS.")
     else:
         root_raw = root or "disk:/Apps/LifeGraph"

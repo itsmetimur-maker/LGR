@@ -53,8 +53,8 @@ def command_setup(cfg: Config) -> int:
         print("Разрешения приложения: files.content.read, files.content.write, files.metadata.read.")
         client_id = input("Dropbox App key: ").strip()
         redirect_uri = input(
-            "Точный Redirect URI, зарегистрированный в приложении "
-            "(например, http://localhost:8769/oauth/callback): "
+            "Redirect URI (Enter — ручной ввод одноразового кода; "
+            "иначе укажите точный URI из Dropbox App Console): "
         ).strip()
         root = input(
             "Путь относительно корня приложения (Enter — корень App Folder): "
@@ -116,10 +116,17 @@ def command_connect(cfg: Config) -> int:
     except Exception:
         pass
 
-    print("\nПосле подтверждения скопируйте полный URL перенаправления из адресной строки.")
-    print("Код авторизации кратковременно действует и будет использован только один раз.")
-    callback = getpass.getpass("Полный URL перенаправления (ввод скрыт): ").strip()
-    code, returned_state = parse_authorization_response(request, callback)
+    if request.redirect_uri:
+        print("\nПосле подтверждения скопируйте полный URL перенаправления из адресной строки.")
+        print("Код авторизации кратковременно действует и будет использован только один раз.")
+        callback = getpass.getpass("Полный URL перенаправления (ввод скрыт): ").strip()
+        code, returned_state = parse_authorization_response(request, callback)
+    else:
+        print("\nDropbox настроен без Redirect URI.")
+        print("После подтверждения доступа Dropbox покажет одноразовый код.")
+        print("Введите только этот код, а не URL страницы.")
+        code = input("Одноразовый код авторизации: ").strip()
+        returned_state = None
 
     result = exchange_authorization_code(
         request,

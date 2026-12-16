@@ -19,7 +19,7 @@ class AuthorizationRequest:
     provider: str
     client_id: str
     authorization_url: str
-    state: str
+    state: str | None
     code_verifier: str
     redirect_uri: str | None
     created_at: float
@@ -43,6 +43,13 @@ def _pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
+def _safe_oauth_field(value: object, limit: int) -> str:
+    """Return a short, single-line OAuth diagnostic field without exposing tokens."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())[:limit]
+
+
 def build_authorization_request(
     provider: str,
     client_id: str,
@@ -55,9 +62,9 @@ def build_authorization_request(
 ) -> AuthorizationRequest:
     """Build an offline OAuth authorization URL with PKCE and CSRF state.
 
-    Register the application's redirect URI with the provider before connecting.
-    Dropbox uses a pre-registered localhost callback so the returned state can
-    be verified. Yandex API-access apps use their verification-code URI.
+    Yandex API-access apps use their verification-code URI. Dropbox can use
+    either a registered callback URI or manual one-time-code entry without a
+    redirect URI. PKCE binds either authorization code to this request.
     """
     if provider not in _AUTHORIZATION_ENDPOINTS:
         raise StorageError("Неизвестный OAuth-провайдер.")
@@ -66,23 +73,18 @@ def build_authorization_request(
 
     if provider == "yandex-disk" and redirect_uri is None:
         redirect_uri = DEFAULT_YANDEX_REDIRECT_URI
-    if provider == "dropbox-api" and not redirect_uri:
-        raise StorageError(
-            "Для Dropbox укажите заранее зарегистрированный redirect URI. "
-            "Он требуется для безопасной проверки OAuth state."
-        )
 
-    state = secrets.token_urlsafe(32)
+    state = secrets.token_urlsafe(32) if redirect_uri else None
     verifier, challenge = _pkce_pair()
     query = {
         "client_id": client_id.strip(),
         "response_type": "code",
-        "state": state,
         "code_challenge": challenge,
         "code_challenge_method": "S256",
     }
     if redirect_uri:
         query["redirect_uri"] = redirect_uri
+        query["state"] = state
 
     if provider == "dropbox-api":
         query["token_access_type"] = "offline"
@@ -143,7 +145,7 @@ def parse_authorization_response(
 def exchange_authorization_code(
     request: AuthorizationRequest,
     authorization_code: str,
-    returned_state: str,
+    returned_state: str | None,
     vault: CredentialVault,
     *,
     transport=None,
@@ -152,8 +154,11 @@ def exchange_authorization_code(
     clock=time.time,
 ) -> dict:
     """Exchange one authorization code and store the resulting tokens encrypted."""
-    if not secrets.compare_digest(request.state, str(returned_state or "")):
-        raise StorageError("Проверка OAuth state не пройдена. Подключение отменено.")
+    if request.redirect_uri:
+        if not request.state or not secrets.compare_digest(
+            request.state, str(returned_state or "")
+        ):
+            raise StorageError("Проверка OAuth state не пройдена. Подключение отменено.")
     if float(clock()) - request.created_at > 600:
         raise StorageError("Код авторизации истёк. Начните подключение заново.")
     if not isinstance(authorization_code, str) or not authorization_code.strip():
@@ -188,9 +193,34 @@ def exchange_authorization_code(
         raise StorageError("Не удалось завершить OAuth-подключение к провайдеру.") from exc
 
     if response.status < 200 or response.status >= 300:
-        raise StorageError(
-            f"Провайдер отклонил код авторизации (HTTP {response.status})."
-        )
+        details = [
+            f"Провайдер отклонил код авторизации (HTTP {response.status})"
+        ]
+        try:
+            error_payload = json.loads(response.body.decode("utf-8"))
+        except (UnicodeError, ValueError):
+            error_payload = {}
+        if isinstance(error_payload, dict):
+            error_code = _safe_oauth_field(error_payload.get("error"), 100)
+            error_description = _safe_oauth_field(
+                error_payload.get("error_description"), 300
+            )
+            if error_code:
+                details.append(f"error={error_code}")
+            if error_description:
+                details.append(f"error_description={error_description}")
+        if request.provider == "dropbox-api":
+            request_id = next(
+                (
+                    _safe_oauth_field(value, 120)
+                    for key, value in response.headers.items()
+                    if str(key).lower() == "x-dropbox-request-id"
+                ),
+                "",
+            )
+            if request_id:
+                details.append(f"x-dropbox-request-id={request_id}")
+        raise StorageError("; ".join(details) + ".")
     try:
         payload = json.loads(response.body.decode("utf-8"))
     except (UnicodeError, ValueError) as exc:

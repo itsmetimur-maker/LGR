@@ -135,13 +135,15 @@ vault and refresh-token manager are implemented; adapters accept a token
 supplier so an expired access token can be refreshed transparently.
 
 The PKCE helpers build provider-specific authorization URLs and exchange
-authorization codes after validating the exact registered redirect URI and
-OAuth `state`. Dropbox requires a pre-registered localhost redirect URI so the
-callback can return `state`; Yandex API-access apps use the verification-code
-redirect URI specified by their app registration. The interactive callback
-listener/connection screen, app-registration UX, provider-selection UI, and
-end-to-end live-account tests are still outstanding. No provider has been
-connected to a real account in CI.
+authorization codes. When a registered redirect URI is used, the callback URL
+and OAuth `state` are validated. Dropbox also supports manual one-time-code
+entry with no redirect URI: the request omits both `redirect_uri` and
+`state`, while the local PKCE verifier still binds the code exchange to the
+authorization request. Yandex API-access apps use the verification-code
+redirect URI specified by their app registration. The interactive local
+callback listener, app-registration UX, and provider-selection UI are still
+outstanding. Real Dropbox API authorization and encrypted snapshot exchange
+have been tested manually outside CI; CI does not connect to real accounts.
 
 A storage migration between providers must be an explicit copy-and-verify
 operation: read and authenticate the source snapshot, write it create-only to
@@ -155,9 +157,9 @@ reinitialize a LifeGraph history implicitly.
 - Dropbox clients use Authorization Code + PKCE with
   `token_access_type=offline`. The app needs `files.content.read`,
   `files.content.write`, and `files.metadata.read` scopes. Register the exact
-  redirect URI in the
-  Dropbox Developer Console. For App Folder access, leave the adapter root
-  empty so object keys remain relative to the app folder.
+  redirect URI in the Dropbox Developer Console when using callback mode.
+  Leave it blank to use manual one-time-code entry. For App Folder access,
+  leave the adapter root empty so object keys remain relative to the app folder.
   See https://docs.dropboxapi.com/dropbox-api/docs/oauth and
   https://docs.dropboxapi.com/dropbox-api/docs/get-started/authorization.
 - Yandex Disk connections use an API-access OAuth app, the Disk read/write

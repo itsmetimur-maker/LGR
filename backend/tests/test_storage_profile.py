@@ -102,3 +102,21 @@ def test_provider_factory_builds_lazy_token_supplier_without_network_calls(tmp_p
     # Construction is lazy: no token is read and no HTTP call is made yet.
     assert not (tmp_path / "storage-credentials-dropbox-api.bin").exists()
     provider.close()
+
+def test_dropbox_profile_roundtrips_with_manual_code_mode(tmp_path):
+    profile = build_profile(
+        "dropbox-api",
+        "dropbox-client-id",
+        device_id="device-identifier-123",
+        device_name="Work PC",
+    )
+
+    assert profile.redirect_uri == ""
+    path = save_profile(tmp_path, profile)
+    loaded = load_profile(tmp_path)
+
+    assert path.name == "storage-provider.json"
+    assert loaded == profile
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["redirect_uri"] == ""
+
