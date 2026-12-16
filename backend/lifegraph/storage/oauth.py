@@ -7,7 +7,7 @@ import json
 import secrets
 import time
 from dataclasses import dataclass
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from .base import StorageError
 from .credentials import CredentialVault
@@ -100,6 +100,39 @@ def build_authorization_request(
         redirect_uri=redirect_uri,
         created_at=float(clock()),
     )
+
+
+def parse_authorization_response(
+    request: AuthorizationRequest,
+    callback_url: str,
+) -> tuple[str, str]:
+    """Parse a complete registered redirect URL, returning code and state."""
+    if not request.redirect_uri:
+        raise StorageError("Для OAuth не настроен redirect URI.")
+    try:
+        actual = urlparse(callback_url.strip())
+        expected = urlparse(request.redirect_uri)
+        query = parse_qs(actual.query, keep_blank_values=True)
+    except ValueError as exc:
+        raise StorageError("Не удалось разобрать URL ответа OAuth.") from exc
+
+    if (
+        actual.scheme.lower() != expected.scheme.lower()
+        or actual.netloc.lower() != expected.netloc.lower()
+        or actual.path.rstrip("/") != expected.path.rstrip("/")
+    ):
+        raise StorageError("OAuth вернул неожиданный адрес перенаправления.")
+    if "error" in query:
+        raise StorageError(
+            "Провайдер отменил или отклонил OAuth-авторизацию."
+        )
+    code_values = query.get("code", [])
+    state_values = query.get("state", [])
+    if len(code_values) != 1 or len(state_values) != 1:
+        raise StorageError(
+            "В URL ответа OAuth должны присутствовать ровно один code и state."
+        )
+    return code_values[0], state_values[0]
 
 
 def exchange_authorization_code(

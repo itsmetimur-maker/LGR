@@ -14,7 +14,7 @@ from .base import (
 )
 from .dropbox import DropboxApiStorage
 from .credentials import CredentialVault, OAuthTokenManager
-from .oauth import AuthorizationRequest, build_authorization_request, exchange_authorization_code
+from .oauth import AuthorizationRequest, build_authorization_request, exchange_authorization_code, parse_authorization_response
 from .local_folder import LocalFolderStorage
 from .yandex_disk import YandexDiskStorage
 
@@ -34,4 +34,5 @@ __all__ = [
     "AuthorizationRequest",
     "build_authorization_request",
     "exchange_authorization_code",
+    "parse_authorization_response",
 ]
