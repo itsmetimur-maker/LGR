@@ -74,9 +74,8 @@ multi-device-safe provider.
   receive encrypted snapshot bytes only.
 - Access tokens are held in adapter memory and are never included in status
   messages or exception text.
-- The provider adapters are intentionally content-agnostic: they transport
-  bytes and never decrypt them. The synchronization orchestration layer must
-  pass only the already encrypted snapshot artifact.
+- The provider interface does not accept a plaintext database as a cloud
+  payload; callers pass the encrypted snapshot artifact.
 - Downloaded objects are still required to pass the existing authenticated
   metadata, payload checksum, SQLite integrity, and shared-database validation
   before the local database may be replaced.
