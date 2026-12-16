@@ -146,8 +146,24 @@ def test_provider_protocol_initializes_then_merges_independent_records(tmp_path)
     provider = MemoryRevisionProvider()
 
     add_note(home, "seed-note", "Общая исходная запись")
+    legacy_checkpoint = cloud_sync.snapshot_baseline_path(home)
+    legacy_checkpoint.write_text(
+        '{"id":"legacy-folder-history","hash":"legacy-folder-hash"}',
+        encoding="utf-8",
+    )
+    legacy_checkpoint_before = legacy_checkpoint.read_bytes()
+
     assert "Создан" in exchange(home, provider, "home", initialize=True)
     assert provider.stat("lifegraph-sync-v1/lifegraph.lgrsync") is not None
+
+    # Provider API checkpoints are isolated from the legacy local-folder mode.
+    assert legacy_checkpoint.read_bytes() == legacy_checkpoint_before
+    provider_checkpoint = cloud_sync.provider_snapshot_baseline_path(home, "memory-cas")
+    assert provider_checkpoint.is_file()
+    provider_state = cloud_sync.read_json(provider_checkpoint)
+    assert provider_state["id"]
+    assert provider_state["hash"]
+    assert (home.data_dir / "snapshot-sync-base-memory-cas" / (provider_state["id"] + ".db")).is_file()
 
     initial_work_result = exchange(work, provider, "work")
     assert (
@@ -184,7 +200,7 @@ def test_stale_server_revision_does_not_advance_local_baseline(tmp_path):
     exchange(work, provider, "work")
     add_note(work, "work-note", "Локальное изменение")
 
-    baseline_path = cloud_sync.snapshot_baseline_path(work)
+    baseline_path = cloud_sync.provider_snapshot_baseline_path(work, "memory-cas")
     baseline_before = baseline_path.read_bytes()
     provider.before_next_publish = provider.advance_revision_without_changing_content
 
@@ -204,7 +220,7 @@ def test_failed_readback_does_not_advance_local_baseline(tmp_path):
     exchange(home, provider, "home", initialize=True)
 
     add_note(home, "second-note", "Новое изменение")
-    baseline_path = cloud_sync.snapshot_baseline_path(home)
+    baseline_path = cloud_sync.provider_snapshot_baseline_path(home, "memory-cas")
     baseline_before = baseline_path.read_bytes()
     provider.tamper_after_next_publish = True
 

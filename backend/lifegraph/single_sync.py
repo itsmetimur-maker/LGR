@@ -44,14 +44,15 @@ def digest(path):
     return h.hexdigest()
 
 
-def base_file(cfg, ident):
+def base_file(cfg, ident, base_dir: Path | None = None):
     if not isinstance(ident, str) or not re.fullmatch(r"[a-f0-9]{32}", ident):
         raise s.SyncError("Некорректная исходная версия синхронизации.")
-    return cfg.data_dir / "snapshot-sync-base" / (ident + ".db")
+    folder = Path(base_dir) if base_dir is not None else cfg.data_dir / "snapshot-sync-base"
+    return folder / (ident + ".db")
 
 
-def remember(cfg, meta, source):
-    dest = base_file(cfg, meta["id"])
+def remember(cfg, meta, source, *, baseline_path: Path | None = None, base_dir: Path | None = None):
+    dest = base_file(cfg, meta["id"], base_dir=base_dir)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not dest.exists() or s.fingerprint(dest)[0] != meta["hash"]:
         with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
@@ -60,8 +61,9 @@ def remember(cfg, meta, source):
             if s.fingerprint(p)[0] != meta["hash"]:
                 raise s.SyncError("Не удалось проверить исходную версию.")
             os.replace(p, dest)
-    s.atomic_json(s.snapshot_baseline_path(cfg), {"id": meta["id"], "hash": meta["hash"]})
-    # Keep one verified baseline; prior recovery copies are independent.
+    checkpoint = Path(baseline_path) if baseline_path is not None else s.snapshot_baseline_path(cfg)
+    s.atomic_json(checkpoint, {"id": meta["id"], "hash": meta["hash"]})
+    # Keep one verified base for this history/provider; recovery copies are independent.
     for p in dest.parent.glob("*.db"):
         if p != dest:
             try:
@@ -735,7 +737,7 @@ def merge(base, local, incoming, output):
     return s.fingerprint(output)
 
 
-def find_initial_base(cfg, meta, legacy, cipher, dest, schema, versions=None):
+def find_initial_base(cfg, meta, legacy, cipher, dest, schema, versions=None, *, preferred_base_dir=None):
     """Only trust a local backup whose fingerprint is authenticated by the cloud."""
     hashes = {x[1] for x in meta.get("ancestors", [])}
     hashes.update(v["meta"]["hash"] for v in legacy.values())
@@ -743,7 +745,15 @@ def find_initial_base(cfg, meta, legacy, cipher, dest, schema, versions=None):
     if not hashes:
         return False
     candidates = []
-    for folder in (cfg.backups_dir, cfg.data_dir/"sync-recovery", cfg.data_dir/"snapshot-sync-base", cfg.data_dir/"sync-base"):
+    base_folders = [
+        cfg.backups_dir,
+        cfg.data_dir / "sync-recovery",
+        cfg.data_dir / "snapshot-sync-base",
+        cfg.data_dir / "sync-base",
+    ]
+    if preferred_base_dir is not None:
+        base_folders.insert(2, Path(preferred_base_dir))
+    for folder in dict.fromkeys(base_folders):
         if folder.is_dir():
             candidates.extend(folder.glob("*.db"))
     for path in sorted(candidates, key=lambda p:p.stat().st_mtime, reverse=True):
@@ -921,13 +931,14 @@ def _exchange_staged(
     cfg, folder, password, device, *,
     initialize=False, adopt=False, publish_only=False,
     provider=None, object_key="lifegraph-sync-v1/lifegraph.lgrsync",
-    remote_revision=None,
+    remote_revision=None, baseline_path=None, base_dir=None,
 ):
     if len(password)<12:
         raise s.SyncError("Пароль должен содержать не менее 12 символов.")
     if not folder.is_dir():
         raise s.SyncError("Облачная папка недоступна.")
-    baseline=s.read_json(s.snapshot_baseline_path(cfg))
+    checkpoint = Path(baseline_path) if baseline_path is not None else s.snapshot_baseline_path(cfg)
+    baseline=s.read_json(checkpoint)
     versions,heads,salt,cipher,legacy=scan_history(folder,password)
     current_path=folder/NAME
     current=current_path.exists()
@@ -1012,7 +1023,7 @@ def _exchange_staged(
             if baseline or not initialize or logical is None:
                 raise s.SyncError("Нет общей истории. Проверьте папку или создайте её на основном ПК.")
             new=publish_snapshot(local,logical,schema,None,stamp,None)
-            remember(cfg,new,local)
+            remember(cfg,new,local,baseline_path=checkpoint,base_dir=base_dir)
             return "Создан первый неизменяемый снимок новой истории."
 
         s.load_payload(version,cipher,incoming_raw)
@@ -1038,12 +1049,12 @@ def _exchange_staged(
         if logical == remote_hash or sync_payload.database_equal(local, incoming):
             # A no-op exchange must not append another full database snapshot.
             # The authenticated head is already the shared state.
-            remember(cfg, m, incoming)
+            remember(cfg, m, incoming,baseline_path=checkpoint,base_dir=base_dir)
             return "Данные совпадают. Актуальный снимок проверен."
 
         if baseline and baseline.get("id")==m["id"]:
             new=publish_snapshot(local,logical,schema,m,stamp,legacy_head)
-            remember(cfg,new,local)
+            remember(cfg,new,local,baseline_path=checkpoint,base_dir=base_dir)
             return "Новый неизменяемый снимок опубликован."
 
         clean=baseline and logical==baseline.get("hash")
@@ -1053,7 +1064,7 @@ def _exchange_staged(
             receive(cfg,incoming,remote_hash,local,logical)
             # Receiving the current head does not create another version.
             # The next publication happens only after a real local change.
-            remember(cfg,m,incoming)
+            remember(cfg,m,incoming,baseline_path=checkpoint,base_dir=base_dir)
             return "Облачная версия получена."
 
         if publish_only:
@@ -1061,12 +1072,12 @@ def _exchange_staged(
 
         decisions=[]
         if not baseline:
-            if find_initial_base(cfg,m,legacy,cipher,base,schema,versions):
+            if find_initial_base(cfg,m,legacy,cipher,base,schema,versions,preferred_base_dir=base_dir):
                 merged_hash,merged_schema=merge(base,local,incoming,output)
             else:
                 merged_hash,merged_schema=initial_union(local,incoming,output,decisions)
         else:
-            bp=base_file(cfg,baseline["id"])
+            bp=base_file(cfg,baseline["id"],base_dir=base_dir)
             if bp.exists() and s.fingerprint(bp)[0]==baseline["hash"]:
                 sync_payload.shared_snapshot(bp, base)
             elif baseline["id"] in versions:
@@ -1090,7 +1101,7 @@ def _exchange_staged(
 
         new=publish_snapshot(output,merged_hash,merged_schema,m,stamp,legacy_head)
         receive(cfg,output,merged_hash,local,logical)
-        remember(cfg,new,output)
+        remember(cfg,new,output,baseline_path=checkpoint,base_dir=base_dir)
         result="Изменения объединены. Новый неизменяемый снимок опубликован."
         if decisions:
             result+=f" Разрешено расхождений связей и настроек: {len(decisions)}. Исходные варианты и отчёт сохранены в sync-recovery."
@@ -1136,11 +1147,15 @@ def exchange_with_provider(
                     raise StorageConflict(
                         "Объект изменился во время получения облачного снимка."
                     )
+            provider_id = getattr(provider, "provider_id", "")
+            baseline_path = s.provider_snapshot_baseline_path(cfg, provider_id)
+            base_dir = cfg.data_dir / ("snapshot-sync-base-" + provider_id)
             return _exchange_staged(
                 cfg, stage, password, device,
                 initialize=initialize, adopt=adopt, publish_only=publish_only,
                 provider=provider, object_key=key,
                 remote_revision=expected_revision,
+                baseline_path=baseline_path, base_dir=base_dir,
             )
     except StorageError as exc:
         raise s.SyncError(str(exc)) from exc

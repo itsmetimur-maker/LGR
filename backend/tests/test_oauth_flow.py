@@ -114,8 +114,8 @@ def test_yandex_authorization_url_uses_registered_verification_uri_and_pkce():
 def test_yandex_authorization_code_exchange_persists_rotating_refresh_token(tmp_path):
     vault = CredentialVault(
         tmp_path,
-        protect=lambda raw: b"sealed:" + raw,
-        unprotect=lambda raw: raw.removeprefix(b"sealed:"),
+        protect=lambda raw: b"sealed:" + bytes(value ^ 0xA7 for value in raw),
+        unprotect=lambda raw: bytes(value ^ 0xA7 for value in raw.removeprefix(b"sealed:")),
     )
     request = build_authorization_request(
         "yandex-disk", "yandex-app-id", clock=lambda: 100
@@ -154,8 +154,8 @@ def test_yandex_authorization_code_exchange_persists_rotating_refresh_token(tmp_
 def test_authorization_rejects_bad_state_expired_code_and_missing_refresh_token(tmp_path):
     vault = CredentialVault(
         tmp_path,
-        protect=lambda raw: b"sealed:" + raw,
-        unprotect=lambda raw: raw.removeprefix(b"sealed:"),
+        protect=lambda raw: b"sealed:" + bytes(value ^ 0xA7 for value in raw),
+        unprotect=lambda raw: bytes(value ^ 0xA7 for value in raw.removeprefix(b"sealed:")),
     )
     request = build_authorization_request(
         "yandex-disk", "yandex-app-id", clock=lambda: 100

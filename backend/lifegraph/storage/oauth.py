@@ -56,8 +56,8 @@ def build_authorization_request(
     """Build an offline OAuth authorization URL with PKCE and CSRF state.
 
     Register the application's redirect URI with the provider before connecting.
-    Dropbox allows omitting redirect_uri for a user-copy authorization code.
-    Yandex API-access apps use their registered verification-code redirect URI.
+    Dropbox uses a pre-registered localhost callback so the returned state can
+    be verified. Yandex API-access apps use their verification-code URI.
     """
     if provider not in _AUTHORIZATION_ENDPOINTS:
         raise StorageError("Неизвестный OAuth-провайдер.")
@@ -66,6 +66,11 @@ def build_authorization_request(
 
     if provider == "yandex-disk" and redirect_uri is None:
         redirect_uri = DEFAULT_YANDEX_REDIRECT_URI
+    if provider == "dropbox-api" and not redirect_uri:
+        raise StorageError(
+            "Для Dropbox укажите заранее зарегистрированный redirect URI. "
+            "Он требуется для безопасной проверки OAuth state."
+        )
 
     state = secrets.token_urlsafe(32)
     verifier, challenge = _pkce_pair()

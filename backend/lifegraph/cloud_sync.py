@@ -108,8 +108,17 @@ def baseline_path(cfg: Config) -> Path:
 
 
 def snapshot_baseline_path(cfg: Config) -> Path:
-    """Independent state for the active immutable snapshot protocol."""
+    """State for the legacy local-folder snapshot protocol."""
     return cfg.data_dir / "snapshot-sync-state.json"
+
+
+def provider_snapshot_baseline_path(cfg: Config, provider_id: str) -> Path:
+    """Provider-scoped checkpoint; never reuse another provider's ancestry."""
+    import re
+
+    if not isinstance(provider_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", provider_id):
+        raise SyncError("Некорректный идентификатор облачного провайдера.")
+    return cfg.data_dir / ("snapshot-sync-state-" + provider_id + ".json")
 
 
 def snapshot_folder(folder: Path) -> Path:

@@ -98,6 +98,13 @@ The provider-backed exchange boundary is now implemented in
 `single_sync.exchange_with_provider` and exposed internally as
 `cloud_sync.synchronize_with_provider`.
 
+Each provider keeps an independent local checkpoint file
+`snapshot-sync-state-<provider-id>.json` and matching
+`snapshot-sync-base-<provider-id>/` directory. These are never shared with the
+legacy desktop-client checkpoint `snapshot-sync-state.json` or with another
+provider. Switching providers therefore cannot accidentally make one server's
+revision ID look like an ancestor on another server.
+
 For each exchange the orchestration layer:
 
 1. Reads the provider's opaque server revision.
