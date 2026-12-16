@@ -423,3 +423,37 @@ def synchronize(cfg: Config, folder: Path, password: str, device: str, *, initia
         raise
     record_status(cfg, "ok", result)
     return result
+
+
+def synchronize_with_provider(
+    cfg, provider, password: str, device: str, *,
+    initialize=False, adopt=False, publish_only=False,
+    object_key="lifegraph-sync-v1/lifegraph.lgrsync",
+) -> str:
+    """Exchange an encrypted snapshot through a revision-aware storage provider.
+
+    The caller must hold local_lock(cfg), just as run.py does for a normal
+    cloud-enabled session. Provider credentials and lifecycle remain owned by
+    the caller; this function never persists access tokens.
+    """
+    from .storage.base import StorageError
+    from .single_sync import exchange_with_provider
+
+    try:
+        result = exchange_with_provider(
+            cfg, provider, password, device,
+            initialize=initialize, adopt=adopt, publish_only=publish_only,
+            object_key=object_key,
+        )
+    except (SyncError, StorageError, OSError, ValueError, sqlite3.Error) as exc:
+        message = (
+            str(exc)
+            if isinstance(exc, (SyncError, StorageError))
+            else "Ошибка чтения, записи или проверки базы. Подробности в консоли."
+        )
+        record_status(cfg, "error", message)
+        if isinstance(exc, StorageError):
+            raise SyncError(str(exc)) from exc
+        raise
+    record_status(cfg, "ok", result)
+    return result

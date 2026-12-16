@@ -917,7 +917,12 @@ def receive(cfg, incoming, expected_hash, local, logical):
         raise s.SyncError("Не удалось принять снимок. Облачная версия сохранена.") from exc
 
 
-def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_only=False):
+def _exchange_staged(
+    cfg, folder, password, device, *,
+    initialize=False, adopt=False, publish_only=False,
+    provider=None, object_key="lifegraph-sync-v1/lifegraph.lgrsync",
+    remote_revision=None,
+):
     if len(password)<12:
         raise s.SyncError("Пароль должен содержать не менее 12 символов.")
     if not folder.is_dir():
@@ -926,6 +931,41 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
     versions,heads,salt,cipher,legacy=scan_history(folder,password)
     current_path=folder/NAME
     current=current_path.exists()
+
+    def publish_snapshot(source, logical, schema, prior, expected_local, legacy_head=None):
+        nonlocal remote_revision
+        metadata = publish(
+            folder, source, logical, schema, prior, salt, cipher, device,
+            expected=expected_local, legacy_head=legacy_head,
+        )
+        if provider is not None:
+            from .storage.base import StorageError, StorageConflict
+
+            try:
+                uploaded = provider.publish(
+                    object_key, current_path, expected_revision=remote_revision
+                )
+                observed = provider.stat(object_key)
+                if observed is None or observed.revision != uploaded.revision:
+                    raise StorageConflict(
+                        "Удалённая ревизия изменилась сразу после публикации."
+                    )
+                with tempfile.TemporaryDirectory(
+                    prefix="lgr-provider-verify-", dir=cfg.data_dir
+                ) as verify_dir:
+                    verified_path = Path(verify_dir) / NAME
+                    downloaded = provider.download(object_key, verified_path)
+                    if (
+                        downloaded.revision != uploaded.revision
+                        or digest(verified_path) != digest(current_path)
+                    ):
+                        raise StorageConflict(
+                            "Повторное чтение облачного снимка не подтвердило опубликованные байты."
+                        )
+                remote_revision = uploaded.revision
+            except StorageError as exc:
+                raise s.SyncError(str(exc)) from exc
+        return metadata
     if current:
         if len(heads)!=1:
             raise s.SyncError("Не удалось однозначно определить актуальный облачный файл.")
@@ -971,7 +1011,7 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         if not m:
             if baseline or not initialize or logical is None:
                 raise s.SyncError("Нет общей истории. Проверьте папку или создайте её на основном ПК.")
-            new=publish(folder,local,logical,schema,None,salt,cipher,device,stamp,None)
+            new=publish_snapshot(local,logical,schema,None,stamp,None)
             remember(cfg,new,local)
             return "Создан первый неизменяемый снимок новой истории."
 
@@ -1002,7 +1042,7 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
             return "Данные совпадают. Актуальный снимок проверен."
 
         if baseline and baseline.get("id")==m["id"]:
-            new=publish(folder,local,logical,schema,m,salt,cipher,device,stamp,legacy_head)
+            new=publish_snapshot(local,logical,schema,m,stamp,legacy_head)
             remember(cfg,new,local)
             return "Новый неизменяемый снимок опубликован."
 
@@ -1048,7 +1088,7 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
         if sync_payload.shared_fingerprint(cfg.db_path)[0]!=logical:
             raise s.SyncError("Локальная база изменилась во время обмена. Повторите синхронизацию.")
 
-        new=publish(folder,output,merged_hash,merged_schema,m,salt,cipher,device,stamp,legacy_head)
+        new=publish_snapshot(output,merged_hash,merged_schema,m,stamp,legacy_head)
         receive(cfg,output,merged_hash,local,logical)
         remember(cfg,new,output)
         result="Изменения объединены. Новый неизменяемый снимок опубликован."
@@ -1056,3 +1096,51 @@ def exchange(cfg,folder,password,device,*,initialize=False,adopt=False,publish_o
             result+=f" Разрешено расхождений связей и настроек: {len(decisions)}. Исходные варианты и отчёт сохранены в sync-recovery."
         return result
 
+
+
+def exchange(cfg, folder, password, device, *, initialize=False, adopt=False, publish_only=False):
+    """Legacy local-folder exchange. Retained for backward compatibility."""
+    return _exchange_staged(
+        cfg, folder, password, device,
+        initialize=initialize, adopt=adopt, publish_only=publish_only,
+    )
+
+
+def exchange_with_provider(
+    cfg, provider, password, device, *,
+    initialize=False, adopt=False, publish_only=False,
+    object_key="lifegraph-sync-v1/lifegraph.lgrsync",
+):
+    """Run the same encrypted snapshot protocol over a revision-aware provider.
+
+    The provider's opaque server revision is the publication precondition. The
+    local baseline is advanced only after the provider accepts the write and a
+    read-back confirms both the same revision and exact encrypted bytes.
+    """
+    from .storage.base import StorageError, StorageConflict, normalize_key
+
+    try:
+        provider.require_multi_device_safety()
+        cfg.ensure()
+        key = normalize_key(object_key)
+        with tempfile.TemporaryDirectory(
+            prefix="lgr-provider-stage-", dir=cfg.data_dir
+        ) as stage_dir:
+            stage = Path(stage_dir)
+            remote = provider.stat(key)
+            expected_revision = remote.revision if remote is not None else None
+            if remote is not None:
+                staged_path = stage / NAME
+                downloaded = provider.download(key, staged_path)
+                if downloaded.revision != expected_revision:
+                    raise StorageConflict(
+                        "Объект изменился во время получения облачного снимка."
+                    )
+            return _exchange_staged(
+                cfg, stage, password, device,
+                initialize=initialize, adopt=adopt, publish_only=publish_only,
+                provider=provider, object_key=key,
+                remote_revision=expected_revision,
+            )
+    except StorageError as exc:
+        raise s.SyncError(str(exc)) from exc

@@ -181,26 +181,59 @@ class YandexDiskStorage(StorageProvider):
         href = self._json(response, "upload link").get("href")
         if not isinstance(href, str) or not href.startswith("https://"):
             raise StorageError("Яндекс Диск не вернул безопасную HTTPS-ссылку записи.")
-        uploaded = self._transport.request(
-            "PUT",
-            href,
-            headers={"Content-Type": "application/octet-stream"},
-            body=body,
-            timeout=self._timeout,
-        )
+        try:
+            uploaded = self._transport.request(
+                "PUT",
+                href,
+                headers={"Content-Type": "application/octet-stream"},
+                body=body,
+                timeout=self._timeout,
+            )
+        except StorageUnavailable as exc:
+            # The request may have reached Yandex even when its response was lost.
+            # Keep the caller's lock instead of allowing a second writer in.
+            raise StorageLocked(
+                "Ответ Яндекс Диска на загрузку потерян; результат операции неизвестен. "
+                "Облачная блокировка должна остаться до ручной проверки."
+            ) from exc
         if uploaded.status == 409:
             raise StorageConflict("Яндекс Диск обнаружил конфликт записи.")
+        if uploaded.status >= 500:
+            raise StorageLocked(
+                f"Яндекс Диск вернул HTTP {uploaded.status} после отправки файла; "
+                "результат записи неизвестен, блокировка сохранена."
+            )
         if uploaded.status < 200 or uploaded.status >= 300:
             raise StorageUnavailable(f"Не удалось передать файл на Яндекс Диск (HTTP {uploaded.status}).")
-        metadata = self.stat(key)
-        if metadata is None:
-            raise StorageError("После загрузки файл не появился на Яндекс Диске.")
-        if metadata.size != len(body):
-            raise StorageError("Размер опубликованного файла Яндекс Диска не совпал.")
-        sha = hashlib.sha256(body).hexdigest()
-        if metadata.content_hash and metadata.content_hash.lower() != sha:
-            raise StorageError("Контрольная сумма опубликованного файла Яндекс Диска не совпала.")
-        return metadata
+
+        # A successful PUT response can precede resource visibility. Confirm the
+        # exact size/hash before allowing the writer lock to be released.
+        import time
+
+        expected_sha = hashlib.sha256(body).hexdigest()
+        for _ in range(60):
+            try:
+                metadata = self.stat(key)
+            except StorageUnavailable as exc:
+                raise StorageLocked(
+                    "Не удалось подтвердить завершение загрузки Яндекс Диска. "
+                    "Блокировка сохранена для безопасного восстановления."
+                ) from exc
+            if (
+                metadata is not None
+                and metadata.size == len(body)
+                and (
+                    not metadata.content_hash
+                    or metadata.content_hash.lower() == expected_sha
+                )
+            ):
+                return metadata
+            time.sleep(1)
+
+        raise StorageLocked(
+            "Яндекс Диск не подтвердил точный размер и контрольную сумму загруженного файла. "
+            "Блокировка сохранена; повторную запись выполнять нельзя."
+        )
 
     def _lock_key(self, key: str) -> str:
         return key + ".lgr-lock"
@@ -294,6 +327,7 @@ class YandexDiskStorage(StorageProvider):
         lock_key, owner = self._acquire_lock(key)
         result = None
         operation_error = None
+        preserve_lock = False
         try:
             current = self.stat(key)
             if expected_revision is None:
@@ -306,8 +340,18 @@ class YandexDiskStorage(StorageProvider):
                         "Ревизия Яндекс Диска изменилась. Локальные данные не опубликованы."
                     )
                 result = self._upload_bytes(key, body, overwrite=True)
+        except StorageLocked as exc:
+            operation_error = exc
+            preserve_lock = True
         except Exception as exc:
             operation_error = exc
+
+        if preserve_lock:
+            raise StorageLocked(
+                "Результат облачной записи неизвестен. Блокировка LifeGraph оставлена; "
+                "проверьте состояние файла перед ручным снятием блокировки."
+            ) from operation_error
+
         try:
             self._release_lock(lock_key, owner)
         except Exception as release_error:

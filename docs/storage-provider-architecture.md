@@ -82,16 +82,31 @@ multi-device-safe provider.
 
 ## Migration status
 
-This commit introduces the provider contract and independently tested
-transport adapters. It does not change `start-sync.bat`, `run.py`, or the
-current Dropbox-folder synchronization path. Existing installations therefore
-continue using their current configuration and encrypted snapshot unchanged.
+The provider-backed exchange boundary is now implemented in
+`single_sync.exchange_with_provider` and exposed internally as
+`cloud_sync.synchronize_with_provider`.
 
-The next migration stage must move `single_sync.exchange` to a provider-backed
-transaction boundary. In particular, the local baseline must only advance
-after the provider confirms the remote publish; a failed upload must leave the
-previous baseline intact. Only after that stage is tested should the UI expose
-provider selection and OAuth connection flows.
+For each exchange the orchestration layer:
+
+1. Reads the provider's opaque server revision.
+2. Downloads the authenticated encrypted snapshot into a disposable local stage.
+3. Runs the existing snapshot validation and three-way merge engine.
+4. Publishes with the revision observed before the exchange as the write precondition.
+5. Reads the object back and verifies both the exact server revision and byte-for-byte
+   equality with the staged encrypted artifact.
+6. Advances the local baseline only after those checks succeed.
+
+A stale revision, failed publication, or failed read-back leaves the previous
+local baseline untouched. The provider instance and its credentials remain
+owned by the caller; access tokens are not persisted by this layer.
+
+The existing `start-sync.bat`, `run.py`, and Dropbox-folder launcher are
+intentionally unchanged. Existing installations therefore continue using
+their current configuration and encrypted snapshot. The new API is tested with
+an in-memory revision-CAS provider, while the actual adapters have independent
+HTTP-contract tests. Interactive OAuth connection, refresh-token protection,
+provider selection UI, and end-to-end live-account tests remain for the next
+stage.
 
 A storage migration between providers must be an explicit copy-and-verify
 operation: read and authenticate the source snapshot, write it create-only to
