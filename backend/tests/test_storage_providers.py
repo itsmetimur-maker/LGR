@@ -270,7 +270,7 @@ def test_yandex_provider_fails_closed_when_an_orphan_lock_exists(tmp_path):
     )
     lock_path = "disk:/Apps/LifeGraph/lifegraph-sync-v1/lifegraph.lgrsync.lgr-lock"
     transport.objects[lock_path] = {
-        "body": b'{"owner":"another-device","device":"other","created":"2026-12-16T00:00:00Z"}',
+        "body": b'{"owner":"another-device","device":"other","created":"2026-12-16T00:00:00Z","protocol":1}',
         "revision": 1,
     }
 
@@ -283,6 +283,22 @@ def test_yandex_provider_fails_closed_when_an_orphan_lock_exists(tmp_path):
 
     assert "disk:/Apps/LifeGraph/lifegraph-sync-v1/lifegraph.lgrsync" not in transport.objects
     assert lock_path in transport.objects
+
+    lock_info = provider.inspect_lock("lifegraph-sync-v1/lifegraph.lgrsync")
+    assert lock_info["owner"] == "another-device"
+    assert lock_info["device"] == "other"
+    assert lock_info["created"] == "2026-12-16T00:00:00Z"
+
+    with pytest.raises(StorageLocked, match="ID владельца"):
+        provider.remove_stale_lock(
+            "lifegraph-sync-v1/lifegraph.lgrsync", "wrong-owner"
+        )
+    assert lock_path in transport.objects
+
+    provider.remove_stale_lock(
+        "lifegraph-sync-v1/lifegraph.lgrsync", "another-device"
+    )
+    assert lock_path not in transport.objects
 
 
 def test_storage_key_rejects_parent_traversal():

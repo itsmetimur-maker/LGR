@@ -203,6 +203,41 @@ def command_forget(cfg: Config) -> int:
     return 0
 
 
+def command_unlock(cfg: Config) -> int:
+    profile = load_profile(cfg.data_dir)
+    if profile.provider_id != "yandex-disk":
+        raise StorageError("Облачная блокировка используется только адаптером Яндекс Диска.")
+    vault = CredentialVault(cfg.data_dir)
+    from lifegraph.storage import create_storage_provider
+
+    provider, _manager = create_storage_provider(profile, vault)
+    try:
+        info = provider.inspect_lock(profile.object_key)
+        if info is None:
+            print("Облачная блокировка отсутствует.")
+            return 0
+
+        print("Обнаружена облачная блокировка LifeGraph.")
+        print("Устройство:", info["device"])
+        print("Создана (UTC):", info["created"])
+        print("ID владельца:", info["owner"])
+        print("Ревизия блокировки:", info["revision"])
+        print("\nУдалять её можно только после проверки, что LifeGraph закрыт на ОБОИХ ПК.")
+        print("Если другой компьютер ещё выполняет обмен, не продолжайте.")
+        answer = input("Оба экземпляра LifeGraph закрыты и облачный обмен остановлен? Введите ДА: ").strip().casefold()
+        if answer != "да":
+            print("Блокировка оставлена без изменений.")
+            return 2
+
+        owner = getpass.getpass("Для подтверждения введите точный ID владельца (ввод скрыт): ").strip()
+        provider.remove_stale_lock(profile.object_key, owner)
+        print("Блокировка удалена после проверки владельца.")
+        print("Основной снимок и локальная база не изменялись.")
+        return 0
+    finally:
+        provider.close()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Настройка прямого Dropbox API / Яндекс Диск подключения LifeGraph."
@@ -213,6 +248,7 @@ def main() -> int:
     sub.add_parser("connect", help="Выполнить OAuth-подключение аккаунта")
     sub.add_parser("status", help="Показать состояние подключения без секретов")
     sub.add_parser("forget", help="Удалить локальный профиль и OAuth-токены")
+    sub.add_parser("unlock", help="Проверить и вручную снять подтверждённую аварийную блокировку Яндекс Диска")
     args = parser.parse_args()
     cfg = configure_data_dir(args.data)
     try:
@@ -224,6 +260,8 @@ def main() -> int:
             return command_status(cfg)
         if args.command == "forget":
             return command_forget(cfg)
+        if args.command == "unlock":
+            return command_unlock(cfg)
     except (StorageError, OSError, ValueError) as exc:
         print("Операция не выполнена:", exc, file=sys.stderr)
         return 1

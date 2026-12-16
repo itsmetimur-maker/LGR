@@ -276,6 +276,58 @@ class YandexDiskStorage(StorageProvider):
     def _lock_key(self, key: str) -> str:
         return key + ".lgr-lock"
 
+    def inspect_lock(self, key: str) -> dict | None:
+        """Read a Yandex lock without changing it; returns only validated metadata."""
+        import tempfile
+
+        self._ensure_open()
+        lock_key = self._lock_key(normalize_key(key))
+        metadata = self.stat(lock_key)
+        if metadata is None:
+            return None
+        with tempfile.TemporaryDirectory(prefix="lgr-yadisk-lock-inspect-") as temp:
+            path = Path(temp) / "lock.json"
+            self.download(lock_key, path)
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise StorageLocked(
+                    "Файл облачной блокировки существует, но его содержимое нельзя проверить."
+                ) from exc
+        if (
+            not isinstance(payload, dict)
+            or not isinstance(payload.get("owner"), str)
+            or not payload["owner"]
+            or not isinstance(payload.get("device"), str)
+            or not isinstance(payload.get("created"), str)
+            or payload.get("protocol") != 1
+        ):
+            raise StorageLocked(
+                "Файл облачной блокировки имеет неизвестный формат; автоматическое удаление запрещено."
+            )
+        return {
+            "owner": payload["owner"],
+            "device": payload["device"],
+            "created": payload["created"],
+            "revision": metadata.revision,
+        }
+
+    def remove_stale_lock(self, key: str, expected_owner: str) -> None:
+        """Remove a manually confirmed orphan lock only if its owner still matches."""
+        import hmac
+
+        if not isinstance(expected_owner, str) or not expected_owner:
+            raise StorageLocked("Не указан ID владельца облачной блокировки.")
+        lock_key = self._lock_key(normalize_key(key))
+        info = self.inspect_lock(key)
+        if info is None:
+            raise StorageLocked("Облачная блокировка уже отсутствует.")
+        if not hmac.compare_digest(info["owner"], expected_owner):
+            raise StorageLocked(
+                "ID владельца изменился или введён неверно. Блокировка оставлена."
+            )
+        self._release_lock(lock_key, expected_owner)
+
     def _acquire_lock(self, key: str) -> tuple[str, str]:
         import uuid
         from datetime import datetime, timezone
