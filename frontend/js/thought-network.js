@@ -177,5 +177,11 @@
   const originalRender=reflection.render;
   reflection.render=function(){if(this.screen==='network')return TD.networkPanel();return originalRender.call(this);};
   const originalAfter=reflection.after;
-  reflection.after=function(){if(this.screen==='network')TD.bindNetwork();else originalAfter.call(this);};
+  reflection.after=function(){
+    if(this.screen==='network') TD.bindNetwork();
+    else {
+      if(TD.networkCy){TD.networkCy.destroy();TD.networkCy=null;}
+      originalAfter.call(this);
+    }
+  };
 })();

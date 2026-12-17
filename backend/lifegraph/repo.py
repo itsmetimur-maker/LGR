@@ -662,7 +662,7 @@ def upsert_thought_link(conn: sqlite3.Connection, item: dict) -> None:
     source_id = _thought_id(item.get("sourceThoughtId"), "исходной мысли")
     target_id = _thought_id(item.get("targetThoughtId"), "целевой мысли")
     kind = item.get("kind")
-    if kind not in THOUGHT_LINK_KINDS:
+    if not isinstance(kind, str) or kind not in THOUGHT_LINK_KINDS:
         raise ValidationError(f"Неизвестный тип связи между мыслями: {kind!r}")
     note = item.get("note", "")
     if not isinstance(note, str) or len(note) > 2000:
