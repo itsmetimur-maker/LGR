@@ -8,7 +8,6 @@ on:
     branches:
       - feat/goal-deadline-history-overview
       - fix/single-computer-stable
-      - feature/thought-network-map-20261217
 
 permissions:
   contents: read
