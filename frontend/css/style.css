@@ -1877,6 +1877,32 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 }
 
 
+/* Compact saved desired outcome. */
+.td-goal-panel-compact{
+  display:block;margin:2px 0 6px;padding:0;
+  border:0;background:transparent;border-radius:0;box-shadow:none;
+}
+.td-goal-compact-line{
+  display:flex;align-items:baseline;gap:6px;
+  flex-wrap:wrap;min-width:0;
+}
+.td-goal-compact-label{flex:none;font-weight:650}
+.td-goal-compact-text{
+  flex:1 1 220px;min-width:0;
+  white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.td-goal-edit-link{
+  appearance:none;-webkit-appearance:none;
+  display:inline;border:0;margin:0;padding:0;
+  background:transparent;color:var(--accent);
+  font:inherit;text-decoration:underline;
+  cursor:pointer;white-space:nowrap;
+}
+.td-goal-edit-link:hover{text-decoration:none}
+.td-goal-edit-link:focus-visible{
+  outline:2px solid var(--accent);outline-offset:3px;border-radius:2px;
+}
+
 /* Deleted thought branches: retained history with explicit restore action. */
 .td-deleted-branches{flex:none;margin-top:12px;padding:12px 14px}
 .td-deleted-branches h3{margin:0 0 4px}

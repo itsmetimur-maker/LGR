@@ -637,6 +637,15 @@
       const enabled = goal.enabled === true;
       const savedText = String(goal.text || '');
 
+      if (enabled && savedText.trim() && this.goalEditingItemId !== item.id) {
+        return '<section class="card td-goal-panel td-goal-panel-compact" aria-label="Желаемый результат">' +
+          '<div class="td-goal-compact-line">' +
+            '<strong class="td-goal-compact-label">Желаемый результат:</strong>' +
+            '<span class="td-goal-compact-text">' + escape(savedText) + '</span>' +
+            '<button type="button" class="td-goal-edit-link" id="td-goal-edit">Изменить</button>' +
+          '</div></section>';
+      }
+
       return '<section class="card td-goal-panel" aria-label="Желаемый результат">' +
         '<div class="td-goal-panel-head"><div>' +
           '<div class="td-goal-panel-title">Желаемый результат</div>' +
@@ -662,10 +671,17 @@
             '</div>') +
       '</section>';
     },
-
     bindDesiredOutcome(item) {
       const toggle = $('#td-goal-toggle');
       const save = $('#td-goal-save');
+      const edit = $('#td-goal-edit');
+
+      if (edit) {
+        edit.onclick = () => {
+          this.goalEditingItemId = item.id;
+          App.renderView();
+        };
+      }
 
       if (toggle) {
         toggle.onclick = () => {
@@ -694,6 +710,7 @@
             {kind:'thoughtDevelopment'}
           );
 
+          this.goalEditingItemId = enabled ? item.id : null;
           App.renderView();
         };
       }
@@ -731,12 +748,12 @@
             s.settings = Object.assign({}, s.settings, {thoughtGoals: goals});
           }, {kind:'thoughtDevelopment'});
 
+          this.goalEditingItemId = null;
           App.renderView();
           toast('Желаемый результат зафиксирован.', null, true);
         };
       }
     },
-
     workspacePanel(item) {
       if (!item) return '<div class="td-workspace-empty"><button class="btn" data-act="thoughtBack">← Все мысли</button>' +
         '<div class="empty">Эта мысль больше не найдена.</div></div>';
