@@ -34,6 +34,7 @@ def test_month_demo_fixture_imports_into_isolated_database(tmp_path):
         "metricValues": 240,
         "journal": 16,
         "log": 0,
+        "thoughtLinks": 0,
     }
     assert Counter(n["type"] for n in loaded["nodes"]) == {
         "sphere": 9,

@@ -40,7 +40,7 @@ def node(i, type_="goal", **kw):
 def test_migrations_create_schema(client, cfg):
     conn = sqlite3.connect(cfg.db_path)
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert {"nodes", "edges", "checks", "metric_values", "journal", "reviews", "change_log", "settings"} <= tables
+    assert {"nodes", "edges", "checks", "metric_values", "journal", "reviews", "change_log", "settings", "thought_links"} <= tables
     assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.available_migrations())
     conn.close()
 
