@@ -111,9 +111,11 @@
     const elements=[
       ...items.map(item=>{
         const count=degree.get(item.id)||0;
+        const text=String(item.text||'').replace(/\s+/g,' ').trim();
+        const label=text.length>140?text.slice(0,137)+'…':text;
         return {group:'nodes',data:{
           id:nodeId(item.id),thoughtId:item.id,
-          label:String(item.text||'').replace(/\s+/g,' ').trim().slice(0,100),
+          label,
           background:count>=3?'#E6F2EE':count?'#EAF1FB':'#F0F2F5',
           border:count>=3?'#479B89':count?'#668DC6':'#8B97A5',
           borderWidth:count>=3?3.2:count?2.4:1.5
@@ -126,23 +128,43 @@
       },classes:'kind-'+link.kind}))
     ];
     this.networkCy=cytoscape({
-      container:$('#td-network-cy'),elements,minZoom:0.18,maxZoom:2.6,wheelSensitivity:0.18,boxSelectionEnabled:true,
+      container:$('#td-network-cy'),elements,minZoom:0.16,maxZoom:2,wheelSensitivity:0.18,boxSelectionEnabled:true,
       style:[
-        {selector:'node',style:{shape:'round-rectangle',label:'data(label)',width:'label',height:'label',padding:'14px',
-          'font-size':13,'font-weight':600,color:'#263447','text-wrap':'wrap','text-max-width':180,
+        {selector:'node',style:{shape:'round-rectangle',label:'data(label)',width:'label',height:'label',padding:'18px',
+          'font-size':14,'font-weight':600,color:'#263447','text-wrap':'wrap','text-max-width':230,
           'text-valign':'center','text-halign':'center','background-color':'data(background)',
           'border-color':'data(border)','border-width':'data(borderWidth)','overlay-opacity':0,'text-background-opacity':0}},
-        {selector:'edge',style:{width:2.2,'curve-style':'bezier','line-color':'data(color)',
-          'target-arrow-color':'data(color)','target-arrow-shape':'data(arrow)','line-cap':'round',opacity:0.86,
-          label:'data(label)','font-size':9,'font-weight':600,color:'data(color)','text-rotation':'autorotate',
-          'text-background-color':'#FFFFFF','text-background-opacity':0.92,'text-background-padding':3}},
+        {selector:'edge',style:{width:2.6,'curve-style':'bezier','line-color':'data(color)',
+          'target-arrow-color':'data(color)','target-arrow-shape':'data(arrow)','line-cap':'round',opacity:0.9,
+          label:'data(label)','font-size':10.5,'font-weight':650,color:'data(color)','text-rotation':'autorotate',
+          'text-background-color':'#FFFFFF','text-background-opacity':0.94,'text-background-padding':4}},
         {selector:'edge.kind-contradicts',style:{'line-style':'dashed'}},
         {selector:'edge.kind-associates',style:{'line-style':'dotted','target-arrow-shape':'none'}},
         {selector:'node:selected',style:{'border-color':'#D39A38','border-width':4,'overlay-opacity':0}}
-      ],
-      layout:{name:'cose',animate:false,fit:true,padding:48,nodeRepulsion:7800,idealEdgeLength:190,
-        edgeElasticity:90,componentSpacing:110,gravity:0.22,numIter:650}
+      ]
     });
+    const cy=this.networkCy;
+    cy.one('layoutstop',()=>{
+      const bounds=cy.nodes().boundingBox();
+      const container=cy.container();
+      const canvasWidth=container?.clientWidth||0;
+      const canvasHeight=container?.clientHeight||0;
+      const graphIsTall=bounds.h>bounds.w*1.15;
+      const canvasIsWide=canvasWidth>canvasHeight*1.15;
+      if(canvasIsWide&&graphIsTall){
+        const centerX=(bounds.x1+bounds.x2)/2;
+        const centerY=(bounds.y1+bounds.y2)/2;
+        cy.nodes().forEach(node=>{
+          const point=node.position();
+          node.position({x:centerX-(point.y-centerY),y:centerY+(point.x-centerX)});
+        });
+      }
+      cy.fit(cy.elements(),64);
+    });
+    cy.layout({
+      name:'cose',animate:false,fit:false,padding:48,nodeRepulsion:10000,idealEdgeLength:220,
+      edgeElasticity:95,componentSpacing:140,gravity:0.22,numIter:700
+    }).run();
     this.networkCy.on('tap','node',event=>{
       const thoughtId=event.target.data('thoughtId'); if(!thoughtId)return;
       reflection.selected=thoughtId; reflection.screen='workspace'; reflection.tab='development'; App.renderView();
