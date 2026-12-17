@@ -5,7 +5,9 @@ client or on the local Dropbox synchronization state.
 """
 from __future__ import annotations
 
+import http.client
 import json
+import time
 from pathlib import Path
 from collections.abc import Callable
 from urllib.parse import quote
@@ -130,33 +132,88 @@ class DropboxApiStorage(StorageProvider):
             raise StorageUnavailable(f"Ошибка чтения метаданных Dropbox (HTTP {response.status}).")
         return self._metadata(key, self._json(response, "get_metadata"))
 
+    def _download_response(self, key: str):
+        """Fetch and validate one complete Dropbox object, retrying transient failures."""
+        args = json.dumps({"path": self._path(key)}, separators=(",", ":"))
+        for attempt in range(4):
+            try:
+                response = self._transport.request(
+                    "POST",
+                    self.CONTENT + "/files/download",
+                    headers=self._headers(**{
+                        "Dropbox-API-Arg": args,
+                        "Content-Type": "application/octet-stream",
+                    }),
+                    body=b"",
+                    timeout=self._timeout,
+                )
+            except (
+                http.client.IncompleteRead,
+                http.client.RemoteDisconnected,
+                TimeoutError,
+                OSError,
+                StorageUnavailable,
+            ) as exc:
+                if attempt == 3:
+                    raise StorageUnavailable(
+                        "Не удалось полностью получить файл из Dropbox после повторных попыток."
+                    ) from exc
+                time.sleep(0.25 * (2 ** attempt))
+                continue
+
+            if response.status in (408, 429) or response.status >= 500:
+                if attempt == 3:
+                    raise StorageUnavailable(
+                        f"Dropbox временно недоступен при скачивании (HTTP {response.status})."
+                    )
+                time.sleep(0.25 * (2 ** attempt))
+                continue
+
+            if response.status < 200 or response.status >= 300:
+                return response, None
+
+            raw_meta = response.headers.get("dropbox-api-result")
+            if not raw_meta:
+                raise StorageError("Dropbox не вернул метаданные загруженного файла.")
+            try:
+                meta = json.loads(raw_meta)
+            except ValueError as exc:
+                raise StorageError("Dropbox вернул некорректные метаданные файла.") from exc
+            if not isinstance(meta, dict):
+                raise StorageError("Dropbox вернул неожиданные метаданные файла.")
+
+            expected_size = meta.get("size")
+            if (
+                not isinstance(expected_size, int)
+                or isinstance(expected_size, bool)
+                or expected_size < 0
+            ):
+                raise StorageError("Dropbox не вернул корректный размер загруженного файла.")
+            if len(response.body) != expected_size:
+                if attempt == 3:
+                    raise StorageUnavailable(
+                        "Dropbox неоднократно возвращал неполный файл; локальная копия не заменена."
+                    )
+                time.sleep(0.25 * (2 ** attempt))
+                continue
+
+            return response, meta
+
+        raise StorageUnavailable("Не удалось скачать полный файл из Dropbox.")
+
     def download(self, key: str, destination: Path) -> StorageMetadata:
         self._ensure_open()
         key = normalize_key(key)
-        args = json.dumps({"path": self._path(key)}, separators=(",", ":"))
-        response = self._transport.request(
-            "POST",
-            self.CONTENT + "/files/download",
-            headers=self._headers(**{
-                "Dropbox-API-Arg": args,
-                "Content-Type": "application/octet-stream",
-            }),
-            body=b"",
-            timeout=self._timeout,
-        )
+        response, meta = self._download_response(key)
         if response.status == 409:
             raise StorageConflict("Файл в Dropbox не найден или недоступен.")
         if response.status in (401, 403):
             raise StorageError("Dropbox отклонил авторизацию или права доступа.")
         if response.status < 200 or response.status >= 300:
             raise StorageUnavailable(f"Ошибка загрузки из Dropbox (HTTP {response.status}).")
-        raw_meta = response.headers.get("dropbox-api-result")
-        if not raw_meta:
+        if meta is None:
             raise StorageError("Dropbox не вернул метаданные загруженного файла.")
-        try:
-            meta = json.loads(raw_meta)
-        except ValueError as exc:
-            raise StorageError("Dropbox вернул некорректные метаданные файла.") from exc
+
         destination = Path(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(response.body)

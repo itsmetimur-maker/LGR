@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import sys
 from pathlib import Path
@@ -76,6 +77,31 @@ class FakeDropboxTransport:
             return HttpResponse(200, {}, json.dumps(metadata).encode())
 
         raise AssertionError(f"Unexpected Dropbox request: {method} {url}")
+
+
+class RetryDropboxTransport(FakeDropboxTransport):
+    def __init__(self):
+        super().__init__()
+        self.incomplete_reads_remaining = 0
+        self.truncated_bodies_remaining = 0
+        self.download_attempts = 0
+
+    def request(self, method, url, *, headers=None, body=None, timeout=30):
+        if url.endswith("/files/download"):
+            self.download_attempts += 1
+            if self.incomplete_reads_remaining:
+                self.incomplete_reads_remaining -= 1
+                raise http.client.IncompleteRead(b"partial", 100)
+
+        response = super().request(
+            method, url, headers=headers, body=body, timeout=timeout
+        )
+        if url.endswith("/files/download") and self.truncated_bodies_remaining:
+            self.truncated_bodies_remaining -= 1
+            return HttpResponse(
+                response.status, response.headers, response.body[:-1]
+            )
+        return response
 
 
 class FakeYandexTransport:
@@ -214,6 +240,49 @@ def test_dropbox_provider_uses_server_revision_for_compare_and_swap(tmp_path):
     assert transport.folders == {
         "/Apps", "/Apps/LifeGraph", "/Apps/LifeGraph/lifegraph-sync-v1"
     }
+
+
+
+def test_dropbox_download_retries_incomplete_http_reads(tmp_path, monkeypatch):
+    monkeypatch.setattr("lifegraph.storage.dropbox.time.sleep", lambda _delay: None)
+    transport = RetryDropboxTransport()
+    transport.incomplete_reads_remaining = 2
+    provider = DropboxApiStorage("test-token", transport=transport)
+    source = tmp_path / "snapshot.bin"
+    source.write_bytes(b"complete encrypted snapshot")
+    provider.publish(
+        "lifegraph-sync-v1/lifegraph.lgrsync",
+        source,
+        expected_revision=None,
+    )
+
+    downloaded = tmp_path / "downloaded.bin"
+    metadata = provider.download("lifegraph-sync-v1/lifegraph.lgrsync", downloaded)
+
+    assert downloaded.read_bytes() == source.read_bytes()
+    assert metadata.size == source.stat().st_size
+    assert transport.download_attempts == 3
+
+
+def test_dropbox_download_retries_truncated_success_response(tmp_path, monkeypatch):
+    monkeypatch.setattr("lifegraph.storage.dropbox.time.sleep", lambda _delay: None)
+    transport = RetryDropboxTransport()
+    transport.truncated_bodies_remaining = 1
+    provider = DropboxApiStorage("test-token", transport=transport)
+    source = tmp_path / "snapshot.bin"
+    source.write_bytes(b"complete encrypted snapshot")
+    provider.publish(
+        "lifegraph-sync-v1/lifegraph.lgrsync",
+        source,
+        expected_revision=None,
+    )
+
+    downloaded = tmp_path / "downloaded.bin"
+    metadata = provider.download("lifegraph-sync-v1/lifegraph.lgrsync", downloaded)
+
+    assert downloaded.read_bytes() == source.read_bytes()
+    assert metadata.size == source.stat().st_size
+    assert transport.download_attempts == 2
 
 
 def test_dropbox_adapter_uses_a_fresh_token_supplier_for_each_api_call():
