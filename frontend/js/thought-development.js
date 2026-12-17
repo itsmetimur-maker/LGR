@@ -808,7 +808,7 @@
             '<span class="small muted">' + branches.length + ' видимых веток · ' + events.length + ' этапов</span></div>' +
           modeTools + zoomTools + actions + '</div>' + selected +
           '<div class="td-development-content"><div class="td-workspace-map">' + map +
-          '</div><div id="td-branch-reader-container">' + this.branchReader(item, branch) + '</div></div></section>' +
+          '</div></div></section>' +
           this.deletedBranchesPanel(item, deletedBranches) + '</div>';
     },
 
@@ -1283,8 +1283,6 @@
           this.eventId = chain.at(-1)?.id || selected.forkEventId || null;
           $$('.td-lane-label, .td-tree-branch-title').forEach(el =>
             el.classList.toggle('selected', el.dataset.tdBranch === selected.id));
-          const reader = $('#td-branch-reader-container');
-          if (reader) reader.innerHTML = this.branchReader(item, selected);
           const active = $('.td-active-branch strong');
           if (active) active.textContent = selected.title;
           const status = $('.td-active-branch .td-status-chip');

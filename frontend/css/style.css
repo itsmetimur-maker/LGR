@@ -1856,23 +1856,23 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 
 /* Optional desired outcome for an individual thought. */
 .td-goal-panel{
-  flex:none;display:flex;flex-direction:column;gap:9px;
-  margin:3px 0 2px;padding:11px 13px;
+  flex:none;display:flex;flex-direction:column;gap:5px;
+  margin:2px 0 1px;padding:7px 10px;
   border-left:4px solid #668DC6;min-width:0;
 }
 .td-goal-panel-head{
   display:flex;align-items:center;justify-content:space-between;
-  gap:12px;flex-wrap:wrap;
+  gap:8px;flex-wrap:wrap;
 }
 .td-goal-panel-title{font-weight:650;color:var(--text)}
 .td-goal-field{display:block;margin:0}
-.td-goal-field>span{display:block;margin-bottom:5px;font-size:.82rem;color:var(--muted)}
-.td-goal-field textarea{width:100%;box-sizing:border-box;min-width:0;resize:vertical;min-height:64px}
+.td-goal-field>span{display:block;margin-bottom:2px;font-size:.78rem;color:var(--muted)}
+.td-goal-field textarea{width:100%;box-sizing:border-box;min-width:0;resize:vertical;height:52px;min-height:52px}
 .td-goal-actions{display:flex;justify-content:flex-end}
 .td-goal-saved{min-width:0}
-.td-goal-saved-text{margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;color:var(--text)}
+.td-goal-saved-text{margin-top:2px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.35;color:var(--text)}
 @media(max-width:600px){
-  .td-goal-panel{padding:9px 10px}
+  .td-goal-panel{padding:6px 8px}
   .td-goal-panel-head{align-items:flex-start}
 }
 
@@ -1899,7 +1899,7 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 /* Branch reading pane: show inherited context and the complete text of every stage. */
 .td-development-content{
   flex:1 1 auto;display:grid;
-  grid-template-columns:minmax(0,1.25fr) minmax(300px,.85fr);
+  grid-template-columns:minmax(0,1fr);
   gap:10px;min-height:0;min-width:0;
 }
 .td-workspace-map{
@@ -1951,7 +1951,7 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .td-lane-label.selected rect{stroke:var(--accent);stroke-width:2.5}
 .td-lane-label .td-lane-preview{font-size:10px;fill:var(--muted)}
 @media(max-width:1000px){
-  .td-development-content{grid-template-columns:minmax(0,1fr) minmax(270px,.9fr)}
+  .td-development-content{grid-template-columns:minmax(0,1fr)}
   .td-branch-reader-heading{padding:9px}
   .td-branch-reader-list{padding:7px}
 }
@@ -1960,7 +1960,6 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
   .td-development-content{display:flex;flex-direction:column;overflow:visible;flex:none}
   .td-workspace-map{flex:none;min-height:420px}
   .td-workspace-map .td-graph-scroll,.td-workspace-map .td-tree-view{min-height:420px}
-  .td-branch-reader{flex:none;min-height:220px;max-height:45vh}
 }
 
 
@@ -1978,6 +1977,3 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .td-lane-label{cursor:pointer}
 .td-lane-label .td-lane-preview{font-size:9px}
 .td-tree-branch-title{cursor:pointer}
-
-#td-branch-reader-container{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
-#td-branch-reader-container>.td-branch-reader{flex:1 1 auto}
