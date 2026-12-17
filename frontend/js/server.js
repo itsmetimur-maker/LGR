@@ -30,6 +30,7 @@ const Server = {
       inbox: new Map((s.inbox || []).map(x => [x.id, J(x)])),
       thoughtBranches: new Map((s.thoughtBranches || []).map(x => [x.id, J(x)])),
       thoughtEvents: new Map((s.thoughtEvents || []).map(x => [x.id, J(x)])),
+      thoughtLinks: new Map((s.thoughtLinks || []).map(x => [x.id, J(x)])),
       reviews: new Map(Object.entries(s.reviews || {}).map(([k, v]) => [k, J(v)])),
       settings: J(s.settings || {}), logKeys: new Set((s.log || []).map(l => l.t + '|' + l.label)),
     };
@@ -55,6 +56,8 @@ const Server = {
     if(tb.up.length || tb.del.length){const byId=new Map((s.thoughtBranches || []).map(x=>[x.id,x]));ops.thoughtBranches={upsert:tb.up.map(id=>byId.get(id)),delete:tb.del};}
     const te = mapDiff(prev.thoughtEvents, cur.thoughtEvents);
     if(te.up.length || te.del.length){const byId=new Map((s.thoughtEvents || []).map(x=>[x.id,x]));ops.thoughtEvents={upsert:te.up.map(id=>byId.get(id)),delete:te.del};}
+    const tl = mapDiff(prev.thoughtLinks, cur.thoughtLinks);
+    if(tl.up.length || tl.del.length){const byId=new Map((s.thoughtLinks || []).map(x=>[x.id,x]));ops.thoughtLinks={upsert:tl.up.map(id=>byId.get(id)),delete:tl.del};}
     const rd = mapDiff(prev.reviews, cur.reviews);
     if (rd.up.length || rd.del.length) ops.reviews = {upsert: Object.fromEntries(rd.up.map(k => [k, s.reviews[k]])), delete: rd.del};
     if (prev.settings !== cur.settings) { ops.settings = s.settings; n++; }

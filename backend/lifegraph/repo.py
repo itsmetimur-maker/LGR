@@ -455,6 +455,19 @@ def list_thought_events(conn: sqlite3.Connection) -> list[dict]:
     } for r in conn.execute("SELECT * FROM thought_events ORDER BY created, id")]
 
 
+def list_thought_links(conn: sqlite3.Connection) -> list[dict]:
+    return [{
+        "id": r["id"], "sourceThoughtId": r["source_thought_id"],
+        "targetThoughtId": r["target_thought_id"], "kind": r["kind"],
+        "note": r["note"], "created": r["created"], "updated": r["updated"],
+    } for r in conn.execute("SELECT * FROM thought_links ORDER BY created, id")]
+
+
+THOUGHT_LINK_KINDS = {
+    "develops", "explains", "supports", "contradicts", "associates", "generates"
+}
+
+
 def _thought_id(value: object, label: str) -> str:
     if not isinstance(value, str) or not value or len(value) > 64:
         raise ValidationError(f"Некорректный идентификатор: {label}")
@@ -642,6 +655,66 @@ def upsert_thought_event(
     )
 
 
+def upsert_thought_link(conn: sqlite3.Connection, item: dict) -> None:
+    if not isinstance(item, dict):
+        raise ValidationError("Некорректная связь между мыслями")
+    ident = _thought_id(item.get("id"), "связи мыслей")
+    source_id = _thought_id(item.get("sourceThoughtId"), "исходной мысли")
+    target_id = _thought_id(item.get("targetThoughtId"), "целевой мысли")
+    kind = item.get("kind")
+    if kind not in THOUGHT_LINK_KINDS:
+        raise ValidationError(f"Неизвестный тип связи между мыслями: {kind!r}")
+    note = item.get("note", "")
+    if not isinstance(note, str) or len(note) > 2000:
+        raise ValidationError("Пояснение к связи должно быть строкой не длиннее 2000 символов")
+    if source_id == target_id:
+        raise ValidationError("Нельзя связывать мысль саму с собой")
+    if kind == "associates" and target_id < source_id:
+        source_id, target_id = target_id, source_id
+    created, updated = _thought_time(item.get("created"), item.get("updated"))
+    for thought_id in (source_id, target_id):
+        if not conn.execute("SELECT 1 FROM inbox WHERE id=?", (thought_id,)).fetchone():
+            raise ValidationError("Обе мысли связи должны существовать в библиотеке")
+
+    old = conn.execute("SELECT * FROM thought_links WHERE id=?", (ident,)).fetchone()
+    if old is not None:
+        created = old["created"]
+        try:
+            conn.execute(
+                "UPDATE thought_links SET source_thought_id=?, target_thought_id=?, kind=?, note=?, updated=? WHERE id=?",
+                (source_id, target_id, kind, note.strip(), updated, ident),
+            )
+        except sqlite3.IntegrityError:
+            raise ValidationError("Такая связь между этими мыслями уже существует") from None
+        return
+
+    try:
+        conn.execute(
+            "INSERT INTO thought_links "
+            "(id, source_thought_id, target_thought_id, kind, note, created, updated) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (ident, source_id, target_id, kind, note.strip(), created, updated),
+        )
+    except sqlite3.IntegrityError:
+        raise ValidationError("Такая связь между этими мыслями уже существует") from None
+
+
+def validate_thought_links(conn: sqlite3.Connection) -> None:
+    seen = set()
+    for row in conn.execute("SELECT * FROM thought_links"):
+        if row["source_thought_id"] == row["target_thought_id"]:
+            raise ValidationError("Нельзя связывать мысль саму с собой")
+        if row["kind"] not in THOUGHT_LINK_KINDS:
+            raise ValidationError("Обнаружен неизвестный тип связи между мыслями")
+        for thought_id in (row["source_thought_id"], row["target_thought_id"]):
+            if not conn.execute("SELECT 1 FROM inbox WHERE id=?", (thought_id,)).fetchone():
+                raise ValidationError("Связь ссылается на отсутствующую мысль")
+        key = (row["source_thought_id"], row["target_thought_id"], row["kind"])
+        if key in seen:
+            raise ValidationError("В карте обнаружены дублирующиеся связи")
+        seen.add(key)
+
+
 def validate_thought_development(conn: sqlite3.Connection) -> None:
     branches = {r["id"]: r for r in conn.execute("SELECT * FROM thought_branches")}
     events = {r["id"]: r for r in conn.execute("SELECT * FROM thought_events")}
@@ -796,6 +869,7 @@ def load_state(conn: sqlite3.Connection) -> dict:
     return {"version": 1, "nodes": list_nodes(conn), "edges": list_edges(conn), "checks": checks,
             "metricValues": mv, "journal": journal, "discoveries": list_discoveries(conn), "inbox": list_inbox(conn),
             "thoughtBranches": list_thought_branches(conn), "thoughtEvents": list_thought_events(conn),
+            "thoughtLinks": list_thought_links(conn),
             "reviews": reviews, "log": log, "settings": json.loads(srow["value"]) if srow else {}}
 
 
@@ -929,6 +1003,19 @@ def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
                 "Не удалось упорядочить ветки и этапы: отсутствует предшествующая запись или есть циклическая ссылка"
             )
 
+    thought_links = ops.get("thoughtLinks") or {}
+    if not isinstance(thought_links, dict):
+        raise ValidationError("Связи между мыслями должны передаваться отдельным списком")
+    for ident in thought_links.get("delete") or []:
+        conn.execute("DELETE FROM thought_links WHERE id=?", (ident,))
+        stats["thoughtLinks"] = stats.get("thoughtLinks", 0) + 1
+    pending_links = list(thought_links.get("upsert") or [])
+    if not all(isinstance(item, dict) for item in pending_links):
+        raise ValidationError("Некорректная запись связи между мыслями")
+    for item in pending_links:
+        upsert_thought_link(conn, item)
+        stats["thoughtLinks"] = stats.get("thoughtLinks", 0) + 1
+
     if isinstance(ops.get("settings"), dict):
         conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('app', ?)", (json.dumps(ops["settings"], ensure_ascii=False),))
 
@@ -937,6 +1024,7 @@ def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
 
     validate_graph(conn)
     validate_thought_development(conn)
+    validate_thought_links(conn)
     return stats
 
 
@@ -949,7 +1037,7 @@ def replace_all(conn: sqlite3.Connection, state: dict) -> dict:
     """Полная замена данных (импорт JSON). Связи с отсутствующими узлами пропускаются."""
     if not isinstance(state.get("nodes"), list) or not isinstance(state.get("edges"), list):
         raise ValidationError("В файле нет списков nodes и edges")
-    for t in ("change_log", "reviews", "thought_events", "thought_branches", "inbox", "discoveries", "journal", "metric_values", "checks", "edges", "nodes", "settings"):
+    for t in ("change_log", "reviews", "thought_links", "thought_events", "thought_branches", "inbox", "discoveries", "journal", "metric_values", "checks", "edges", "nodes", "settings"):
         conn.execute(f"DELETE FROM {t}")
     ids = {n.get("id") for n in state["nodes"]}
     skipped = sum(1 for e in state["edges"] if e.get("source") not in ids or e.get("target") not in ids)
@@ -961,6 +1049,7 @@ def replace_all(conn: sqlite3.Connection, state: dict) -> dict:
         "journal": {"upsert": state.get("journal") or {}},
         "discoveries": {"upsert": state.get("discoveries") or []},
         "inbox": {"upsert": state.get("inbox", [])},
+        "thoughtLinks": {"upsert": state.get("thoughtLinks") or []},
         "reviews": {"upsert": state.get("reviews") or {}},
         "settings": state.get("settings") or {},
         "log": list(reversed(state.get("log") or [])),
@@ -978,4 +1067,5 @@ def counts(conn: sqlite3.Connection) -> dict:
     return {"nodes": q("SELECT COUNT(*) FROM nodes WHERE archived = 0"), "archived": q("SELECT COUNT(*) FROM nodes WHERE archived = 1"),
             "edges": q("SELECT COUNT(*) FROM edges"), "checks": q("SELECT COUNT(*) FROM checks"),
             "metricValues": q("SELECT COUNT(*) FROM metric_values"), "journal": q("SELECT COUNT(*) FROM journal"),
-            "log": q("SELECT COUNT(*) FROM change_log")}
+            "log": q("SELECT COUNT(*) FROM change_log"),
+            "thoughtLinks": q("SELECT COUNT(*) FROM thought_links")}

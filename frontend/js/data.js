@@ -165,6 +165,11 @@ function migrate(s){
   s.inbox = Array.isArray(s.inbox) ? s.inbox : [];
   s.thoughtBranches = Array.isArray(s.thoughtBranches) ? s.thoughtBranches : [];
   s.thoughtEvents = Array.isArray(s.thoughtEvents) ? s.thoughtEvents : [];
+  const thoughtIds = new Set(s.inbox.map(item => item.id));
+  s.thoughtLinks = Array.isArray(s.thoughtLinks) ? s.thoughtLinks.filter(link =>
+    link && thoughtIds.has(link.sourceThoughtId) && thoughtIds.has(link.targetThoughtId) &&
+    link.sourceThoughtId !== link.targetThoughtId
+  ) : [];
   for(const item of s.inbox){if(Array.isArray(item.nodeIds))item.nodeIds=[...new Set(item.nodeIds.filter(id=>nodeIds.has(id)))].sort();}
   for (const item of s.discoveries) item.nodeIds = [...new Set((item.nodeIds || []).filter(id => nodeIds.has(id)))].sort();
   s.views = s.views || [];
@@ -399,6 +404,7 @@ const Ops = {
       s.inbox=s.inbox.filter(x=>x.id!==id);
       const branchIds=new Set((s.thoughtBranches||[]).filter(b=>b.thoughtId===id).map(b=>b.id));
       s.thoughtEvents=(s.thoughtEvents||[]).filter(e=>e.thoughtId!==id&&!branchIds.has(e.branchId));
+      s.thoughtLinks=(s.thoughtLinks||[]).filter(link=>link.sourceThoughtId!==id&&link.targetThoughtId!==id);
       s.thoughtBranches=(s.thoughtBranches||[]).filter(b=>b.thoughtId!==id);
     }, {kind:'inbox',ids:D.s.inbox.find(x=>x.id===id)?.nodeIds||[]});
   },

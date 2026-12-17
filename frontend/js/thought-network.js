@@ -1,0 +1,181 @@
+/* Global network of independent thoughts and their semantic relations. */
+(function () {
+  'use strict';
+  const TD = window.ThoughtDevelopment;
+  if (!TD || !window.cytoscape) return;
+  const reflection = Views.reflection;
+  const kinds = {
+    develops: {label:'Развивает',color:'#4388D8',arrow:'triangle'},
+    explains: {label:'Объясняет',color:'#24A77A',arrow:'triangle'},
+    supports: {label:'Подтверждает',color:'#479B89',arrow:'triangle'},
+    contradicts: {label:'Противоречит',color:'#D36B78',arrow:'tee'},
+    associates: {label:'Ассоциируется',color:'#8B97A5',arrow:'none'},
+    generates: {label:'Порождает',color:'#D39A38',arrow:'triangle'}
+  };
+  const safe = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[ch]));
+  const thoughts = () => [...(D.s.inbox || [])].sort((a,b)=>(a.t||0)-(b.t||0));
+  const links = () => D.s.thoughtLinks || [];
+  const nodeId = id => 'idea-' + id;
+  const edgeId = id => 'thought-link-' + id;
+
+  TD.networkCy = null;
+  TD.networkPanel = function () {
+    const items = thoughts(), relations = links();
+    return '<div class="td-network-page">' +
+      '<header class="td-network-header">' +
+        '<button type="button" class="btn sm" id="td-network-back">← Мои мысли</button>' +
+        '<div class="td-network-heading"><h2>Общая карта идей</h2>' +
+          '<p>Самостоятельные мысли и связи между ними. Выберите узел, чтобы открыть подробное исследование.</p></div>' +
+        '<button type="button" class="btn primary" id="td-network-add" ' + (items.length < 2 ? 'disabled' : '') +
+          '>+ Связать мысли</button></header>' +
+      '<div class="td-network-toolbar"><span class="td-network-stats">' +
+        items.length + ' мыслей · ' + relations.length + ' связей</span>' +
+        '<div class="td-network-zoom"><button type="button" class="btn sm" id="td-network-zoom-out" aria-label="Уменьшить">−</button>' +
+          '<button type="button" class="btn sm" id="td-network-zoom-in" aria-label="Увеличить">+</button>' +
+          '<button type="button" class="btn sm" id="td-network-fit">Обзор</button></div></div>' +
+      '<section class="td-network-canvas" aria-label="Граф смысловых связей">' +
+        '<div id="td-network-cy"></div>' +
+        (!items.length ? '<div class="td-network-empty">Пока нет мыслей. Добавьте первую запись в библиотеке.</div>' :
+          (!relations.length ? '<div class="td-network-empty">Связей пока нет. Нажмите «Связать мысли» и начните формировать карту.</div>' : '')) +
+      '</section>' +
+      '<footer class="td-network-legend">' +
+        Object.entries(kinds).map(([,item])=>'<span><i style="background:'+item.color+'"></i>'+item.label+'</span>').join('') +
+      '</footer></div>';
+  };
+
+  TD.openNetworkLinkModal = function (link = null) {
+    const items = thoughts();
+    if (items.length < 2) { toast('Для создания связи нужны как минимум две мысли.','bad'); return; }
+    const optionHtml = selectedId => items.map(item =>
+      '<option value="'+safe(item.id)+'"'+(item.id===selectedId?' selected':'')+'>'+
+      safe(String(item.text||'').replace(/\s+/g,' ').slice(0,110))+'</option>'
+    ).join('');
+    const kindHtml = Object.entries(kinds).map(([key,item]) =>
+      '<option value="'+key+'"'+((link?.kind||'associates')===key?' selected':'')+'>'+item.label+'</option>'
+    ).join('');
+    const first = link?.sourceThoughtId || items[0].id;
+    const second = link?.targetThoughtId || items.find(item=>item.id!==first)?.id || items[1].id;
+    UI.open('<div class="td-network-form"><h3>'+(link?'Изменить связь':'Новая связь между мыслями')+'</h3>'+
+      '<form id="td-network-link-form">'+
+        '<label class="fld"><span>Первая мысль</span><select id="td-network-link-source" class="inp" required>'+optionHtml(first)+'</select></label>'+
+        '<label class="fld"><span>Тип связи</span><select id="td-network-link-kind" class="inp" required>'+kindHtml+'</select></label>'+
+        '<label class="fld"><span>Вторая мысль</span><select id="td-network-link-target" class="inp" required>'+optionHtml(second)+'</select></label>'+
+        '<label class="fld"><span>Почему эти мысли связаны? (необязательно)</span><textarea id="td-network-link-note" class="inp" rows="3" maxlength="2000">'+safe(link?.note||'')+'</textarea></label>'+
+        '<div class="actions">'+(link?'<button type="button" class="btn danger" id="td-network-link-delete">Удалить связь</button>':'')+
+          '<button type="button" class="btn" id="td-network-link-cancel">Отмена</button>'+
+          '<button type="submit" class="btn primary">Сохранить</button></div></form></div>');
+    $('#td-network-link-cancel')?.addEventListener('click',()=>UI.close());
+    $('#td-network-link-delete')?.addEventListener('click',()=>{
+      if(!link)return;
+      Store.change('Удалена связь между мыслями',state=>{
+        state.thoughtLinks=(state.thoughtLinks||[]).filter(item=>item.id!==link.id);
+      },{kind:'thoughtLinks'});
+      UI.close(); App.renderView(); toast('Связь удалена',null,true);
+    });
+    $('#td-network-link-form')?.addEventListener('submit',event=>{
+      event.preventDefault();
+      let sourceThoughtId=$('#td-network-link-source').value;
+      let targetThoughtId=$('#td-network-link-target').value;
+      const kind=$('#td-network-link-kind').value;
+      const note=$('#td-network-link-note').value.trim();
+      if(sourceThoughtId===targetThoughtId){toast('Выберите две разные мысли.','bad');return;}
+      if(kind==='associates' && targetThoughtId<sourceThoughtId)[sourceThoughtId,targetThoughtId]=[targetThoughtId,sourceThoughtId];
+      const duplicate=links().find(item=>item.id!==link?.id && item.sourceThoughtId===sourceThoughtId &&
+        item.targetThoughtId===targetThoughtId && item.kind===kind);
+      if(duplicate){toast('Такая связь уже существует.','bad');return;}
+      const stamp=Date.now();
+      const record={id:link?.id||uid('tln'),sourceThoughtId,targetThoughtId,kind,note,created:link?.created||stamp,updated:stamp};
+      Store.change(link?'Изменена связь между мыслями':'Создана связь между мыслями',state=>{
+        state.thoughtLinks=state.thoughtLinks||[];
+        const index=state.thoughtLinks.findIndex(item=>item.id===record.id);
+        if(index>=0)state.thoughtLinks[index]=record;else state.thoughtLinks.push(record);
+      },{kind:'thoughtLinks'});
+      UI.close(); App.renderView(); toast(link?'Связь обновлена':'Связь создана',null,true);
+    });
+  };
+
+  TD.bindNetwork = function () {
+    $('#td-network-back')?.addEventListener('click',()=>{reflection.screen='library';App.renderView();});
+    $('#td-network-add')?.addEventListener('click',()=>this.openNetworkLinkModal());
+    const items=thoughts();
+    const relations=links().filter(link=>items.some(item=>item.id===link.sourceThoughtId)&&items.some(item=>item.id===link.targetThoughtId));
+    if(!items.length)return;
+    if(this.networkCy){this.networkCy.destroy();this.networkCy=null;}
+    const degree=new Map(items.map(item=>[item.id,0]));
+    relations.forEach(link=>{
+      degree.set(link.sourceThoughtId,(degree.get(link.sourceThoughtId)||0)+1);
+      degree.set(link.targetThoughtId,(degree.get(link.targetThoughtId)||0)+1);
+    });
+    const elements=[
+      ...items.map(item=>{
+        const count=degree.get(item.id)||0;
+        return {group:'nodes',data:{
+          id:nodeId(item.id),thoughtId:item.id,
+          label:String(item.text||'').replace(/\s+/g,' ').trim().slice(0,100),
+          background:count>=3?'#E6F2EE':count?'#EAF1FB':'#F0F2F5',
+          border:count>=3?'#479B89':count?'#668DC6':'#8B97A5',
+          borderWidth:count>=3?3.2:count?2.4:1.5
+        }};
+      }),
+      ...relations.map(link=>({group:'edges',data:{
+        id:edgeId(link.id),linkId:link.id,source:nodeId(link.sourceThoughtId),target:nodeId(link.targetThoughtId),
+        label:kinds[link.kind]?.label||link.kind,color:kinds[link.kind]?.color||'#8B97A5',
+        arrow:kinds[link.kind]?.arrow||'triangle'
+      },classes:'kind-'+link.kind}))
+    ];
+    this.networkCy=cytoscape({
+      container:$('#td-network-cy'),elements,minZoom:0.18,maxZoom:2.6,wheelSensitivity:0.18,boxSelectionEnabled:true,
+      style:[
+        {selector:'node',style:{shape:'round-rectangle',label:'data(label)',width:'label',height:'label',padding:'14px',
+          'font-size':13,'font-weight':600,color:'#263447','text-wrap':'wrap','text-max-width':180,
+          'text-valign':'center','text-halign':'center','background-color':'data(background)',
+          'border-color':'data(border)','border-width':'data(borderWidth)','overlay-opacity':0,'text-background-opacity':0}},
+        {selector:'edge',style:{width:2.2,'curve-style':'bezier','line-color':'data(color)',
+          'target-arrow-color':'data(color)','target-arrow-shape':'data(arrow)','line-cap':'round',opacity:0.86,
+          label:'data(label)','font-size':9,'font-weight':600,color:'data(color)','text-rotation':'autorotate',
+          'text-background-color':'#FFFFFF','text-background-opacity':0.92,'text-background-padding':3}},
+        {selector:'edge.kind-contradicts',style:{'line-style':'dashed'}},
+        {selector:'edge.kind-associates',style:{'line-style':'dotted','target-arrow-shape':'none'}},
+        {selector:'node:selected',style:{'border-color':'#D39A38','border-width':4,'overlay-opacity':0}}
+      ],
+      layout:{name:'cose',animate:false,fit:true,padding:48,nodeRepulsion:7800,idealEdgeLength:190,
+        edgeElasticity:90,componentSpacing:110,gravity:0.22,numIter:650}
+    });
+    this.networkCy.on('tap','node',event=>{
+      const thoughtId=event.target.data('thoughtId'); if(!thoughtId)return;
+      reflection.selected=thoughtId; reflection.screen='workspace'; reflection.tab='development'; App.renderView();
+    });
+    this.networkCy.on('tap','edge',event=>{
+      const link=links().find(item=>item.id===event.target.data('linkId'));
+      if(link)this.openNetworkLinkModal(link);
+    });
+    $('#td-network-fit')?.addEventListener('click',()=>this.networkCy?.fit(undefined,48));
+    $('#td-network-zoom-in')?.addEventListener('click',()=>this.networkCy?.zoom({
+      level:Math.min(this.networkCy.maxZoom(),this.networkCy.zoom()+0.15),
+      renderedPosition:{x:this.networkCy.width()/2,y:this.networkCy.height()/2}
+    }));
+    $('#td-network-zoom-out')?.addEventListener('click',()=>this.networkCy?.zoom({
+      level:Math.max(this.networkCy.minZoom(),this.networkCy.zoom()-0.15),
+      renderedPosition:{x:this.networkCy.width()/2,y:this.networkCy.height()/2}
+    }));
+  };
+
+  const originalLibraryPanel=TD.libraryPanel;
+  TD.libraryPanel=function(){
+    return originalLibraryPanel.call(this).replace(
+      '<span class="td-library-count">',
+      '<button type="button" class="btn sm td-network-open" id="td-open-network">Карта связей</button><span class="td-library-count">'
+    );
+  };
+  const originalBindLibrary=TD.bindLibrary;
+  TD.bindLibrary=function(){
+    originalBindLibrary.call(this);
+    $('#td-open-network')?.addEventListener('click',()=>{reflection.screen='network';App.renderView();});
+  };
+  const originalRender=reflection.render;
+  reflection.render=function(){if(this.screen==='network')return TD.networkPanel();return originalRender.call(this);};
+  const originalAfter=reflection.after;
+  reflection.after=function(){if(this.screen==='network')TD.bindNetwork();else originalAfter.call(this);};
+})();
