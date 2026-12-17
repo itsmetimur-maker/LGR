@@ -65,11 +65,10 @@ def schema_version(conn: sqlite3.Connection) -> int:
 
 
 def apply_migration(conn: sqlite3.Connection, number: int, path: Path) -> None:
-    """Apply one migration, tolerating schema-19 flag columns in downgraded snapshots.
+    """Apply migrations while tolerating already-present additive schema objects.
 
-    Some checkpoints/test fixtures lower user_version to model an old schema
-    while retaining newer additive columns. The hidden-account field has a
-    safe default, so it must not be added a second time.
+    Some checkpoints and test fixtures lower user_version to model an older
+    schema while retaining tables or columns introduced by later migrations.
     """
     if number == 19:
         table_exists = conn.execute(
@@ -82,6 +81,30 @@ def apply_migration(conn: sqlite3.Connection, number: int, path: Path) -> None:
             if "hidden" in columns:
                 conn.execute(f"PRAGMA user_version = {number}")
                 return
+
+    if number == 21:
+        branch_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(thought_branches)")
+        }
+        event_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(thought_events)")
+        }
+        if (
+            {"id", "thought_id", "parent_branch_id", "fork_event_id", "title", "status", "created", "updated"} <= branch_columns
+            and {"id", "thought_id", "branch_id", "parent_event_id", "kind", "title", "text", "author", "source_branch_id", "source_event_id", "created", "updated"} <= event_columns
+        ):
+            conn.execute(f"PRAGMA user_version = {number}")
+            return
+
+    if number == 22:
+        link_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(thought_links)")
+        }
+        if {
+            "id", "source_thought_id", "target_thought_id", "kind", "note", "created", "updated"
+        } <= link_columns:
+            conn.execute(f"PRAGMA user_version = {number}")
+            return
     sql = path.read_text(encoding="utf-8")
     conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {number};\nCOMMIT;")
 

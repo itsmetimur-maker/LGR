@@ -25,7 +25,7 @@ MAX_ANCESTORS = 256
 RECORDS = {"inbox": ("id", "inbox_nodes", "inbox_id"),
            "discoveries": ("id", "discovery_nodes", "discovery_id"),
            "journal": ("date", "journal_nodes", "date")}
-THOUGHT_TABLES = ("thought_branches", "thought_events")
+THOUGHT_TABLES = ("thought_branches", "thought_events", "thought_links")
 SPECIAL = set(RECORDS) | {v[1] for v in RECORDS.values()} | set(THOUGHT_TABLES) | {
     "checks", "change_log", "settings", "sqlite_sequence",
     "sync_local_meta", "sync_events", "sync_applied", "ai_suggestions",
@@ -500,6 +500,8 @@ def merge_thought_development_rows(conns):
 
     branches = merged["thought_branches"]
     events = merged["thought_events"]
+    # Semantic links are merged independently by stable ID and validated
+    # against the resulting Inbox after all rows have been restored.
 
     # Two independent roots for one source thought cannot be silently selected.
     root_by_thought = {}
@@ -587,7 +589,14 @@ def insert_thought_development_rows(conn, rows):
                 "В объединённой истории обнаружена циклическая или отсутствующая ссылка на этап мысли."
             )
 
+    for ident, row in sorted(rows.get("thought_links", {}).items()):
+        conn.execute(
+            "INSERT INTO thought_links VALUES (" + ",".join("?" for _ in row) + ")",
+            row,
+        )
+
     repo.validate_thought_development(conn)
+    repo.validate_thought_links(conn)
 
 
 def resolve_check(local, remote):
@@ -876,6 +885,8 @@ def initial_union(local,incoming,output,decisions=None):
                 repo.validate_graph(out)
                 if "thought_branches" in _tables_for_validation(out):
                     repo.validate_thought_development(out)
+                if "thought_links" in _tables_for_validation(out):
+                    repo.validate_thought_links(out)
                 modules.validate(out)
         except (sqlite3.IntegrityError,repo.ValidationError) as e:
             raise s.SyncError("На этом ПК самостоятельная база: объединение нарушает целостность графа. Обе базы сохранены.") from e

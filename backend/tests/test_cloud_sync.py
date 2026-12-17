@@ -282,13 +282,22 @@ def _thought_merge_triplet(tmp_path):
     thought_id = "thought-sync-1"
     with db.session(seed) as conn:
         repo.apply_sync(conn, {
-            "inbox": {"upsert": [{
-                "id": thought_id,
-                "text": "Исходная мысль для проверки синхронизации веток",
-                "type": "thought",
-                "t": 1000,
-                "updated": 1000,
-            }]},
+            "inbox": {"upsert": [
+                {
+                    "id": thought_id,
+                    "text": "Исходная мысль для проверки синхронизации веток",
+                    "type": "thought",
+                    "t": 1000,
+                    "updated": 1000,
+                },
+                {
+                    "id": "thought-sync-2",
+                    "text": "Вторая мысль для межтематической связи",
+                    "type": "thought",
+                    "t": 1100,
+                    "updated": 1100,
+                },
+            ]},
             "thoughtBranches": {"upsert": [{
                 "id": "branch-root",
                 "thoughtId": thought_id,
@@ -372,6 +381,43 @@ def _add_thought_branch(path, thought_id, branch_id, event_id, title, thesis):
             "thoughtBranches": {"upsert": [branch]},
             "thoughtEvents": {"upsert": [event]},
         })
+
+
+
+def _add_thought_link(path, link_id, kind, note):
+    from lifegraph import repo
+
+    with sqlite3.connect(path) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        repo.apply_sync(conn, {"thoughtLinks": {"upsert": [{
+            "id": link_id,
+            "sourceThoughtId": "thought-sync-1",
+            "targetThoughtId": "thought-sync-2",
+            "kind": kind,
+            "note": note,
+            "created": 5000,
+            "updated": 5000,
+        }]}})
+
+
+def test_snapshot_three_way_merge_combines_independent_thought_links(tmp_path):
+    from lifegraph import repo, single_sync
+
+    (base, local, incoming), _ = _thought_merge_triplet(tmp_path)
+    _add_thought_link(local, "link-local", "associates", "Общая тема на домашнем ПК")
+    _add_thought_link(incoming, "link-cloud", "explains", "Объясняющая связь на рабочем ПК")
+
+    output = tmp_path / "thought-links-merged.db"
+    single_sync.merge(base, local, incoming, output)
+
+    with sqlite3.connect(output) as conn:
+        conn.row_factory = sqlite3.Row
+        links = repo.list_thought_links(conn)
+        repo.validate_thought_links(conn)
+
+    assert {item["id"] for item in links} == {"link-local", "link-cloud"}
+    assert {item["kind"] for item in links} == {"associates", "explains"}
 
 
 def test_snapshot_three_way_merge_combines_independent_thought_branches(tmp_path):
