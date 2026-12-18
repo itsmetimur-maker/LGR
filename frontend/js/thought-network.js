@@ -15,7 +15,7 @@
   const safe = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
     '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
   }[ch]));
-  const thoughts = () => [...(D.s.inbox || [])].sort((a,b)=>(a.t||0)-(b.t||0));
+  const thoughts = () => [...thoughtLibraryItems()].sort((a,b)=>(a.t||0)-(b.t||0));
   const links = () => D.s.thoughtLinks || [];
   const nodeId = id => 'idea-' + id;
   const edgeId = id => 'thought-link-' + id;
