@@ -22,8 +22,15 @@ const EDGE_TYPES = {
 };
 const STATUSES = {idea:'Идея', active:'Активно', paused:'На паузе', done:'Достигнуто', dropped:'Отказался'};
 const JOURNAL_TYPES = {entry:'запись', thought:'мысль', reflection:'рефлексия', goal:'цель', idea:'идея', error:'ошибка', insight:'инсайт', plan:'план', eval:'оценка', discovery:'что сегодня узнал нового', event:'событие', question:'вопрос'};
+const DEFAULT_THOUGHT_LIBRARY_TYPES = Object.freeze(['reflection', 'thought', 'idea', 'insight']);
 const RECORD_ICONS={entry:'journal',thought:'reflection',reflection:'reflection',goal:'goal',idea:'discovery',error:'barrier',insight:'quick',plan:'today',eval:'analytics',discovery:'growth',event:'events',question:'help'};
 const recordType=t=>Object.hasOwn(JOURNAL_TYPES,t)?t:'entry';
+const thoughtLibraryTypes = () => {
+  const configured = D.s.settings?.thoughtLibraryTypes;
+  const values = Array.isArray(configured) ? configured : DEFAULT_THOUGHT_LIBRARY_TYPES;
+  return new Set(values.filter(type => Object.hasOwn(JOURNAL_TYPES, type)));
+};
+const thoughtLibraryItems = () => (D.s.inbox || []).filter(item => thoughtLibraryTypes().has(recordType(item.type)));
 const recordDate=x=>x.date||iso(new Date(x.t));
 // Origin, not node type: user-created journal records linked to skills stay visible.
 const isSkillPractice=x=>x?.source==='Практика навыка'||String(x?.source||'').startsWith('Ответ внешнего ИИ · Практика навыка · ');
@@ -144,6 +151,9 @@ function migrate(s){
   s.checks = s.checks || {}; s.metricValues = s.metricValues || {}; s.journal = s.journal || {};
   s.log = s.log || []; s.reviews = s.reviews || {};
   s.settings = Object.assign({theme:'light', uiFont:'system', uiFontSize:14, language:'ru', wipLimit:7, abandonDays:14, imbalancePp:15, bottleneckShare:30, focusDepth:1}, s.settings || {});
+  s.settings.thoughtLibraryTypes = Array.isArray(s.settings.thoughtLibraryTypes)
+    ? [...new Set(s.settings.thoughtLibraryTypes.filter(type => Object.hasOwn(JOURNAL_TYPES, type)))]
+    : [...DEFAULT_THOUGHT_LIBRARY_TYPES];
   s.settings.language = s.settings.language === 'en' ? 'en' : 'ru';
   s.settings.overviewItems = s.settings.overviewItems && typeof s.settings.overviewItems === 'object' && !Array.isArray(s.settings.overviewItems) ? s.settings.overviewItems : {};
   s.settings.uiFont=uiFontKey(s.settings.uiFont);
