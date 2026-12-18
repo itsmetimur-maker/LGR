@@ -71,7 +71,7 @@
           '<button type="button" class="btn sm" id="td-network-fit">Обзор</button></div></div>' +
       '<section class="td-network-canvas" aria-label="Карта связей выбранной мысли">' +
         '<div id="td-network-cy"></div>' +
-        (!network.relations.length ? '<div class="td-network-empty">У этой мысли пока нет связей. Свяжите её с существующей мыслью или создайте новую — связь будет добавлена сразу.</div>' : '') +
+        (!network.relations.length ? '<div class="td-network-empty td-network-unconnected">У этой мысли пока нет связей. Свяжите её с существующей мыслью или создайте новую — связь будет добавлена сразу.</div>' : '') +
       '</section>' +
       '<footer class="td-network-legend">' +
         Object.entries(kinds).map(([,item])=>'<span><i style="background:'+item.color+'"></i>'+item.label+'</span>').join('') +
