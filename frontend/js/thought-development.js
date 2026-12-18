@@ -1380,7 +1380,7 @@
   };
 
   Ops.startThoughtDevelopment = itemId => {
-    const item = (D.s.inbox || []).find(x => x.id === itemId);
+    const item = thoughtLibraryItems().find(x => x.id === itemId);
     if (!item) return false;
     TD.createRoot(item);
     return true;
