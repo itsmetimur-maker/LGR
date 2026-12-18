@@ -2027,6 +2027,7 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .td-network-legend span{display:inline-flex;align-items:center;gap:5px}
 .td-network-legend i{display:inline-block;width:18px;height:3px;border-radius:4px}
 .td-network-empty{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:var(--muted);pointer-events:none}
+.td-network-unconnected{inset:auto 16px 14px;min-height:44px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:.82rem}
 .td-network-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap}
 .td-network-form{display:flex;flex-direction:column;gap:12px}
 .td-network-fixed-thought{padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);color:var(--text);font-size:.87rem;line-height:1.45;max-height:120px;overflow:auto}
