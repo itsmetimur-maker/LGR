@@ -749,6 +749,13 @@ const Act = {
   },
   theme: d => Store.change('Тема оформления', s => { s.settings.theme = d.v; }, {kind:'reset'}),
   fontReset: ()=>Store.change('Восстановлен шрифт интерфейса',s=>{s.settings.uiFont='system';s.settings.uiFontSize=14;},{kind:'reset'}),
+  thoughtLibraryTypesReset: () => {
+    Store.change('Восстановлен рекомендуемый состав раздела «Мои мысли»', s => {
+      s.settings.thoughtLibraryTypes = [...DEFAULT_THOUGHT_LIBRARY_TYPES];
+    });
+    App.renderView();
+    toast('В разделе будут показаны рефлексия, мысли, идеи и инсайты', null, true);
+  },
   exportJson: () => IO.json(), exportCsv: () => IO.csvMetrics(), exportJournal: () => IO.csvJournal(), exportGraphml: () => IO.graphml(),
   welcomeDemo: () => { UI.close(); Store.replace(makeDemo(), 'Загружены демо-данные'); Graph.needsLayout = true; Graph.sync(); },
   welcomeBlank: () => { UI.close(); Act.blank(true); },
@@ -858,7 +865,45 @@ const Ch = {
     if(!n||n.archived||!['sphere','skill','goal','element'].includes(n.type)||!['hidden','compact','priority'].includes(mode))return;
     Store.change('Настроена карта жизни',s=>{s.settings.lifeMapModes={...(s.settings.lifeMapModes||{}),[n.id]:mode};});
   },
-  recordCategory: t=>{const x=D.s.inbox.find(x=>x.id===t.dataset.id);if(x&&recordType(x.type)!==t.value)Ops.saveInbox(x.text,x.id,{type:t.value});},
+  thoughtLibraryType: t => {
+    const type = t.dataset.v;
+    if (!Object.hasOwn(JOURNAL_TYPES, type)) return;
+    const next = thoughtLibraryTypes();
+    if (t.checked) next.add(type); else next.delete(type);
+    if (!next.size) {
+      t.checked = true;
+      toast('Оставьте хотя бы одну категорию в разделе «Мои мысли».', 'bad');
+      return;
+    }
+    const selected = Object.keys(JOURNAL_TYPES).filter(key => next.has(key));
+    Store.change('Изменён состав раздела «Мои мысли»', s => {
+      s.settings.thoughtLibraryTypes = selected;
+    });
+    if (App.view === 'reflection') {
+      const visible = thoughtLibraryItems().sort((a,b)=>(b.t||0)-(a.t||0));
+      if (!visible.some(item => item.id === Views.reflection.selected)) {
+        Views.reflection.selected = visible[0]?.id || null;
+        if (Views.reflection.screen === 'workspace') Views.reflection.screen = 'library';
+      }
+    }
+    const count = $('#thoughtLibraryTypeCount');
+    if (count) count.textContent = selected.length + ' категорий выбрано';
+    if (App.view === 'reflection') App.renderView();
+  },
+  recordCategory: t=>{
+    const x=D.s.inbox.find(x=>x.id===t.dataset.id);
+    if(x&&recordType(x.type)!==t.value){
+      Ops.saveInbox(x.text,x.id,{type:t.value});
+      if(App.view==='reflection'){
+        const visible=thoughtLibraryItems().sort((a,b)=>(b.t||0)-(a.t||0));
+        if(!visible.some(item=>item.id===Views.reflection.selected)){
+          Views.reflection.selected=visible[0]?.id||null;
+          if(Views.reflection.screen==='workspace')Views.reflection.screen='library';
+        }
+        App.renderView();
+      }
+    }
+  },
   language: t=>{const language=t.value==='en'?'en':'ru';if(language!==D.s.settings.language)Store.change('Язык интерфейса',s=>{s.settings.language=language;},{kind:'reset'});},
   uiFont: t=>{
     const key=uiFontKey(t.value);

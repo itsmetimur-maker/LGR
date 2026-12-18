@@ -67,7 +67,7 @@
     zoom: 1,
 
     currentItem() {
-      return (D.s.inbox || []).find(x => x.id === Views.reflection.selected) || null;
+      return thoughtLibraryItems().find(x => x.id === Views.reflection.selected) || null;
     },
 
     branch(thoughtId, branchId) {
@@ -144,7 +144,7 @@
     },
 
     thoughtSelector(item) {
-      const options = [...(D.s.inbox || [])]
+      const options = [...thoughtLibraryItems()]
         .sort((a, b) => (b.t || 0) - (a.t || 0))
         .map(x => '<option value="' + escape(x.id) + '" ' + (x.id === item.id ? 'selected' : '') + '>' +
           escape(clip(x.text, 72)) + '</option>').join('');
@@ -545,7 +545,7 @@
 
     libraryPanel() {
       const view = Views.reflection;
-      const all = [...(D.s.inbox || [])].sort((a, b) => (b.t || 0) - (a.t || 0));
+      const all = thoughtLibraryItems().sort((a, b) => (b.t || 0) - (a.t || 0));
       const items = all.filter(x => !view.search || norm(x.text).includes(norm(view.search)));
       const rows = items.map(item => {
         const liveBranches = this.visibleBranches(item.id);
@@ -559,6 +559,8 @@
             events.length + ' этапов</span></span>' +
             '<span class="td-library-thought">' + escape(clip(item.text, 360)) + '</span>' +
           '</button>' +
+          '<button type="button" class="btn sm td-library-network" data-td-network="' + escape(item.id) +
+            '" title="Открыть карту связей этой мысли">Связи</button>' +
           '<button type="button" class="btn ghost td-library-wand' + (node ? ' converted' : '') +
             '" data-act="convertThought" data-id="' + escape(item.id) + '" title="' + escape(label) +
             '" aria-label="' + escape(label) + '">' + LGRIcons.glyph('wand') +
@@ -567,7 +569,7 @@
       }).join('');
       return '<div class="td-library-page">' +
         '<header class="td-library-heading"><div><h2>Мои мысли</h2>' +
-          '<p>Библиотека наблюдений, вопросов и идей. Выберите запись, чтобы перейти к её осмыслению и развитию.</p></div>' +
+          '<p>Рефлексия, мысли, идеи и инсайты. Выберите запись, чтобы перейти к её осмыслению и развитию. Состав списка настраивается в «Настройках».</p></div>' +
           '<span class="td-library-count">' + all.length + ' записей</span></header>' +
         '<section class="td-library-composer card"><label class="fld"><span>Новая мысль</span>' +
           '<textarea class="inp" id="reflectionNew" rows="2" maxlength="20000" placeholder="Что я заметил, понял или хочу исследовать?">' +
@@ -773,7 +775,8 @@
       const header = '<header class="td-workspace-header"><button type="button" class="btn sm td-back-button" data-act="thoughtBack">← Все мысли</button>' +
         '<div class="td-workspace-source"><span class="small muted">Рабочее пространство мысли</span>' +
           '<div class="td-workspace-thought">' + escape(clip(item.text, 260)) + '</div></div>' +
-        '<button type="button" class="btn sm" data-act="inboxEdit" data-id="' + escape(item.id) + '">Изменить мысль</button></header>';
+        '<button type="button" class="btn sm td-workspace-network" id="td-workspace-network">Карта связей</button>' +
+         '<button type="button" class="btn sm" data-act="inboxEdit" data-id="' + escape(item.id) + '">Изменить мысль</button></header>';
       if (tab === 'reflection') {
         return '<div class="td-workspace-page">' + header + tabBar + this.desiredOutcomePanel(item) + this.reflectionPanel(item) + '</div>';
       }
@@ -1131,6 +1134,12 @@
       const view = Views.reflection;
       const input = $('#reflectionNew');
       const search = $('#reflectionSearch');
+       const list = $('#reflectionItems');
+       list?.addEventListener('click', event => {
+         const button = event.target.closest('[data-td-network]');
+         if (!button) return;
+         this.openNetworkForThought(button.dataset.tdNetwork, 'library');
+       });
       if (input) input.oninput = () => { view.draft = input.value; };
       $('#reflectionAdd')?.addEventListener('click', () => {
         const text = String(view.draft || '').trim();
@@ -1146,7 +1155,7 @@
       if (search) search.oninput = () => {
         const cursor = search.selectionStart;
         view.search = search.value;
-        const items = [...(D.s.inbox || [])].sort((a,b) => (b.t || 0) - (a.t || 0));
+        const items = thoughtLibraryItems().sort((a,b) => (b.t || 0) - (a.t || 0));
         const filtered = items.filter(x => !view.search || norm(x.text).includes(norm(view.search)));
         const rows = filtered.map(item => {
           const branches = this.visibleBranches(item.id);
@@ -1156,7 +1165,8 @@
             escape(item.id) + '"><span class="td-library-row-head"><span class="td-library-date">' +
             escape(fmtTime(item.t)) + '</span><span class="td-library-meta">' + (branches.length ? branches.length + ' веток · ' : '') +
             ownEvents(item.id).length + ' этапов</span></span><span class="td-library-thought">' +
-            escape(clip(item.text, 360)) + '</span></button><button type="button" class="btn ghost td-library-wand' +
+            escape(clip(item.text, 360)) + '</span></button><button type="button" class="btn sm td-library-network" data-td-network="' +
+            escape(item.id) + '" title="Открыть карту связей этой мысли">Связи</button><button type="button" class="btn ghost td-library-wand' +
             (node ? ' converted' : '') + '" data-act="convertThought" data-id="' + escape(item.id) +
             '" title="' + escape(label) + '" aria-label="' + escape(label) + '">' + LGRIcons.glyph('wand') +
             (node ? '<span aria-hidden="true">✓</span>' : '') + '</button></article>';
@@ -1269,6 +1279,9 @@
       this.ensureSelection(item);
       const view = Views.reflection;
       this.bindDesiredOutcome(item);
+       $('#td-workspace-network')?.addEventListener('click', () =>
+         this.openNetworkForThought(item.id, 'workspace')
+       );
       $$('[data-td-tab]').forEach(button => button.addEventListener('click', () => {
         view.tab = button.dataset.tdTab;
         App.renderView();
@@ -1380,7 +1393,7 @@
   };
 
   Ops.startThoughtDevelopment = itemId => {
-    const item = (D.s.inbox || []).find(x => x.id === itemId);
+    const item = thoughtLibraryItems().find(x => x.id === itemId);
     if (!item) return false;
     TD.createRoot(item);
     return true;
