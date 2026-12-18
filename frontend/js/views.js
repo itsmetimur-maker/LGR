@@ -411,7 +411,7 @@ const Views = {
             ${Object.entries(JOURNAL_TYPES).map(([key,label]) => `<label class="chk" style="display:inline-flex;padding:3px 0"><input type="checkbox" data-ch="thoughtLibraryType" data-v="${key}" ${thoughtTypes.has(key)?'checked':''}> ${esc(label)}</label>`).join('')}
           </div>
           <div class="row wrap" style="margin-top:8px;justify-content:space-between">
-            <span class="small faint">${thoughtTypes.size} категорий выбрано</span>
+            <span class="small faint" id="thoughtLibraryTypeCount">${thoughtTypes.size} категорий выбрано</span>
             <button type="button" class="btn sm" data-act="thoughtLibraryTypesReset">Восстановить рекомендуемый состав</button>
           </div>
         </div>
