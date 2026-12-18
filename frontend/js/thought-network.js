@@ -19,26 +19,42 @@
   const links = () => D.s.thoughtLinks || [];
   const nodeId = id => 'idea-' + id;
   const edgeId = id => 'thought-link-' + id;
+  const validRelations = items => {
+    const ids=new Set(items.map(item=>item.id));
+    return links().filter(link=>ids.has(link.sourceThoughtId)&&ids.has(link.targetThoughtId));
+  };
+  const connectedThoughts = (items, relations) => {
+    const connectedIds=new Set();
+    relations.forEach(link=>{
+      connectedIds.add(link.sourceThoughtId);
+      connectedIds.add(link.targetThoughtId);
+    });
+    return items.filter(item=>connectedIds.has(item.id));
+  };
 
   TD.networkCy = null;
   TD.networkPanel = function () {
-    const items = thoughts(), relations = links();
+    const allItems = thoughts(), relations = validRelations(thoughts());
+    const items = connectedThoughts(allItems, relations);
     return '<div class="td-network-page">' +
       '<header class="td-network-header">' +
         '<button type="button" class="btn sm" id="td-network-back">← Мои мысли</button>' +
         '<div class="td-network-heading"><h2>Общая карта идей</h2>' +
-          '<p>Самостоятельные мысли и связи между ними. Выберите узел, чтобы открыть подробное исследование.</p></div>' +
-        '<button type="button" class="btn primary" id="td-network-add" ' + (items.length < 2 ? 'disabled' : '') +
+          '<p>Показаны только мысли, участвующие хотя бы в одной смысловой связи.</p></div>' +
+        '<button type="button" class="btn primary" id="td-network-add" ' + (allItems.length < 2 ? 'disabled' : '') +
           '>+ Связать мысли</button></header>' +
       '<div class="td-network-toolbar"><span class="td-network-stats">' +
-        items.length + ' мыслей · ' + relations.length + ' связей</span>' +
+        items.length + ' связанных мыслей · ' + relations.length + ' связей</span>' +
         '<div class="td-network-zoom"><button type="button" class="btn sm" id="td-network-zoom-out" aria-label="Уменьшить">−</button>' +
           '<button type="button" class="btn sm" id="td-network-zoom-in" aria-label="Увеличить">+</button>' +
           '<button type="button" class="btn sm" id="td-network-fit">Обзор</button></div></div>' +
       '<section class="td-network-canvas" aria-label="Граф смысловых связей">' +
         '<div id="td-network-cy"></div>' +
-        (!items.length ? '<div class="td-network-empty">Пока нет мыслей. Добавьте первую запись в библиотеке.</div>' :
-          (!relations.length ? '<div class="td-network-empty">Связей пока нет. Нажмите «Связать мысли» и начните формировать карту.</div>' : '')) +
+        (!allItems.length ? '<div class="td-network-empty">Пока нет мыслей. Добавьте первую запись в библиотеке.</div>' :
+          (!items.length ? '<div class="td-network-empty">' +
+            (allItems.length < 2 ? 'Для первой связи добавьте ещё одну мысль в библиотеку.' :
+              'В карте пока нет связанных мыслей. Нажмите «Связать мысли», чтобы создать первую связь.') +
+            '</div>' : '')) +
       '</section>' +
       '<footer class="td-network-legend">' +
         Object.entries(kinds).map(([,item])=>'<span><i style="background:'+item.color+'"></i>'+item.label+'</span>').join('') +
@@ -99,10 +115,11 @@
   TD.bindNetwork = function () {
     $('#td-network-back')?.addEventListener('click',()=>{reflection.screen='library';App.renderView();});
     $('#td-network-add')?.addEventListener('click',()=>this.openNetworkLinkModal());
-    const items=thoughts();
-    const relations=links().filter(link=>items.some(item=>item.id===link.sourceThoughtId)&&items.some(item=>item.id===link.targetThoughtId));
-    if(!items.length)return;
+    const allItems=thoughts();
+    const relations=validRelations(allItems);
+    const items=connectedThoughts(allItems,relations);
     if(this.networkCy){this.networkCy.destroy();this.networkCy=null;}
+    if(!items.length)return;
     const degree=new Map(items.map(item=>[item.id,0]));
     relations.forEach(link=>{
       degree.set(link.sourceThoughtId,(degree.get(link.sourceThoughtId)||0)+1);
