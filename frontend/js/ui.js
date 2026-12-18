@@ -886,7 +886,9 @@ const Ch = {
         if (Views.reflection.screen === 'workspace') Views.reflection.screen = 'library';
       }
     }
-    App.renderView();
+    const count = $('#thoughtLibraryTypeCount');
+    if (count) count.textContent = selected.length + ' категорий выбрано';
+    if (App.view === 'reflection') App.renderView();
   },
   recordCategory: t=>{
     const x=D.s.inbox.find(x=>x.id===t.dataset.id);
