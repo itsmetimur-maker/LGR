@@ -388,6 +388,7 @@ const Views = {
       const s = D.s.settings; const arch = D.s.nodes.filter(n => n.archived);
       const kb = JSON.stringify(D.s).length / 1024;
       const prompts = s.assistantPrompts || [];
+      const thoughtTypes = new Set(Array.isArray(s.thoughtLibraryTypes) ? s.thoughtLibraryTypes : DEFAULT_THOUGHT_LIBRARY_TYPES);
       return `<div class="grid2">
         <div class="card"><h3>Защита доступа</h3><div id="authInfo" class="small muted">Загрузка настроек защиты…</div></div>
         <div class="card"><h3 data-lg-icon="appearance">Внешний вид</h3>
@@ -404,6 +405,15 @@ const Views = {
           </div>
           <div class="section-title" data-lg-icon="settings">Пороги диагностики</div>
           ${[['wipLimit','Лимит активных целей',1,30],['abandonDays','«Сфера заброшена» через, дней',3,90],['imbalancePp','Дисбаланс сфер, п.п.',5,50],['bottleneckShare','Узкое место: доля влияния, %',10,90]].map(([k,l,a,b]) => `<label class="fld row"><span style="flex:1;margin:0">${l}</span><input class="inp sm" type="number" min="${a}" max="${b}" value="${s[k]}" data-ch="setting" data-k="${k}" style="width:80px"></label>`).join('')}
+          <div class="section-title" data-lg-icon="reflection">Состав раздела «Мои мысли»</div>
+          <div class="small muted" style="margin-bottom:8px">Выберите категории записей, которые должны отображаться в «Моих мыслях», развитии мыслей и карте связей. Остальные записи останутся в Журнале и не будут удалены.</div>
+          <div class="row wrap" style="gap:8px 14px">
+            ${Object.entries(JOURNAL_TYPES).map(([key,label]) => `<label class="chk" style="display:inline-flex;padding:3px 0"><input type="checkbox" data-ch="thoughtLibraryType" data-v="${key}" ${thoughtTypes.has(key)?'checked':''}> ${esc(label)}</label>`).join('')}
+          </div>
+          <div class="row wrap" style="margin-top:8px;justify-content:space-between">
+            <span class="small faint">${thoughtTypes.size} категорий выбрано</span>
+            <button type="button" class="btn sm" data-act="thoughtLibraryTypesReset">Восстановить рекомендуемый состав</button>
+          </div>
         </div>
         ${Modules.settingsHtml()}
         ${Views.lifeMapSettings?Views.lifeMapSettings():''}
