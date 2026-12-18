@@ -67,7 +67,7 @@
     zoom: 1,
 
     currentItem() {
-      return (D.s.inbox || []).find(x => x.id === Views.reflection.selected) || null;
+      return thoughtLibraryItems().find(x => x.id === Views.reflection.selected) || null;
     },
 
     branch(thoughtId, branchId) {
@@ -144,7 +144,7 @@
     },
 
     thoughtSelector(item) {
-      const options = [...(D.s.inbox || [])]
+      const options = [...thoughtLibraryItems()]
         .sort((a, b) => (b.t || 0) - (a.t || 0))
         .map(x => '<option value="' + escape(x.id) + '" ' + (x.id === item.id ? 'selected' : '') + '>' +
           escape(clip(x.text, 72)) + '</option>').join('');
@@ -545,7 +545,7 @@
 
     libraryPanel() {
       const view = Views.reflection;
-      const all = [...(D.s.inbox || [])].sort((a, b) => (b.t || 0) - (a.t || 0));
+      const all = thoughtLibraryItems().sort((a, b) => (b.t || 0) - (a.t || 0));
       const items = all.filter(x => !view.search || norm(x.text).includes(norm(view.search)));
       const rows = items.map(item => {
         const liveBranches = this.visibleBranches(item.id);
@@ -567,7 +567,7 @@
       }).join('');
       return '<div class="td-library-page">' +
         '<header class="td-library-heading"><div><h2>Мои мысли</h2>' +
-          '<p>Библиотека наблюдений, вопросов и идей. Выберите запись, чтобы перейти к её осмыслению и развитию.</p></div>' +
+          '<p>Рефлексия, мысли, идеи и инсайты. Выберите запись, чтобы перейти к её осмыслению и развитию. Состав списка настраивается в «Настройках».</p></div>' +
           '<span class="td-library-count">' + all.length + ' записей</span></header>' +
         '<section class="td-library-composer card"><label class="fld"><span>Новая мысль</span>' +
           '<textarea class="inp" id="reflectionNew" rows="2" maxlength="20000" placeholder="Что я заметил, понял или хочу исследовать?">' +
@@ -1146,7 +1146,7 @@
       if (search) search.oninput = () => {
         const cursor = search.selectionStart;
         view.search = search.value;
-        const items = [...(D.s.inbox || [])].sort((a,b) => (b.t || 0) - (a.t || 0));
+        const items = thoughtLibraryItems().sort((a,b) => (b.t || 0) - (a.t || 0));
         const filtered = items.filter(x => !view.search || norm(x.text).includes(norm(view.search)));
         const rows = filtered.map(item => {
           const branches = this.visibleBranches(item.id);
