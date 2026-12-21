@@ -126,3 +126,30 @@ def test_legacy_graph_only_json_preserves_finance_module(tmp_path):
         response = client.post("/api/import", json=legacy)
         assert response.status_code == 200, response.text
         assert client.get("/api/state").json()["nodes"][0]["id"] == "goal-1"
+
+
+def test_invalid_core_shape_is_rejected_before_backup_or_replacement(tmp_path):
+    with make_client(tmp_path) as client:
+        add_goal(client)
+        document = client.get("/api/export").json()
+        document["data"]["core"]["thoughtLinks"] = {}
+
+        response = client.post("/api/import", json=document)
+        assert response.status_code == 400
+        assert "thoughtLinks" in response.json()["error"]
+        assert {n["id"] for n in client.get("/api/state").json()["nodes"]} == {"goal-1"}
+
+        info = client.get("/api/info").json()
+        assert not any("before-import" in item["name"] for item in info["backups"])
+
+
+def test_versioned_export_keeps_all_core_collections_in_the_core_contract(tmp_path):
+    with make_client(tmp_path) as client:
+        add_goal(client)
+        core = client.get("/api/export").json()["data"]["core"]
+        expected = {
+            "nodes", "edges", "checks", "metricValues", "journal",
+            "discoveries", "inbox", "thoughtBranches", "thoughtEvents",
+            "thoughtLinks", "reviews", "log", "settings",
+        }
+        assert expected <= set(core)
