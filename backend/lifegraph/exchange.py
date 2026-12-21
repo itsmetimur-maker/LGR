@@ -130,5 +130,48 @@ def normalize_import(payload: Any) -> dict[str, Any]:
 
 
 def _validate_core(core: dict[str, Any]) -> None:
-    if not isinstance(core.get("nodes"), list) or not isinstance(core.get("edges"), list):
-        raise ExchangeError("В файле нет обязательных списков nodes и edges.")
+    required = ("nodes", "edges")
+    for key in required:
+        if not isinstance(core.get(key), list):
+            raise ExchangeError(f"В файле нет обязательного списка {key}.")
+
+    expected = {
+        "checks": dict,
+        "metricValues": dict,
+        "journal": dict,
+        "discoveries": list,
+        "inbox": list,
+        "thoughtBranches": list,
+        "thoughtEvents": list,
+        "thoughtLinks": list,
+        "reviews": dict,
+        "log": list,
+        "settings": dict,
+    }
+    for key, expected_type in expected.items():
+        if key in core and not isinstance(core[key], expected_type):
+            label = "объектом" if expected_type is dict else "списком"
+            raise ExchangeError(f"Раздел data.core.{key} должен быть {label}.")
+
+    for key in ("nodes", "edges", "discoveries", "inbox",
+                "thoughtBranches", "thoughtEvents", "thoughtLinks", "log"):
+        value = core.get(key, [])
+        if any(not isinstance(item, dict) for item in value):
+            raise ExchangeError(f"Каждый элемент data.core.{key} должен быть объектом.")
+
+    metric_values = core.get("metricValues", {})
+    if any(not isinstance(values, dict) for values in metric_values.values()):
+        raise ExchangeError("Каждая группа data.core.metricValues должна быть объектом.")
+
+    checks = core.get("checks", {})
+    if any(not isinstance(item, dict) for item in checks.values()):
+        raise ExchangeError("Каждый элемент data.core.checks должен быть объектом.")
+
+    journal = core.get("journal", {})
+    if any(not isinstance(item, dict) for item in journal.values()):
+        raise ExchangeError("Каждая запись data.core.journal должна быть объектом.")
+
+    reviews = core.get("reviews", {})
+    if any(not isinstance(item, (dict, list, str, int, float, bool, type(None)))
+           for item in reviews.values()):
+        raise ExchangeError("Некорректное значение в data.core.reviews.")
