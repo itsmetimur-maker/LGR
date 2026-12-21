@@ -82,7 +82,7 @@ def normalize_import(payload: Any) -> dict[str, Any]:
             raise ExchangeError("Раздел data.core должен быть объектом.")
         if not isinstance(module_data, dict):
             raise ExchangeError("Раздел data.modules должен быть объектом.")
-        _validate_core(core)
+        _validate_core(core, strict=True)
         try:
             modules.validate_exchange_sections(module_data, module_ids)
         except repo.ValidationError as exc:
@@ -129,7 +129,23 @@ def normalize_import(payload: Any) -> dict[str, Any]:
     }
 
 
-def _validate_core(core: dict[str, Any]) -> None:
+def _validate_core(core: dict[str, Any], *, strict: bool = False) -> None:
+    # The versioned core contract is intentionally allow-listed. When a future
+    # build adds a persisted field, it must bump CORE_FORMAT_VERSION; an older
+    # importer then rejects it rather than silently dropping newer data.
+    if strict:
+        allowed = {
+            "version", "nodes", "edges", "checks", "metricValues", "journal",
+            "discoveries", "inbox", "thoughtBranches", "thoughtEvents",
+            "thoughtLinks", "reviews", "log", "settings",
+        }
+        unknown = sorted(set(core) - allowed)
+        if unknown:
+            raise ExchangeError(
+                "Файл содержит поля основных данных, неизвестные этой версии LifeGraph: "
+                + ", ".join(unknown)
+                + ". Обновите LifeGraph перед импортом."
+            )
     required = ("nodes", "edges")
     for key in required:
         if not isinstance(core.get(key), list):
