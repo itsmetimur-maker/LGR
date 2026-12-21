@@ -15,7 +15,13 @@
   const safe = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
     '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
   }[ch]));
-  const thoughts = () => [...thoughtLibraryItems()].sort((a,b)=>(a.t||0)-(b.t||0));
+  // Link creation/editing from the PM map is scoped to the currently open field.
+  // Stored cross-field links are preserved, but cannot be newly created invisibly.
+  const thoughts = () => {
+    const items = [...thoughtLibraryItems()].sort((a,b)=>(a.t||0)-(b.t||0));
+    const fieldId = reflection.activeFieldId || null;
+    return fieldId ? items.filter(item => item.thoughtFieldId === fieldId) : items;
+  };
   const links = () => D.s.thoughtLinks || [];
   const nodeId = id => 'idea-' + id;
   const edgeId = id => 'thought-link-' + id;
