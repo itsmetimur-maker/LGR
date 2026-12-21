@@ -10,6 +10,7 @@ on:
       - feat/goal-deadline-history-overview
       - fix/single-computer-stable
       - feature/thought-network-map-20261217
+      - feature/versioned-json-data-exchange-20261221
 
 permissions:
   contents: read
