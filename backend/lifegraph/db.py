@@ -105,6 +105,17 @@ def apply_migration(conn: sqlite3.Connection, number: int, path: Path) -> None:
         } <= link_columns:
             conn.execute(f"PRAGMA user_version = {number}")
             return
+
+    if number == 23:
+        field_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='thought_fields'"
+        ).fetchone()
+        inbox_columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(inbox)")
+        }
+        if field_table and "thought_field_id" in inbox_columns:
+            conn.execute(f"PRAGMA user_version = {number}")
+            return
     sql = path.read_text(encoding="utf-8")
     conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {number};\nCOMMIT;")
 

@@ -12,7 +12,8 @@ from . import modules, repo
 
 FORMAT_NAME = "lifegraph"
 FORMAT_VERSION = 1
-CORE_FORMAT_VERSION = 1
+CORE_FORMAT_VERSION = 2
+SUPPORTED_CORE_FORMAT_VERSIONS = {1, 2}
 LEGACY_SCHEMA_VERSIONS = {1, 2}
 
 
@@ -71,7 +72,7 @@ def normalize_import(payload: Any) -> dict[str, Any]:
             raise ExchangeError("В файле отсутствует манифест или раздел data.")
 
         core_version = manifest.get("coreFormatVersion")
-        if type(core_version) is not int or core_version != CORE_FORMAT_VERSION:
+        if type(core_version) is not int or core_version not in SUPPORTED_CORE_FORMAT_VERSIONS:
             raise ExchangeError(
                 f"Версия формата основных данных {core_version!r} не поддерживается."
             )
@@ -80,9 +81,25 @@ def normalize_import(payload: Any) -> dict[str, Any]:
         module_ids = manifest.get("modules")
         if not isinstance(core, dict):
             raise ExchangeError("Раздел data.core должен быть объектом.")
+        if core_version >= 2 and "thoughtFields" not in core:
+            raise ExchangeError("В data.core отсутствует обязательный раздел thoughtFields.")
         if not isinstance(module_data, dict):
             raise ExchangeError("Раздел data.modules должен быть объектом.")
-        _validate_core(core, strict=True)
+        _validate_core(core, strict=True, core_version=core_version)
+        if core_version >= 2:
+            field_ids = set()
+            for field in core.get("thoughtFields", []):
+                if not isinstance(field.get("id"), str) or not field.get("id"):
+                    raise ExchangeError("Каждое поле мыслей должно иметь идентификатор.")
+                field_ids.add(field["id"])
+            if len(field_ids) != len(core.get("thoughtFields", [])):
+                raise ExchangeError("В файле повторяются идентификаторы полей мыслей.")
+            for thought in core.get("inbox", []):
+                field_id = thought.get("thoughtFieldId")
+                if field_id is not None and (
+                    not isinstance(field_id, str) or field_id not in field_ids
+                ):
+                    raise ExchangeError("Запись ссылается на отсутствующее поле мыслей.")
         try:
             modules.validate_exchange_sections(module_data, module_ids)
         except repo.ValidationError as exc:
@@ -129,7 +146,9 @@ def normalize_import(payload: Any) -> dict[str, Any]:
     }
 
 
-def _validate_core(core: dict[str, Any], *, strict: bool = False) -> None:
+def _validate_core(
+    core: dict[str, Any], *, strict: bool = False, core_version: int = CORE_FORMAT_VERSION
+) -> None:
     # The versioned core contract is intentionally allow-listed. When a future
     # build adds a persisted field, it must bump CORE_FORMAT_VERSION; an older
     # importer then rejects it rather than silently dropping newer data.
@@ -139,6 +158,8 @@ def _validate_core(core: dict[str, Any], *, strict: bool = False) -> None:
             "discoveries", "inbox", "thoughtBranches", "thoughtEvents",
             "thoughtLinks", "reviews", "log", "settings",
         }
+        if core_version >= 2:
+            allowed.add("thoughtFields")
         unknown = sorted(set(core) - allowed)
         if unknown:
             raise ExchangeError(
@@ -164,16 +185,29 @@ def _validate_core(core: dict[str, Any], *, strict: bool = False) -> None:
         "log": list,
         "settings": dict,
     }
+    if core_version >= 2:
+        expected["thoughtFields"] = list
     for key, expected_type in expected.items():
         if key in core and not isinstance(core[key], expected_type):
             label = "объектом" if expected_type is dict else "списком"
             raise ExchangeError(f"Раздел data.core.{key} должен быть {label}.")
 
-    for key in ("nodes", "edges", "discoveries", "inbox",
-                "thoughtBranches", "thoughtEvents", "thoughtLinks", "log"):
+    collections = ["nodes", "edges", "discoveries", "inbox",
+                   "thoughtBranches", "thoughtEvents", "thoughtLinks", "log"]
+    if core_version >= 2:
+        collections.append("thoughtFields")
+    for key in collections:
         value = core.get(key, [])
         if any(not isinstance(item, dict) for item in value):
             raise ExchangeError(f"Каждый элемент data.core.{key} должен быть объектом.")
+    for field in core.get("thoughtFields", []):
+        title = field.get("title")
+        if (not isinstance(field.get("id"), str) or not field["id"]
+                or not isinstance(title, str) or not title.strip() or len(title.strip()) > 120
+                or type(field.get("created")) is not int
+                or type(field.get("updated")) is not int
+                or not 0 < field["created"] <= field["updated"]):
+            raise ExchangeError("Некорректное поле мыслей в data.core.thoughtFields.")
 
     metric_values = core.get("metricValues", {})
     if any(not isinstance(values, dict) for values in metric_values.values()):

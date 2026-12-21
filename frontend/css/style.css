@@ -2044,3 +2044,61 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
   .td-network-canvas{min-height:420px}
   #td-network-cy{min-height:420px}
 }
+
+
+/* Thought Fields (ПМ): two-pane workspace with a semantic map and a transferable thought pool. */
+#view:has(.tf-workspace){overflow:hidden;padding:10px 12px 12px}
+.tf-workspace{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(320px,.9fr);gap:12px;width:100%;height:100%;min-height:480px;align-items:stretch}
+.tf-pane{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.tf-pane-header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.tf-pane-header h2{margin:0;font-size:1.13rem;letter-spacing:-.02em}
+.tf-pane-header p{margin:3px 0 0;color:var(--muted);font-size:.78rem}
+.tf-field-controls{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+.tf-field-controls select{max-width:210px;min-width:130px}
+.tf-field-summary{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-height:26px}
+.tf-field-summary strong{font-size:.92rem}
+.tf-field-summary span,.tf-count{font-size:.75rem;color:var(--muted)}
+.tf-map{position:relative;flex:1 1 auto;min-height:260px;overflow:hidden;border:1px solid var(--border);border-radius:10px;background:var(--surface2)}
+.tf-map canvas{outline:none}
+.tf-map-empty{position:absolute;inset:0;display:grid;place-content:center;gap:6px;padding:24px;text-align:center;color:var(--muted);font-size:.88rem;line-height:1.5;pointer-events:none}
+.tf-map-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:.73rem;color:var(--muted)}
+.tf-inspector{min-height:58px;padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:var(--surface2)}
+.tf-inspector-empty{font-size:.78rem;color:var(--muted)}
+.tf-inspector-content{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.tf-inspector-content strong{font-size:.77rem}
+.tf-inspector-content p{margin:3px 0 0;font-size:.8rem;white-space:pre-wrap;overflow-wrap:anywhere}
+.tf-inspector-actions{display:flex;gap:5px;flex-wrap:wrap;flex:none}
+.tf-new-thought{display:flex;gap:6px;align-items:stretch}
+.tf-new-thought textarea{flex:1;min-width:0;resize:vertical;min-height:42px}
+.tf-new-thought button{align-self:flex-end;white-space:nowrap}
+.tf-pool-list{display:flex;flex-direction:column;gap:7px;min-height:0;flex:1 1 auto;overflow:auto;padding-right:2px}
+.tf-thought-card{display:flex;align-items:center;gap:8px;min-width:0;padding:9px;border:1px solid var(--border);border-radius:9px;background:var(--surface2);cursor:grab}
+.tf-thought-card:hover{border-color:var(--accent)}
+.tf-thought-card.tf-dragging{opacity:.42}
+.tf-thought-card-main{display:flex;flex:1;flex-direction:column;gap:4px;min-width:0}
+.tf-thought-card-main small{font-size:.68rem;color:var(--muted)}
+.tf-thought-text{padding:0;border:0;background:transparent;color:var(--text);text-align:left;font-size:.82rem;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;cursor:pointer}
+.tf-thought-text:hover{color:var(--accent)}
+.tf-card-meta{display:flex;gap:5px;flex-wrap:wrap}
+.tf-other-field,.tf-unassigned{font-size:.66rem;color:var(--muted);border:1px solid var(--border);border-radius:20px;padding:2px 6px}
+.tf-card-actions{display:flex;gap:4px;align-items:center;flex:none}
+.tf-empty{padding:24px 12px;text-align:center;color:var(--muted);font-size:.82rem}
+.tf-drop-active{outline:2px dashed var(--accent);outline-offset:-4px;background:var(--surface2)}
+.tf-modal{display:flex;flex-direction:column;gap:12px;min-width:min(420px,80vw)}
+.tf-modal h3{margin:0}
+.tf-modal p{margin:0;font-size:.88rem;line-height:1.5}
+@media(max-width:900px){
+  #view:has(.tf-workspace){overflow:auto}
+  .tf-workspace{grid-template-columns:1fr;height:auto;min-height:0}
+  .tf-current-pane{min-height:560px}
+  .tf-library-pane{min-height:560px}
+  .tf-map{min-height:330px}
+}
+@media(max-width:600px){
+  .tf-pane{padding:9px}
+  .tf-field-controls{width:100%}
+  .tf-field-controls select{flex:1;max-width:none}
+  .tf-inspector-content{align-items:flex-start;flex-direction:column}
+  .tf-card-actions{flex-direction:column}
+  .tf-card-actions .btn{font-size:.7rem;padding:4px 6px}
+}
