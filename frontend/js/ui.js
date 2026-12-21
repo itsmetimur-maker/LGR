@@ -530,34 +530,47 @@ const IO = {
     D.edges().forEach(e => g += `<edge source="${e.source}" target="${e.target}"><data key="etype">${e.type}</data><data key="w">${e.weight}</data></edge>\n`);
     download(g + '</graph></graphml>', `lifegraph-${todayISO()}.graphml`, 'application/xml'); },
   importJson(file){ const r = new FileReader(); r.onload = () => { try {
-      const d = JSON.parse(r.result);
-      if (!Array.isArray(d.nodes) || !Array.isArray(d.edges)) throw new Error('нет nodes/edges');
-      if (d.finance && !Store.server) throw new Error('Финансовые данные можно восстановить только при запуске LifeGraph через локальный сервер');
-      const ids = new Set(d.nodes.map(n => n.id));
-      const bad = d.edges.filter(e => !ids.has(e.source) || !ids.has(e.target)).length;
-      const financeCount = d.finance && d.finance.tables && d.finance.tables.finance_operations
-        ? d.finance.tables.finance_operations.length : null;
-      const summary = 'Импортировать ' + d.nodes.length + ' узлов и ' + d.edges.length + ' связей'
-        + (d.finance ? ', финансовых операций: ' + (financeCount === null ? '—' : financeCount) : '')
+      const document = JSON.parse(r.result);
+      const versioned = document && document.format === 'lifegraph'
+        && Object.prototype.hasOwnProperty.call(document, 'formatVersion');
+      const core = versioned ? document.data?.core : document;
+      const moduleData = versioned ? document.data?.modules : null;
+      const financeData = versioned ? moduleData?.finance : document.finance;
+      const hasModules = versioned
+        ? !!moduleData && Object.keys(moduleData).length > 0
+        : !!document.finance;
+      if (!core || !Array.isArray(core.nodes) || !Array.isArray(core.edges)) {
+        throw new Error('нет обязательных списков nodes/edges');
+      }
+      if (hasModules && !Store.server) {
+        throw new Error('Данные модулей можно восстановить только при запуске LifeGraph через локальный сервер');
+      }
+      const ids = new Set(core.nodes.map(n => n.id));
+      const bad = core.edges.filter(e => !ids.has(e.source) || !ids.has(e.target)).length;
+      const financeCount = financeData && financeData.tables && financeData.tables.finance_operations
+        ? financeData.tables.finance_operations.length : null;
+      const summary = 'Импортировать ' + core.nodes.length + ' узлов и ' + core.edges.length + ' связей'
+        + (financeData ? ', финансовых операций: ' + (financeCount === null ? '—' : financeCount) : '')
         + '? Текущие данные будут заменены.'
         + (bad ? ' Связей с отсутствующими узлами: ' + bad + ' — будут пропущены.' : '');
       UI.confirm(summary, 'Импортировать').then(async ok => { if (!ok) return;
         if (Store.server) {
           try {
-            const response = await fetch('api/import', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(d)});
+            const response = await fetch('api/import', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(document)});
             const result = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(result.error || 'Сервер отклонил импорт');
             const restored = migrate(await Server.loadState());
             Server.last = Server.index(restored);
             Store.replace(restored, 'Импорт из JSON');
-            toast(d.finance ? 'Импорт графа и финансов выполнен' : 'Импорт графа выполнен', null, true);
+            toast(financeData ? 'Импорт графа и финансов выполнен' : 'Импорт графа выполнен', null, true);
           } catch(e) { toast('Импорт не выполнен: ' + e.message, 'bad'); }
           return;
         }
-        d.edges = d.edges.filter(e => ids.has(e.source) && ids.has(e.target));
-        delete d.format; delete d.exported;
-        Store.replace(d, 'Импорт из JSON');
-        Graph.sync({layout: !d.nodes.every(n => n.pos)});
+        const state = {...core, edges: core.edges.filter(e => ids.has(e.source) && ids.has(e.target))};
+        delete state.format; delete state.schemaVersion; delete state.exported; delete state.exportedAt;
+        delete state.producer; delete state.manifest; delete state.data;
+        Store.replace(state, 'Импорт из JSON');
+        Graph.sync({layout: !state.nodes.every(n => n.pos)});
         toast('Импорт выполнен', null, true);
       });
     } catch(e) { toast('Не удалось прочитать файл: ' + e.message, 'bad'); } }; r.readAsText(file); },
