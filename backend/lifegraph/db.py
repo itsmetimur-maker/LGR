@@ -65,11 +65,68 @@ def schema_version(conn: sqlite3.Connection) -> int:
 
 
 def apply_migration(conn: sqlite3.Connection, number: int, path: Path) -> None:
-    """Apply migrations while tolerating already-present additive schema objects.
+    """Apply migrations while tolerating validated additive schema already present.
 
-    Some checkpoints and test fixtures lower user_version to model an older
-    schema while retaining tables or columns introduced by later migrations.
+    Recovery checkpoints and test fixtures can intentionally lower user_version
+    while retaining tables or columns introduced by later migrations. Detect
+    only complete known structures; never silently accept a partially applied
+    migration.
     """
+    if number == 21:
+        expected_columns = {
+            "thought_branches": {
+                "id", "thought_id", "parent_branch_id", "fork_event_id",
+                "title", "status", "created", "updated",
+            },
+            "thought_events": {
+                "id", "thought_id", "branch_id", "parent_event_id", "kind",
+                "title", "text", "author", "source_branch_id", "source_event_id",
+                "created", "updated",
+            },
+        }
+        existing = {
+            name for name in expected_columns
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                (name,),
+            ).fetchone()
+        }
+        if existing:
+            if existing != set(expected_columns):
+                raise sqlite3.DatabaseError(
+                    "Migration 021 has a partial thought-development schema."
+                )
+            for table, required in expected_columns.items():
+                actual = {
+                    row[1] for row in conn.execute(
+                        f'PRAGMA table_info("{table}")'
+                    )
+                }
+                if not required <= actual:
+                    raise sqlite3.DatabaseError(
+                        f"Migration 021 has an incomplete {table} table."
+                    )
+            expected_indexes = {
+                "ux_thought_branches_root",
+                "ix_thought_branches_parent",
+                "ux_thought_events_branch_root",
+                "ix_thought_events_thought",
+                "ix_thought_events_parent",
+                "ix_thought_events_merge_source",
+            }
+            actual_indexes = {
+                row[0] for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='index'"
+                )
+            }
+            missing_indexes = expected_indexes - actual_indexes
+            if missing_indexes:
+                raise sqlite3.DatabaseError(
+                    "Migration 021 is missing indexes: "
+                    + ", ".join(sorted(missing_indexes))
+                )
+            conn.execute(f"PRAGMA user_version = {number}")
+            return
     if number == 19:
         table_exists = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='finance_accounts'"

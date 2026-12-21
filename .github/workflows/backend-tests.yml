@@ -5,11 +5,14 @@ on:
     branches:
       - fix/single-computer-stable
       - workpc/thought-development-update-20261216
+      - fix/restore-thought-goal-palette-icons-20261215
+      - lgr-stable
   push:
     branches:
       - feat/goal-deadline-history-overview
       - fix/single-computer-stable
       - feature/thought-network-map-20261217
+      - feature/storage-provider-abstraction-20261216
 
 permissions:
   contents: read
