@@ -129,8 +129,8 @@ def test_single_parent_fork_and_merge_roundtrip(client):
     assert saved_merge["sourceEventId"] == "deep-result"
 
     exported = client.get("/api/export").json()
-    assert exported["thoughtBranches"] == branches
-    assert exported["thoughtEvents"] == events
+    assert exported["data"]["core"]["thoughtBranches"] == branches
+    assert exported["data"]["core"]["thoughtEvents"] == events
     restored = client.post("/api/import", json=exported)
     assert restored.status_code == 200, restored.text
     branches_after, events_after = saved(client)

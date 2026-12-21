@@ -401,7 +401,7 @@ const UI = {
       <div style="display:flex;flex-direction:column;gap:8px">
         <button class="btn" style="justify-content:flex-start;padding:10px 14px;white-space:normal;text-align:left" data-act="welcomeBlank"><b>Чистый лист</b>&nbsp;<span class="muted">— 4 сферы жизни и базовые метрики</span></button>
         <button class="btn" style="justify-content:flex-start;padding:10px 14px;white-space:normal;text-align:left" data-act="welcomeDemo"><b>Демо-данные</b>&nbsp;<span class="muted">— пример с историей за 75 дней</span></button>
-        <label class="btn" style="justify-content:flex-start;padding:10px 14px;white-space:normal;text-align:left"><b>Импорт JSON</b>&nbsp;<span class="muted">— перенести данные из прототипа</span><input type="file" accept=".json,application/json" data-ch="importJson" hidden></label>
+        <label class="btn" style="justify-content:flex-start;padding:10px 14px;white-space:normal;text-align:left"><b>Импорт JSON</b>&nbsp;<span class="muted">— восстановить или перенести данные LifeGraph</span><input type="file" accept=".json,application/json" data-ch="importJson" hidden></label>
       </div>`);
   },
   open(html){ if(typeof HelpGraph!=='undefined') HelpGraph.destroy(); const m = $('#modal'); m.innerHTML = `<div class="dlg">${html}</div>`; m.classList.add('open'); setTimeout(() => { const f = $('.dlg [autofocus]'); f && f.focus(); }, 20); },
@@ -515,7 +515,15 @@ const UI = {
 const IO = {
   json(){
     if (Store.server) { window.location.href = 'api/export'; return; }
-    download(JSON.stringify({format:'lifegraph', schemaVersion: 1, exported: new Date().toISOString(), ...D.s}, null, 2), 'lifegraph-' + todayISO() + '.json', 'application/json');
+    const document = {
+      format: 'lifegraph',
+      formatVersion: 1,
+      exportedAt: new Date().toISOString(),
+      producer: {application: 'LifeGraph', version: 'browser'},
+      manifest: {coreFormatVersion: 1, modules: []},
+      data: {core: D.s, modules: {}},
+    };
+    download(JSON.stringify(document, null, 2), 'lifegraph-' + todayISO() + '.json', 'application/json');
   },
     csvMetrics(){ const ms = D.nodes('metric'); const dates = new Set(); ms.forEach(m => Object.keys(D.s.metricValues[m.id]||{}).forEach(d => dates.add(d)));
     const rows = [['дата', ...ms.map(m => `${m.title} (${m.unit})`)]]; [...dates].sort().forEach(d => rows.push([d, ...ms.map(m => D.metricVal(m.id, d) ?? '')]));
@@ -530,34 +538,53 @@ const IO = {
     D.edges().forEach(e => g += `<edge source="${e.source}" target="${e.target}"><data key="etype">${e.type}</data><data key="w">${e.weight}</data></edge>\n`);
     download(g + '</graph></graphml>', `lifegraph-${todayISO()}.graphml`, 'application/xml'); },
   importJson(file){ const r = new FileReader(); r.onload = () => { try {
-      const d = JSON.parse(r.result);
-      if (!Array.isArray(d.nodes) || !Array.isArray(d.edges)) throw new Error('нет nodes/edges');
-      if (d.finance && !Store.server) throw new Error('Финансовые данные можно восстановить только при запуске LifeGraph через локальный сервер');
-      const ids = new Set(d.nodes.map(n => n.id));
-      const bad = d.edges.filter(e => !ids.has(e.source) || !ids.has(e.target)).length;
-      const financeCount = d.finance && d.finance.tables && d.finance.tables.finance_operations
-        ? d.finance.tables.finance_operations.length : null;
-      const summary = 'Импортировать ' + d.nodes.length + ' узлов и ' + d.edges.length + ' связей'
-        + (d.finance ? ', финансовых операций: ' + (financeCount === null ? '—' : financeCount) : '')
+      const document = JSON.parse(r.result);
+      const versioned = document && document.format === 'lifegraph'
+        && Object.prototype.hasOwnProperty.call(document, 'formatVersion');
+      const core = versioned ? document.data?.core : document;
+      const moduleData = versioned ? document.data?.modules : null;
+      if (versioned && document.formatVersion !== 1) {
+        throw new Error('неподдерживаемая версия формата JSON');
+      }
+      if (versioned && (!moduleData || typeof moduleData !== 'object' || Array.isArray(moduleData))) {
+        throw new Error('в файле отсутствует раздел data.modules');
+      }
+      const financeData = versioned ? moduleData?.finance : document.finance;
+      const hasModules = versioned
+        ? Object.keys(moduleData).length > 0
+        : !!document.finance;
+      if (!core || !Array.isArray(core.nodes) || !Array.isArray(core.edges)) {
+        throw new Error('нет обязательных списков nodes/edges');
+      }
+      if (hasModules && !Store.server) {
+        throw new Error('Данные модулей можно восстановить только при запуске LifeGraph через локальный сервер');
+      }
+      const ids = new Set(core.nodes.map(n => n.id));
+      const bad = core.edges.filter(e => !ids.has(e.source) || !ids.has(e.target)).length;
+      const financeCount = financeData && financeData.tables && financeData.tables.finance_operations
+        ? financeData.tables.finance_operations.length : null;
+      const summary = 'Импортировать ' + core.nodes.length + ' узлов и ' + core.edges.length + ' связей'
+        + (financeData ? ', финансовых операций: ' + (financeCount === null ? '—' : financeCount) : '')
         + '? Текущие данные будут заменены.'
         + (bad ? ' Связей с отсутствующими узлами: ' + bad + ' — будут пропущены.' : '');
       UI.confirm(summary, 'Импортировать').then(async ok => { if (!ok) return;
         if (Store.server) {
           try {
-            const response = await fetch('api/import', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(d)});
+            const response = await fetch('api/import', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(document)});
             const result = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(result.error || 'Сервер отклонил импорт');
             const restored = migrate(await Server.loadState());
             Server.last = Server.index(restored);
             Store.replace(restored, 'Импорт из JSON');
-            toast(d.finance ? 'Импорт графа и финансов выполнен' : 'Импорт графа выполнен', null, true);
+            toast(financeData ? 'Импорт графа и финансов выполнен' : 'Импорт графа выполнен', null, true);
           } catch(e) { toast('Импорт не выполнен: ' + e.message, 'bad'); }
           return;
         }
-        d.edges = d.edges.filter(e => ids.has(e.source) && ids.has(e.target));
-        delete d.format; delete d.exported;
-        Store.replace(d, 'Импорт из JSON');
-        Graph.sync({layout: !d.nodes.every(n => n.pos)});
+        const state = {...core, edges: core.edges.filter(e => ids.has(e.source) && ids.has(e.target))};
+        delete state.format; delete state.schemaVersion; delete state.exported; delete state.exportedAt;
+        delete state.producer; delete state.manifest; delete state.data;
+        Store.replace(state, 'Импорт из JSON');
+        Graph.sync({layout: !state.nodes.every(n => n.pos)});
         toast('Импорт выполнен', null, true);
       });
     } catch(e) { toast('Не удалось прочитать файл: ' + e.message, 'bad'); } }; r.readAsText(file); },

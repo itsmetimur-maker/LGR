@@ -40,7 +40,7 @@ def test_links_connect_different_thoughts_and_roundtrip_export_import(tmp_path):
         state = client.get("/api/state").json()
         assert state["thoughtLinks"] == [relation(kind="explains")]
         exported = client.get("/api/export").json()
-        assert exported["thoughtLinks"] == state["thoughtLinks"]
+        assert exported["data"]["core"]["thoughtLinks"] == state["thoughtLinks"]
         restored = client.post("/api/import", json=exported)
         assert restored.status_code == 200, restored.text
         assert client.get("/api/state").json()["thoughtLinks"] == state["thoughtLinks"]
