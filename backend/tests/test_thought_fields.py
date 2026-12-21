@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from lifegraph.app import create_app
 from lifegraph.config import Config
+from lifegraph import db, sync_journal
 
 
 def make_client(tmp_path):
@@ -139,3 +140,48 @@ def test_invalid_thought_field_shape_is_rejected_before_backup(tmp_path):
         assert "Некорректное поле мыслей" in response.json()["error"]
         info = client.get("/api/info").json()
         assert not any("before-import" in item["name"] for item in info["backups"])
+
+
+
+def test_thought_fields_and_membership_are_recorded_by_r2_change_journal(tmp_path):
+    cfg = Config(tmp_path / "r2-data")
+    db.migrate(cfg)
+
+    with db.session(cfg) as conn:
+        conn.execute(
+            "INSERT INTO thought_fields(id,title,created,updated) VALUES(?,?,?,?)",
+            ("field-r2", "Поле для R2", 4000, 4000),
+        )
+        conn.execute(
+            "INSERT INTO inbox(id,text,t,updated,type,thought_field_id) "
+            "VALUES(?,?,?,?,?,?)",
+            ("thought-r2", "Мысль для R2", 5000, 5000, "thought", "field-r2"),
+        )
+
+    with db.reader(cfg) as conn:
+        batch = sync_journal.pending_batch(conn)
+
+    assert {event["table"] for event in batch["events"]} >= {"thought_fields", "inbox"}
+    inbox_insert = next(
+        event for event in batch["events"]
+        if event["table"] == "inbox" and event["after"]["id"] == "thought-r2"
+    )
+    assert inbox_insert["after"]["thought_field_id"] == "field-r2"
+
+    with db.session(cfg) as conn:
+        conn.execute(
+            "UPDATE inbox SET thought_field_id=NULL, updated=? WHERE id=?",
+            (6000, "thought-r2"),
+        )
+
+    with db.reader(cfg) as conn:
+        updated_batch = sync_journal.pending_batch(conn)
+
+    membership_update = next(
+        event for event in updated_batch["events"]
+        if event["table"] == "inbox"
+        and event["after"] is not None
+        and event["after"]["id"] == "thought-r2"
+        and event["after"]["updated"] == 6000
+    )
+    assert membership_update["after"]["thought_field_id"] is None
