@@ -119,6 +119,7 @@
       elements,
       minZoom:0.16,
       maxZoom:2.5,
+      wheelSensitivity:0.27,
       boxSelectionEnabled:true,
       style:[
         {selector:'node',style:{
