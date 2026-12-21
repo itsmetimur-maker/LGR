@@ -76,11 +76,16 @@ The HTTP export/import endpoints do not need to know the module's SQL tables.
 This format supports sequential hand-off of one working dataset. It is not a
 concurrent multi-master merge protocol.
 
-1. Finish work on the current computer and export one JSON file from LifeGraph.
-2. Transfer that file to the other computer.
-3. Import it there. The application creates a SQLite restore point before
+1. Start LifeGraph in local-only mode, without `--provider-sync` or
+   `--cloud-sync`. Do not keep the automatic provider exchange active during
+   a manual JSON hand-off.
+2. Finish work on the current computer and export one JSON file from the
+   Settings / Backup section.
+3. Transfer that file to the other computer.
+4. Start LifeGraph there in the same local-only mode and import the file from
+   Settings / Backup. The application creates a SQLite restore point before
    replacing data and applies the import in one transaction.
-4. Continue work only on the receiving computer. The next hand-off starts by
+5. Continue work only on the receiving computer. The next hand-off starts by
    exporting from that computer.
 
 Do not edit both computers independently and then import one full snapshot
