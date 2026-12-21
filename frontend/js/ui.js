@@ -515,7 +515,15 @@ const UI = {
 const IO = {
   json(){
     if (Store.server) { window.location.href = 'api/export'; return; }
-    download(JSON.stringify({format:'lifegraph', schemaVersion: 1, exported: new Date().toISOString(), ...D.s}, null, 2), 'lifegraph-' + todayISO() + '.json', 'application/json');
+    const document = {
+      format: 'lifegraph',
+      formatVersion: 1,
+      exportedAt: new Date().toISOString(),
+      producer: {application: 'LifeGraph', version: 'browser'},
+      manifest: {coreFormatVersion: 1, modules: []},
+      data: {core: D.s, modules: {}},
+    };
+    download(JSON.stringify(document, null, 2), 'lifegraph-' + todayISO() + '.json', 'application/json');
   },
     csvMetrics(){ const ms = D.nodes('metric'); const dates = new Set(); ms.forEach(m => Object.keys(D.s.metricValues[m.id]||{}).forEach(d => dates.add(d)));
     const rows = [['дата', ...ms.map(m => `${m.title} (${m.unit})`)]]; [...dates].sort().forEach(d => rows.push([d, ...ms.map(m => D.metricVal(m.id, d) ?? '')]));
