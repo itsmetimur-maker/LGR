@@ -69,3 +69,26 @@ implements:
   inside the caller's transaction.
 
 The HTTP export/import endpoints do not need to know the module's SQL tables.
+
+
+## Manual two-computer workflow
+
+This format supports sequential hand-off of one working dataset. It is not a
+concurrent multi-master merge protocol.
+
+1. Finish work on the current computer and export one JSON file from LifeGraph.
+2. Transfer that file to the other computer.
+3. Import it there. The application creates a SQLite restore point before
+   replacing data and applies the import in one transaction.
+4. Continue work only on the receiving computer. The next hand-off starts by
+   exporting from that computer.
+
+Do not edit both computers independently and then import one full snapshot
+over the other. The later import replaces the portable core dataset and every
+module explicitly included in that file; it does not merge divergent edits.
+Always transfer the newest export and keep the restore point until the imported
+data has been checked.
+
+Device-local AI libraries, source documents, embeddings and other local-only
+runtime data are outside this portable application-data contract unless a
+future module explicitly adds them.
