@@ -97,3 +97,20 @@ data has been checked.
 Device-local AI libraries, source documents, embeddings and other local-only
 runtime data are outside this portable application-data contract unless a
 future module explicitly adds them.
+
+
+## Evolving the core contract safely
+
+The core JSON contract is deliberately independent of SQLite table names and
+columns. An internal SQL migration that leaves the logical exported data
+unchanged does not require an exchange-format change.
+
+When a new core collection or persisted field is added, bump
+`coreFormatVersion` and update the core importer/validator together. An older
+LifeGraph build rejects a newer core contract before creating a restore point;
+it must not silently discard unknown fields. Compatible older core versions
+can be accepted later through explicit normalization/adapters.
+
+A new functional module should normally use its own module identifier and
+versioned payload instead. This keeps its storage schema and JSON contract
+behind the module adapter.
