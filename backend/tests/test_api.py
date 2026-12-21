@@ -183,7 +183,7 @@ def test_export_import_roundtrip(client, cfg):
     exported = client.get("/api/export")
     assert "attachment" in exported.headers["content-disposition"]
     data = exported.json()
-    data["edges"].append({"id": "broken", "source": "n_10", "target": "missing", "type": "influences", "weight": 0.5})
+    data["data"]["core"]["edges"].append({"id": "broken", "source": "n_10", "target": "missing", "type": "influences", "weight": 0.5})
     r = client.post("/api/import", json=data)
     assert r.status_code == 200 and r.json()["stats"]["skippedEdges"] == 1
     s = client.get("/api/state").json()
@@ -484,7 +484,7 @@ def test_inbox_roundtrip_validation_and_independent_journal(client):
         assert client.post("/api/sync", json={"inbox":{"delete":["i1"],"upsert":[invalid]}}).status_code == 400
         assert saved() == [b,a2]
     exported=client.get("/api/export").json()
-    assert exported["inbox"] == [b,a2]
+    assert exported["data"]["core"]["inbox"] == [b,a2]
     assert client.post("/api/import",json=exported).status_code == 200
     assert saved() == [b,a2]
     assert client.post("/api/sync",json={"inbox":{"delete":["i1"]}}).status_code == 200
@@ -524,7 +524,7 @@ def test_categorized_records_with_node_links(client):
     c={**a,"type":"discovery","updated":3000,"nodeIds":[]}
     assert client.post("/api/sync",json={"inbox":{"upsert":[c]}}).status_code==200
     c.pop("nodeIds")
-    assert client.get("/api/export").json()["inbox"]==[b,c]
+    assert client.get("/api/export").json()["data"]["core"]["inbox"]==[b,c]
     for invalid in ({**b,"type":"wrong"},{**b,"date":"2026-02-31"},{**b,"nodeIds":["missing"]}):
         assert client.post("/api/sync",json={"inbox":{"upsert":[invalid]}}).status_code==400
 
@@ -573,9 +573,9 @@ def test_export_import_roundtrip_includes_complete_finance_ledger(client, cfg):
     exported = client.get("/api/export")
     assert exported.status_code == 200
     payload = exported.json()
-    assert payload["schemaVersion"] == 2
-    assert payload["finance"]["format"] == "lifegraph-finance"
-    tables = payload["finance"]["tables"]
+    assert payload["formatVersion"] == 1
+    assert payload["data"]["modules"]["finance"]["format"] == "lifegraph-finance"
+    tables = payload["data"]["modules"]["finance"]["tables"]
     assert {name: len(rows) for name, rows in tables.items()} == {
         "finance_accounts": 1,
         "finance_categories": len(tables["finance_categories"]),
@@ -629,9 +629,12 @@ def test_legacy_graph_import_preserves_finance_records_and_restored_node_links(c
         )
 
     # Simulate a graph-only JSON backup created before finance was added to export.
-    legacy_payload = client.get("/api/export").json()
-    legacy_payload.pop("finance")
-    legacy_payload["schemaVersion"] = 1
+    current_export = client.get("/api/export").json()
+    legacy_payload = {
+        **current_export["data"]["core"],
+        "format": "lifegraph",
+        "schemaVersion": 1,
+    }
 
     restored = client.post("/api/import", json=legacy_payload)
     assert restored.status_code == 200, restored.text
