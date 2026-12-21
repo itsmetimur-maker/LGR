@@ -486,7 +486,14 @@ const Views = {
           <dt>Сохранение на локальный сервер</dt><dd>${Server.lastSync ? 'последняя ' + fmtTime(Server.lastSync) : 'изменений в этом сеансе не было'}</dd></dl>
           <div class="section-title" data-lg-icon="backup">Резервные копии <span class="faint" style="text-transform:none">(ежедневно, хранятся последние 14)</span></div>
           ${i.backups.map(b => `<div class="log-item"><time>${esc(b.time.replace('T', ' ').slice(5, 16))}</time><span>${esc(b.name)} · ${kb(b.size)}</span></div>`).join('') || '<div class="muted">Пока нет</div>'}
-          <div class="row wrap" style="margin-top:10px"><button class="btn sm" data-act="srvBackup">Сделать копию сейчас</button><button class="btn sm" data-act="srvExport">Скачать экспорт с сервера</button></div>`;
+          <div class="row wrap" style="margin-top:10px">
+            <button class="btn sm" data-act="srvBackup">Сделать копию сейчас</button>
+            <button class="btn sm" data-act="srvExport">Экспортировать JSON</button>
+            <label class="btn sm" style="cursor:pointer">Импортировать JSON
+              <input type="file" accept=".json,application/json" data-ch="importJson" hidden>
+            </label>
+          </div>
+          <div class="muted small" style="margin-top:8px">Импорт заменяет переносимые данные. Перед заменой LifeGraph автоматически создаёт резервную копию текущей базы.</div>`;
       } catch(e) { el.textContent = 'Сервер недоступен: ' + e.message; }
     },
     async authCard(){
