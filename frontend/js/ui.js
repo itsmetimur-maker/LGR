@@ -535,9 +535,15 @@ const IO = {
         && Object.prototype.hasOwnProperty.call(document, 'formatVersion');
       const core = versioned ? document.data?.core : document;
       const moduleData = versioned ? document.data?.modules : null;
+      if (versioned && document.formatVersion !== 1) {
+        throw new Error('неподдерживаемая версия формата JSON');
+      }
+      if (versioned && (!moduleData || typeof moduleData !== 'object' || Array.isArray(moduleData))) {
+        throw new Error('в файле отсутствует раздел data.modules');
+      }
       const financeData = versioned ? moduleData?.finance : document.finance;
       const hasModules = versioned
-        ? !!moduleData && Object.keys(moduleData).length > 0
+        ? Object.keys(moduleData).length > 0
         : !!document.finance;
       if (!core || !Array.isArray(core.nodes) || !Array.isArray(core.edges)) {
         throw new Error('нет обязательных списков nodes/edges');
