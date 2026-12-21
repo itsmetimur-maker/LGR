@@ -401,7 +401,7 @@ const UI = {
       <div style="display:flex;flex-direction:column;gap:8px">
         <button class="btn" style="justify-content:flex-start;padding:10px 14px;white-space:normal;text-align:left" data-act="welcomeBlank"><b>Чистый лист</b>&nbsp;<span class="muted">— 4 сферы жизни и базовые метрики</span></button>
         <button class="btn" style="justify-content:flex-start;padding:10px 14px;white-space:normal;text-align:left" data-act="welcomeDemo"><b>Демо-данные</b>&nbsp;<span class="muted">— пример с историей за 75 дней</span></button>
-        <label class="btn" style="justify-content:flex-start;padding:10px 14px;white-space:normal;text-align:left"><b>Импорт JSON</b>&nbsp;<span class="muted">— перенести данные из прототипа</span><input type="file" accept=".json,application/json" data-ch="importJson" hidden></label>
+        <label class="btn" style="justify-content:flex-start;padding:10px 14px;white-space:normal;text-align:left"><b>Импорт JSON</b>&nbsp;<span class="muted">— восстановить или перенести данные LifeGraph</span><input type="file" accept=".json,application/json" data-ch="importJson" hidden></label>
       </div>`);
   },
   open(html){ if(typeof HelpGraph!=='undefined') HelpGraph.destroy(); const m = $('#modal'); m.innerHTML = `<div class="dlg">${html}</div>`; m.classList.add('open'); setTimeout(() => { const f = $('.dlg [autofocus]'); f && f.focus(); }, 20); },
