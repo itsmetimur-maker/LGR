@@ -153,3 +153,18 @@ def test_versioned_export_keeps_all_core_collections_in_the_core_contract(tmp_pa
             "thoughtLinks", "reviews", "log", "settings",
         }
         assert expected <= set(core)
+
+
+def test_unknown_versioned_core_field_is_rejected_instead_of_dropped(tmp_path):
+    with make_client(tmp_path) as client:
+        add_goal(client)
+        document = client.get("/api/export").json()
+        document["data"]["core"]["futureCollection"] = [{"id": "future-1"}]
+
+        response = client.post("/api/import", json=document)
+        assert response.status_code == 400
+        assert "futureCollection" in response.json()["error"]
+        assert {n["id"] for n in client.get("/api/state").json()["nodes"]} == {"goal-1"}
+
+        info = client.get("/api/info").json()
+        assert not any("before-import" in item["name"] for item in info["backups"])
