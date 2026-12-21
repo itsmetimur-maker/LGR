@@ -24,7 +24,7 @@ from starlette.staticfiles import StaticFiles
 from . import VERSION, db, device, repo
 from .auth import AuthError, AuthRateLimitError, LocalAuth, LocalAuthMiddleware
 from .ai import kb, memory
-from . import modules
+from . import modules, exchange
 from .ai.assistant import AIUnavailable, Assistant
 from .ai.ollama import OllamaCancelled, OllamaError
 from .catalog import EDGE_TYPES, NODE_TYPES
@@ -182,23 +182,31 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
 
     async def export(request):
         with db.reader(cfg) as conn:
-            s = repo.load_state(conn)
-            s["finance"] = modules.finance.export_data(conn)
-        s = {"format": "lifegraph", "schemaVersion": 2, "exported": time.strftime("%Y-%m-%dT%H:%M:%S"), **s}
+            document = exchange.export_document(conn, VERSION)
         name = f"lifegraph-{time.strftime('%Y-%m-%d')}.json"
-        return Response(json.dumps(s, ensure_ascii=False, indent=1), media_type="application/json",
-                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+        return Response(
+            json.dumps(document, ensure_ascii=False, indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{name}"'},
+        )
 
     async def import_state(request):
-        data = await body(request)
+        payload = await body(request)
+        try:
+            document = exchange.normalize_import(payload)
+        except (exchange.ExchangeError, repo.ValidationError) as exc:
+            raise HTTPException(400, str(exc)) from None
+
+        # A restore point is created only after the file's envelope and module
+        # manifest have passed validation, and before any data is replaced.
         if cfg.db_path.exists():
             db.backup(cfg, reason="before-import")
 
         def restore(conn):
-            # Replacing graph nodes triggers ON DELETE SET NULL on finance_operations.
-            # For legacy graph-only imports, preserve links whose node IDs are restored.
             finance_links = []
-            if "finance" not in data:
+            if "finance" not in document["module_ids"]:
+                # Older graph-only files do not contain the finance module.
+                # Preserve ledger rows and restore their graph references below.
                 finance_links = [
                     (item["id"], item["node_id"])
                     for item in conn.execute(
@@ -206,22 +214,27 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
                     )
                 ]
 
-            stats = repo.replace_all(conn, data)
-            if "finance" in data:
-                # Restore the finance ledger together with the graph in this transaction.
-                stats["finance"] = modules.finance.replace_export_data(conn, data["finance"])
-            else:
-                restored_links = 0
-                for operation_id, node_id in finance_links:
-                    exists = conn.execute("SELECT 1 FROM nodes WHERE id=?", (node_id,)).fetchone()
-                    if exists:
-                        conn.execute(
-                            "UPDATE finance_operations SET node_id=? WHERE id=?",
-                            (node_id, operation_id),
-                        )
-                        restored_links += 1
-                if finance_links:
-                    stats["financeNodeLinksRestored"] = restored_links
+            stats = repo.replace_all(conn, document["core"])
+            restored_modules = modules.replace_export_data(
+                conn, document["modules"], document["module_ids"]
+            )
+            stats.update(restored_modules)
+
+            for operation_id, node_id in finance_links:
+                exists = conn.execute("SELECT 1 FROM nodes WHERE id=?", (node_id,)).fetchone()
+                if exists:
+                    conn.execute(
+                        "UPDATE finance_operations SET node_id=? WHERE id=?",
+                        (node_id, operation_id),
+                    )
+            if finance_links:
+                stats["financeNodeLinksRestored"] = sum(
+                    1 for operation_id, node_id in finance_links
+                    if conn.execute(
+                        "SELECT 1 FROM finance_operations WHERE id=? AND node_id=?",
+                        (operation_id, node_id),
+                    ).fetchone()
+                )
             return stats
 
         stats = write(restore)
