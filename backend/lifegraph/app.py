@@ -218,7 +218,8 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
             restored_modules = modules.replace_export_data(
                 conn, document["modules"], document["module_ids"]
             )
-            stats.update(restored_modules)
+            for module_id, module_stats in restored_modules.items():
+                stats[module_id] = module_stats
 
             for operation_id, node_id in finance_links:
                 exists = conn.execute("SELECT 1 FROM nodes WHERE id=?", (node_id,)).fetchone()
