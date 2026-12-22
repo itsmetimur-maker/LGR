@@ -23,13 +23,14 @@ def field(ident="field-a", title="Системное мышление", created=
     return {"id": ident, "title": title, "created": created, "updated": created}
 
 
-def thought(ident="thought-a", text="Наблюдение о системе", field_id=None):
-    item = {
+def thought(ident="thought-a", text="Наблюдение о системе"):
+    return {
         "id": ident, "text": text, "t": 1000, "updated": 1000, "type": "thought"
     }
-    if field_id is not None:
-        item["thoughtFieldId"] = field_id
-    return item
+
+
+def membership(thought_id="thought-a", field_id="field-a"):
+    return {"thoughtId": thought_id, "fieldId": field_id}
 
 
 def link():
@@ -40,148 +41,272 @@ def link():
     }
 
 
-def test_thoughts_can_be_assigned_reassigned_and_returned_to_general_pool(tmp_path):
+def pair_set(state):
+    return {
+        (item["thoughtId"], item["fieldId"])
+        for item in state["thoughtFieldMemberships"]
+    }
+
+
+def test_one_thought_can_belong_to_multiple_fields_and_remove_only_one_link(tmp_path):
     with make_client(tmp_path) as client:
         response = client.post("/api/sync", json={
-            "thoughtFields": {"upsert": [field(), field("field-b", "Инженерия", 2100)]},
-            "inbox": {"upsert": [thought(field_id="field-a"), thought("thought-b", "Вторая мысль")]},
+            "thoughtFields": {"upsert": [
+                field(), field("field-b", "Инженерия", 2100),
+                field("field-c", "Развитие предприятия", 2200),
+            ]},
+            "inbox": {"upsert": [thought()]},
+            "thoughtFieldMemberships": {"upsert": [
+                membership("thought-a", "field-a"),
+                membership("thought-a", "field-b"),
+            ]},
         })
         assert response.status_code == 200, response.text
 
         state = client.get("/api/state").json()
-        assert state["thoughtFields"] == [field(), field("field-b", "Инженерия", 2100)]
         records = {item["id"]: item for item in state["inbox"]}
-        assert records["thought-a"]["thoughtFieldId"] == "field-a"
-        assert "thoughtFieldId" not in records["thought-b"]
-
-        moved = {**records["thought-a"], "thoughtFieldId": "field-b", "updated": 2500}
-        response = client.post("/api/sync", json={"inbox": {"upsert": [moved]}})
-        assert response.status_code == 200, response.text
-        state = client.get("/api/state").json()
-        records = {item["id"]: item for item in state["inbox"]}
-        assert records["thought-a"]["thoughtFieldId"] == "field-b"
-
-        returned = {**records["thought-a"], "thoughtFieldId": None, "updated": 2600}
-        response = client.post("/api/sync", json={"inbox": {"upsert": [returned]}})
-        assert response.status_code == 200, response.text
-        state = client.get("/api/state").json()
-        records = {item["id"]: item for item in state["inbox"]}
-        assert "thoughtFieldId" not in records["thought-a"]
         assert records["thought-a"]["text"] == "Наблюдение о системе"
+        assert "thoughtFieldId" not in records["thought-a"]
+        assert pair_set(state) == {
+            ("thought-a", "field-a"),
+            ("thought-a", "field-b"),
+        }
+
+        response = client.post("/api/sync", json={
+            "thoughtFieldMemberships": {
+                "delete": [membership("thought-a", "field-a")],
+                "upsert": [membership("thought-a", "field-c")],
+            }
+        })
+        assert response.status_code == 200, response.text
+        state = client.get("/api/state").json()
+        assert pair_set(state) == {
+            ("thought-a", "field-b"),
+            ("thought-a", "field-c"),
+        }
+        assert len(state["inbox"]) == 1
+        assert state["inbox"][0]["text"] == "Наблюдение о системе"
 
 
-def test_deleting_a_field_returns_thoughts_without_deleting_them_or_their_links(tmp_path):
+def test_deleting_a_field_removes_only_its_memberships_and_keeps_thoughts_and_links(tmp_path):
     with make_client(tmp_path) as client:
         response = client.post("/api/sync", json={
-            "thoughtFields": {"upsert": [field()]},
+            "thoughtFields": {"upsert": [
+                field(), field("field-b", "Инженерия", 2100),
+            ]},
             "inbox": {"upsert": [
-                thought(field_id="field-a"),
-                thought("thought-b", "Связанная мысль", "field-a"),
+                thought(), thought("thought-b", "Связанная мысль"),
+            ]},
+            "thoughtFieldMemberships": {"upsert": [
+                membership("thought-a", "field-a"),
+                membership("thought-a", "field-b"),
+                membership("thought-b", "field-a"),
             ]},
         })
         assert response.status_code == 200, response.text
         response = client.post("/api/sync", json={"thoughtLinks": {"upsert": [link()]}})
         assert response.status_code == 200, response.text
 
-        response = client.post("/api/sync", json={"thoughtFields": {"delete": ["field-a"]}})
+        response = client.post("/api/sync", json={
+            "thoughtFields": {"delete": ["field-a"]}
+        })
         assert response.status_code == 200, response.text
         state = client.get("/api/state").json()
-        assert state["thoughtFields"] == []
+        assert state["thoughtFields"] == [field("field-b", "Инженерия", 2100)]
+        assert pair_set(state) == {("thought-a", "field-b")}
         assert {item["id"] for item in state["inbox"]} == {"thought-a", "thought-b"}
-        assert all("thoughtFieldId" not in item for item in state["inbox"])
         assert state["thoughtLinks"] == [link()]
 
 
-def test_unknown_field_membership_is_rejected_without_changing_records(tmp_path):
-    with make_client(tmp_path) as client:
-        assert client.post("/api/sync", json={
-            "inbox": {"upsert": [thought()]}
-        }).status_code == 200
-        response = client.post("/api/sync", json={
-            "inbox": {"upsert": [{**thought(), "thoughtFieldId": "missing-field"}]}
-        })
-        assert response.status_code == 400
-        state = client.get("/api/state").json()
-        assert state["inbox"][0]["id"] == "thought-a"
-        assert "thoughtFieldId" not in state["inbox"][0]
-
-
-def test_thought_fields_export_import_roundtrip(tmp_path):
+def test_unknown_thought_or_field_membership_is_rejected_atomically(tmp_path):
     with make_client(tmp_path) as client:
         response = client.post("/api/sync", json={
             "thoughtFields": {"upsert": [field()]},
-            "inbox": {"upsert": [thought(field_id="field-a")]},
+            "inbox": {"upsert": [thought()]},
+        })
+        assert response.status_code == 200, response.text
+
+        response = client.post("/api/sync", json={
+            "thoughtFieldMemberships": {"upsert": [
+                membership("thought-a", "missing-field")
+            ]}
+        })
+        assert response.status_code == 400
+        assert pair_set(client.get("/api/state").json()) == set()
+
+        response = client.post("/api/sync", json={
+            "thoughtFieldMemberships": {"upsert": [
+                membership("missing-thought", "field-a")
+            ]}
+        })
+        assert response.status_code == 400
+        assert pair_set(client.get("/api/state").json()) == set()
+
+
+def test_thought_fields_many_to_many_export_import_roundtrip_v3(tmp_path):
+    with make_client(tmp_path / "source") as source, make_client(tmp_path / "destination") as destination:
+        response = source.post("/api/sync", json={
+            "thoughtFields": {"upsert": [
+                field(), field("field-b", "Инженерия", 2100),
+            ]},
+            "inbox": {"upsert": [thought()]},
+            "thoughtFieldMemberships": {"upsert": [
+                membership("thought-a", "field-a"),
+                membership("thought-a", "field-b"),
+            ]},
+        })
+        assert response.status_code == 200, response.text
+
+        document = source.get("/api/export").json()
+        assert document["manifest"]["coreFormatVersion"] == 3
+        core = document["data"]["core"]
+        assert core["thoughtFields"] == [field(), field("field-b", "Инженерия", 2100)]
+        assert set((item["thoughtId"], item["fieldId"])
+                   for item in core["thoughtFieldMemberships"]) == {
+                       ("thought-a", "field-a"), ("thought-a", "field-b")
+                   }
+        assert "thoughtFieldId" not in core["inbox"][0]
+
+        restored = destination.post("/api/import", json=document)
+        assert restored.status_code == 200, restored.text
+        state = destination.get("/api/state").json()
+        assert pair_set(state) == {
+            ("thought-a", "field-a"), ("thought-a", "field-b")
+        }
+        assert state["inbox"][0]["text"] == "Наблюдение о системе"
+
+
+def test_core_v2_single_field_export_is_upgraded_to_many_to_many_on_import(tmp_path):
+    with make_client(tmp_path / "source") as source, make_client(tmp_path / "destination") as destination:
+        response = source.post("/api/sync", json={
+            "thoughtFields": {"upsert": [
+                field(), field("field-b", "Инженерия", 2100),
+            ]},
+            "inbox": {"upsert": [thought()]},
+            "thoughtFieldMemberships": {"upsert": [
+                membership("thought-a", "field-a"),
+                membership("thought-a", "field-b"),
+            ]},
+        })
+        assert response.status_code == 200, response.text
+
+        document = source.get("/api/export").json()
+        core = document["data"]["core"]
+        document["manifest"]["coreFormatVersion"] = 2
+        core.pop("thoughtFieldMemberships")
+        core["inbox"][0]["thoughtFieldId"] = "field-a"
+
+        restored = destination.post("/api/import", json=document)
+        assert restored.status_code == 200, restored.text
+        state = destination.get("/api/state").json()
+        assert pair_set(state) == {("thought-a", "field-a")}
+        assert "thoughtFieldId" not in state["inbox"][0]
+
+
+def test_invalid_membership_is_rejected_before_import_backup(tmp_path):
+    with make_client(tmp_path) as client:
+        response = client.post("/api/sync", json={
+            "thoughtFields": {"upsert": [field()]},
+            "inbox": {"upsert": [thought()]},
+            "thoughtFieldMemberships": {"upsert": [membership()]},
         })
         assert response.status_code == 200, response.text
 
         document = client.get("/api/export").json()
-        assert document["manifest"]["coreFormatVersion"] == 2
-        core = document["data"]["core"]
-        assert core["thoughtFields"] == [field()]
-        assert core["inbox"][0]["thoughtFieldId"] == "field-a"
-
-        restored = client.post("/api/import", json=document)
-        assert restored.status_code == 200, restored.text
-        state = client.get("/api/state").json()
-        assert state["thoughtFields"] == [field()]
-        assert state["inbox"][0]["thoughtFieldId"] == "field-a"
-
-
-def test_invalid_thought_field_shape_is_rejected_before_backup(tmp_path):
-    with make_client(tmp_path) as client:
-        assert client.post("/api/sync", json={
-            "inbox": {"upsert": [thought()]}
-        }).status_code == 200
-        document = client.get("/api/export").json()
-        document["data"]["core"]["thoughtFields"] = [{"id": "field-a", "title": ""}]
-
+        document["data"]["core"]["thoughtFieldMemberships"] = [
+            membership("missing-thought", "field-a")
+        ]
         response = client.post("/api/import", json=document)
         assert response.status_code == 400
-        assert "Некорректное поле мыслей" in response.json()["error"]
         info = client.get("/api/info").json()
         assert not any("before-import" in item["name"] for item in info["backups"])
 
 
+def test_migration_024_backfills_legacy_single_field_assignments(tmp_path):
+    cfg = Config(tmp_path / "legacy-data")
+    cfg.ensure()
+    conn = db.connect(cfg)
+    try:
+        migrations = db.available_migrations()
+        for number, path in migrations:
+            if number >= 24:
+                break
+            db.apply_migration(conn, number, path)
 
-def test_thought_fields_and_membership_are_recorded_by_r2_change_journal(tmp_path):
+        assert db.schema_version(conn) == 23
+        conn.execute(
+            "INSERT INTO thought_fields(id,title,created,updated) VALUES(?,?,?,?)",
+            ("field-legacy", "Старое поле", 2000, 2000),
+        )
+        conn.execute(
+            "INSERT INTO inbox(id,text,t,updated,type,thought_field_id) VALUES(?,?,?,?,?,?)",
+            ("thought-legacy", "Старая мысль", 1000, 1000, "thought", "field-legacy"),
+        )
+
+        migration = next(path for number, path in migrations if number == 24)
+        db.apply_migration(conn, 24, migration)
+        row = conn.execute(
+            "SELECT thought_field_id FROM inbox WHERE id='thought-legacy'"
+        ).fetchone()
+        assert row[0] is None
+        links = conn.execute(
+            "SELECT thought_id,field_id FROM thought_field_memberships"
+        ).fetchall()
+        assert [(row[0], row[1]) for row in links] == [
+            ("thought-legacy", "field-legacy")
+        ]
+        assert db.schema_version(conn) == 24
+    finally:
+        conn.close()
+
+
+def test_r2_change_journal_tracks_membership_composite_key_rows(tmp_path):
     cfg = Config(tmp_path / "r2-data")
     db.migrate(cfg)
 
     with db.session(cfg) as conn:
         conn.execute(
             "INSERT INTO thought_fields(id,title,created,updated) VALUES(?,?,?,?)",
-            ("field-r2", "Поле для R2", 4000, 4000),
+            ("field-r2-a", "Поле R2 A", 4000, 4000),
         )
         conn.execute(
-            "INSERT INTO inbox(id,text,t,updated,type,thought_field_id) "
-            "VALUES(?,?,?,?,?,?)",
-            ("thought-r2", "Мысль для R2", 5000, 5000, "thought", "field-r2"),
+            "INSERT INTO thought_fields(id,title,created,updated) VALUES(?,?,?,?)",
+            ("field-r2-b", "Поле R2 B", 4100, 4100),
+        )
+        conn.execute(
+            "INSERT INTO inbox(id,text,t,updated,type,thought_field_id) VALUES(?,?,?,?,?,NULL)",
+            ("thought-r2", "Мысль для R2", 5000, 5000, "thought"),
+        )
+        conn.executemany(
+            "INSERT INTO thought_field_memberships(thought_id,field_id) VALUES(?,?)",
+            [("thought-r2", "field-r2-a"), ("thought-r2", "field-r2-b")],
         )
 
     with db.reader(cfg) as conn:
         batch = sync_journal.pending_batch(conn)
-
-    assert {event["table"] for event in batch["events"]} >= {"thought_fields", "inbox"}
-    inbox_insert = next(
+    membership_inserts = [
         event for event in batch["events"]
-        if event["table"] == "inbox" and event["after"]["id"] == "thought-r2"
-    )
-    assert inbox_insert["after"]["thought_field_id"] == "field-r2"
+        if event["table"] == "thought_field_memberships"
+        and event["after"] is not None
+    ]
+    assert len(membership_inserts) == 2
+    assert {event["after"]["field_id"] for event in membership_inserts} == {
+        "field-r2-a", "field-r2-b"
+    }
 
     with db.session(cfg) as conn:
         conn.execute(
-            "UPDATE inbox SET thought_field_id=NULL, updated=? WHERE id=?",
-            (6000, "thought-r2"),
+            "DELETE FROM thought_field_memberships WHERE thought_id=? AND field_id=?",
+            ("thought-r2", "field-r2-a"),
         )
 
     with db.reader(cfg) as conn:
         updated_batch = sync_journal.pending_batch(conn)
-
-    membership_update = next(
+    deletion = next(
         event for event in updated_batch["events"]
-        if event["table"] == "inbox"
-        and event["after"] is not None
-        and event["after"]["id"] == "thought-r2"
-        and event["after"]["updated"] == 6000
+        if event["table"] == "thought_field_memberships"
+        and event["after"] is None
+        and event["before"]["thought_id"] == "thought-r2"
+        and event["before"]["field_id"] == "field-r2-a"
     )
-    assert membership_update["after"]["thought_field_id"] is None
+    assert deletion["before"]["field_id"] == "field-r2-a"
