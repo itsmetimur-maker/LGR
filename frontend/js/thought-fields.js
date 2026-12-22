@@ -394,6 +394,8 @@
       if (R.selected && TD?.openNetworkLinkModal) TD.openNetworkLinkModal();
     });
 
+    // Bind the initially rendered pool cards as well as cards refreshed by search.
+    bindPoolCards();
     renderMap();
     renderInspector();
   }
