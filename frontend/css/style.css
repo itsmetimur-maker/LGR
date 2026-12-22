@@ -2053,7 +2053,7 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .tf-fields-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .tf-fields-heading h2{margin:0;font-size:.96rem;letter-spacing:-.02em}
 .tf-fields-heading p{margin:1px 0 0;color:var(--muted);font-size:.7rem}
-.tf-fields-list{display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-width:0;max-height:92px;overflow:hidden}
+.tf-fields-list{display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-width:0;overflow:visible}
 .tf-field-chip{display:flex;align-items:center;gap:7px;min-width:0;max-width:230px;padding:5px 9px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);color:var(--text);cursor:pointer;text-align:left}
 .tf-field-chip:hover{border-color:var(--accent)}
 .tf-field-chip.active{border-color:var(--accent);background:var(--accent-weak);box-shadow:inset 0 0 0 1px var(--accent)}
@@ -2103,7 +2103,6 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
   #view:has(.tf-workspace){overflow:hidden}
   .tf-workspace{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
   .tf-pane{padding:6px;gap:5px}
-  .tf-fields-list{max-height:76px}
   .tf-card-actions .btn{font-size:.6rem;padding:2px 4px}
   .tf-inspector-content{align-items:flex-start}
 }
@@ -2111,7 +2110,6 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
   #view:has(.tf-workspace){padding:5px 7px}
   .tf-workspace{gap:6px}
   .tf-fields-bar{padding:5px 7px;gap:4px}
-  .tf-fields-list{max-height:62px}
   .tf-pane{padding:6px;gap:5px}
   .tf-inspector{min-height:38px;max-height:58px}
   .tf-map-toolbar{font-size:.62rem}
