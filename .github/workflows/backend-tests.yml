@@ -6,6 +6,7 @@ on:
       - fix/single-computer-stable
       - workpc/thought-development-update-20261216
       - feature/versioned-json-data-exchange-20261221
+      - feature/thought-fields-workspace-20261221
   push:
     branches:
       - feat/goal-deadline-history-overview
@@ -13,6 +14,7 @@ on:
       - feature/thought-network-map-20261217
       - feature/versioned-json-data-exchange-20261221
       - feature/thought-fields-workspace-20261221
+      - feature/thought-fields-single-screen-20261222
 
 permissions:
   contents: read
