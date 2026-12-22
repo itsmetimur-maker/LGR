@@ -35,6 +35,19 @@
     const items = allThoughts();
     return fieldId ? items.filter(item => item.thoughtFieldId !== fieldId) : items;
   }
+
+  const FIELD_PREVIEW_LIMIT = 3;
+  const POOL_PREVIEW_LIMIT = 4;
+
+  function previewFields(fields, activeId) {
+    if (fields.length <= FIELD_PREVIEW_LIMIT) return fields;
+    const visible = fields.slice(0, FIELD_PREVIEW_LIMIT);
+    if (activeId && !visible.some(item => item.id === activeId)) {
+      const active = fields.find(item => item.id === activeId);
+      if (active) visible[visible.length - 1] = active;
+    }
+    return visible;
+  }
   function renderPool(items) {
     if (!items.length) return '<div class="tf-empty">Нет мыслей вне текущего ПМ. Запишите новую мысль или переключите поле.</div>';
     return items.map(item => {
@@ -289,8 +302,7 @@
     });
   }
 
-  function bindPoolCards() {
-    const list = $('#tf-pool-list');
+  function bindPoolCards(list = $('#tf-pool-list')) {
     if (!list) return;
     list.querySelectorAll('[data-tf-card]').forEach(card => {
       card.addEventListener('dragstart',event => {
@@ -302,16 +314,85 @@
       });
       card.addEventListener('dragend',() => card.classList.remove('tf-dragging'));
     });
-    list.querySelectorAll('[data-tf-open]').forEach(button => button.addEventListener('click',() => openDevelopment(button.dataset.tfOpen)));
-    list.querySelectorAll('[data-tf-network]').forEach(button => button.addEventListener('click',() => openGlobalNetwork(button.dataset.tfNetwork)));
-    list.querySelectorAll('[data-tf-edit]').forEach(button => button.addEventListener('click',() => editThought(button.dataset.tfEdit)));
-    list.querySelectorAll('[data-tf-move]').forEach(button => button.addEventListener('click',() => {
-      if (R.activeFieldId) setMembership(button.dataset.tfMove,R.activeFieldId);
+    list.querySelectorAll('[data-tf-open]').forEach(button => button.addEventListener('click',() => {
+      if ($('#modal')?.classList.contains('open')) UI.close();
+      openDevelopment(button.dataset.tfOpen);
     }));
+    list.querySelectorAll('[data-tf-network]').forEach(button => button.addEventListener('click',() => {
+      if ($('#modal')?.classList.contains('open')) UI.close();
+      openGlobalNetwork(button.dataset.tfNetwork);
+    }));
+    list.querySelectorAll('[data-tf-edit]').forEach(button => button.addEventListener('click',() => {
+      if ($('#modal')?.classList.contains('open')) UI.close();
+      editThought(button.dataset.tfEdit);
+    }));
+    list.querySelectorAll('[data-tf-move]').forEach(button => button.addEventListener('click',() => {
+      if (!R.activeFieldId) return;
+      const thoughtId = button.dataset.tfMove;
+      setMembership(thoughtId,R.activeFieldId);
+      if (list.id === 'tf-pool-modal-list') {
+        UI.close();
+        App.renderView();
+      }
+    }));
+  }
+
+  function openFieldsModal() {
+    const fields = allFields();
+    const rows = fields.map(item => {
+      const active = item.id === R.activeFieldId;
+      return '<button type="button" class="tf-field-modal-item' + (active ? ' active' : '') + '" data-tf-modal-select-field="' + safe(item.id) + '">' +
+        '<span class="tf-field-modal-main"><strong>' + safe(item.title) + '</strong><small>' + inField(item.id).length + ' мыслей</small></span>' +
+        '<span class="tf-field-modal-status">' + (active ? 'Открыто' : 'Открыть →') + '</span></button>';
+    }).join('');
+    UI.open('<div class="tf-modal tf-modal-wide tf-fields-modal">' +
+      '<div class="tf-modal-head"><h3>Все поля мыслей</h3><span>' + fields.length + '</span></div>' +
+      '<p>Выберите поле, чтобы открыть его карту мыслей. Мысли не копируются при переключении.</p>' +
+      '<div id="tf-fields-modal-list" class="tf-modal-list tf-field-modal-list">' +
+        (rows || '<div class="tf-empty">Пока нет полей мыслей.</div>') +
+      '</div><div class="actions"><button type="button" class="btn" data-close>Закрыть</button>' +
+      '<button type="button" class="btn primary" id="tf-modal-create-field">+ Создать ПМ</button></div></div>');
+    $('#tf-fields-modal-list')?.addEventListener('click',event => {
+      const button = event.target.closest('[data-tf-modal-select-field]');
+      if (!button) return;
+      persistActiveField(button.dataset.tfModalSelectField);
+      UI.close();
+      App.renderView();
+    });
+    $('#tf-modal-create-field')?.addEventListener('click',() => {
+      UI.close();
+      openFieldModal(null,'create');
+    });
+  }
+
+  function openPoolModal() {
+    const initialPool = outsideField(R.activeFieldId).filter(item =>
+      !R.search || norm(item.text).includes(norm(R.search))
+    );
+    UI.open('<div class="tf-modal tf-modal-wide tf-pool-modal">' +
+      '<div class="tf-modal-head"><h3>Общий список мыслей</h3><span id="tf-pool-modal-count">' + initialPool.length + '</span></div>' +
+      '<input type="search" class="inp" id="tf-pool-modal-search" value="' + safe(R.search) + '" placeholder="Поиск по всем мыслям вне активного ПМ">' +
+      '<div id="tf-pool-modal-list" class="tf-modal-list tf-pool-modal-list">' + renderPool(initialPool) + '</div>' +
+      '<div class="actions"><button type="button" class="btn" data-close>Закрыть</button></div></div>');
+    const search = $('#tf-pool-modal-search');
+    const list = $('#tf-pool-modal-list');
+    search?.addEventListener('input',() => {
+      const query = search.value;
+      const items = outsideField(R.activeFieldId).filter(item =>
+        !query || norm(item.text).includes(norm(query))
+      );
+      if (list) list.innerHTML = renderPool(items);
+      const count = $('#tf-pool-modal-count');
+      if (count) count.textContent = String(items.length);
+      bindPoolCards(list);
+    });
+    bindPoolCards(list);
   }
 
   function bindPage() {
     const field = chooseField();
+    $('#tf-open-fields')?.addEventListener('click',openFieldsModal);
+    $('#tf-open-pool')?.addEventListener('click',openPoolModal);
     const fieldsList = $('#tf-fields-list');
     if (fieldsList) fieldsList.addEventListener('click',event => {
       const button = event.target.closest('[data-tf-select-field]');
@@ -338,7 +419,14 @@
         !R.search || norm(item.text).includes(norm(R.search))
       );
       const list = $('#tf-pool-list');
-      if (list) list.innerHTML = renderPool(pool);
+      if (list) list.innerHTML = renderPool(pool.slice(0,POOL_PREVIEW_LIMIT));
+      const count = $('#tf-pool-count');
+      if (count) count.textContent = String(pool.length);
+      const openButton = $('#tf-open-pool');
+      if (openButton) {
+        openButton.textContent = 'Полный список (' + pool.length + ')';
+        openButton.disabled = pool.length === 0;
+      }
       bindPoolCards();
     });
     // Bind drag and card actions on initial render and after search updates.
@@ -411,14 +499,13 @@
     const pool = outsideField(field?.id).filter(item =>
       !this.search || norm(item.text).includes(norm(this.search))
     );
-    const options = fields.map(item => '<option value="' + safe(item.id) + '" ' +
-      (item.id === field?.id ? 'selected' : '') + '>' + safe(item.title) + '</option>').join('');
     const selected = members.find(item => item.id === this.selected);
     const relationCount = (D.s.thoughtLinks || []).filter(link =>
       members.some(item => item.id === link.sourceThoughtId) &&
       members.some(item => item.id === link.targetThoughtId)
     ).length;
-    const fieldCards = fields.map(item => {
+    const visibleFields = previewFields(fields,field?.id);
+    const fieldCards = visibleFields.map(item => {
       const count = inField(item.id).length;
       return '<button type="button" class="tf-field-chip' + (item.id === field?.id ? ' active' : '') + '" data-tf-select-field="' + safe(item.id) + '" title="' + safe(item.title) + '">' +
         '<span class="tf-field-chip-title">' + safe(item.title) + '</span><small>' + count + '</small></button>';
@@ -426,7 +513,8 @@
     return '<div class="tf-workspace">' +
       '<section class="tf-fields-bar">' +
         '<div class="tf-fields-heading"><div><h2>Поля мыслей</h2><p>Выберите пространство для текущего размышления</p></div>' +
-          '<div class="tf-field-controls"><button type="button" class="btn sm primary" id="tf-create-field">+ Создать ПМ</button>' +
+          '<div class="tf-field-controls"><button type="button" class="btn sm" id="tf-open-fields">Все ПМ (' + fields.length + ')</button>' +
+            '<button type="button" class="btn sm primary" id="tf-create-field">+ Создать ПМ</button>' +
             '<button type="button" class="btn sm" id="tf-rename-field" ' + (!field ? 'disabled' : '') + '>Переименовать</button>' +
             '<button type="button" class="btn sm ghost" id="tf-delete-field" ' + (!field ? 'disabled' : '') + '>Удалить</button></div></div>' +
         '<div id="tf-fields-list" class="tf-fields-list">' + (fieldCards || '<div class="tf-fields-empty">Пока нет полей мыслей. Создайте первое ПМ.</div>') + '</div>' +
@@ -447,11 +535,13 @@
         '<div id="tf-inspector" class="tf-inspector"></div>' +
       '</section>' +
       '<section class="tf-pane tf-library-pane" id="tf-library-pane">' +
-        '<header class="tf-pane-header"><div><h2>Общий список мыслей</h2><p>Мысли вне активного ПМ</p></div><span class="tf-count">' + pool.length + '</span></header>' +
+        '<header class="tf-pane-header"><div><h2>Общий список мыслей</h2><p>Мысли вне активного ПМ</p></div>' +
+          '<div class="tf-pool-heading-actions"><span class="tf-count" id="tf-pool-count">' + pool.length + '</span>' +
+          '<button type="button" class="btn sm" id="tf-open-pool" ' + (!pool.length ? 'disabled' : '') + '>Полный список (' + pool.length + ')</button></div></header>' +
         '<div class="tf-new-thought"><textarea id="tf-new-thought" class="inp" rows="2" maxlength="20000" placeholder="Записать новую мысль...">' + safe(this.newDraft) + '</textarea>' +
           '<button type="button" class="btn primary" id="tf-add-thought">Записать</button></div>' +
         '<input type="search" class="inp" id="tf-search" value="' + safe(this.search) + '" placeholder="Поиск по общему списку">' +
-        '<div id="tf-pool-list" class="tf-pool-list">' + renderPool(pool) + '</div>' +
+        '<div id="tf-pool-list" class="tf-pool-list">' + renderPool(pool.slice(0,POOL_PREVIEW_LIMIT)) + '</div>' +
       '</section>' +
     '</div>';
   };
