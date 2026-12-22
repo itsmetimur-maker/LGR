@@ -50,3 +50,4 @@ jobs:
           node --check frontend/js/server.js
           node --check frontend/js/thought-development.js
           node --check frontend/js/thought-fields.js
+          node --check frontend/js/thought-network.js
