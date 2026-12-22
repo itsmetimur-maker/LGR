@@ -32,6 +32,9 @@ const Server = {
       thoughtEvents: new Map((s.thoughtEvents || []).map(x => [x.id, J(x)])),
       thoughtLinks: new Map((s.thoughtLinks || []).map(x => [x.id, J(x)])),
       thoughtFields: new Map((s.thoughtFields || []).map(x => [x.id, J(x)])),
+      thoughtFieldMemberships: new Map((s.thoughtFieldMemberships || []).map(x =>
+        [JSON.stringify([x.thoughtId, x.fieldId]), J(x)]
+      )),
       reviews: new Map(Object.entries(s.reviews || {}).map(([k, v]) => [k, J(v)])),
       settings: J(s.settings || {}), logKeys: new Set((s.log || []).map(l => l.t + '|' + l.label)),
     };
@@ -61,6 +64,17 @@ const Server = {
     if(tl.up.length || tl.del.length){const byId=new Map((s.thoughtLinks || []).map(x=>[x.id,x]));ops.thoughtLinks={upsert:tl.up.map(id=>byId.get(id)),delete:tl.del};}
     const tf = mapDiff(prev.thoughtFields, cur.thoughtFields);
     if(tf.up.length || tf.del.length){const byId=new Map((s.thoughtFields || []).map(x=>[x.id,x]));ops.thoughtFields={upsert:tf.up.map(id=>byId.get(id)),delete:tf.del};}
+    const tfm = mapDiff(prev.thoughtFieldMemberships, cur.thoughtFieldMemberships);
+    if(tfm.up.length || tfm.del.length){
+      const byPair = new Map((s.thoughtFieldMemberships || []).map(x => [JSON.stringify([x.thoughtId, x.fieldId]), x]));
+      ops.thoughtFieldMemberships = {
+        upsert: tfm.up.map(key => byPair.get(key)),
+        delete: tfm.del.map(key => {
+          const [thoughtId, fieldId] = JSON.parse(key);
+          return {thoughtId, fieldId};
+        }),
+      };
+    }
     const rd = mapDiff(prev.reviews, cur.reviews);
     if (rd.up.length || rd.del.length) ops.reviews = {upsert: Object.fromEntries(rd.up.map(k => [k, s.reviews[k]])), delete: rd.del};
     if (prev.settings !== cur.settings) { ops.settings = s.settings; n++; }

@@ -28,18 +28,41 @@
     R.activeFieldId = fields.some(field => field.id === preferred) ? preferred : (fields[0]?.id || null);
     return fieldById(R.activeFieldId);
   }
+  function fieldIdsForThought(thoughtId) {
+    return (D.s.thoughtFieldMemberships || [])
+      .filter(link => link.thoughtId === thoughtId)
+      .map(link => link.fieldId);
+  }
+  function hasMembership(thoughtId, fieldId) {
+    return !!fieldId && (D.s.thoughtFieldMemberships || []).some(link =>
+      link.thoughtId === thoughtId && link.fieldId === fieldId
+    );
+  }
   function inField(fieldId) {
-    return fieldId ? allThoughts().filter(item => item.thoughtFieldId === fieldId) : [];
+    return fieldId ? allThoughts().filter(item => hasMembership(item.id, fieldId)) : [];
   }
   function outsideField(fieldId) {
     const items = allThoughts();
-    return fieldId ? items.filter(item => item.thoughtFieldId !== fieldId) : items;
+    return fieldId ? items.filter(item => !hasMembership(item.id, fieldId)) : items;
+  }
+
+  const FIELD_PREVIEW_LIMIT = 3;
+
+  function previewFields(fields, activeId) {
+    if (fields.length <= FIELD_PREVIEW_LIMIT) return fields;
+    const visible = fields.slice(0, FIELD_PREVIEW_LIMIT);
+    if (activeId && !visible.some(item => item.id === activeId)) {
+      const active = fields.find(item => item.id === activeId);
+      if (active) visible[visible.length - 1] = active;
+    }
+    return visible;
   }
   function renderPool(items) {
-    if (!items.length) return '<div class="tf-empty">Нет мыслей вне текущего ПМ. Запишите новую мысль или переключите поле.</div>';
+    if (!items.length) return '<div class="tf-empty">Нет мыслей, не включённых в текущее ПМ. Можно записать новую мысль или переключить поле.</div>';
     return items.map(item => {
-      const field = item.thoughtFieldId
-        ? '<span class="tf-other-field">ПМ: ' + safe(fieldLabel(item.thoughtFieldId)) + '</span>'
+      const memberships = fieldIdsForThought(item.id);
+      const field = memberships.length
+        ? memberships.map(id => '<span class="tf-other-field">ПМ: ' + safe(fieldLabel(id)) + '</span>').join('')
         : '<span class="tf-unassigned">Без поля</span>';
       const node = Ops.thoughtElement(item.id);
       const conversionLabel = node
@@ -55,7 +78,7 @@
         '<button type="button" class="btn sm ghost td-library-wand' + (node ? ' converted' : '') + '" data-act="convertThought" data-id="' + safe(item.id) +
           '" title="' + safe(conversionLabel) + '" aria-label="' + safe(conversionLabel) + '">' +
           LGRIcons.glyph('wand') + (node ? '<span aria-hidden="true">✓</span>' : '') + '</button>' +
-        '<button type="button" class="btn sm" data-tf-move="' + safe(item.id) + '" ' + (!R.activeFieldId ? 'disabled' : '') + '>В ПМ →</button></div>' +
+        '<button type="button" class="btn sm" data-tf-add="' + safe(item.id) + '" ' + (!R.activeFieldId ? 'disabled' : '') + '>Добавить в ПМ →</button></div>' +
         '</article>';
     }).join('');
   }
@@ -63,7 +86,7 @@
   function renderInspector() {
     const host = $('#tf-inspector');
     if (!host) return;
-    const item = allThoughts().find(entry => entry.id === R.selected && entry.thoughtFieldId === R.activeFieldId);
+    const item = allThoughts().find(entry => entry.id === R.selected && hasMembership(entry.id, R.activeFieldId));
     if (!item) {
       host.innerHTML = '<div class="tf-inspector-empty">Выберите мысль на схеме. Чтобы убрать её из ПМ, перетащите узел в правую панель.</div>';
       const linkButton = $('#tf-link-thoughts');
@@ -73,7 +96,7 @@
     host.innerHTML = '<div class="tf-inspector-content"><div><strong>Выбрана мысль</strong><p>' + safe(shortText(item.text,280)) + '</p></div>' +
       '<div class="tf-inspector-actions"><button class="btn sm" type="button" data-tf-open="' + safe(item.id) + '">Развитие</button>' +
       '<button class="btn sm" type="button" data-tf-network="' + safe(item.id) + '">Карта связей</button>' +
-      '<button class="btn sm" type="button" data-tf-return="' + safe(item.id) + '">← В общий список</button></div></div>';
+      '<button class="btn sm" type="button" data-tf-return="' + safe(item.id) + '">Убрать из этого ПМ</button></div></div>';
     const linkButton = $('#tf-link-thoughts');
     if (linkButton) linkButton.disabled = allThoughts().length < 2;
   }
@@ -89,12 +112,12 @@
     if (!host) return;
     const field = chooseField();
     if (!field) {
-      host.innerHTML = '<div class="tf-map-empty">Создайте первое поле мыслей, затем перетащите в него записи из правой панели.</div>';
+      host.innerHTML = '<div class="tf-map-empty">Создайте первое поле мыслей, затем добавляйте записи из правой панели. Одна мысль может входить в несколько ПМ.</div>';
       return;
     }
     const items = inField(field.id);
     if (!items.length) {
-      host.innerHTML = '<div class="tf-map-empty">Поле пока пустое.<br>Перетащите сюда мысль из общего списка справа.</div>';
+      host.innerHTML = '<div class="tf-map-empty">Поле пока пустое.<br>Перетащите сюда мысль из правой панели или нажмите «Добавить в ПМ».</div>';
       return;
     }
     host.innerHTML = '';
@@ -174,30 +197,34 @@
       if (target?.closest('#tf-library-pane') && R.dragThoughtId) {
         const id = R.dragThoughtId;
         R.dragThoughtId = null;
-        setMembership(id,null);
+        if (R.activeFieldId) setMembership(id,R.activeFieldId,false);
       }
     });
   }
 
-  function setMembership(thoughtId, fieldId) {
-    const item = (D.s.inbox || []).find(entry => entry.id === thoughtId);
-    if (!item) return;
-    if (fieldId && !fieldById(fieldId)) return toast('Поле мыслей больше не существует.','bad');
-    if ((item.thoughtFieldId || null) === (fieldId || null)) return;
-    const oldTitle = item.thoughtFieldId ? fieldLabel(item.thoughtFieldId) : 'общий список';
-    const newTitle = fieldId ? fieldLabel(fieldId) : 'общий список';
-    Store.change(fieldId
-      ? 'Перемещена мысль в ПМ «' + newTitle + '»'
-      : 'Мысль возвращена в общий список из ПМ «' + oldTitle + '»',
+  function setMembership(thoughtId, fieldId, included) {
+    if (!(D.s.inbox || []).some(item => item.id === thoughtId)) return;
+    if (!fieldId || !fieldById(fieldId)) {
+      return toast('Поле мыслей больше не существует.','bad');
+    }
+    const exists = hasMembership(thoughtId, fieldId);
+    if (exists === !!included) return;
+    const title = fieldLabel(fieldId);
+    R.selected = included ? thoughtId : null;
+    Store.change(
+      included
+        ? 'Добавлена привязка мысли к ПМ «' + title + '»'
+        : 'Удалена привязка мысли из ПМ «' + title + '»',
       state => {
-        const target = state.inbox.find(entry => entry.id === thoughtId);
-        if (!target) return;
-        target.thoughtFieldId = fieldId || null;
-        target.updated = Math.max(target.updated || target.t || 0,Date.now());
+        state.thoughtFieldMemberships = Array.isArray(state.thoughtFieldMemberships)
+          ? state.thoughtFieldMemberships : [];
+        state.thoughtFieldMemberships = state.thoughtFieldMemberships.filter(link =>
+          !(link.thoughtId === thoughtId && link.fieldId === fieldId)
+        );
+        if (included) state.thoughtFieldMemberships.push({thoughtId, fieldId});
       },
-      {kind:'inbox'}
+      {kind:'thoughtFieldMemberships'}
     );
-    R.selected = fieldId ? thoughtId : null;
   }
 
   function persistActiveField(id) {
@@ -262,9 +289,8 @@
       const next = allFields().find(item => item.id !== field.id) || null;
       R.activeFieldId = next?.id || null;
       Store.change('Удалено поле мыслей «' + field.title + '»',state => {
-        state.inbox = state.inbox.map(item => item.thoughtFieldId === field.id
-          ? {...item,thoughtFieldId:null,updated:Math.max(item.updated||item.t||0,Date.now())}
-          : item);
+        state.thoughtFieldMemberships = (state.thoughtFieldMemberships || [])
+          .filter(link => link.fieldId !== field.id);
         state.thoughtFields = state.thoughtFields.filter(item => item.id !== field.id);
         state.settings.activeThoughtFieldId = next?.id || null;
       },{kind:'thoughtFields'});
@@ -289,8 +315,7 @@
     });
   }
 
-  function bindPoolCards() {
-    const list = $('#tf-pool-list');
+  function bindPoolCards(list = $('#tf-pool-list')) {
     if (!list) return;
     list.querySelectorAll('[data-tf-card]').forEach(card => {
       card.addEventListener('dragstart',event => {
@@ -302,30 +327,183 @@
       });
       card.addEventListener('dragend',() => card.classList.remove('tf-dragging'));
     });
-    list.querySelectorAll('[data-tf-open]').forEach(button => button.addEventListener('click',() => openDevelopment(button.dataset.tfOpen)));
-    list.querySelectorAll('[data-tf-network]').forEach(button => button.addEventListener('click',() => openGlobalNetwork(button.dataset.tfNetwork)));
-    list.querySelectorAll('[data-tf-edit]').forEach(button => button.addEventListener('click',() => editThought(button.dataset.tfEdit)));
-    list.querySelectorAll('[data-tf-move]').forEach(button => button.addEventListener('click',() => {
-      if (R.activeFieldId) setMembership(button.dataset.tfMove,R.activeFieldId);
+    list.querySelectorAll('[data-tf-open]').forEach(button => button.addEventListener('click',() => {
+      if ($('#modal')?.classList.contains('open')) UI.close();
+      openDevelopment(button.dataset.tfOpen);
     }));
+    list.querySelectorAll('[data-tf-network]').forEach(button => button.addEventListener('click',() => {
+      if ($('#modal')?.classList.contains('open')) UI.close();
+      openGlobalNetwork(button.dataset.tfNetwork);
+    }));
+    list.querySelectorAll('[data-tf-edit]').forEach(button => button.addEventListener('click',() => {
+      if ($('#modal')?.classList.contains('open')) UI.close();
+      editThought(button.dataset.tfEdit);
+    }));
+    list.querySelectorAll('[data-tf-add]').forEach(button => button.addEventListener('click',() => {
+      if (!R.activeFieldId) return;
+      const thoughtId = button.dataset.tfAdd;
+      setMembership(thoughtId,R.activeFieldId,true);
+      if (list.id === 'tf-pool-modal-list') {
+        UI.close();
+        App.renderView();
+      }
+    }));
+  }
+
+  function openFieldsModal() {
+    const fields = allFields();
+    const rows = fields.map(item => {
+      const active = item.id === R.activeFieldId;
+      return '<button type="button" class="tf-field-modal-item' + (active ? ' active' : '') + '" data-tf-modal-select-field="' + safe(item.id) + '">' +
+        '<span class="tf-field-modal-main"><strong>' + safe(item.title) + '</strong><small>' + inField(item.id).length + ' мыслей</small></span>' +
+        '<span class="tf-field-modal-status">' + (active ? 'Открыто' : 'Открыть →') + '</span></button>';
+    }).join('');
+    UI.open('<div class="tf-modal tf-modal-wide tf-fields-modal">' +
+      '<div class="tf-modal-head"><h3>Все поля мыслей</h3><span>' + fields.length + '</span></div>' +
+      '<p>Одна мысль может одновременно входить в несколько полей. При переключении записи не копируются.</p>' +
+      '<div id="tf-fields-modal-list" class="tf-modal-list tf-field-modal-list">' +
+        (rows || '<div class="tf-empty">Пока нет полей мыслей.</div>') +
+      '</div><div class="actions"><button type="button" class="btn" data-close>Закрыть</button>' +
+      '<button type="button" class="btn primary" id="tf-modal-create-field">+ Создать ПМ</button></div></div>');
+    $('#tf-fields-modal-list')?.addEventListener('click',event => {
+      const button = event.target.closest('[data-tf-modal-select-field]');
+      if (!button) return;
+      persistActiveField(button.dataset.tfModalSelectField);
+      UI.close();
+      App.renderView();
+    });
+    $('#tf-modal-create-field')?.addEventListener('click',() => {
+      UI.close();
+      openFieldModal(null,'create');
+    });
+  }
+
+  function openPoolModal() {
+    const initialPool = outsideField(R.activeFieldId).filter(item =>
+      !R.search || norm(item.text).includes(norm(R.search))
+    );
+    UI.open('<div class="tf-modal tf-modal-wide tf-pool-modal">' +
+      '<div class="tf-modal-head"><h3>Мысли вне активного ПМ</h3><span id="tf-pool-modal-count">' + initialPool.length + '</span></div>' +
+      '<input type="search" class="inp" id="tf-pool-modal-search" value="' + safe(R.search) + '" placeholder="Поиск среди мыслей, не включённых в это ПМ">' +
+      '<div id="tf-pool-modal-list" class="tf-modal-list tf-pool-modal-list">' + renderPool(initialPool) + '</div>' +
+      '<div class="actions"><button type="button" class="btn" data-close>Закрыть</button></div></div>');
+    const search = $('#tf-pool-modal-search');
+    const list = $('#tf-pool-modal-list');
+    search?.addEventListener('input',() => {
+      const query = search.value;
+      const items = outsideField(R.activeFieldId).filter(item =>
+        !query || norm(item.text).includes(norm(query))
+      );
+      if (list) list.innerHTML = renderPool(items);
+      const count = $('#tf-pool-modal-count');
+      if (count) count.textContent = String(items.length);
+      bindPoolCards(list);
+    });
+    bindPoolCards(list);
+  }
+
+  function fitPoolCards() {
+    const list = $('#tf-pool-list');
+    if (!list) return;
+
+    const cards = Array.from(list.querySelectorAll('[data-tf-card]'));
+    const count = $('#tf-pool-count');
+    if (!cards.length) {
+      if (count) {
+        count.textContent = '0';
+        count.title = 'Видно / всего мыслей вне активного ПМ';
+      }
+      return;
+    }
+
+    // Unhide before measuring so a previous narrow viewport does not leave
+    // cards permanently excluded when the available height later increases.
+    cards.forEach(card => { card.hidden = false; });
+    const bounds = list.getBoundingClientRect();
+    const rects = cards.map(card => card.getBoundingClientRect());
+
+    let visible = 0;
+    rects.forEach((rect,index) => {
+      // Only whole cards are shown; the list itself never scrolls.
+      const fits = rect.height > 0 &&
+        rect.top >= bounds.top - 0.5 &&
+        rect.bottom <= bounds.bottom + 0.5;
+      cards[index].hidden = !fits;
+      if (fits) visible += 1;
+    });
+
+    if (count) {
+      count.textContent = visible + ' из ' + cards.length;
+      count.title = 'Видно / всего мыслей вне активного ПМ';
+    }
+  }
+
+  function schedulePoolFit() {
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(fitPoolCards);
+    } else {
+      window.setTimeout(fitPoolCards,0);
+    }
   }
 
   function bindPage() {
     const field = chooseField();
-    const selector = $('#tf-field-select');
-    if (selector) selector.addEventListener('change',() => persistActiveField(selector.value));
+    $('#tf-open-fields')?.addEventListener('click',openFieldsModal);
+    $('#tf-open-pool')?.addEventListener('click',openPoolModal);
+    const fieldsList = $('#tf-fields-list');
+    if (fieldsList) fieldsList.addEventListener('click',event => {
+      const button = event.target.closest('[data-tf-select-field]');
+      if (!button) return;
+      persistActiveField(button.dataset.tfSelectField);
+      App.renderView();
+    });
     $('#tf-create-field')?.addEventListener('click',() => openFieldModal(null,'create'));
     $('#tf-rename-field')?.addEventListener('click',() => openFieldModal(field,'rename'));
     $('#tf-delete-field')?.addEventListener('click',deleteActiveField);
     $('#tf-new-thought')?.addEventListener('input',event => { R.newDraft = event.target.value; });
-    $('#tf-add-thought')?.addEventListener('click',() => {
-      const text = String(R.newDraft || '').trim();
-      if (!text) { $('#tf-new-thought')?.focus(); return; }
-      const saved = Ops.saveInbox(text,null,{type:'thought'});
-      if (!saved) return toast('Не удалось сохранить мысль.','bad');
-      R.newDraft = '';
-      App.renderView();
-    });
+
+    // Delegate the composer action from the stable #view root. Store.change()
+    // synchronously triggers App.onChange() and replaces the rendered button.
+    // Clearing the draft before save prevents the synchronous render from
+    // restoring the just-submitted text into the replacement textarea.
+    const viewRoot = $('#view');
+    if (viewRoot && viewRoot.dataset.tfComposerBound !== '1') {
+      viewRoot.dataset.tfComposerBound = '1';
+      viewRoot.addEventListener('click',event => {
+        const button = event.target.closest('#tf-add-thought');
+        if (!button) return;
+        event.preventDefault();
+
+        const input = $('#tf-new-thought');
+        const text = String(input?.value ?? R.newDraft ?? '').trim();
+        if (!text) { input?.focus(); return; }
+
+        const previousSearch = R.search;
+        R.newDraft = '';
+        R.search = '';
+
+        let saved = null;
+        try {
+          saved = Ops.saveInbox(text,null,{type:'thought'});
+        } catch (error) {
+          R.newDraft = text;
+          R.search = previousSearch;
+          toast('Ошибка сохранения мысли: ' + String(error?.message || error),'bad');
+          return;
+        }
+
+        if (!saved) {
+          R.newDraft = text;
+          R.search = previousSearch;
+          toast('Не удалось сохранить мысль. Проверьте текст и повторите попытку.','bad');
+          return;
+        }
+
+        // Ops.saveInbox -> Store.change -> App.onChange already rerendered
+        // the current view. Do not call App.renderView() a second time here.
+        toast('Мысль записана',null,true);
+      });
+    }
     const search = $('#tf-search');
     if (search) search.addEventListener('input',() => {
       R.search = search.value;
@@ -334,8 +512,18 @@
       );
       const list = $('#tf-pool-list');
       if (list) list.innerHTML = renderPool(pool);
+      const count = $('#tf-pool-count');
+      if (count) count.textContent = String(pool.length);
+      const openButton = $('#tf-open-pool');
+      if (openButton) {
+        openButton.textContent = 'Все мысли вне ПМ (' + pool.length + ')';
+        openButton.disabled = pool.length === 0;
+      }
       bindPoolCards();
+      fitPoolCards();
     });
+    // Bind drag and card actions on initial render and after search updates.
+    bindPoolCards();
 
     const map = $('#tf-map');
     if (map) {
@@ -352,7 +540,7 @@
         event.preventDefault();
         map.classList.remove('tf-drop-active');
         const id = event.dataTransfer?.getData('application/x-lifegraph-thought') || event.dataTransfer?.getData('text/plain');
-        if (id && R.activeFieldId) setMembership(id,R.activeFieldId);
+        if (id && R.activeFieldId) setMembership(id,R.activeFieldId,true);
       });
     }
     const library = $('#tf-library-pane');
@@ -371,7 +559,7 @@
         if (!id && !R.dragThoughtId) return;
         event.preventDefault();
         library.classList.remove('tf-drop-active');
-        setMembership(id || R.dragThoughtId,null);
+        if (R.activeFieldId) setMembership(id || R.dragThoughtId,R.activeFieldId,false);
         R.dragThoughtId = null;
       });
     }
@@ -381,7 +569,7 @@
       const network = event.target.closest('[data-tf-network]');
       if (network) openGlobalNetwork(network.dataset.tfNetwork);
       const back = event.target.closest('[data-tf-return]');
-      if (back) setMembership(back.dataset.tfReturn,null);
+      if (back) setMembership(back.dataset.tfReturn,R.activeFieldId,false);
     });
     $('#tf-link-thoughts')?.addEventListener('click',() => {
       if (R.selected && TD?.openNetworkLinkModal) TD.openNetworkLinkModal();
@@ -389,6 +577,11 @@
 
     renderMap();
     renderInspector();
+    fitPoolCards();
+    if (!R.tfPoolResizeBound) {
+      window.addEventListener('resize',schedulePoolFit,{passive:true});
+      R.tfPoolResizeBound = true;
+    }
   }
 
   R.render = function () {
@@ -404,35 +597,45 @@
     const pool = outsideField(field?.id).filter(item =>
       !this.search || norm(item.text).includes(norm(this.search))
     );
-    const options = fields.map(item => '<option value="' + safe(item.id) + '" ' +
-      (item.id === field?.id ? 'selected' : '') + '>' + safe(item.title) + '</option>').join('');
     const selected = members.find(item => item.id === this.selected);
     const relationCount = (D.s.thoughtLinks || []).filter(link =>
       members.some(item => item.id === link.sourceThoughtId) &&
       members.some(item => item.id === link.targetThoughtId)
     ).length;
+    const visibleFields = previewFields(fields,field?.id);
+    const fieldCards = visibleFields.map(item => {
+      const count = inField(item.id).length;
+      return '<button type="button" class="tf-field-chip' + (item.id === field?.id ? ' active' : '') + '" data-tf-select-field="' + safe(item.id) + '" title="' + safe(item.title) + '">' +
+        '<span class="tf-field-chip-title">' + safe(item.title) + '</span><small>' + count + '</small></button>';
+    }).join('');
     return '<div class="tf-workspace">' +
+      '<section class="tf-fields-bar">' +
+        '<div class="tf-fields-heading"><div><h2>Поля мыслей</h2><p>Выберите пространство для текущего размышления</p></div>' +
+          '<div class="tf-field-controls"><button type="button" class="btn sm" id="tf-open-fields">Все ПМ (' + fields.length + ')</button>' +
+            '<button type="button" class="btn sm primary" id="tf-create-field">+ Создать ПМ</button>' +
+            '<button type="button" class="btn sm" id="tf-rename-field" ' + (!field ? 'disabled' : '') + '>Переименовать</button>' +
+            '<button type="button" class="btn sm ghost" id="tf-delete-field" ' + (!field ? 'disabled' : '') + '>Удалить</button></div></div>' +
+        '<div id="tf-fields-list" class="tf-fields-list">' + (fieldCards || '<div class="tf-fields-empty">Пока нет полей мыслей. Создайте первое ПМ.</div>') + '</div>' +
+      '</section>' +
       '<section class="tf-pane tf-current-pane">' +
-        '<header class="tf-pane-header"><div><h2>Поле мыслей</h2><p>Текущее пространство размышления</p></div>' +
-          '<div class="tf-field-controls"><select id="tf-field-select" class="inp sm" ' + (!fields.length ? 'disabled' : '') + '>' +
-            (fields.length ? options : '<option value="">Нет созданных ПМ</option>') + '</select>' +
-            '<button type="button" class="btn sm primary" id="tf-create-field">+ ПМ</button>' +
-            '<button type="button" class="btn sm" id="tf-rename-field" ' + (!field ? 'disabled' : '') + '>Название</button>' +
-            '<button type="button" class="btn sm ghost" id="tf-delete-field" ' + (!field ? 'disabled' : '') + '>Удалить</button></div></header>' +
+        '<header class="tf-pane-header"><div><h2>Карта активного ПМ</h2><p>Добавляйте мысли в ПМ или убирайте только эту привязку</p></div>' +
+          '<span class="tf-count">' + members.length + ' мыслей · ' + relationCount + ' связей</span></header>' +
         '<div class="tf-field-summary">' + (field
-          ? '<strong>' + safe(field.title) + '</strong><span>' + members.length + ' мыслей · ' + relationCount + ' связей</span>'
+          ? '<strong>' + safe(field.title) + '</strong><span>Активное поле размышления</span>'
           : '<strong>Создайте первое поле мыслей</strong><span>Каждое ПМ хранит собственный набор мыслей.</span>') +
         '</div>' +
         '<div id="tf-map" class="tf-map" aria-label="Схема текущего поля мыслей">' +
-          (!field ? '<div class="tf-map-empty">Нажмите «+ ПМ», чтобы создать пространство размышления.</div>' :
+          (!field ? '<div class="tf-map-empty">Нажмите «Создать ПМ», чтобы начать.</div>' :
             (!members.length ? '<div class="tf-map-empty">Перетащите мысль из общего списка сюда.<br>Запись станет частью этого ПМ.</div>' : '')) +
         '</div>' +
-        '<div class="tf-map-toolbar"><span>Перетаскивайте узлы за пределы схемы в правую панель, чтобы вернуть мысли в общий список.</span>' +
+        '<div class="tf-map-toolbar"><span>Перетащите узел вправо, чтобы убрать его только из активного ПМ.</span>' +
           '<button type="button" class="btn sm" id="tf-link-thoughts" ' + (!selected || allThoughts().length < 2 ? 'disabled' : '') + '>Связать выбранную</button></div>' +
         '<div id="tf-inspector" class="tf-inspector"></div>' +
       '</section>' +
       '<section class="tf-pane tf-library-pane" id="tf-library-pane">' +
-        '<header class="tf-pane-header"><div><h2>Общий список мыслей</h2><p>Перетащите запись в открытое ПМ</p></div><span class="tf-count">' + pool.length + '</span></header>' +
+        '<header class="tf-pane-header"><div><h2>Мысли вне активного ПМ</h2><p>Записи могут входить и в другие ПМ</p></div>' +
+          '<div class="tf-pool-heading-actions"><span class="tf-count" id="tf-pool-count">' + pool.length + '</span>' +
+          '<button type="button" class="btn sm" id="tf-open-pool" ' + (!pool.length ? 'disabled' : '') + '>Все мысли вне ПМ (' + pool.length + ')</button></div></header>' +
         '<div class="tf-new-thought"><textarea id="tf-new-thought" class="inp" rows="2" maxlength="20000" placeholder="Записать новую мысль...">' + safe(this.newDraft) + '</textarea>' +
           '<button type="button" class="btn primary" id="tf-add-thought">Записать</button></div>' +
         '<input type="search" class="inp" id="tf-search" value="' + safe(this.search) + '" placeholder="Поиск по общему списку">' +
@@ -460,11 +663,14 @@
     TD.openNetworkForThought = function (thoughtId) {
       const item = allThoughts().find(entry => entry.id === thoughtId);
       if (!item) return toast('Мысль не найдена.','bad');
-      if (!item.thoughtFieldId) {
-        toast('Сначала переместите эту мысль в одно из полей мыслей.','bad');
+      const memberships = fieldIdsForThought(item.id);
+      if (!memberships.length) {
+        toast('Сначала добавьте эту мысль хотя бы в одно поле мыслей.','bad');
         return;
       }
-      persistActiveField(item.thoughtFieldId);
+      const targetFieldId = memberships.includes(R.activeFieldId)
+        ? R.activeFieldId : memberships[0];
+      persistActiveField(targetFieldId);
       R.screen = 'library';
       App.renderView();
     };
