@@ -2122,8 +2122,9 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .tf-fields-list{flex-wrap:nowrap;overflow:hidden;min-height:30px}
 .tf-field-chip{flex:0 1 190px;min-width:90px;max-width:190px}
 .tf-pool-heading-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;min-width:0}
-.tf-pool-list{display:flex;flex:0 0 auto;flex-direction:column;gap:5px;min-height:0;overflow:visible;padding:0}
+.tf-pool-list{display:flex;flex:1 1 0;flex-direction:column;gap:5px;min-height:0;overflow:hidden;padding:0}
 .tf-thought-card{flex:0 0 auto}
+.tf-thought-card[hidden]{display:none!important}
 .tf-modal-wide{display:flex;flex-direction:column;gap:10px;min-width:0;width:100%;max-height:82vh}
 #modal .dlg:has(.tf-modal-wide){width:min(900px,94vw);max-height:88vh;overflow:hidden;padding:16px 18px}
 .tf-modal-wide .tf-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none}
