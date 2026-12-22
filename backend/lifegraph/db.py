@@ -166,7 +166,6 @@ def migrate(cfg: Config) -> list[str]:
                 if journal_tables_now == {"sync_local_meta", "sync_events", "sync_applied"}:
                     from .sync_journal import ensure_tracking
                     ensure_tracking(conn)
-                    journal_ready = True
                 conn.executescript(
                     f"BEGIN;\\n{backfill_marker}{backfill}\\n"
                     f"PRAGMA user_version = {num};\\nCOMMIT;"
