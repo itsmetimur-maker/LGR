@@ -15,6 +15,7 @@
   const safe = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
     '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
   }[ch]));
+  // The relation map is global: links remain visible and editable across PM boundaries.
   const thoughts = () => [...thoughtLibraryItems()].sort((a,b)=>(a.t||0)-(b.t||0));
   const links = () => D.s.thoughtLinks || [];
   const nodeId = id => 'idea-' + id;

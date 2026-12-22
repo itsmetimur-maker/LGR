@@ -363,12 +363,16 @@ def list_inbox(conn: sqlite3.Connection) -> list[dict]:
     for row in conn.execute("SELECT inbox_id,node_id FROM inbox_nodes ORDER BY node_id"):
         links.setdefault(row["inbox_id"], []).append(row["node_id"])
     out = []
-    for row in conn.execute("SELECT id,text,t,updated,date,type FROM inbox ORDER BY t DESC,id"):
+    for row in conn.execute(
+        "SELECT id,text,t,updated,date,type,thought_field_id FROM inbox ORDER BY t DESC,id"
+    ):
         item = {k: row[k] for k in ("id","text","t","updated")}
         if row["date"] is not None:
             item["date"] = row["date"]
         if row["type"] is not None:
             item["type"] = row["type"]
+        if row["thought_field_id"] is not None:
+            item["thoughtFieldId"] = row["thought_field_id"]
         if row["id"] in links:
             item["nodeIds"] = links[row["id"]]
         out.append(item)
@@ -396,7 +400,9 @@ def apply_inbox(conn: sqlite3.Connection, changes: dict) -> int:
         t, updated = item.get("t"), item.get("updated")
         if type(t) is not int or type(updated) is not int or not 0 < t <= updated <= 9223372036854775807:
             raise ValidationError("Некорректное время входящей записи")
-        previous = conn.execute("SELECT t,date,type FROM inbox WHERE id = ?", (item["id"],)).fetchone()
+        previous = conn.execute(
+            "SELECT t,date,type,thought_field_id FROM inbox WHERE id = ?", (item["id"],)
+        ).fetchone()
         if previous is not None and (previous["t"] != t):
             raise ValidationError("Время создания входящей записи нельзя изменить")
         date = item.get("date", previous["date"] if previous else None)
@@ -409,6 +415,15 @@ def apply_inbox(conn: sqlite3.Connection, changes: dict) -> int:
         kind = item.get("type", previous["type"] if previous else None)
         if kind is not None and (not isinstance(kind, str) or kind not in JOURNAL_TYPES):
             raise ValidationError("Неизвестная категория записи")
+        field_id = item.get(
+            "thoughtFieldId", previous["thought_field_id"] if previous else None
+        )
+        if field_id is not None:
+            field_id = _thought_id(field_id, "поля мыслей")
+            if not conn.execute(
+                "SELECT 1 FROM thought_fields WHERE id=?", (field_id,)
+            ).fetchone():
+                raise ValidationError("Указано несуществующее поле мыслей")
         ids = item.get("nodeIds")
         if "nodeIds" in item:
             if not isinstance(ids, list) or not all(isinstance(n,str) and n for n in ids):
@@ -416,9 +431,11 @@ def apply_inbox(conn: sqlite3.Connection, changes: dict) -> int:
             for nid in set(ids):
                 _require_node(conn,nid,"записи")
         conn.execute(
-            "INSERT INTO inbox (id,text,t,updated,date,type) VALUES (?,?,?,?,?,?) "
-            "ON CONFLICT(id) DO UPDATE SET text=excluded.text,updated=excluded.updated,date=excluded.date,type=excluded.type",
-            (item["id"],text.strip(),t,updated,date,kind))
+            "INSERT INTO inbox (id,text,t,updated,date,type,thought_field_id) "
+            "VALUES (?,?,?,?,?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET text=excluded.text,updated=excluded.updated,"
+            "date=excluded.date,type=excluded.type,thought_field_id=excluded.thought_field_id",
+            (item["id"],text.strip(),t,updated,date,kind,field_id))
         if "nodeIds" in item:
             conn.execute("DELETE FROM inbox_nodes WHERE inbox_id=?",(item["id"],))
             conn.executemany("INSERT INTO inbox_nodes (inbox_id,node_id) VALUES (?,?)",
@@ -463,9 +480,39 @@ def list_thought_links(conn: sqlite3.Connection) -> list[dict]:
     } for r in conn.execute("SELECT * FROM thought_links ORDER BY created, id")]
 
 
+def list_thought_fields(conn: sqlite3.Connection) -> list[dict]:
+    return [{
+        "id": r["id"], "title": r["title"],
+        "created": r["created"], "updated": r["updated"],
+    } for r in conn.execute("SELECT * FROM thought_fields ORDER BY created, id")]
+
+
 THOUGHT_LINK_KINDS = {
     "develops", "explains", "supports", "contradicts", "associates", "generates"
 }
+
+
+def upsert_thought_field(conn: sqlite3.Connection, item: dict) -> None:
+    if not isinstance(item, dict):
+        raise ValidationError("Поле мыслей должно быть объектом")
+    ident = _thought_id(item.get("id"), "поля мыслей")
+    title = item.get("title")
+    if not isinstance(title, str) or not title.strip() or len(title.strip()) > 120:
+        raise ValidationError("Название поля мыслей должно содержать от 1 до 120 символов")
+    created, updated = _thought_time(item.get("created"), item.get("updated"))
+    old = conn.execute("SELECT created FROM thought_fields WHERE id=?", (ident,)).fetchone()
+    if old is not None:
+        if old["created"] != created:
+            raise ValidationError("Время создания поля мыслей нельзя изменить")
+        conn.execute(
+            "UPDATE thought_fields SET title=?, updated=? WHERE id=?",
+            (title.strip(), updated, ident),
+        )
+    else:
+        conn.execute(
+            "INSERT INTO thought_fields (id,title,created,updated) VALUES (?,?,?,?)",
+            (ident, title.strip(), created, updated),
+        )
 
 
 def _thought_id(value: object, label: str) -> str:
@@ -869,7 +916,7 @@ def load_state(conn: sqlite3.Connection) -> dict:
     return {"version": 1, "nodes": list_nodes(conn), "edges": list_edges(conn), "checks": checks,
             "metricValues": mv, "journal": journal, "discoveries": list_discoveries(conn), "inbox": list_inbox(conn),
             "thoughtBranches": list_thought_branches(conn), "thoughtEvents": list_thought_events(conn),
-            "thoughtLinks": list_thought_links(conn),
+            "thoughtLinks": list_thought_links(conn), "thoughtFields": list_thought_fields(conn),
             "reviews": reviews, "log": log, "settings": json.loads(srow["value"]) if srow else {}}
 
 
@@ -938,8 +985,26 @@ def apply_sync(conn: sqlite3.Connection, ops: dict) -> dict:
     for item in ds.get("upsert") or []:
         upsert_discovery(conn, item)
 
+    thought_fields = ops.get("thoughtFields") or {}
+    if not isinstance(thought_fields, dict):
+        raise ValidationError("Поля мыслей должны передаваться отдельным списком")
+    pending_fields = thought_fields.get("upsert") or []
+    deleted_fields = thought_fields.get("delete") or []
+    if not isinstance(pending_fields, list) or not isinstance(deleted_fields, list):
+        raise ValidationError("Некорректный список полей мыслей")
+    for item in pending_fields:
+        upsert_thought_field(conn, item)
+        stats["thoughtFields"] = stats.get("thoughtFields", 0) + 1
+
     if "inbox" in ops:
         stats["inbox"] = apply_inbox(conn, ops["inbox"])
+
+    # Removing a PM clears membership through ON DELETE SET NULL; the thoughts
+    # themselves and their semantic links remain intact.
+    for ident in deleted_fields:
+        ident = _thought_id(ident, "поля мыслей")
+        conn.execute("DELETE FROM thought_fields WHERE id=?", (ident,))
+        stats["thoughtFields"] = stats.get("thoughtFields", 0) + 1
 
     rv = ops.get("reviews") or {}
     for w in rv.get("delete") or []:
@@ -1037,7 +1102,9 @@ def replace_all(conn: sqlite3.Connection, state: dict) -> dict:
     """Полная замена данных (импорт JSON). Связи с отсутствующими узлами пропускаются."""
     if not isinstance(state.get("nodes"), list) or not isinstance(state.get("edges"), list):
         raise ValidationError("В файле нет списков nodes и edges")
-    for t in ("change_log", "reviews", "thought_links", "thought_events", "thought_branches", "inbox", "discoveries", "journal", "metric_values", "checks", "edges", "nodes", "settings"):
+    for t in ("change_log", "reviews", "thought_links", "thought_events", "thought_branches",
+              "inbox", "thought_fields", "discoveries", "journal", "metric_values",
+              "checks", "edges", "nodes", "settings"):
         conn.execute(f"DELETE FROM {t}")
     ids = {n.get("id") for n in state["nodes"]}
     skipped = sum(1 for e in state["edges"] if e.get("source") not in ids or e.get("target") not in ids)
@@ -1048,6 +1115,7 @@ def replace_all(conn: sqlite3.Connection, state: dict) -> dict:
         "metricValues": {"upsert": [[m, d, v] for m, vals in (state.get("metricValues") or {}).items() if m in ids for d, v in vals.items()]},
         "journal": {"upsert": state.get("journal") or {}},
         "discoveries": {"upsert": state.get("discoveries") or []},
+        "thoughtFields": {"upsert": state.get("thoughtFields") or []},
         "inbox": {"upsert": state.get("inbox", [])},
         "thoughtLinks": {"upsert": state.get("thoughtLinks") or []},
         "reviews": {"upsert": state.get("reviews") or {}},
@@ -1068,4 +1136,5 @@ def counts(conn: sqlite3.Connection) -> dict:
             "edges": q("SELECT COUNT(*) FROM edges"), "checks": q("SELECT COUNT(*) FROM checks"),
             "metricValues": q("SELECT COUNT(*) FROM metric_values"), "journal": q("SELECT COUNT(*) FROM journal"),
             "log": q("SELECT COUNT(*) FROM change_log"),
-            "thoughtLinks": q("SELECT COUNT(*) FROM thought_links")}
+            "thoughtLinks": q("SELECT COUNT(*) FROM thought_links"),
+            "thoughtFields": q("SELECT COUNT(*) FROM thought_fields")}
