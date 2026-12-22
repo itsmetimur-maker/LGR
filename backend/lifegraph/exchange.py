@@ -102,7 +102,10 @@ def normalize_import(payload: Any) -> dict[str, Any]:
                     continue
                 if not isinstance(field_id, str) or field_id not in field_ids:
                     raise ExchangeError("Запись ссылается на отсутствующее поле мыслей.")
-                memberships.append({"thoughtId": thought["id"], "fieldId": field_id})
+                thought_id = thought.get("id")
+                if not isinstance(thought_id, str) or not thought_id:
+                    raise ExchangeError("Каждая мысль в старом файле должна иметь идентификатор.")
+                memberships.append({"thoughtId": thought_id, "fieldId": field_id})
                 thought.pop("thoughtFieldId", None)
             core["thoughtFieldMemberships"] = memberships
         elif core_version == 3:
