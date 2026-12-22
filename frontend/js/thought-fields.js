@@ -312,8 +312,13 @@
 
   function bindPage() {
     const field = chooseField();
-    const selector = $('#tf-field-select');
-    if (selector) selector.addEventListener('change',() => persistActiveField(selector.value));
+    const fieldsList = $('#tf-fields-list');
+    if (fieldsList) fieldsList.addEventListener('click',event => {
+      const button = event.target.closest('[data-tf-select-field]');
+      if (!button) return;
+      persistActiveField(button.dataset.tfSelectField);
+      App.renderView();
+    });
     $('#tf-create-field')?.addEventListener('click',() => openFieldModal(null,'create'));
     $('#tf-rename-field')?.addEventListener('click',() => openFieldModal(field,'rename'));
     $('#tf-delete-field')?.addEventListener('click',deleteActiveField);
@@ -336,6 +341,8 @@
       if (list) list.innerHTML = renderPool(pool);
       bindPoolCards();
     });
+    // Bind drag and card actions on initial render and after search updates.
+    bindPoolCards();
 
     const map = $('#tf-map');
     if (map) {
@@ -411,28 +418,36 @@
       members.some(item => item.id === link.sourceThoughtId) &&
       members.some(item => item.id === link.targetThoughtId)
     ).length;
+    const fieldCards = fields.map(item => {
+      const count = inField(item.id).length;
+      return '<button type="button" class="tf-field-chip' + (item.id === field?.id ? ' active' : '') + '" data-tf-select-field="' + safe(item.id) + '" title="' + safe(item.title) + '">' +
+        '<span class="tf-field-chip-title">' + safe(item.title) + '</span><small>' + count + '</small></button>';
+    }).join('');
     return '<div class="tf-workspace">' +
+      '<section class="tf-fields-bar">' +
+        '<div class="tf-fields-heading"><div><h2>Поля мыслей</h2><p>Выберите пространство для текущего размышления</p></div>' +
+          '<div class="tf-field-controls"><button type="button" class="btn sm primary" id="tf-create-field">+ Создать ПМ</button>' +
+            '<button type="button" class="btn sm" id="tf-rename-field" ' + (!field ? 'disabled' : '') + '>Переименовать</button>' +
+            '<button type="button" class="btn sm ghost" id="tf-delete-field" ' + (!field ? 'disabled' : '') + '>Удалить</button></div></div>' +
+        '<div id="tf-fields-list" class="tf-fields-list">' + (fieldCards || '<div class="tf-fields-empty">Пока нет полей мыслей. Создайте первое ПМ.</div>') + '</div>' +
+      '</section>' +
       '<section class="tf-pane tf-current-pane">' +
-        '<header class="tf-pane-header"><div><h2>Поле мыслей</h2><p>Текущее пространство размышления</p></div>' +
-          '<div class="tf-field-controls"><select id="tf-field-select" class="inp sm" ' + (!fields.length ? 'disabled' : '') + '>' +
-            (fields.length ? options : '<option value="">Нет созданных ПМ</option>') + '</select>' +
-            '<button type="button" class="btn sm primary" id="tf-create-field">+ ПМ</button>' +
-            '<button type="button" class="btn sm" id="tf-rename-field" ' + (!field ? 'disabled' : '') + '>Название</button>' +
-            '<button type="button" class="btn sm ghost" id="tf-delete-field" ' + (!field ? 'disabled' : '') + '>Удалить</button></div></header>' +
+        '<header class="tf-pane-header"><div><h2>Карта активного ПМ</h2><p>Перемещайте мысли между картой и общим списком</p></div>' +
+          '<span class="tf-count">' + members.length + ' мыслей · ' + relationCount + ' связей</span></header>' +
         '<div class="tf-field-summary">' + (field
-          ? '<strong>' + safe(field.title) + '</strong><span>' + members.length + ' мыслей · ' + relationCount + ' связей</span>'
+          ? '<strong>' + safe(field.title) + '</strong><span>Активное поле размышления</span>'
           : '<strong>Создайте первое поле мыслей</strong><span>Каждое ПМ хранит собственный набор мыслей.</span>') +
         '</div>' +
         '<div id="tf-map" class="tf-map" aria-label="Схема текущего поля мыслей">' +
-          (!field ? '<div class="tf-map-empty">Нажмите «+ ПМ», чтобы создать пространство размышления.</div>' :
+          (!field ? '<div class="tf-map-empty">Нажмите «Создать ПМ», чтобы начать.</div>' :
             (!members.length ? '<div class="tf-map-empty">Перетащите мысль из общего списка сюда.<br>Запись станет частью этого ПМ.</div>' : '')) +
         '</div>' +
-        '<div class="tf-map-toolbar"><span>Перетаскивайте узлы за пределы схемы в правую панель, чтобы вернуть мысли в общий список.</span>' +
+        '<div class="tf-map-toolbar"><span>Перетащите узел в правую панель, чтобы вернуть мысль в общий список.</span>' +
           '<button type="button" class="btn sm" id="tf-link-thoughts" ' + (!selected || allThoughts().length < 2 ? 'disabled' : '') + '>Связать выбранную</button></div>' +
         '<div id="tf-inspector" class="tf-inspector"></div>' +
       '</section>' +
       '<section class="tf-pane tf-library-pane" id="tf-library-pane">' +
-        '<header class="tf-pane-header"><div><h2>Общий список мыслей</h2><p>Перетащите запись в открытое ПМ</p></div><span class="tf-count">' + pool.length + '</span></header>' +
+        '<header class="tf-pane-header"><div><h2>Общий список мыслей</h2><p>Мысли вне активного ПМ</p></div><span class="tf-count">' + pool.length + '</span></header>' +
         '<div class="tf-new-thought"><textarea id="tf-new-thought" class="inp" rows="2" maxlength="20000" placeholder="Записать новую мысль...">' + safe(this.newDraft) + '</textarea>' +
           '<button type="button" class="btn primary" id="tf-add-thought">Записать</button></div>' +
         '<input type="search" class="inp" id="tf-search" value="' + safe(this.search) + '" placeholder="Поиск по общему списку">' +
