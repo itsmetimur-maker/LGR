@@ -2114,3 +2114,44 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
   .tf-inspector{min-height:38px;max-height:58px}
   .tf-map-toolbar{font-size:.62rem}
 }
+
+
+/* Thought Fields overflow handling: keep the page fixed and expose full lists in dialogs. */
+.tf-fields-bar{overflow:hidden}
+.tf-fields-heading{flex-wrap:wrap}
+.tf-fields-list{flex-wrap:nowrap;overflow:hidden;min-height:30px}
+.tf-field-chip{flex:0 1 190px;min-width:90px;max-width:190px}
+.tf-pool-heading-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;min-width:0}
+.tf-pool-list{display:flex;flex:0 0 auto;flex-direction:column;gap:5px;min-height:0;overflow:visible;padding:0}
+.tf-thought-card{flex:0 0 auto}
+.tf-modal-wide{display:flex;flex-direction:column;gap:10px;min-width:0;width:100%;max-height:82vh}
+#modal .dlg:has(.tf-modal-wide){width:min(900px,94vw);max-height:88vh;overflow:hidden;padding:16px 18px}
+.tf-modal-wide .tf-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none}
+.tf-modal-wide .tf-modal-head h3{margin:0}
+.tf-modal-wide .tf-modal-head>span{flex:none;padding:3px 8px;border:1px solid var(--border);border-radius:16px;color:var(--muted);font-size:.78rem}
+.tf-modal-wide>p{margin:0;color:var(--muted);font-size:.82rem}
+.tf-modal-list{flex:1 1 auto;min-height:80px;max-height:62vh;overflow:auto;overscroll-behavior:contain;padding:2px;scrollbar-width:thin}
+.tf-field-modal-list{display:flex;flex-direction:column;gap:5px}
+.tf-field-modal-item{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:9px;background:var(--surface2);color:var(--text);text-align:left;cursor:pointer}
+.tf-field-modal-item:hover{border-color:var(--accent)}
+.tf-field-modal-item.active{border-color:var(--accent);background:var(--accent-weak)}
+.tf-field-modal-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.tf-field-modal-main strong{overflow-wrap:anywhere}
+.tf-field-modal-main small,.tf-field-modal-status{font-size:.74rem;color:var(--muted)}
+.tf-field-modal-status{flex:none}
+.tf-pool-modal-list{display:flex;flex-direction:column;gap:7px;min-height:100px;max-height:60vh;overflow:auto;overscroll-behavior:contain}
+.tf-pool-modal-list .tf-thought-card{min-height:54px}
+.tf-pool-modal-list .tf-thought-text{-webkit-line-clamp:3}
+.tf-modal-wide>.actions{flex:none;margin-top:0}
+@media(max-height:700px){
+  #modal .dlg:has(.tf-modal-wide){max-height:92vh}
+  .tf-modal-list{max-height:52vh}
+  .tf-pool-modal-list{max-height:50vh}
+}
+@media(max-width:600px){
+  #modal .dlg:has(.tf-modal-wide){width:96vw;padding:12px}
+  .tf-fields-heading{align-items:flex-start}
+  .tf-field-controls{gap:4px}
+  .tf-field-controls .btn{font-size:.7rem;padding:3px 5px}
+  .tf-pool-heading-actions{flex-wrap:wrap}
+}
