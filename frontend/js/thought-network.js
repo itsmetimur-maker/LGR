@@ -15,13 +15,8 @@
   const safe = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
     '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
   }[ch]));
-  // Link creation/editing from the PM map is scoped to the currently open field.
-  // Stored cross-field links are preserved, but cannot be newly created invisibly.
-  const thoughts = () => {
-    const items = [...thoughtLibraryItems()].sort((a,b)=>(a.t||0)-(b.t||0));
-    const fieldId = reflection.activeFieldId || null;
-    return fieldId ? items.filter(item => item.thoughtFieldId === fieldId) : items;
-  };
+  // The relation map is global: links remain visible and editable across PM boundaries.
+  const thoughts = () => [...thoughtLibraryItems()].sort((a,b)=>(a.t||0)-(b.t||0));
   const links = () => D.s.thoughtLinks || [];
   const nodeId = id => 'idea-' + id;
   const edgeId = id => 'thought-link-' + id;
