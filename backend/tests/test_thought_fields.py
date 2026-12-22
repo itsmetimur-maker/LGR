@@ -310,3 +310,48 @@ def test_r2_change_journal_tracks_membership_composite_key_rows(tmp_path):
         and event["before"]["field_id"] == "field-r2-a"
     )
     assert deletion["before"]["field_id"] == "field-r2-a"
+
+def test_migration_024_backfill_is_published_to_r2_journal(tmp_path):
+    cfg = Config(tmp_path / "legacy-r2-data")
+    cfg.ensure()
+    conn = db.connect(cfg)
+    try:
+        for number, migration in db.available_migrations():
+            if number >= 24:
+                break
+            db.apply_migration(conn, number, migration)
+
+        assert db.schema_version(conn) == 23
+        conn.execute(
+            "INSERT INTO thought_fields(id,title,created,updated) VALUES(?,?,?,?)",
+            ("field-r2-legacy", "Старое ПМ", 2000, 2000),
+        )
+        conn.execute(
+            "INSERT INTO inbox(id,text,t,updated,type,thought_field_id) VALUES(?,?,?,?,?,?)",
+            ("thought-r2-legacy", "Старая мысль", 1000, 1000, "thought", "field-r2-legacy"),
+        )
+        sync_journal.ensure_tracking(conn)
+    finally:
+        conn.close()
+
+    applied = db.migrate(cfg)
+    assert "024_thought_field_memberships.sql" in applied
+
+    with db.reader(cfg) as conn:
+        batch = sync_journal.pending_batch(conn)
+
+    membership_event = next(
+        event for event in batch["events"]
+        if event["table"] == "thought_field_memberships"
+        and event["after"] is not None
+        and event["after"]["thought_id"] == "thought-r2-legacy"
+    )
+    inbox_event = next(
+        event for event in batch["events"]
+        if event["table"] == "inbox"
+        and event["after"] is not None
+        and event["after"]["id"] == "thought-r2-legacy"
+    )
+    assert membership_event["after"]["field_id"] == "field-r2-legacy"
+    assert inbox_event["after"]["thought_field_id"] is None
+
