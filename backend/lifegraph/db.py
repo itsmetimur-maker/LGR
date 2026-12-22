@@ -145,7 +145,6 @@ def migrate(cfg: Config) -> list[str]:
         if pending and existed and current > 0:
             backup(cfg, reason=f"before-migration-{pending[0][0]:03d}")
         applied = []
-        journal_ready = False
         for num, path in pending:
             if num == 24:
                 # Create the join table first, then install its R2 row triggers
