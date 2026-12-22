@@ -145,8 +145,34 @@ def migrate(cfg: Config) -> list[str]:
         if pending and existed and current > 0:
             backup(cfg, reason=f"before-migration-{pending[0][0]:03d}")
         applied = []
+        journal_ready = False
         for num, path in pending:
-            apply_migration(conn, num, path)
+            if num == 24:
+                # Create the join table first, then install its R2 row triggers
+                # before backfilling legacy assignments. This ensures the
+                # migration itself is represented in the incremental journal.
+                migration_sql = path.read_text(encoding="utf-8")
+                backfill_marker = "INSERT OR IGNORE INTO thought_field_memberships"
+                if backfill_marker not in migration_sql:
+                    raise RuntimeError("Migration 024 is missing the membership backfill.")
+                ddl, backfill = migration_sql.split(backfill_marker, 1)
+                conn.executescript(f"BEGIN;\\n{ddl}\\nCOMMIT;")
+                journal_tables_now = {
+                    row[0] for row in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' "
+                        "AND name IN ('sync_local_meta', 'sync_events', 'sync_applied')"
+                    )
+                }
+                if journal_tables_now == {"sync_local_meta", "sync_events", "sync_applied"}:
+                    from .sync_journal import ensure_tracking
+                    ensure_tracking(conn)
+                    journal_ready = True
+                conn.executescript(
+                    f"BEGIN;\\n{backfill_marker}{backfill}\\n"
+                    f"PRAGMA user_version = {num};\\nCOMMIT;"
+                )
+            else:
+                apply_migration(conn, num, path)
             applied.append(path.name)
         # Install device-local row triggers only after the incremental-sync
         # journal schema exists. migrate() is also used to create/upgrade legacy
