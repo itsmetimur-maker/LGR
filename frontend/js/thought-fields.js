@@ -37,7 +37,7 @@
   }
 
   const FIELD_PREVIEW_LIMIT = 3;
-  const POOL_PREVIEW_LIMIT = 4;
+  const POOL_PREVIEW_LIMIT = 3;
 
   function previewFields(fields, activeId) {
     if (fields.length <= FIELD_PREVIEW_LIMIT) return fields;
