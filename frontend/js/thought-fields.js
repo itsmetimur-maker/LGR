@@ -197,7 +197,7 @@
       if (target?.closest('#tf-library-pane') && R.dragThoughtId) {
         const id = R.dragThoughtId;
         R.dragThoughtId = null;
-        setMembership(id,null);
+        if (R.activeFieldId) setMembership(id,R.activeFieldId,false);
       }
     });
   }
@@ -663,11 +663,14 @@
     TD.openNetworkForThought = function (thoughtId) {
       const item = allThoughts().find(entry => entry.id === thoughtId);
       if (!item) return toast('Мысль не найдена.','bad');
-      if (!item.thoughtFieldId) {
-        toast('Сначала переместите эту мысль в одно из полей мыслей.','bad');
+      const memberships = fieldIdsForThought(item.id);
+      if (!memberships.length) {
+        toast('Сначала добавьте эту мысль хотя бы в одно поле мыслей.','bad');
         return;
       }
-      persistActiveField(item.thoughtFieldId);
+      const targetFieldId = memberships.includes(R.activeFieldId)
+        ? R.activeFieldId : memberships[0];
+      persistActiveField(targetFieldId);
       R.screen = 'library';
       App.renderView();
     };
