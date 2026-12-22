@@ -12,8 +12,8 @@ from . import modules, repo
 
 FORMAT_NAME = "lifegraph"
 FORMAT_VERSION = 1
-CORE_FORMAT_VERSION = 2
-SUPPORTED_CORE_FORMAT_VERSIONS = {1, 2}
+CORE_FORMAT_VERSION = 3
+SUPPORTED_CORE_FORMAT_VERSIONS = {1, 2, 3}
 LEGACY_SCHEMA_VERSIONS = {1, 2}
 
 
@@ -44,10 +44,10 @@ def export_document(conn, app_version: str) -> dict[str, Any]:
 
 
 def normalize_import(payload: Any) -> dict[str, Any]:
-    """Validate the envelope and normalize both current and legacy exports.
+    """Validate an exchange document and normalize all historical PM models.
 
-    Legacy files used a flat root object with schemaVersion and an optional
-    top-level finance section. They remain importable for backward compatibility.
+    Core v1 had no Thought Fields. Core v2 stored one thoughtFieldId on each
+    inbox row. Core v3 stores a many-to-many thoughtFieldMemberships collection.
     """
     if not isinstance(payload, dict):
         raise ExchangeError("Файл обмена должен содержать JSON-объект.")
@@ -83,23 +83,34 @@ def normalize_import(payload: Any) -> dict[str, Any]:
             raise ExchangeError("Раздел data.core должен быть объектом.")
         if core_version >= 2 and "thoughtFields" not in core:
             raise ExchangeError("В data.core отсутствует обязательный раздел thoughtFields.")
+        if core_version >= 3 and "thoughtFieldMemberships" not in core:
+            raise ExchangeError(
+                "В data.core отсутствует обязательный раздел thoughtFieldMemberships."
+            )
         if not isinstance(module_data, dict):
             raise ExchangeError("Раздел data.modules должен быть объектом.")
         _validate_core(core, strict=True, core_version=core_version)
-        if core_version >= 2:
-            field_ids = set()
-            for field in core.get("thoughtFields", []):
-                if not isinstance(field.get("id"), str) or not field.get("id"):
-                    raise ExchangeError("Каждое поле мыслей должно иметь идентификатор.")
-                field_ids.add(field["id"])
+
+        if core_version == 2:
+            field_ids = {field["id"] for field in core.get("thoughtFields", [])}
             if len(field_ids) != len(core.get("thoughtFields", [])):
                 raise ExchangeError("В файле повторяются идентификаторы полей мыслей.")
+            memberships = []
             for thought in core.get("inbox", []):
                 field_id = thought.get("thoughtFieldId")
-                if field_id is not None and (
-                    not isinstance(field_id, str) or field_id not in field_ids
-                ):
+                if field_id is None:
+                    continue
+                if not isinstance(field_id, str) or field_id not in field_ids:
                     raise ExchangeError("Запись ссылается на отсутствующее поле мыслей.")
+                memberships.append({"thoughtId": thought["id"], "fieldId": field_id})
+                thought.pop("thoughtFieldId", None)
+            core["thoughtFieldMemberships"] = memberships
+        elif core_version == 3:
+            if any("thoughtFieldId" in thought for thought in core.get("inbox", [])):
+                raise ExchangeError(
+                    "В формате core v3 принадлежность к ПМ должна храниться в thoughtFieldMemberships."
+                )
+
         try:
             modules.validate_exchange_sections(module_data, module_ids)
         except repo.ValidationError as exc:
@@ -111,8 +122,7 @@ def normalize_import(payload: Any) -> dict[str, Any]:
             "legacy": False,
         }
 
-    # Legacy format: {"format":"lifegraph","schemaVersion":2,..., "nodes":...}
-    # schemaVersion here was the old JSON export version, not SQLite user_version.
+    # Legacy format: {"format":"lifegraph","schemaVersion":2,...}.
     legacy_version = payload.get("schemaVersion")
     if legacy_version is not None and (
         type(legacy_version) is not int or legacy_version not in LEGACY_SCHEMA_VERSIONS
@@ -127,6 +137,29 @@ def normalize_import(payload: Any) -> dict[str, Any]:
         if key not in {"format", "schemaVersion", "exported", "exportedAt", "finance"}
     }
     _validate_core(core)
+
+    fields = core.get("thoughtFields", [])
+    if not isinstance(fields, list):
+        raise ExchangeError("Раздел thoughtFields должен быть списком.")
+    field_ids = set()
+    for field in fields:
+        if not isinstance(field, dict) or not isinstance(field.get("id"), str) or not field["id"]:
+            raise ExchangeError("Некорректное поле мыслей в старом файле обмена.")
+        if field["id"] in field_ids:
+            raise ExchangeError("В файле повторяются идентификаторы полей мыслей.")
+        field_ids.add(field["id"])
+
+    memberships = list(core.get("thoughtFieldMemberships") or [])
+    for thought in core.get("inbox", []):
+        field_id = thought.get("thoughtFieldId")
+        if field_id is None:
+            continue
+        if not isinstance(field_id, str) or field_id not in field_ids:
+            raise ExchangeError("Запись ссылается на отсутствующее поле мыслей.")
+        memberships.append({"thoughtId": thought.get("id"), "fieldId": field_id})
+        thought.pop("thoughtFieldId", None)
+    core["thoughtFieldMemberships"] = memberships
+    _validate_core(core, core_version=3)
 
     module_data = {}
     module_ids = []
@@ -160,6 +193,8 @@ def _validate_core(
         }
         if core_version >= 2:
             allowed.add("thoughtFields")
+        if core_version >= 3:
+            allowed.add("thoughtFieldMemberships")
         unknown = sorted(set(core) - allowed)
         if unknown:
             raise ExchangeError(
@@ -187,6 +222,8 @@ def _validate_core(
     }
     if core_version >= 2:
         expected["thoughtFields"] = list
+    if core_version >= 3:
+        expected["thoughtFieldMemberships"] = list
     for key, expected_type in expected.items():
         if key in core and not isinstance(core[key], expected_type):
             label = "объектом" if expected_type is dict else "списком"
@@ -196,6 +233,8 @@ def _validate_core(
                    "thoughtBranches", "thoughtEvents", "thoughtLinks", "log"]
     if core_version >= 2:
         collections.append("thoughtFields")
+    if core_version >= 3:
+        collections.append("thoughtFieldMemberships")
     for key in collections:
         value = core.get(key, [])
         if any(not isinstance(item, dict) for item in value):
@@ -225,3 +264,27 @@ def _validate_core(
     if any(not isinstance(item, (dict, list, str, int, float, bool, type(None)))
            for item in reviews.values()):
         raise ExchangeError("Некорректное значение в data.core.reviews.")
+
+    if core_version >= 3:
+        thought_ids = set()
+        for thought in core.get("inbox", []):
+            ident = thought.get("id")
+            if not isinstance(ident, str) or not ident:
+                raise ExchangeError("Каждая мысль должна иметь идентификатор.")
+            thought_ids.add(ident)
+        field_ids = {field["id"] for field in core.get("thoughtFields", [])}
+        seen_memberships = set()
+        for membership in core.get("thoughtFieldMemberships", []):
+            thought_id = membership.get("thoughtId")
+            field_id = membership.get("fieldId")
+            if (not isinstance(thought_id, str) or not thought_id
+                    or not isinstance(field_id, str) or not field_id):
+                raise ExchangeError("Каждая привязка ПМ должна содержать thoughtId и fieldId.")
+            key = (thought_id, field_id)
+            if key in seen_memberships:
+                raise ExchangeError("В файле повторяется привязка мысли к ПМ.")
+            seen_memberships.add(key)
+            if thought_id not in thought_ids:
+                raise ExchangeError("Привязка ссылается на отсутствующую мысль.")
+            if field_id not in field_ids:
+                raise ExchangeError("Привязка ссылается на отсутствующее поле мыслей.")
