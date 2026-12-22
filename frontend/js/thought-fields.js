@@ -37,7 +37,6 @@
   }
 
   const FIELD_PREVIEW_LIMIT = 3;
-  const POOL_PREVIEW_LIMIT = 3;
 
   function previewFields(fields, activeId) {
     if (fields.length <= FIELD_PREVIEW_LIMIT) return fields;
@@ -389,6 +388,50 @@
     bindPoolCards(list);
   }
 
+  function fitPoolCards() {
+    const list = $('#tf-pool-list');
+    if (!list) return;
+
+    const cards = Array.from(list.querySelectorAll('[data-tf-card]'));
+    const count = $('#tf-pool-count');
+    if (!cards.length) {
+      if (count) {
+        count.textContent = '0';
+        count.title = 'Видно / всего мыслей вне активного ПМ';
+      }
+      return;
+    }
+
+    // Unhide before measuring so a previous narrow viewport does not leave
+    // cards permanently excluded when the available height later increases.
+    cards.forEach(card => { card.hidden = false; });
+    const bounds = list.getBoundingClientRect();
+    const rects = cards.map(card => card.getBoundingClientRect());
+
+    let visible = 0;
+    rects.forEach((rect,index) => {
+      // Only whole cards are shown; the list itself never scrolls.
+      const fits = rect.height > 0 &&
+        rect.top >= bounds.top - 0.5 &&
+        rect.bottom <= bounds.bottom + 0.5;
+      cards[index].hidden = !fits;
+      if (fits) visible += 1;
+    });
+
+    if (count) {
+      count.textContent = visible + ' / ' + cards.length;
+      count.title = 'Видно / всего мыслей вне активного ПМ';
+    }
+  }
+
+  function schedulePoolFit() {
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(fitPoolCards);
+    } else {
+      window.setTimeout(fitPoolCards,0);
+    }
+  }
+
   function bindPage() {
     const field = chooseField();
     $('#tf-open-fields')?.addEventListener('click',openFieldsModal);
@@ -454,7 +497,7 @@
         !R.search || norm(item.text).includes(norm(R.search))
       );
       const list = $('#tf-pool-list');
-      if (list) list.innerHTML = renderPool(pool.slice(0,POOL_PREVIEW_LIMIT));
+      if (list) list.innerHTML = renderPool(pool);
       const count = $('#tf-pool-count');
       if (count) count.textContent = String(pool.length);
       const openButton = $('#tf-open-pool');
@@ -463,6 +506,7 @@
         openButton.disabled = pool.length === 0;
       }
       bindPoolCards();
+      fitPoolCards();
     });
     // Bind drag and card actions on initial render and after search updates.
     bindPoolCards();
@@ -519,6 +563,11 @@
 
     renderMap();
     renderInspector();
+    fitPoolCards();
+    if (!R.tfPoolResizeBound) {
+      window.addEventListener('resize',schedulePoolFit,{passive:true});
+      R.tfPoolResizeBound = true;
+    }
   }
 
   R.render = function () {
@@ -576,7 +625,7 @@
         '<div class="tf-new-thought"><textarea id="tf-new-thought" class="inp" rows="2" maxlength="20000" placeholder="Записать новую мысль...">' + safe(this.newDraft) + '</textarea>' +
           '<button type="button" class="btn primary" id="tf-add-thought">Записать</button></div>' +
         '<input type="search" class="inp" id="tf-search" value="' + safe(this.search) + '" placeholder="Поиск по общему списку">' +
-        '<div id="tf-pool-list" class="tf-pool-list">' + renderPool(pool.slice(0,POOL_PREVIEW_LIMIT)) + '</div>' +
+        '<div id="tf-pool-list" class="tf-pool-list">' + renderPool(pool) + '</div>' +
       '</section>' +
     '</div>';
   };
