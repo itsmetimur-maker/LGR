@@ -114,3 +114,17 @@ can be accepted later through explicit normalization/adapters.
 A new functional module should normally use its own module identifier and
 versioned payload instead. This keeps its storage schema and JSON contract
 behind the module adapter.
+
+
+## Thought Fields (Поля мыслей)
+
+Core format version 2 adds the `thoughtFields` collection. Each field is a
+separate named workspace with a stable ID, title and timestamps. A thought
+record in `inbox` may reference one field through `thoughtFieldId`; a missing
+reference means the thought is in the general pool.
+
+Membership changes do not delete the underlying thought, its development
+history, or semantic links. Deleting a field clears membership and leaves the
+thought records intact. Core format v2 exporters include both the field
+collection and membership references. Importers continue to accept core v1
+documents, which contain no field collection.

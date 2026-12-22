@@ -175,6 +175,13 @@ function migrate(s){
   s.inbox = Array.isArray(s.inbox) ? s.inbox : [];
   s.thoughtBranches = Array.isArray(s.thoughtBranches) ? s.thoughtBranches : [];
   s.thoughtEvents = Array.isArray(s.thoughtEvents) ? s.thoughtEvents : [];
+  s.thoughtFields = Array.isArray(s.thoughtFields) ? s.thoughtFields.filter(field =>
+    field && typeof field.id === 'string' && typeof field.title === 'string'
+  ) : [];
+  const thoughtFieldIds = new Set(s.thoughtFields.map(field => field.id));
+  for (const item of s.inbox) {
+    if (item.thoughtFieldId != null && !thoughtFieldIds.has(item.thoughtFieldId)) delete item.thoughtFieldId;
+  }
   const thoughtIds = new Set(s.inbox.map(item => item.id));
   s.thoughtLinks = Array.isArray(s.thoughtLinks) ? s.thoughtLinks.filter(link =>
     link && thoughtIds.has(link.sourceThoughtId) && thoughtIds.has(link.targetThoughtId) &&
@@ -381,7 +388,13 @@ const Ops = {
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||iso(parseISO(date))!==date||date>todayISO())return false;
     const type=recordType(extra.type??old?.type);
     const ids=[...new Set((extra.nodeIds??old?.nodeIds??[]).filter(nid=>D.node(nid)))].sort();
-    const item = {id:id || uid('inbox'), text:text.trim(), t, updated:Math.max(t, Date.now()),date,type,nodeIds:ids};
+    const thoughtFieldId = Object.hasOwn(extra, 'thoughtFieldId')
+      ? extra.thoughtFieldId
+      : (old?.thoughtFieldId ?? null);
+    const item = {
+      id:id || uid('inbox'), text:text.trim(), t, updated:Math.max(t, Date.now()),
+      date,type,nodeIds:ids,thoughtFieldId
+    };
     Store.change(old?'Уточнена входящая запись':'Добавлена входящая запись', s=>{
       if(old) s.inbox = s.inbox.map(x=>x.id===id?item:x); else s.inbox.push(item);
     }, {kind:'inbox',ids:[...new Set([...(old?.nodeIds||[]),...ids])]});

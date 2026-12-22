@@ -775,7 +775,7 @@
       const header = '<header class="td-workspace-header"><button type="button" class="btn sm td-back-button" data-act="thoughtBack">← Все мысли</button>' +
         '<div class="td-workspace-source"><span class="small muted">Рабочее пространство мысли</span>' +
           '<div class="td-workspace-thought">' + escape(clip(item.text, 260)) + '</div></div>' +
-        '<button type="button" class="btn sm td-workspace-network" id="td-workspace-network">Карта связей</button>' +
+        '<button type="button" class="btn sm td-workspace-network" id="td-workspace-network">Поле мыслей</button>' +
          '<button type="button" class="btn sm" data-act="inboxEdit" data-id="' + escape(item.id) + '">Изменить мысль</button></header>';
       if (tab === 'reflection') {
         return '<div class="td-workspace-page">' + header + tabBar + this.desiredOutcomePanel(item) + this.reflectionPanel(item) + '</div>';

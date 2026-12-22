@@ -5,12 +5,14 @@ on:
     branches:
       - fix/single-computer-stable
       - workpc/thought-development-update-20261216
+      - feature/versioned-json-data-exchange-20261221
   push:
     branches:
       - feat/goal-deadline-history-overview
       - fix/single-computer-stable
       - feature/thought-network-map-20261217
       - feature/versioned-json-data-exchange-20261221
+      - feature/thought-fields-workspace-20261221
 
 permissions:
   contents: read
@@ -41,3 +43,11 @@ jobs:
 
       - name: Run backend tests
         run: python -m pytest backend/tests -q -rs
+
+      - name: Check modified frontend JavaScript syntax
+        run: |
+          node --check frontend/js/data.js
+          node --check frontend/js/server.js
+          node --check frontend/js/thought-development.js
+          node --check frontend/js/thought-fields.js
+          node --check frontend/js/thought-network.js

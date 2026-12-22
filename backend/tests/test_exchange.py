@@ -46,7 +46,7 @@ def test_versioned_export_contains_separate_core_and_module_contracts(tmp_path):
         document = response.json()
         assert document["format"] == "lifegraph"
         assert document["formatVersion"] == 1
-        assert document["manifest"]["coreFormatVersion"] == 1
+        assert document["manifest"]["coreFormatVersion"] == 2
         assert document["manifest"]["modules"] == ["finance"]
         assert document["data"]["core"]["nodes"][0]["id"] == "goal-1"
         assert document["data"]["modules"]["finance"]["format"] == "lifegraph-finance"
@@ -150,7 +150,7 @@ def test_versioned_export_keeps_all_core_collections_in_the_core_contract(tmp_pa
         expected = {
             "nodes", "edges", "checks", "metricValues", "journal",
             "discoveries", "inbox", "thoughtBranches", "thoughtEvents",
-            "thoughtLinks", "reviews", "log", "settings",
+            "thoughtLinks", "thoughtFields", "reviews", "log", "settings",
         }
         assert expected <= set(core)
 
@@ -168,3 +168,18 @@ def test_unknown_versioned_core_field_is_rejected_instead_of_dropped(tmp_path):
 
         info = client.get("/api/info").json()
         assert not any("before-import" in item["name"] for item in info["backups"])
+
+
+
+def test_core_v1_exchange_document_remains_importable(tmp_path):
+    with make_client(tmp_path) as client:
+        add_goal(client)
+        document = client.get("/api/export").json()
+        document["manifest"]["coreFormatVersion"] = 1
+        document["data"]["core"].pop("thoughtFields", None)
+        for item in document["data"]["core"].get("inbox", []):
+            item.pop("thoughtFieldId", None)
+
+        restored = client.post("/api/import", json=document)
+        assert restored.status_code == 200, restored.text
+        assert {node["id"] for node in client.get("/api/state").json()["nodes"]} == {"goal-1"}
