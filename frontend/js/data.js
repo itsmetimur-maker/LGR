@@ -179,10 +179,35 @@ function migrate(s){
     field && typeof field.id === 'string' && typeof field.title === 'string'
   ) : [];
   const thoughtFieldIds = new Set(s.thoughtFields.map(field => field.id));
-  for (const item of s.inbox) {
-    if (item.thoughtFieldId != null && !thoughtFieldIds.has(item.thoughtFieldId)) delete item.thoughtFieldId;
-  }
   const thoughtIds = new Set(s.inbox.map(item => item.id));
+  const memberships = [];
+  const membershipKeys = new Set();
+  const addMembership = (thoughtId, fieldId) => {
+    if (typeof thoughtId !== 'string' || !thoughtIds.has(thoughtId) ||
+        typeof fieldId !== 'string' || !thoughtFieldIds.has(fieldId)) return;
+    const key = JSON.stringify([thoughtId, fieldId]);
+    if (membershipKeys.has(key)) return;
+    membershipKeys.add(key);
+    memberships.push({thoughtId, fieldId});
+  };
+  if (Array.isArray(s.thoughtFieldMemberships)) {
+    for (const membership of s.thoughtFieldMemberships) {
+      if (membership && typeof membership === 'object') {
+        addMembership(membership.thoughtId, membership.fieldId);
+      }
+    }
+  }
+  // Migrate old single-PM state from core v2 / existing local browser caches.
+  for (const item of s.inbox) {
+    if (Array.isArray(item.thoughtFieldIds)) {
+      for (const fieldId of item.thoughtFieldIds) addMembership(item.id, fieldId);
+    } else if (item.thoughtFieldId != null) {
+      addMembership(item.id, item.thoughtFieldId);
+    }
+    delete item.thoughtFieldId;
+    delete item.thoughtFieldIds;
+  }
+  s.thoughtFieldMemberships = memberships;
   s.thoughtLinks = Array.isArray(s.thoughtLinks) ? s.thoughtLinks.filter(link =>
     link && thoughtIds.has(link.sourceThoughtId) && thoughtIds.has(link.targetThoughtId) &&
     link.sourceThoughtId !== link.targetThoughtId
