@@ -210,6 +210,7 @@
     const exists = hasMembership(thoughtId, fieldId);
     if (exists === !!included) return;
     const title = fieldLabel(fieldId);
+    R.selected = included ? thoughtId : null;
     Store.change(
       included
         ? 'Добавлена привязка мысли к ПМ «' + title + '»'
@@ -224,7 +225,6 @@
       },
       {kind:'thoughtFieldMemberships'}
     );
-    R.selected = included ? thoughtId : null;
   }
 
   function persistActiveField(id) {
@@ -383,8 +383,8 @@
       !R.search || norm(item.text).includes(norm(R.search))
     );
     UI.open('<div class="tf-modal tf-modal-wide tf-pool-modal">' +
-      '<div class="tf-modal-head"><h3>Общий список мыслей</h3><span id="tf-pool-modal-count">' + initialPool.length + '</span></div>' +
-      '<input type="search" class="inp" id="tf-pool-modal-search" value="' + safe(R.search) + '" placeholder="Поиск по всем мыслям вне активного ПМ">' +
+      '<div class="tf-modal-head"><h3>Мысли вне активного ПМ</h3><span id="tf-pool-modal-count">' + initialPool.length + '</span></div>' +
+      '<input type="search" class="inp" id="tf-pool-modal-search" value="' + safe(R.search) + '" placeholder="Поиск среди мыслей, не включённых в это ПМ">' +
       '<div id="tf-pool-modal-list" class="tf-modal-list tf-pool-modal-list">' + renderPool(initialPool) + '</div>' +
       '<div class="actions"><button type="button" class="btn" data-close>Закрыть</button></div></div>');
     const search = $('#tf-pool-modal-search');
@@ -516,7 +516,7 @@
       if (count) count.textContent = String(pool.length);
       const openButton = $('#tf-open-pool');
       if (openButton) {
-        openButton.textContent = 'Полный список (' + pool.length + ')';
+        openButton.textContent = 'Все мысли вне ПМ (' + pool.length + ')';
         openButton.disabled = pool.length === 0;
       }
       bindPoolCards();
@@ -618,7 +618,7 @@
         '<div id="tf-fields-list" class="tf-fields-list">' + (fieldCards || '<div class="tf-fields-empty">Пока нет полей мыслей. Создайте первое ПМ.</div>') + '</div>' +
       '</section>' +
       '<section class="tf-pane tf-current-pane">' +
-        '<header class="tf-pane-header"><div><h2>Карта активного ПМ</h2><p>Перемещайте мысли между картой и общим списком</p></div>' +
+        '<header class="tf-pane-header"><div><h2>Карта активного ПМ</h2><p>Добавляйте мысли в ПМ или убирайте только эту привязку</p></div>' +
           '<span class="tf-count">' + members.length + ' мыслей · ' + relationCount + ' связей</span></header>' +
         '<div class="tf-field-summary">' + (field
           ? '<strong>' + safe(field.title) + '</strong><span>Активное поле размышления</span>'
@@ -628,14 +628,14 @@
           (!field ? '<div class="tf-map-empty">Нажмите «Создать ПМ», чтобы начать.</div>' :
             (!members.length ? '<div class="tf-map-empty">Перетащите мысль из общего списка сюда.<br>Запись станет частью этого ПМ.</div>' : '')) +
         '</div>' +
-        '<div class="tf-map-toolbar"><span>Перетащите узел в правую панель, чтобы вернуть мысль в общий список.</span>' +
+        '<div class="tf-map-toolbar"><span>Перетащите узел вправо, чтобы убрать его только из активного ПМ.</span>' +
           '<button type="button" class="btn sm" id="tf-link-thoughts" ' + (!selected || allThoughts().length < 2 ? 'disabled' : '') + '>Связать выбранную</button></div>' +
         '<div id="tf-inspector" class="tf-inspector"></div>' +
       '</section>' +
       '<section class="tf-pane tf-library-pane" id="tf-library-pane">' +
         '<header class="tf-pane-header"><div><h2>Общий список мыслей</h2><p>Мысли вне активного ПМ</p></div>' +
           '<div class="tf-pool-heading-actions"><span class="tf-count" id="tf-pool-count">' + pool.length + '</span>' +
-          '<button type="button" class="btn sm" id="tf-open-pool" ' + (!pool.length ? 'disabled' : '') + '>Полный список (' + pool.length + ')</button></div></header>' +
+          '<button type="button" class="btn sm" id="tf-open-pool" ' + (!pool.length ? 'disabled' : '') + '>Все мысли вне ПМ (' + pool.length + ')</button></div></header>' +
         '<div class="tf-new-thought"><textarea id="tf-new-thought" class="inp" rows="2" maxlength="20000" placeholder="Записать новую мысль...">' + safe(this.newDraft) + '</textarea>' +
           '<button type="button" class="btn primary" id="tf-add-thought">Записать</button></div>' +
         '<input type="search" class="inp" id="tf-search" value="' + safe(this.search) + '" placeholder="Поиск по общему списку">' +
