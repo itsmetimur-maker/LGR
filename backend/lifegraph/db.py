@@ -116,13 +116,6 @@ def apply_migration(conn: sqlite3.Connection, number: int, path: Path) -> None:
         if field_table and "thought_field_id" in inbox_columns:
             conn.execute(f"PRAGMA user_version = {number}")
             return
-    if number == 24:
-        # Keep migration 024 recoverable when a checkpoint already contains
-        # the join table but still reports schema version 23.
-        sql = path.read_text(encoding="utf-8")
-        conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {number};\nCOMMIT;")
-        return
-
     sql = path.read_text(encoding="utf-8")
     conn.executescript(f"BEGIN;\n{sql}\nPRAGMA user_version = {number};\nCOMMIT;")
 
