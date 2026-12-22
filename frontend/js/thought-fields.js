@@ -633,7 +633,7 @@
         '<div id="tf-inspector" class="tf-inspector"></div>' +
       '</section>' +
       '<section class="tf-pane tf-library-pane" id="tf-library-pane">' +
-        '<header class="tf-pane-header"><div><h2>Общий список мыслей</h2><p>Мысли вне активного ПМ</p></div>' +
+        '<header class="tf-pane-header"><div><h2>Мысли вне активного ПМ</h2><p>Записи могут входить и в другие ПМ</p></div>' +
           '<div class="tf-pool-heading-actions"><span class="tf-count" id="tf-pool-count">' + pool.length + '</span>' +
           '<button type="button" class="btn sm" id="tf-open-pool" ' + (!pool.length ? 'disabled' : '') + '>Все мысли вне ПМ (' + pool.length + ')</button></div></header>' +
         '<div class="tf-new-thought"><textarea id="tf-new-thought" class="inp" rows="2" maxlength="20000" placeholder="Записать новую мысль...">' + safe(this.newDraft) + '</textarea>' +
