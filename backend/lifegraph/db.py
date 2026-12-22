@@ -156,7 +156,7 @@ def migrate(cfg: Config) -> list[str]:
                 if backfill_marker not in migration_sql:
                     raise RuntimeError("Migration 024 is missing the membership backfill.")
                 ddl, backfill = migration_sql.split(backfill_marker, 1)
-                conn.executescript(f"BEGIN;\\n{ddl}\\nCOMMIT;")
+                conn.executescript(f"BEGIN;\n{ddl}\nCOMMIT;")
                 journal_tables_now = {
                     row[0] for row in conn.execute(
                         "SELECT name FROM sqlite_master WHERE type='table' "
@@ -167,8 +167,8 @@ def migrate(cfg: Config) -> list[str]:
                     from .sync_journal import ensure_tracking
                     ensure_tracking(conn)
                 conn.executescript(
-                    f"BEGIN;\\n{backfill_marker}{backfill}\\n"
-                    f"PRAGMA user_version = {num};\\nCOMMIT;"
+                    f"BEGIN;\n{backfill_marker}{backfill}\n"
+                    f"PRAGMA user_version = {num};\nCOMMIT;"
                 )
             else:
                 apply_migration(conn, num, path)
