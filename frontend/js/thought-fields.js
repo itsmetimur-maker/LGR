@@ -419,7 +419,7 @@
     });
 
     if (count) {
-      count.textContent = visible + ' / ' + cards.length;
+      count.textContent = visible + ' из ' + cards.length;
       count.title = 'Видно / всего мыслей вне активного ПМ';
     }
   }
