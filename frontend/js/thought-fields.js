@@ -404,14 +404,49 @@
     $('#tf-rename-field')?.addEventListener('click',() => openFieldModal(field,'rename'));
     $('#tf-delete-field')?.addEventListener('click',deleteActiveField);
     $('#tf-new-thought')?.addEventListener('input',event => { R.newDraft = event.target.value; });
-    $('#tf-add-thought')?.addEventListener('click',() => {
-      const text = String(R.newDraft || '').trim();
-      if (!text) { $('#tf-new-thought')?.focus(); return; }
-      const saved = Ops.saveInbox(text,null,{type:'thought'});
-      if (!saved) return toast('Не удалось сохранить мысль.','bad');
-      R.newDraft = '';
-      App.renderView();
-    });
+
+    // Delegate the composer action from the stable #view root. Store.change()
+    // synchronously triggers App.onChange() and replaces the rendered button.
+    // Clearing the draft before save prevents the synchronous render from
+    // restoring the just-submitted text into the replacement textarea.
+    const viewRoot = $('#view');
+    if (viewRoot && viewRoot.dataset.tfComposerBound !== '1') {
+      viewRoot.dataset.tfComposerBound = '1';
+      viewRoot.addEventListener('click',event => {
+        const button = event.target.closest('#tf-add-thought');
+        if (!button) return;
+        event.preventDefault();
+
+        const input = $('#tf-new-thought');
+        const text = String(input?.value ?? R.newDraft ?? '').trim();
+        if (!text) { input?.focus(); return; }
+
+        const previousSearch = R.search;
+        R.newDraft = '';
+        R.search = '';
+
+        let saved = null;
+        try {
+          saved = Ops.saveInbox(text,null,{type:'thought'});
+        } catch (error) {
+          R.newDraft = text;
+          R.search = previousSearch;
+          toast('Ошибка сохранения мысли: ' + String(error?.message || error),'bad');
+          return;
+        }
+
+        if (!saved) {
+          R.newDraft = text;
+          R.search = previousSearch;
+          toast('Не удалось сохранить мысль. Проверьте текст и повторите попытку.','bad');
+          return;
+        }
+
+        // Ops.saveInbox -> Store.change -> App.onChange already rerendered
+        // the current view. Do not call App.renderView() a second time here.
+        toast('Мысль записана',null,true);
+      });
+    }
     const search = $('#tf-search');
     if (search) search.addEventListener('input',() => {
       R.search = search.value;
