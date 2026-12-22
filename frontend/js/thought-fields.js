@@ -295,12 +295,16 @@
     list.querySelectorAll('[data-tf-card]').forEach(card => {
       card.addEventListener('dragstart',event => {
         const id = card.dataset.tfCard;
+        R.dragThoughtId = id;
         event.dataTransfer.effectAllowed = 'move';
         event.dataTransfer.setData('text/plain',id);
         event.dataTransfer.setData('application/x-lifegraph-thought',id);
         card.classList.add('tf-dragging');
       });
-      card.addEventListener('dragend',() => card.classList.remove('tf-dragging'));
+      card.addEventListener('dragend',() => {
+        card.classList.remove('tf-dragging');
+        if (R.dragThoughtId === card.dataset.tfCard) R.dragThoughtId = null;
+      });
     });
     list.querySelectorAll('[data-tf-open]').forEach(button => button.addEventListener('click',() => openDevelopment(button.dataset.tfOpen)));
     list.querySelectorAll('[data-tf-network]').forEach(button => button.addEventListener('click',() => openGlobalNetwork(button.dataset.tfNetwork)));
@@ -340,10 +344,11 @@
     const map = $('#tf-map');
     if (map) {
       map.addEventListener('dragover',event => {
-        if (event.dataTransfer?.types?.includes('text/plain')) {
-          event.preventDefault();
-          map.classList.add('tf-drop-active');
-        }
+        // Accept dragover on the PM map directly. The thought ID is also kept
+        // in R.dragThoughtId, so drop does not depend on DataTransfer.types.
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        map.classList.add('tf-drop-active');
       });
       map.addEventListener('dragleave',event => {
         if (!map.contains(event.relatedTarget)) map.classList.remove('tf-drop-active');
@@ -351,7 +356,9 @@
       map.addEventListener('drop',event => {
         event.preventDefault();
         map.classList.remove('tf-drop-active');
-        const id = event.dataTransfer?.getData('application/x-lifegraph-thought') || event.dataTransfer?.getData('text/plain');
+        const id = event.dataTransfer?.getData('application/x-lifegraph-thought') ||
+          event.dataTransfer?.getData('text/plain') || R.dragThoughtId;
+        R.dragThoughtId = null;
         if (id && R.activeFieldId) setMembership(id,R.activeFieldId);
       });
     }
