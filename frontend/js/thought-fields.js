@@ -41,11 +41,20 @@
       const field = item.thoughtFieldId
         ? '<span class="tf-other-field">ПМ: ' + safe(fieldLabel(item.thoughtFieldId)) + '</span>'
         : '<span class="tf-unassigned">Без поля</span>';
+      const node = Ops.thoughtElement(item.id);
+      const conversionLabel = node
+        ? (node.archived ? 'Открыть архивный элемент' : 'Открыть элемент на графе')
+        : 'Преобразовать мысль в элемент графа';
       return '<article class="tf-thought-card" draggable="true" data-tf-card="' + safe(item.id) + '">' +
         '<div class="tf-thought-card-main"><small>' + safe(fmtTime(item.t)) + '</small>' +
         '<button type="button" class="tf-thought-text" data-tf-open="' + safe(item.id) + '" title="Открыть развитие мысли">' + safe(shortText(item.text,260)) + '</button>' +
         '<div class="tf-card-meta">' + field + '</div></div>' +
-        '<div class="tf-card-actions"><button type="button" class="btn sm ghost" data-tf-edit="' + safe(item.id) + '">Изменить</button>' +
+        '<div class="tf-card-actions">' +
+        '<button type="button" class="btn sm ghost" data-tf-edit="' + safe(item.id) + '">Изменить</button>' +
+        '<button type="button" class="btn sm ghost" data-tf-network="' + safe(item.id) + '">Связи</button>' +
+        '<button type="button" class="btn sm ghost td-library-wand' + (node ? ' converted' : '') + '" data-act="convertThought" data-id="' + safe(item.id) +
+          '" title="' + safe(conversionLabel) + '" aria-label="' + safe(conversionLabel) + '">' +
+          LGRIcons.glyph('wand') + (node ? '<span aria-hidden="true">✓</span>' : '') + '</button>' +
         '<button type="button" class="btn sm" data-tf-move="' + safe(item.id) + '" ' + (!R.activeFieldId ? 'disabled' : '') + '>В ПМ →</button></div>' +
         '</article>';
     }).join('');
@@ -63,9 +72,10 @@
     }
     host.innerHTML = '<div class="tf-inspector-content"><div><strong>Выбрана мысль</strong><p>' + safe(shortText(item.text,280)) + '</p></div>' +
       '<div class="tf-inspector-actions"><button class="btn sm" type="button" data-tf-open="' + safe(item.id) + '">Развитие</button>' +
+      '<button class="btn sm" type="button" data-tf-network="' + safe(item.id) + '">Карта связей</button>' +
       '<button class="btn sm" type="button" data-tf-return="' + safe(item.id) + '">← В общий список</button></div></div>';
     const linkButton = $('#tf-link-thoughts');
-    if (linkButton) linkButton.disabled = inField(R.activeFieldId).length < 2;
+    if (linkButton) linkButton.disabled = allThoughts().length < 2;
   }
 
   function destroyMap() {
@@ -197,6 +207,15 @@
     });
   }
 
+  function openGlobalNetwork(thoughtId) {
+    const item = allThoughts().find(entry => entry.id === thoughtId);
+    if (!item) return toast('Мысль больше не найдена.','bad');
+    R.selected = item.id;
+    R.networkReturnScreen = 'library';
+    R.screen = 'network';
+    App.renderView();
+  }
+
   function openDevelopment(id) {
     if (!TD) return;
     R.selected = id;
@@ -284,6 +303,7 @@
       card.addEventListener('dragend',() => card.classList.remove('tf-dragging'));
     });
     list.querySelectorAll('[data-tf-open]').forEach(button => button.addEventListener('click',() => openDevelopment(button.dataset.tfOpen)));
+    list.querySelectorAll('[data-tf-network]').forEach(button => button.addEventListener('click',() => openGlobalNetwork(button.dataset.tfNetwork)));
     list.querySelectorAll('[data-tf-edit]').forEach(button => button.addEventListener('click',() => editThought(button.dataset.tfEdit)));
     list.querySelectorAll('[data-tf-move]').forEach(button => button.addEventListener('click',() => {
       if (R.activeFieldId) setMembership(button.dataset.tfMove,R.activeFieldId);
@@ -358,6 +378,8 @@
     $('#tf-inspector')?.addEventListener('click',event => {
       const open = event.target.closest('[data-tf-open]');
       if (open) openDevelopment(open.dataset.tfOpen);
+      const network = event.target.closest('[data-tf-network]');
+      if (network) openGlobalNetwork(network.dataset.tfNetwork);
       const back = event.target.closest('[data-tf-return]');
       if (back) setMembership(back.dataset.tfReturn,null);
     });
@@ -375,7 +397,7 @@
       if (item) return TD.workspacePanel(item);
       this.screen = 'library';
     }
-    if (this.screen === 'network') this.screen = 'library';
+    if (this.screen === 'network' && TD) return TD.networkPanel();
     const field = chooseField();
     const fields = allFields();
     const members = inField(field?.id);
@@ -406,7 +428,7 @@
             (!members.length ? '<div class="tf-map-empty">Перетащите мысль из общего списка сюда.<br>Запись станет частью этого ПМ.</div>' : '')) +
         '</div>' +
         '<div class="tf-map-toolbar"><span>Перетаскивайте узлы за пределы схемы в правую панель, чтобы вернуть мысли в общий список.</span>' +
-          '<button type="button" class="btn sm" id="tf-link-thoughts" ' + (!selected || members.length < 2 ? 'disabled' : '') + '>Связать выбранную</button></div>' +
+          '<button type="button" class="btn sm" id="tf-link-thoughts" ' + (!selected || allThoughts().length < 2 ? 'disabled' : '') + '>Связать выбранную</button></div>' +
         '<div id="tf-inspector" class="tf-inspector"></div>' +
       '</section>' +
       '<section class="tf-pane tf-library-pane" id="tf-library-pane">' +
@@ -420,6 +442,10 @@
   };
 
   R.after = function () {
+    if (this.screen === 'network' && TD) {
+      TD.bindNetwork();
+      return;
+    }
     if (this.screen === 'workspace' && TD) {
       if (TD.networkCy) { TD.networkCy.destroy(); TD.networkCy = null; }
       TD.bindWorkspace(TD.currentItem());
