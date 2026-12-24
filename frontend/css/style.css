@@ -818,11 +818,12 @@ html[data-ui-font-size="17"] #nav,html[data-ui-font-size="18"] #nav{overflow-y:a
 .fin-setting-accounts{margin:10px 0 16px}
 .fin-setting-account{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)}
 .fin-setting-account-info{display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:anywhere}
+.fin-setting-account .row{flex:none}
 .fin-setting-account.archived{opacity:.72}
 .fin-setting-category{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)}
 .fin-setting-category-info{display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:anywhere}
 .fin-setting-category .row{flex:none}
-@media(max-width:600px){.fin-setting-category,.fin-setting-account{align-items:flex-start;flex-direction:column}.fin-setting-category .row,.fin-setting-account .btn{width:100%}}
+@media(max-width:600px){.fin-setting-category,.fin-setting-account{align-items:flex-start;flex-direction:column}.fin-setting-category .row,.fin-setting-account .btn{width:100%}.fin-setting-account .row{width:100%}.fin-setting-account .row .btn{width:auto;flex:1 1 0}}
 
 
 /* ---------- local password gate ---------- */
