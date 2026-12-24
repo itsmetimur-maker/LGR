@@ -549,7 +549,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('.ov-quick-entry [data-lg-icon="metrics"]')).to_have_count(0)
             page.locator("#journalBox").fill("Свободная мысль <не разметка>")
             page.locator("#journalBox").press("Control+Enter")
-            expect(page.locator(".ov-inbox-card .ov-record-card")).to_contain_text("Свободная мысль <не разметка>")
+            expect(page.locator(".ov-inbox-card .ov-record-card").filter(has_text="Свободная мысль")).to_contain_text("Свободная мысль <не разметка>")
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
             assert api("state")["inbox"][0]["text"]=="Свободная мысль <не разметка>"
             note_card=page.locator(".ov-inbox-card .ov-record-card").filter(has_text="Свободная мысль")
