@@ -7,6 +7,7 @@ on:
       - workpc/thought-development-update-20261216
       - feature/versioned-json-data-exchange-20261221
       - feature/thought-fields-workspace-20261221
+      - feature/thought-fields-single-screen-20261222
   push:
     branches:
       - feat/goal-deadline-history-overview
@@ -16,10 +17,6 @@ on:
       - feature/thought-fields-workspace-20261221
       - feature/thought-fields-single-screen-20261222
       - feature/finance-account-settings-20261224
-  pull_request:
-    branches:
-      - feature/thought-fields-single-screen-20261222
-
 permissions:
   contents: read
 
