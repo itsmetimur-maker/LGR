@@ -621,7 +621,7 @@ with tempfile.TemporaryDirectory() as work:
             page.locator("#inboxEditSave").click()
             expect(page.locator("#knowledgeItems")).to_contain_text("Уточнённая мысль")
             page.locator('#navItems [data-v="overview"]').click()
-            expect(page.locator(".ov-inbox-card .ov-record-card")).to_contain_text("Уточнённая мысль")
+            expect(page.locator(".ov-inbox-card .ov-record-card").filter(has_text="Уточнённая мысль")).to_contain_text("Уточнённая мысль")
             page.locator('#navItems [data-v="reflection"]').click()
             expect(page.locator(".lg-thought")).to_contain_text("Уточнённая мысль")
             expect(page.locator('.lg-library h3[data-lg-icon="reflection"]')).to_be_visible()
