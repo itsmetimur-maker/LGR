@@ -332,6 +332,7 @@ with tempfile.TemporaryDirectory() as work:
             operation_state=next(x for x in operation_state if x["note"]=="Финансовая проверка")
             assert operation_state["amount"]==2510
             assert operation_state["balance_after"]==97515
+            page.locator('#view [data-fin="back-dashboard"]').click()
             # Income operations may be categorized and the category can be changed later.
             created_income_category=api("modules/finance/categories",{
                 "id":"category_salary_browser","name":"Зарплата (тест)","kind":"income","archived":False,
