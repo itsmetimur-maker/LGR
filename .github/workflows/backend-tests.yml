@@ -15,6 +15,10 @@ on:
       - feature/versioned-json-data-exchange-20261221
       - feature/thought-fields-workspace-20261221
       - feature/thought-fields-single-screen-20261222
+      - feature/finance-account-settings-20261224
+  pull_request:
+    branches:
+      - feature/thought-fields-single-screen-20261222
 
 permissions:
   contents: read
@@ -53,3 +57,4 @@ jobs:
           node --check frontend/js/thought-development.js
           node --check frontend/js/thought-fields.js
           node --check frontend/js/thought-network.js
+          node --check frontend/js/finance.js
