@@ -54,7 +54,7 @@ def prepare_cloud_session(cfg, *, interactive_setup: bool, remember_password: bo
         if not interactive_setup or linked:
             raise cloud_sync.SyncError("Сначала настройте синхронизацию командой sync.bat setup.")
         print("\nПервое подключение LifeGraph к общей папке.")
-        print("Укажите отдельную папку, синхронизируемую Dropbox, Яндекс Диском или другим облачным клиентом.")
+        print("Укажите отдельную папку, синхронизируемую Dropbox, облачным клиентом.")
         path = input("Полный путь к существующей локальной папке (Enter — отмена): ").strip().strip('"')
         if not path:
             raise cloud_sync.SyncError("Подключение отменено. Локальная база не изменена.")
@@ -155,7 +155,9 @@ def main() -> None:
     parser.add_argument("--data", help="Папка локальных данных")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--cloud-sync", action="store_true",
-                        help="Обмен зашифрованными снимками до запуска и после штатной остановки")
+                        help="Совместимый обмен через локальную папку облачного клиента")
+    parser.add_argument("--provider-sync", action="store_true",
+                        help="Прямой обмен через Dropbox API с серверной проверкой версии")
     parser.add_argument("--cloud-setup", action="store_true",
                         help="Интерактивная первичная настройка синхронизации")
     parser.add_argument("--remember-cloud-password", action="store_true",
@@ -164,6 +166,8 @@ def main() -> None:
 
     if args.cloud_setup and not args.cloud_sync:
         parser.error("--cloud-setup требует --cloud-sync")
+    if args.cloud_sync and args.provider_sync:
+        parser.error("--cloud-sync и --provider-sync нельзя использовать одновременно")
     if not is_loopback_host(args.host):
         parser.error("Удалённый запуск запрещён: API не имеет аутентификации.")
 
@@ -175,7 +179,7 @@ def main() -> None:
         try:
             with urllib.request.urlopen(url + "api/health", timeout=2) as response:
                 if response.status == 200 and b"LifeGraph" in response.read():
-                    if args.cloud_sync:
+                    if args.cloud_sync or args.provider_sync:
                         print("Сначала остановите уже запущенный сервер LGR. Обмен не выполнен.", file=sys.stderr)
                         raise SystemExit(1)
                     print(f"LifeGraph уже запущен: {url}")
@@ -197,10 +201,14 @@ def main() -> None:
     print(f"LifeGraph {VERSION}")
     print(f"Данные:   {cfg.data_dir}")
     print(f"Адрес:    {url}")
-    if args.cloud_sync:
-        print("Синхронизация: один зашифрованный снимок с атомарной заменой и трёхсторонним слиянием.")
-        print("Обновляется один файл lifegraph.lgrsync через атомарную замену.")
-        print("Временный файл удаляется после записи; дождитесь завершения Dropbox перед сменой ПК.")
+    sync_enabled = args.cloud_sync or args.provider_sync
+    if args.provider_sync:
+        print("Синхронизация: прямой API провайдера с серверной ревизией и подтверждением записи.")
+        print("Поддерживаются отдельные адаптеры Dropbox API.")
+        print("Локальная библиотека ИИ не передаётся.")
+    elif args.cloud_sync:
+        print("Синхронизация: один зашифрованный снимок через локальную папку облачного клиента.")
+        print("Локальная замена файла не является серверным подтверждением доставки.")
         print("Локальная библиотека ИИ не передаётся.")
     else:
         print("Облачная синхронизация: выключена (локальный режим).")
@@ -208,9 +216,10 @@ def main() -> None:
     print("Остановить сервер: Ctrl+C или закрыть это окно.\n")
 
     exchange = None
+    provider = None
     try:
-        # The same lock is used by sync.bat. A manual exchange cannot run while
-        # this server is open, including an ordinary local-only session.
+        # The same per-device lock protects every synchronization mode and
+        # prevents a local-only LifeGraph session from racing a provider exchange.
         with cloud_sync.local_lock(cfg):
             db.migrate(cfg)
             if args.cloud_sync:
@@ -219,9 +228,14 @@ def main() -> None:
                     interactive_setup=args.cloud_setup,
                     remember_password=args.remember_cloud_password,
                 )
+            elif args.provider_sync:
+                from lifegraph.storage.session import prepare_provider_session
+
+                exchange, provider = prepare_provider_session(cfg)
+
             if not args.no_browser:
                 threading.Thread(target=open_when_ready, args=(url,), daemon=True).start()
-            app = create_app(cfg, cloud_sync_enabled=args.cloud_sync)
+            app = create_app(cfg, cloud_sync_enabled=sync_enabled)
             try:
                 uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
             except KeyboardInterrupt:
@@ -230,17 +244,25 @@ def main() -> None:
             if exchange is not None:
                 try:
                     print("\nПосле завершения:", exchange())
-                    print("Дождитесь полной передачи файла облачным клиентом перед работой на другом компьютере.")
+                    if args.cloud_sync:
+                        print("Дождитесь полной передачи файла облачным клиентом перед работой на другом компьютере.")
                 except (cloud_sync.SyncError, OSError, ValueError, RuntimeError) as exc:
                     print("Обмен после завершения не выполнен:", exc, file=sys.stderr)
-                    print("Локальная база и журнал изменений сохранены. Повторите обмен после проверки облачной папки.", file=sys.stderr)
+                    print("Локальная база и журнал изменений сохранены. Повторите обмен после проверки подключения.", file=sys.stderr)
                     raise SystemExit(1)
     except (cloud_sync.SyncError, OSError, ValueError, RuntimeError) as exc:
         print("Запуск/синхронизация остановлены:", exc, file=sys.stderr)
         raise SystemExit(1) from exc
     except (KeyboardInterrupt, EOFError):
-        print("\nСеанс прерван. При необходимости выполните sync.bat после остановки сервера.", file=sys.stderr)
+        print("\nСеанс прерван. При необходимости выполните синхронизацию после остановки сервера.", file=sys.stderr)
         raise SystemExit(1)
+    finally:
+        if provider is not None:
+            try:
+                provider.close()
+            except Exception:
+                logging.exception("Не удалось корректно закрыть адаптер облачного провайдера.")
+
 
 
 if __name__ == "__main__":
