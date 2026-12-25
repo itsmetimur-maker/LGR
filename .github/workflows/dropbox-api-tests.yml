@@ -3,10 +3,10 @@ name: Dropbox API provider tests
 on:
   push:
     branches:
-      - feature/dropbox-api-pr77-20261225
+      - feature/finance-account-settings-20261224
   pull_request:
     branches:
-      - feature/finance-account-settings-20261224
+      - feature/thought-fields-single-screen-20261222
   workflow_dispatch:
 
 permissions:
