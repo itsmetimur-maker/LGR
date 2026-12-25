@@ -94,7 +94,11 @@ def test_authorization_rejects_bad_state_expired_code_and_missing_refresh_token(
         unprotect=lambda raw: bytes(value ^ 0xA7 for value in raw.removeprefix(b"sealed:")),
     )
     request = build_authorization_request(
-        "unsupported-provider-disk", "unsupported-provider-app-id", clock=lambda: 100
+        "dropbox-api",
+        "dropbox-app-id",
+        redirect_uri="http://localhost:8769/oauth/callback",
+        scopes=("files.content.read", "files.content.write"),
+        clock=lambda: 100,
     )
     transport = FakeOAuthTransport(HttpResponse(200, {}, json.dumps({
         "access_token": "short-lived-only",
@@ -120,7 +124,7 @@ def test_authorization_rejects_bad_state_expired_code_and_missing_refresh_token(
             request, "code", request.state, vault,
             transport=transport, clock=lambda: 150,
         )
-    assert vault.load("unsupported-provider-disk") is None
+    assert vault.load("dropbox-api") is None
 
 def test_dropbox_manual_code_flow_uses_pkce_without_redirect_or_state(tmp_path):
     request = build_authorization_request(
