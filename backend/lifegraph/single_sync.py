@@ -574,7 +574,34 @@ def merge(base, local, incoming, output):
     return s.fingerprint(output)
 
 
-def find_initial_base(cfg, meta, dest, schema, *, preferred_base_dir, retired_linkage=False):
+def find_retired_base(cfg, meta, dest, schema):
+    """Use only the former local checkpoint and its verified local base.
+
+    The former transport is never opened. A random backup that matches cloud
+    ancestry does not prove that the present local database descended from it.
+    """
+    state = s.read_json(cfg.data_dir / "snapshot-sync-state.json")
+    ident, expected = state.get("id"), state.get("hash")
+    if not isinstance(ident, str) or not re.fullmatch(r"[a-f0-9]{32}", ident):
+        return False
+    if not isinstance(expected, str) or not re.fullmatch(r"[a-f0-9]{64}", expected):
+        return False
+    path = cfg.data_dir / "snapshot-sync-base" / (ident + ".db")
+    hashes = {meta["hash"], *(item[1] for item in meta["ancestors"])}
+    try:
+        if not path.is_file() or s.fingerprint(path)[0] != expected:
+            return False
+        sync_payload.shared_snapshot(path, dest)
+        shared_hash, shared_schema = s.fingerprint(dest)
+        if shared_schema == schema and (expected in hashes or shared_hash in hashes):
+            return True
+    except (OSError, sqlite3.Error, s.SyncError):
+        pass
+    dest.unlink(missing_ok=True)
+    return False
+
+
+def find_initial_base(cfg, meta, dest, schema, *, preferred_base_dir):
     """Only trust a local backup whose fingerprint is authenticated by the cloud."""
     hashes = {x[1] for x in meta.get("ancestors", [])}
     hashes.add(meta["hash"])
@@ -586,11 +613,6 @@ def find_initial_base(cfg, meta, dest, schema, *, preferred_base_dir, retired_li
         cfg.data_dir / "sync-recovery",
     ]
     base_folders.append(Path(preferred_base_dir))
-    if retired_linkage:
-        # Local recovery evidence only: never read the former cloud folder.
-        # The API snapshot must authenticate the candidate fingerprint.
-        base_folders.extend([cfg.data_dir / "snapshot-sync-base",
-                             cfg.data_dir / "sync-base"])
     for folder in dict.fromkeys(base_folders):
         if folder.is_dir():
             candidates.extend(folder.glob("*.db"))
@@ -896,8 +918,9 @@ def _exchange_staged(
 
         decisions=[]
         if not baseline:
-            if find_initial_base(cfg, m, base, schema, preferred_base_dir=base_dir,
-                                 retired_linkage=retired_linkage):
+            verified_base = (find_retired_base(cfg, m, base, schema) if retired_linkage
+                             else find_initial_base(cfg, m, base, schema, preferred_base_dir=base_dir))
+            if verified_base:
                 merged_hash,merged_schema=merge(base,local,incoming,output)
             elif retired_linkage:
                 raise s.SyncError("Локальная база и снимок API различаются; не найдена подтверждённая общая исходная база. Обе версии сохранены.")

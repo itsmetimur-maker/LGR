@@ -277,9 +277,12 @@ def test_retired_linkage_merges_only_with_authenticated_common_base(tmp_path):
     marker.write_text('{"id":"old"}', encoding="utf-8")
     provider = MemoryRevisionProvider()
     exchange(home, provider, "home", initialize=True)
-    old_base = work.data_dir / "snapshot-sync-base" / "old.db"
+    from lifegraph import sync_payload
+    old_id = "1" * 32
+    old_base = work.data_dir / "snapshot-sync-base" / (old_id + ".db")
     old_base.parent.mkdir()
-    cloud_sync.snapshot(work.db_path, old_base)
+    sync_payload.shared_snapshot(work.db_path, old_base)
+    cloud_sync.atomic_json(marker, {"id": old_id, "hash": cloud_sync.fingerprint(old_base)[0]})
     add_note(home, "home", "Дома")
     add_note(work, "work", "На работе")
     exchange(home, provider, "home")
@@ -299,6 +302,9 @@ def test_retired_linkage_without_common_base_refuses_divergent_data(tmp_path):
     provider = MemoryRevisionProvider()
     exchange(home, provider, "home", initialize=True)
     body = provider.body
+    # A backup of the current remote head alone is not a proven local baseline.
+    work.backups_dir.mkdir(exist_ok=True)
+    cloud_sync.snapshot(home.db_path, work.backups_dir / "unrelated.db")
     before = cloud_sync.fingerprint(work.db_path)
     with pytest.raises(cloud_sync.SyncError, match="не найдена подтверждённая"):
         exchange(work, provider, "work")
