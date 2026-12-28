@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - feature/thought-fields-single-screen-20261222
+      - feature/finance-account-settings-20261224
   workflow_dispatch:
 
 permissions:
@@ -35,8 +36,7 @@ jobs:
           backend/tests/test_sync_payload.py
           backend/tests/test_sync_journal.py
           backend/tests/test_sync_journal_apply.py
-          backend/tests/test_incremental_sync.py
-          backend/tests/test_finance_incremental_sync.py
+          backend/tests/test_finance_provider_sync.py
           backend/tests/test_sync_startup.py
           backend/tests/test_provider_exchange.py
           backend/tests/test_oauth_credentials.py

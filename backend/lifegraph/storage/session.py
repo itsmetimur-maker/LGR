@@ -9,16 +9,8 @@ from .profile import load_profile
 
 
 def assert_provider_linkage_is_safe(cfg, provider_id: str) -> None:
-    """Refuse to silently fork a device still linked to the legacy folder protocol."""
+    """Refuse to silently fork an existing direct API history."""
     provider_checkpoint = cloud_sync.provider_snapshot_baseline_path(cfg, provider_id)
-    legacy_checkpoint = cloud_sync.snapshot_baseline_path(cfg)
-    legacy_journal = cloud_sync.baseline_path(cfg)
-    legacy_folder_config = cloud_sync.folder_config(cfg)
-    legacy_linked = (
-        legacy_checkpoint.is_file()
-        or legacy_journal.is_file()
-        or legacy_folder_config.is_file()
-    )
     other_provider_checkpoints = [
         path for path in cfg.data_dir.glob("snapshot-sync-state-*.json")
         if path != provider_checkpoint
@@ -30,13 +22,6 @@ def assert_provider_linkage_is_safe(cfg, provider_id: str) -> None:
             "На этом компьютере уже подключена другая история прямой синхронизации "
             f"({other_names}). Нельзя создавать вторую главную базу. "
             "Сначала выполните проверенный перенос снимка на новый провайдер."
-        )
-    if legacy_linked and not provider_checkpoint.is_file():
-        raise cloud_sync.SyncError(
-            "На этом компьютере сохранена привязка старой синхронизации через локальную "
-            "папку Dropbox или старый журнал. Сначала согласуйте прежнюю облачную историю "
-            "и локальную базу. "
-            "Автоматическое создание отдельной истории для нового провайдера запрещено."
         )
 
 
@@ -71,9 +56,9 @@ def prepare_provider_session(cfg, *, input_func=input):
         remote = provider.stat(profile.object_key)
         linked = provider_checkpoint.is_file()
 
-        if linked and remote is None:
+        if remote is None and (linked or sync.has_retired_linkage(cfg)):
             raise sync.SyncError(
-                "Локальная контрольная точка провайдера существует, но облачный объект "
+                "На компьютере сохранена привязка синхронизации, но облачный объект "
                 "не найден. Возможно, он удалён или путь настроен неверно. "
                 "Автоматическая инициализация запрещена."
             )
@@ -89,7 +74,7 @@ def prepare_provider_session(cfg, *, input_func=input):
             initialize = True
         elif remote is not None and not linked:
             print("\nВ выбранном облачном хранилище обнаружена существующая история LifeGraph.")
-            print("Этот компьютер будет присоединён к ней с проверкой и первичным слиянием.")
+            print("Этот компьютер будет присоединён к ней только после проверки совместимости данных.")
             answer = input_func("Для подключения к существующей истории введите ДА: ").strip().casefold()
             if answer != "да":
                 raise sync.SyncError("Подключение к существующей истории отменено.")

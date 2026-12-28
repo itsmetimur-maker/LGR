@@ -39,7 +39,7 @@ class CredentialVault:
                 raise StorageError(
                     "Защищённое хранилище OAuth-токенов доступно только в Windows."
                 )
-            from ..cloud_secret import _dpapi
+            from .dpapi import _dpapi
 
             protect = protect or (lambda value: _dpapi(value, decrypt=False))
             unprotect = unprotect or (lambda value: _dpapi(value, decrypt=True))

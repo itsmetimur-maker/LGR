@@ -37,7 +37,7 @@ data/backups/
 Thumbs.db
 desktop.ini
 
-# ---------- Локальная синхронизация базы ----------
+# ---------- Локальные файлы синхронизации, включая прежнее состояние ----------
 *.db-wal
 *.db-shm
 *.lgrsync
@@ -51,6 +51,10 @@ lgr-sync-*/
 cloud-sync-status.json
 
 cloud-sync-secret.bin
+snapshot-sync-state.json
+snapshot-sync-base/
+sync-base/
+sync-remote-*.json
 snapshot-sync-state-*.json
 snapshot-sync-base-*/
 storage-provider.json

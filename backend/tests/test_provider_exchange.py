@@ -145,14 +145,14 @@ def test_provider_protocol_initializes_then_merges_independent_records(tmp_path)
     provider = MemoryRevisionProvider()
 
     add_note(home, "seed-note", "Общая исходная запись")
-    legacy_checkpoint = cloud_sync.snapshot_baseline_path(home)
+    assert "Создан" in exchange(home, provider, "home", initialize=True)
+    legacy_checkpoint = home.data_dir / "snapshot-sync-state.json"
     legacy_checkpoint.write_text(
         '{"id":"legacy-folder-history","hash":"legacy-folder-hash"}',
         encoding="utf-8",
     )
     legacy_checkpoint_before = legacy_checkpoint.read_bytes()
 
-    assert "Создан" in exchange(home, provider, "home", initialize=True)
     assert provider.stat("lifegraph-sync-v1/lifegraph.lgrsync") is not None
 
     # Provider API checkpoints are isolated from the legacy local-folder mode.
@@ -233,3 +233,76 @@ def test_failed_readback_does_not_advance_local_baseline(tmp_path):
     assert notes(home)["second-note"] == "Новое изменение"
 
 
+
+
+def test_retired_linkage_never_creates_new_api_history(tmp_path):
+    cfg = Config(tmp_path / "work")
+    db.migrate(cfg)
+    add_note(cfg, "old", "Локальная история")
+    marker = cfg.data_dir / "snapshot-sync-state.json"
+    marker.write_text('{"id":"old"}', encoding="utf-8")
+    provider = MemoryRevisionProvider()
+    before = cloud_sync.fingerprint(cfg.db_path)
+    with pytest.raises(cloud_sync.SyncError, match="Создание отдельной истории запрещено"):
+        exchange(cfg, provider, "work", initialize=True)
+    assert provider.body is None
+    assert cloud_sync.fingerprint(cfg.db_path) == before
+    assert marker.read_text(encoding="utf-8") == '{"id":"old"}'
+
+
+def test_retired_linkage_joins_equal_api_snapshot_without_writing_cloud(tmp_path):
+    home, work = Config(tmp_path / "home"), Config(tmp_path / "work")
+    db.migrate(home)
+    add_note(home, "seed", "Общая база")
+    work.ensure()
+    cloud_sync.snapshot(home.db_path, work.db_path)
+    marker = work.data_dir / "cloud-sync.json"
+    marker.write_text('{"folder":"not-used"}', encoding="utf-8")
+    provider = MemoryRevisionProvider()
+    exchange(home, provider, "home", initialize=True)
+    rev = provider.revision_number
+    assert "совпадают" in exchange(work, provider, "work")
+    assert provider.revision_number == rev
+    assert marker.read_text(encoding="utf-8") == '{"folder":"not-used"}'
+    assert cloud_sync.provider_snapshot_baseline_path(work, provider.provider_id).is_file()
+
+
+def test_retired_linkage_merges_only_with_authenticated_common_base(tmp_path):
+    home, work = Config(tmp_path / "home"), Config(tmp_path / "work")
+    db.migrate(home)
+    add_note(home, "seed", "Общая база")
+    work.ensure()
+    cloud_sync.snapshot(home.db_path, work.db_path)
+    marker = work.data_dir / "snapshot-sync-state.json"
+    marker.write_text('{"id":"old"}', encoding="utf-8")
+    provider = MemoryRevisionProvider()
+    exchange(home, provider, "home", initialize=True)
+    old_base = work.data_dir / "snapshot-sync-base" / "old.db"
+    old_base.parent.mkdir()
+    cloud_sync.snapshot(work.db_path, old_base)
+    add_note(home, "home", "Дома")
+    add_note(work, "work", "На работе")
+    exchange(home, provider, "home")
+    assert "объединены" in exchange(work, provider, "work")
+    assert notes(work) == {"seed":"Общая база", "home":"Дома", "work":"На работе"}
+    assert marker.is_file() and old_base.is_file()
+
+
+def test_retired_linkage_without_common_base_refuses_divergent_data(tmp_path):
+    home, work = Config(tmp_path / "home"), Config(tmp_path / "work")
+    db.migrate(home)
+    db.migrate(work)
+    add_note(home, "home", "Дома")
+    add_note(work, "work", "На работе")
+    marker = work.data_dir / "cloud-sync-state.json"
+    marker.write_text('{"id":"old"}', encoding="utf-8")
+    provider = MemoryRevisionProvider()
+    exchange(home, provider, "home", initialize=True)
+    body = provider.body
+    before = cloud_sync.fingerprint(work.db_path)
+    with pytest.raises(cloud_sync.SyncError, match="не найдена подтверждённая"):
+        exchange(work, provider, "work")
+    assert cloud_sync.fingerprint(work.db_path) == before
+    assert provider.body == body
+    assert marker.is_file()
+    assert not cloud_sync.provider_snapshot_baseline_path(work, provider.provider_id).exists()

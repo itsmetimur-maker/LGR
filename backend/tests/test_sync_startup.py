@@ -1,54 +1,25 @@
 from __future__ import annotations
 
-import importlib.util
+import os
+import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import pytest
 
-from lifegraph import cloud_sync, db
-from lifegraph.config import Config
-
-
-PASSWORD = "startup-snapshot-sync-test-password"
+RUNNER = Path(__file__).resolve().parents[1] / "run.py"
 
 
-def _runner():
-    path = Path(__file__).resolve().parents[1] / "run.py"
-    spec = importlib.util.spec_from_file_location("lifegraph_run_startup_test", path)
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-    return module
+def test_api_is_only_available_cloud_startup_mode():
+    result = subprocess.run([sys.executable, str(RUNNER), "--help"],
+                            capture_output=True, text=True, encoding="utf-8",
+                            env={**os.environ, "PYTHONIOENCODING":"utf-8"})
+    assert result.returncode == 0
+    assert "--provider-sync" in result.stdout
+    assert "--cloud-sync" not in result.stdout
 
 
-def test_initial_snapshot_history_waits_for_second_device(tmp_path, monkeypatch):
-    cfg = Config(tmp_path / "device")
-    folder = tmp_path / "cloud"
-    folder.mkdir()
-    db.migrate(cfg)
-    cloud_sync.configure(cfg, folder)
-
-    prompts = iter(["1", "ДА"])
-    monkeypatch.setattr("builtins.input", lambda *_: next(prompts))
-    monkeypatch.setattr("getpass.getpass", lambda *_: PASSWORD)
-
-    calls = []
-
-    def fake_synchronize(*args, **kwargs):
-        calls.append(kwargs.get("initialize", False))
-        return "mock exchange"
-
-    monkeypatch.setattr(cloud_sync, "synchronize", fake_synchronize)
-
-    exchange = _runner().prepare_cloud_session(
-        cfg, interactive_setup=True, remember_password=False
-    )
-
-    # The first PC initializes only the new isolated snapshot directory.
-    # The legacy root and incremental journal are never consulted.
-    assert calls == [True]
-    assert not cloud_sync.snapshot_folder(folder).exists()
-
-    assert exchange() == "mock exchange"
-    assert calls == [True, False]
+@pytest.mark.parametrize("flag", ["--cloud-sync", "--cloud-setup", "--remember-cloud-password"])
+def test_removed_startup_flags_are_rejected(flag):
+    result = subprocess.run([sys.executable, str(RUNNER), flag], capture_output=True)
+    assert result.returncode == 2

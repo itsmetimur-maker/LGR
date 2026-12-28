@@ -8,6 +8,7 @@ on:
       - feature/versioned-json-data-exchange-20261221
       - feature/thought-fields-workspace-20261221
       - feature/thought-fields-single-screen-20261222
+      - feature/finance-account-settings-20261224
   push:
     branches:
       - feat/goal-deadline-history-overview
@@ -55,3 +56,4 @@ jobs:
           node --check frontend/js/thought-fields.js
           node --check frontend/js/thought-network.js
           node --check frontend/js/finance.js
+          node --check frontend/js/help.js

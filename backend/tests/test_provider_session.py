@@ -21,34 +21,15 @@ def _profile(cfg):
     save_profile(cfg.data_dir, value)
 
 
-def test_provider_session_refuses_unreconciled_legacy_folder_checkpoint(tmp_path):
-    cfg = Config(tmp_path / "device")
-    db.migrate(cfg)
-    _profile(cfg)
-    legacy = cloud_sync.snapshot_baseline_path(cfg)
-    legacy.write_text('{"id":"legacy-id","hash":"legacy-hash"}', encoding="utf-8")
-    with pytest.raises(cloud_sync.SyncError, match="старой синхронизации"):
-        assert_provider_linkage_is_safe(cfg, "dropbox-api")
-    assert legacy.is_file()
-    assert not cloud_sync.provider_snapshot_baseline_path(cfg, "dropbox-api").exists()
 
 
-def test_provider_session_refuses_unmigrated_legacy_folder_configuration(tmp_path):
-    cfg = Config(tmp_path / "device")
-    db.migrate(cfg)
-    _profile(cfg)
-    cloud_sync.atomic_json(cloud_sync.folder_config(cfg), {"folder": str(tmp_path / "dropbox")})
-    with pytest.raises(cloud_sync.SyncError, match="старой синхронизации"):
-        assert_provider_linkage_is_safe(cfg, "dropbox-api")
-    assert cloud_sync.folder_config(cfg).is_file()
-    assert not cloud_sync.provider_snapshot_baseline_path(cfg, "dropbox-api").exists()
 
 
 def test_provider_session_accepts_existing_provider_checkpoint_without_reusing_legacy(tmp_path):
     cfg = Config(tmp_path / "device")
     db.migrate(cfg)
     _profile(cfg)
-    legacy = cloud_sync.snapshot_baseline_path(cfg)
+    legacy = (cfg.data_dir / "snapshot-sync-state.json")
     legacy.write_text('{"id":"legacy-id","hash":"legacy-hash"}', encoding="utf-8")
     provider_state = cloud_sync.provider_snapshot_baseline_path(cfg, "dropbox-api")
     provider_state.write_text('{"id":"provider-id","hash":"provider-hash"}', encoding="utf-8")
@@ -75,3 +56,23 @@ def test_invalid_provider_id_cannot_construct_checkpoint_path(tmp_path):
     db.migrate(cfg)
     with pytest.raises(cloud_sync.SyncError):
         cloud_sync.provider_snapshot_baseline_path(cfg, "../dropbox")
+
+
+def test_startup_with_retired_linkage_and_no_api_object_does_not_prompt_or_create(tmp_path, monkeypatch):
+    from lifegraph.storage import session
+    from test_provider_exchange import MemoryRevisionProvider, PASSWORD
+
+    cfg = Config(tmp_path / "device")
+    db.migrate(cfg)
+    _profile(cfg)
+    marker = cfg.data_dir / "snapshot-sync-state.json"
+    marker.write_text('{"id":"old"}', encoding="utf-8")
+    provider = MemoryRevisionProvider()
+    monkeypatch.setattr(session, "CredentialVault", lambda _: type(
+        "Vault", (), {"load": lambda self, provider_id: {"snapshot_password": PASSWORD}}
+    )())
+    monkeypatch.setattr(session, "create_storage_provider", lambda *_: (provider, None))
+    with pytest.raises(cloud_sync.SyncError, match="Автоматическая инициализация запрещена"):
+        session.prepare_provider_session(cfg, input_func=lambda _: pytest.fail("No prompt expected"))
+    assert provider.body is None
+    assert marker.is_file()

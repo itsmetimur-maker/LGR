@@ -1,9 +1,4 @@
-"""One atomically replaced encrypted snapshot with a verified three-way merge base.
-
-The cloud folder contains one canonical file. A short-lived sibling temp file is
-atomically renamed over it after a complete local write. Dropbox remains transport,
-not a distributed lock or delivery receipt; devices must exchange sequentially.
-"""
+"""Encrypted snapshot and verified three-way merge over a revision-aware API."""
 from __future__ import annotations
 
 import contextlib
@@ -44,14 +39,14 @@ def digest(path):
     return h.hexdigest()
 
 
-def base_file(cfg, ident, base_dir: Path | None = None):
+def base_file(cfg, ident, base_dir: Path):
     if not isinstance(ident, str) or not re.fullmatch(r"[a-f0-9]{32}", ident):
         raise s.SyncError("Некорректная исходная версия синхронизации.")
-    folder = Path(base_dir) if base_dir is not None else cfg.data_dir / "snapshot-sync-base"
+    folder = Path(base_dir)
     return folder / (ident + ".db")
 
 
-def remember(cfg, meta, source, *, baseline_path: Path | None = None, base_dir: Path | None = None):
+def remember(cfg, meta, source, *, baseline_path: Path, base_dir: Path):
     dest = base_file(cfg, meta["id"], base_dir=base_dir)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not dest.exists() or s.fingerprint(dest)[0] != meta["hash"]:
@@ -61,9 +56,9 @@ def remember(cfg, meta, source, *, baseline_path: Path | None = None, base_dir: 
             if s.fingerprint(p)[0] != meta["hash"]:
                 raise s.SyncError("Не удалось проверить исходную версию.")
             os.replace(p, dest)
-    checkpoint = Path(baseline_path) if baseline_path is not None else s.snapshot_baseline_path(cfg)
+    checkpoint = Path(baseline_path)
     s.atomic_json(checkpoint, {"id": meta["id"], "hash": meta["hash"]})
-    # Keep one verified base for this history/provider; recovery copies are independent.
+    # Keep one verified API base; recovery copies are independent.
     for p in dest.parent.glob("*.db"):
         if p != dest:
             try:
@@ -91,12 +86,11 @@ def read_current(path, password):
         raise s.SyncError("Некорректная цепочка актуального снимка.")
     if digest(path) != stamp:
         raise s.SyncError("Облачный файл изменился во время чтения. Повторите обмен.")
+    if meta.get("legacyHead") and not any(
+        item[0] == meta["legacyHead"] for item in lineage
+    ):
+        raise s.SyncError("Не найдена подтверждённая исходная версия снимка.")
     return {"meta":meta,"path":path,"offset":offset},salt,cipher,stamp
-
-
-def is_provider_conflict_copy(path):
-    name = path.name.casefold()
-    return "конфликт" in name or "conflict" in name
 
 
 def database_difference_summary(left, right):
@@ -117,79 +111,6 @@ def database_difference_summary(left, right):
         return changed[:12]
 
 
-def validate_provider_conflict_copies(folder, current, salt, cipher):
-    """Validate Dropbox conflict copies against their original immutable snapshot."""
-    copies = sorted(p for p in folder.glob("*" + s.EXT)
-                    if p != current["path"] and is_provider_conflict_copy(p))
-    if not copies:
-        return set()
-    handled = set()
-    with tempfile.TemporaryDirectory(prefix="lgr-conflict-check-") as tmp:
-        checked = {}
-        for index, path in enumerate(copies):
-            try:
-                copy_salt, token, offset = s._header(path)
-                if copy_salt != salt:
-                    raise s.SyncError("Конфликтующая копия использует другую историю шифрования.")
-                meta = json.loads(cipher.decrypt(token))
-                if not isinstance(meta, dict) or not all(
-                    isinstance(meta.get(k), str) for k in ("id", "hash", "payload", "created", "device")
-                ) or type(meta.get("schema")) is not int:
-                    raise s.SyncError("Некорректные метаданные конфликтующей копии.")
-                candidate = {"meta": meta, "path": path, "offset": offset}
-                root_copy = path.name.casefold().startswith("lifegraph ")
-                target = current if root_copy else None
-                if target is None:
-                    canonical = folder / (meta["id"] + s.EXT)
-                    if canonical.exists() and canonical != path:
-                        original_salt, original_token, original_offset = s._header(canonical)
-                        if original_salt != salt:
-                            raise s.SyncError("Исходный снимок использует другую историю шифрования.")
-                        original_meta = json.loads(cipher.decrypt(original_token))
-                        if original_meta != meta:
-                            raise s.SyncError(
-                                f"Конфликтующая копия «{path.name}» имеет другие метаданные. "
-                                "Обе версии сохранены."
-                            )
-                        target = {"meta": original_meta, "path": canonical, "offset": original_offset}
-                if target is None:
-                    # An orphaned conflict copy is a candidate history node. The
-                    # history scanner below will validate its parent and payload.
-                    continue
-                # A duplicate ID must identify the exact same encrypted snapshot,
-                # not merely a database with an equal logical fingerprint.
-                if candidate["meta"]["id"] == target["meta"]["id"]:
-                    if candidate["meta"] != target["meta"] or path.read_bytes() != target["path"].read_bytes():
-                        raise s.SyncError(
-                            f"Конфликтующая копия «{path.name}» использует тот же ID, "
-                            "но отличается от исходного зашифрованного снимка. Обе версии сохранены."
-                        )
-                target_db = Path(tmp) / f"target-{index}.db"
-                copy_db = Path(tmp) / f"copy-{index}.db"
-                target_key = target["meta"]["id"]
-                if target_key not in checked:
-                    s.load_payload(target, cipher, target_db)
-                    checked[target_key] = target_db
-                else:
-                    target_db = checked[target_key]
-                s.load_payload(candidate, cipher, copy_db)
-            except s.SyncError:
-                raise
-            except Exception as exc:
-                raise s.SyncError(
-                    f"Не удалось проверить конфликтующую копию «{path.name}». Обе версии сохранены."
-                ) from exc
-            if s.fingerprint(copy_db)[0] != s.fingerprint(target_db)[0]:
-                differences = database_difference_summary(target_db, copy_db)
-                detail = "; ".join(differences) if differences else "различается содержимое или версия схемы"
-                raise s.SyncError(
-                    f"Конфликтующая копия Dropbox «{path.name}» содержит отличающиеся данные: {detail}. "
-                    "Автоматический обмен остановлен. Основной файл и конфликтующая копия сохранены."
-                )
-            handled.add(path.name)
-    return handled
-
-
 def build_ancestors(prior, legacy_head):
     """Keep the original legacy head pinned while bounding recent ancestry."""
     if not prior:
@@ -203,16 +124,9 @@ def build_ancestors(prior, legacy_head):
     recent = [item for item in lineage if item != pinned]
     return [pinned, *recent[-(MAX_ANCESTORS - 1):]]
 
-def publish(folder, source, logical, schema, prior, salt, cipher, device,
-            expected=None, legacy_head=None):
-    """Atomically overwrite the one permanent encrypted snapshot.
-
-    The temporary file is created beside the canonical file and atomically
-    replaces it only after the full encrypted payload is written and flushed.
-    The expected digest is a stale-read guard; it is not a distributed lock.
-    Dropbox must finish transferring the file before another device publishes.
-    """
-    path = folder / NAME
+def stage_snapshot(path, source, logical, schema, prior, salt, cipher, device,
+                   expected=None, legacy_head=None):
+    """Prepare encrypted bytes in a private local staging directory."""
     ancestors = build_ancestors(prior, legacy_head)
     payload = source.read_bytes()
     meta = {
@@ -229,103 +143,17 @@ def publish(folder, source, logical, schema, prior, salt, cipher, device,
     }
     encoded = s._encode(cipher, salt, meta, payload)
     if digest(path) != expected:
-        raise s.SyncError("Облачный снимок изменился во время обмена. Повторите синхронизацию.")
+        raise s.SyncError("Локальная временная копия изменилась во время обмена. Повторите синхронизацию.")
     try:
-        # atomic_bytes writes one short-lived sibling temp file, fsyncs it,
-        # then atomically replaces the canonical file. No version file remains.
+        # This file is private staging; only provider.publish can change the remote object.
         s.atomic_bytes(path, encoded, replace=expected is not None)
     except OSError as exc:
         raise s.SyncError(
-            "Не удалось атомарно заменить lifegraph.lgrsync. "
-            "Прежний снимок сохранён; проверьте доступность папки."
+            "Не удалось подготовить зашифрованный снимок. "
+            "Облачный снимок не изменён."
         ) from exc
     return meta
 
-def scan_history(folder, password):
-    """Validate one canonical file and any provider-generated conflict copy."""
-    current_path = folder / NAME
-    if not current_path.exists():
-        extras = sorted(folder.glob("*" + s.EXT))
-        if extras:
-            names = ", ".join(path.name for path in extras[:3])
-            raise s.SyncError(
-                "Основной файл lifegraph.lgrsync отсутствует, но в каталоге "
-                f"найдены другие файлы синхронизации: {names}. "
-                "Автоматическая инициализация запрещена; сохраните их для проверки."
-            )
-        versions, heads, salt, cipher = s.scan(folder, password)
-        return versions, heads, salt, cipher, {}
-
-    current, salt, cipher, stamp = read_current(current_path, password)
-    handled_conflicts = validate_provider_conflict_copies(folder, current, salt, cipher)
-
-    # The active folder has one canonical file. Only a byte-identical provider
-    # duplicate is tolerated; every other additional .lgrsync file is ambiguous.
-    extras = sorted(
-        path for path in folder.glob("*" + s.EXT)
-        if path != current_path and path.name not in handled_conflicts
-    )
-    if extras:
-        names = ", ".join(path.name for path in extras[:3])
-        raise s.SyncError(
-            "В каталоге кроме основного файла обнаружены дополнительные файлы "
-            f"синхронизации: {names}. Ничего не удалено; требуется проверка."
-        )
-    legacy = {}
-    legacy_heads = []
-    old_salt = salt
-
-    expected_legacy_head = current["meta"].get("legacyHead")
-    if expected_legacy_head:
-        if legacy_heads == [expected_legacy_head]:
-            pass
-        elif not legacy and any(
-            isinstance(item, list) and len(item) == 2 and item[0] == expected_legacy_head
-            for item in current["meta"].get("ancestors", [])
-        ):
-            # Older snapshots may be removed only after every device has
-            # accepted this permanent file. Its authenticated ancestry remains.
-            pass
-        else:
-            raise s.SyncError("Старая облачная история загружена не полностью или содержит другую ветвь.")
-    elif legacy_heads:
-        raise s.SyncError("Обнаружена дополнительная облачная ветвь. Все снимки сохранены.")
-
-    if digest(current_path) != stamp:
-        raise s.SyncError("Облачный файл изменился во время чтения. Повторите обмен.")
-
-    current["stamp"] = stamp
-    ident = current["meta"]["id"]
-    return {ident: current}, [ident], salt, cipher, legacy
-
-def is_ancestor(versions, legacy, ancestor_id, ancestor_hash, head_id):
-    """Confirm that a baseline belongs to the selected immutable history."""
-    cursor = head_id
-    seen = set()
-    while cursor and cursor not in seen:
-        seen.add(cursor)
-        entry = versions.get(cursor)
-        if entry is None:
-            break
-        meta = entry["meta"]
-        if cursor == ancestor_id:
-            return meta.get("hash") == ancestor_hash
-        if [ancestor_id, ancestor_hash] in meta.get("ancestors", []):
-            return True
-        parent = meta.get("parent")
-        if parent is None:
-            legacy_head = meta.get("legacyHead")
-            while legacy_head and legacy_head not in seen:
-                legacy_entry = legacy.get(legacy_head)
-                if legacy_entry is None:
-                    break
-                legacy_meta = legacy_entry["meta"]
-                if legacy_head == ancestor_id:
-                    return legacy_meta.get("hash") == ancestor_hash
-                legacy_head = legacy_meta.get("parent")
-            break
-        cursor = parent
-    return False
 
 def tables(conn):
     return {name: sql for name,sql in conn.execute(
@@ -746,22 +574,23 @@ def merge(base, local, incoming, output):
     return s.fingerprint(output)
 
 
-def find_initial_base(cfg, meta, legacy, cipher, dest, schema, versions=None, *, preferred_base_dir=None):
+def find_initial_base(cfg, meta, dest, schema, *, preferred_base_dir, retired_linkage=False):
     """Only trust a local backup whose fingerprint is authenticated by the cloud."""
     hashes = {x[1] for x in meta.get("ancestors", [])}
-    hashes.update(v["meta"]["hash"] for v in legacy.values())
-    hashes.update(v["meta"]["hash"] for v in (versions or {}).values())
+    hashes.add(meta["hash"])
     if not hashes:
         return False
     candidates = []
     base_folders = [
         cfg.backups_dir,
         cfg.data_dir / "sync-recovery",
-        cfg.data_dir / "snapshot-sync-base",
-        cfg.data_dir / "sync-base",
     ]
-    if preferred_base_dir is not None:
-        base_folders.insert(2, Path(preferred_base_dir))
+    base_folders.append(Path(preferred_base_dir))
+    if retired_linkage:
+        # Local recovery evidence only: never read the former cloud folder.
+        # The API snapshot must authenticate the candidate fingerprint.
+        base_folders.extend([cfg.data_dir / "snapshot-sync-base",
+                             cfg.data_dir / "sync-base"])
     for folder in dict.fromkeys(base_folders):
         if folder.is_dir():
             candidates.extend(folder.glob("*.db"))
@@ -941,105 +770,88 @@ def receive(cfg, incoming, expected_hash, local, logical):
 def _exchange_staged(
     cfg, folder, password, device, *,
     initialize=False, adopt=False, publish_only=False,
-    provider=None, object_key="lifegraph-sync-v1/lifegraph.lgrsync",
-    remote_revision=None, baseline_path=None, base_dir=None,
+    provider, object_key, remote_revision, baseline_path, base_dir,
 ):
     if len(password)<12:
         raise s.SyncError("Пароль должен содержать не менее 12 символов.")
-    if not folder.is_dir():
-        raise s.SyncError("Облачная папка недоступна.")
-    checkpoint = Path(baseline_path) if baseline_path is not None else s.snapshot_baseline_path(cfg)
-    baseline=s.read_json(checkpoint)
-    versions,heads,salt,cipher,legacy=scan_history(folder,password)
-    current_path=folder/NAME
-    current=current_path.exists()
+    checkpoint = Path(baseline_path)
+    baseline = s.read_json(checkpoint)
+    if checkpoint.exists() and not baseline:
+        raise s.SyncError("Пустая контрольная точка API. Обмен отменён.")
+    retired_linkage = not baseline and s.has_retired_linkage(cfg)
+    current_path = folder / NAME
+    if remote_revision is not None:
+        version, salt, cipher, stamp = read_current(current_path, password)
+        m = version["meta"]
+        legacy_head = m.get("legacyHead")
+    else:
+        if baseline or retired_linkage:
+            raise s.SyncError("Сохранена прежняя привязка синхронизации, но снимок API отсутствует. "
+                              "Создание отдельной истории запрещено; сначала согласуйте данные.")
+        version, stamp, m, legacy_head = None, None, None, None
+        salt = os.urandom(16)
+        cipher = s._key(password, salt)
 
     def publish_snapshot(source, logical, schema, prior, expected_local, legacy_head=None):
         nonlocal remote_revision
-        metadata = publish(
-            folder, source, logical, schema, prior, salt, cipher, device,
+        metadata = stage_snapshot(
+            current_path, source, logical, schema, prior, salt, cipher, device,
             expected=expected_local, legacy_head=legacy_head,
         )
-        if provider is not None:
-            from .storage.base import StorageError, StorageConflict
-
-            try:
-                uploaded = provider.publish(
-                    object_key, current_path, expected_revision=remote_revision
-                )
-                observed = provider.stat(object_key)
-                if observed is None or observed.revision != uploaded.revision:
-                    raise StorageConflict(
-                        "Удалённая ревизия изменилась сразу после публикации."
-                    )
-                with tempfile.TemporaryDirectory(
-                    prefix="lgr-provider-verify-", dir=cfg.data_dir
-                ) as verify_dir:
-                    verified_path = Path(verify_dir) / NAME
-                    downloaded = provider.download(object_key, verified_path)
-                    if (
-                        downloaded.revision != uploaded.revision
-                        or digest(verified_path) != digest(current_path)
-                    ):
-                        raise StorageConflict(
-                            "Повторное чтение облачного снимка не подтвердило опубликованные байты."
-                        )
-                remote_revision = uploaded.revision
-            except StorageError as exc:
-                raise s.SyncError(str(exc)) from exc
-        return metadata
-    if current:
-        if len(heads)!=1:
-            raise s.SyncError("Не удалось однозначно определить актуальный облачный файл.")
-        version=versions[heads[0]]
-        stamp=version["stamp"]
-        m=version["meta"]
-        legacy_head=m.get("legacyHead")
-    else:
-        if len(heads)>1:
-            raise s.SyncError(
-                "В облаке обнаружены параллельные ветви снимков. Все версии сохранены; "
-                "автоматическая перезапись и выбор одной из ветвей запрещены. "
-                "Требуется согласование обеих баз."
+        from .storage.base import StorageError, StorageConflict
+        try:
+            uploaded = provider.publish(
+                object_key, current_path, expected_revision=remote_revision
             )
-        version=versions[heads[0]] if heads else None
-        stamp=None
-        m=version["meta"] if version else None
-        legacy_head=m["id"] if m else None
+            observed = provider.stat(object_key)
+            if observed is None or observed.revision != uploaded.revision:
+                raise StorageConflict("Удалённая ревизия изменилась сразу после публикации.")
+            with tempfile.TemporaryDirectory(
+                prefix="lgr-provider-verify-", dir=cfg.data_dir
+            ) as verify_dir:
+                verified_path = Path(verify_dir) / NAME
+                downloaded = provider.download(object_key, verified_path)
+                if (downloaded.revision != uploaded.revision
+                        or digest(verified_path) != digest(current_path)):
+                    raise StorageConflict(
+                        "Повторное чтение облачного снимка не подтвердило опубликованные байты."
+                    )
+            remote_revision = uploaded.revision
+        except StorageError as exc:
+            raise s.SyncError(str(exc)) from exc
+        return metadata
 
-    if baseline.get("single") and not current:
-        raise s.SyncError("Актуальный файл отсутствует. Дождитесь загрузки облака.")
     if publish_only and (initialize or adopt or not baseline or not cfg.db_path.is_file()):
         raise s.SyncError("Отправка доступна только для подключённой локальной базы.")
     if initialize and (m or baseline):
         raise s.SyncError("Общая история уже существует. Используйте обычную синхронизацию.")
-    if adopt and baseline:
+    if adopt and (baseline or retired_linkage):
         raise s.SyncError("Этот компьютер уже связан с общей историей. Принудительная замена запрещена.")
     if adopt and not m:
         raise s.SyncError("Нет облачной базы, которую можно принять.")
 
     with tempfile.TemporaryDirectory(prefix="lgr-sync-",dir=cfg.data_dir) as work:
-        local,incoming,incoming_raw,base,base_raw,output=(Path(work)/name for name in
-            ("local.db","incoming.db","incoming-raw.db","base.db","base-raw.db","merged.db"))
+        local,incoming,incoming_raw,base,output=(Path(work)/name for name in
+            ("local.db","incoming.db","incoming-raw.db","base.db","merged.db"))
         logical,schema=None,None
         if cfg.db_path.is_file():
             sync_payload.shared_snapshot(cfg.db_path, local)
             logical,schema=s.fingerprint(local)
             if not 1<=schema<=max(n for n,_ in db.available_migrations()):
                 raise s.SyncError("Несовместимая локальная база. Сначала обновите LGR.")
-        elif baseline:
+        elif baseline or retired_linkage:
             raise s.SyncError("Локальная база исчезла. Проверьте папку данных.")
 
         if not m:
             if baseline or not initialize or logical is None:
-                raise s.SyncError("Нет общей истории. Проверьте папку или создайте её на основном ПК.")
+                raise s.SyncError("Нет общей истории. Проверьте подключение API или создайте историю на основном ПК.")
             new=publish_snapshot(local,logical,schema,None,stamp,None)
             remember(cfg,new,local,baseline_path=checkpoint,base_dir=base_dir)
             return "Создан первый неизменяемый снимок новой истории."
 
         s.load_payload(version,cipher,incoming_raw)
         sync_payload.shared_snapshot(incoming_raw, incoming)
-        if current and digest(current_path)!=stamp:
+        if digest(current_path)!=stamp:
             raise s.SyncError("Облачный файл изменился во время чтения. Повторите обмен.")
 
         # The incoming payload has already been migrated in a temporary
@@ -1049,18 +861,19 @@ def _exchange_staged(
 
         if baseline:
             bid,bhash=baseline.get("id"),baseline.get("hash")
-            if not is_ancestor(versions,legacy,bid,bhash,m["id"]):
+            if not ((bid == m["id"] and bhash == m["hash"]) or
+                    [bid, bhash] in m["ancestors"]):
                 raise s.SyncError(
                     "Локальная исходная версия отсутствует в текущей облачной истории. "
-                    "Возможно, Dropbox показывает неполный или устаревший набор файлов. "
+                    "Возможно, серверный снимок был заменён другой историей. "
                     "Обе базы сохранены; автоматический обмен остановлен."
                 )
 
-        remote_hash, remote_schema = s.fingerprint(incoming)
-        if logical == remote_hash or sync_payload.database_equal(local, incoming):
+        remote_hash, _ = s.fingerprint(incoming)
+        if logical == remote_hash or (logical is not None and sync_payload.database_equal(local, incoming)):
             # A no-op exchange must not append another full database snapshot.
             # The authenticated head is already the shared state.
-            remember(cfg, m, incoming,baseline_path=checkpoint,base_dir=base_dir)
+            remember(cfg, m, incoming_raw,baseline_path=checkpoint,base_dir=base_dir)
             return "Данные совпадают. Актуальный снимок проверен."
 
         if baseline and baseline.get("id")==m["id"]:
@@ -1075,7 +888,7 @@ def _exchange_staged(
             receive(cfg,incoming,remote_hash,local,logical)
             # Receiving the current head does not create another version.
             # The next publication happens only after a real local change.
-            remember(cfg,m,incoming,baseline_path=checkpoint,base_dir=base_dir)
+            remember(cfg,m,incoming_raw,baseline_path=checkpoint,base_dir=base_dir)
             return "Облачная версия получена."
 
         if publish_only:
@@ -1083,20 +896,17 @@ def _exchange_staged(
 
         decisions=[]
         if not baseline:
-            if find_initial_base(cfg,m,legacy,cipher,base,schema,versions,preferred_base_dir=base_dir):
+            if find_initial_base(cfg, m, base, schema, preferred_base_dir=base_dir,
+                                 retired_linkage=retired_linkage):
                 merged_hash,merged_schema=merge(base,local,incoming,output)
+            elif retired_linkage:
+                raise s.SyncError("Локальная база и снимок API различаются; не найдена подтверждённая общая исходная база. Обе версии сохранены.")
             else:
                 merged_hash,merged_schema=initial_union(local,incoming,output,decisions)
         else:
             bp=base_file(cfg,baseline["id"],base_dir=base_dir)
             if bp.exists() and s.fingerprint(bp)[0]==baseline["hash"]:
                 sync_payload.shared_snapshot(bp, base)
-            elif baseline["id"] in versions:
-                s.load_payload(versions[baseline["id"]],cipher,base_raw)
-                sync_payload.shared_snapshot(base_raw, base)
-            elif baseline["id"] in legacy:
-                s.load_payload(legacy[baseline["id"]],cipher,base_raw)
-                sync_payload.shared_snapshot(base_raw, base)
             else:
                 raise s.SyncError("Не найдена проверенная исходная база для слияния. Обе версии сохранены.")
             merged_hash,merged_schema=merge(base,local,incoming,output)
@@ -1119,21 +929,12 @@ def _exchange_staged(
         return result
 
 
-
-def exchange(cfg, folder, password, device, *, initialize=False, adopt=False, publish_only=False):
-    """Legacy local-folder exchange. Retained for backward compatibility."""
-    return _exchange_staged(
-        cfg, folder, password, device,
-        initialize=initialize, adopt=adopt, publish_only=publish_only,
-    )
-
-
 def exchange_with_provider(
     cfg, provider, password, device, *,
     initialize=False, adopt=False, publish_only=False,
     object_key="lifegraph-sync-v1/lifegraph.lgrsync",
 ):
-    """Run the same encrypted snapshot protocol over a revision-aware provider.
+    """Run the encrypted snapshot protocol over a revision-aware provider.
 
     The provider's opaque server revision is the publication precondition. The
     local baseline is advanced only after the provider accepts the write and a
@@ -1159,6 +960,8 @@ def exchange_with_provider(
                         "Объект изменился во время получения облачного снимка."
                     )
             provider_id = getattr(provider, "provider_id", "")
+            from .storage.session import assert_provider_linkage_is_safe
+            assert_provider_linkage_is_safe(cfg, provider_id)
             baseline_path = s.provider_snapshot_baseline_path(cfg, provider_id)
             base_dir = cfg.data_dir / ("snapshot-sync-base-" + provider_id)
             return _exchange_staged(
