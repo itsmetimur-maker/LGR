@@ -76,8 +76,7 @@ The HTTP export/import endpoints do not need to know the module's SQL tables.
 This format supports sequential hand-off of one working dataset. It is not a
 concurrent multi-master merge protocol.
 
-1. Start LifeGraph in local-only mode, without `--provider-sync` or
-   `--cloud-sync`. Do not keep the automatic provider exchange active during
+1. Start LifeGraph in local-only mode, without `--provider-sync`. Do not keep the automatic provider exchange active during
    a manual JSON hand-off.
 2. Finish work on the current computer and export one JSON file from the
    Settings / Backup section.

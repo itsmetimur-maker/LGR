@@ -218,9 +218,15 @@ const Finance = (() => {
       };
       const accountRows=[...this.data.accounts].sort((a,b)=>
         Number(a.archived)-Number(b.archived)||Number(a.hidden)-Number(b.hidden)||a.name.localeCompare(b.name,'ru')
-      ).map(x=>'<div class="fin-setting-account'+(x.archived?' archived':'')+'"><div class="fin-setting-account-info"><b>'+esc(x.name)+'</b><span class="muted small">'+esc(accountTypeLabel(x.account_type||'bank'))+' · '+(x.hidden?'Скрытый':'Показывается на панели')+(x.archived?' · Архив':'')+'</span></div><button class="btn sm" data-fin-setting="edit-account" data-id="'+esc(x.id)+'">Изменить</button></div>').join('');
+      ).map(x=>{
+        const operationCount=this.data.operations.filter(o=>o.account_id===x.id||o.target_id===x.id).length;
+        const hasReconciliation=!!this.checkpoint(x.id);
+        const canDelete=operationCount===0&&!hasReconciliation;
+        const usage=[operationCount?'Операций: '+operationCount:'Операций нет',hasReconciliation?'Есть сверка остатка':''].filter(Boolean).join(' · ');
+        return '<div class="fin-setting-account'+(x.archived?' archived':'')+'"><div class="fin-setting-account-info"><b>'+esc(x.name)+'</b><span class="muted small">'+esc(accountTypeLabel(x.account_type||'bank'))+' · '+(x.hidden?'Скрытый':'Показывается на панели')+(x.archived?' · Архив':'')+'</span><span class="muted small">'+usage+'</span></div><div class="row wrap"><button class="btn sm" data-fin-setting="edit-account" data-id="'+esc(x.id)+'">Изменить</button>'+(canDelete?'<button class="btn sm danger" data-fin-setting="delete-account" data-id="'+esc(x.id)+'">Удалить</button>':'')+'</div></div>';
+      }).join('');
       return '<div class="card fin-settings"><h3 data-lg-icon="finance">Учёт финансов</h3><div class="small muted">Справочники доходов и расходов независимы. Категории расходов используются в бюджетах. Здесь также можно управлять видимостью счетов.</div>'+
-        '<div class="section-title">Счета · '+this.data.accounts.length+'</div><div class="small muted">Скрытый счёт не отображается на панели счетов, но сохраняется в истории, остатках и списках выбора операций.</div>'+
+        '<div class="row wrap" style="align-items:center;justify-content:space-between"><div class="section-title">Счета · '+this.data.accounts.length+'</div><button class="btn primary sm" data-fin-setting="add-account">+ Добавить счёт</button></div><div class="small muted">Скрытый счёт не отображается на панели счетов, но сохраняется в истории, остатках и списках выбора операций. Физически удалить можно только счёт без операций и сверок; используемые счета следует архивировать.</div>'+
         '<div class="fin-setting-accounts">'+(accountRows||'<div class="muted small">Счета ещё не созданы.</div>')+'</div>'+
         '<label class="chk"><input type="checkbox" id="finShowArchivedAccounts" '+(this.showArchivedAccounts?'checked':'')+'> Показывать архивные счета</label><div class="small muted">Архивные счета скрыты в основном списке. Включите показ, чтобы открыть или восстановить счёт.</div>'+
         categoryGroup('expense','расходов')+categoryGroup('income','доходов')+
@@ -747,7 +753,19 @@ const Finance = (() => {
       const item=get(F.data.categories,setting.dataset.id);
       const account=get(F.data.accounts,setting.dataset.id);
       if(setting.dataset.finSetting==='retry-load'){F.error='';F.load();}
+      else if(setting.dataset.finSetting==='add-account')F.editAccount(null);
       else if(setting.dataset.finSetting==='edit-account'&&account)F.editAccount(account);
+      else if(setting.dataset.finSetting==='delete-account'&&account){
+        const operationCount=F.data.operations.filter(o=>o.account_id===account.id||o.target_id===account.id).length;
+        const hasReconciliation=!!F.checkpoint(account.id);
+        if(operationCount||hasReconciliation){
+          toast('Счёт используется в истории или сверках. Переведите его в архив вместо удаления.','bad');
+        }else if(window.confirm('Удалить счёт «'+account.name+'» безвозвратно? Начальный остаток также будет удалён.')){
+          api('/accounts',{id:account.id,revision:account.revision,delete:true})
+            .then(()=>{toast('Счёт удалён');return F.load();})
+            .catch(err=>toast(err.message,'bad'));
+        }
+      }
       else if(setting.dataset.finSetting==='add-category')F.editCategory(null,setting.dataset.kind||'expense');
       else if(setting.dataset.finSetting==='edit-category'&&item)F.editCategory(item);
       else if(setting.dataset.finSetting==='delete-category'&&item&&!Number(item.usage_count||0)&&!Number(item.budget_count||0)){

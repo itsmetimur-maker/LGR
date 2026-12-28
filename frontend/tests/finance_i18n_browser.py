@@ -292,6 +292,36 @@ with tempfile.TemporaryDirectory() as work:
             page.locator('#finHidden').uncheck()
             page.locator('#finSave').click()
             expect(page.locator('#modal')).to_be_hidden(timeout=10000)
+
+            # Existing accounts with operations are protected from permanent deletion.
+            main_row=page.locator('.fin-setting-account').filter(has_text="Основной счёт")
+            expect(main_row).to_contain_text("Операций:")
+            expect(main_row.locator('[data-fin-setting="delete-account"]')).to_have_count(0)
+
+            # A new account can be created from settings and permanently deleted while unused.
+            expect(page.locator('[data-fin-setting="add-account"]')).to_be_visible()
+            page.locator('[data-fin-setting="add-account"]').click()
+            expect(page.locator('#modal h3')).to_contain_text("Новый счёт")
+            page.locator('#finName').fill("Временный счёт для удаления")
+            page.locator('#finAccountType').select_option("cash")
+            page.locator('#finOpening').fill("12.34")
+            page.locator('#finSave').click()
+            expect(page.locator('#modal')).to_be_hidden(timeout=10000)
+            temp_account=next(
+                x for x in api("modules/finance")["accounts"]
+                if x["name"]=="Временный счёт для удаления"
+            )
+            temp_row=page.locator('.fin-setting-account').filter(has_text="Временный счёт для удаления")
+            expect(temp_row.locator('[data-fin-setting="delete-account"]')).to_be_visible()
+            page.once("dialog",lambda dialog:dialog.accept())
+            temp_row.locator('[data-fin-setting="delete-account"]').click()
+            expect(page.locator('.fin-setting-account').filter(
+                has_text="Временный счёт для удаления"
+            )).to_have_count(0,timeout=10000)
+            assert not any(
+                x["id"]==temp_account["id"] for x in api("modules/finance")["accounts"]
+            )
+
             page.goto(URL + "?test=finance#finance")
             expect(page.locator('.fin-account[data-id="browser_hidden_account"]')).to_be_visible(timeout=10000)
             assert not errors, errors

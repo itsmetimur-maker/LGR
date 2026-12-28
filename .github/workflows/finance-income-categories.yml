@@ -4,11 +4,13 @@ on:
     branches:
       - feature/finance-income-categories-final
       - feature/finance-operations-history-snapshot-sync
+      - feature/finance-account-settings-20261224
   pull_request:
     branches:
       - feature/overview-intentions-dashboard
       - feature/finance-income-categories-final
       - feature/snapshot-sync-stabilization
+      - feature/thought-fields-single-screen-20261222
   workflow_dispatch:
 permissions:
   contents: read

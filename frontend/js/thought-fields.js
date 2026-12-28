@@ -101,7 +101,70 @@
     if (linkButton) linkButton.disabled = allThoughts().length < 2;
   }
 
+  const PM_DRAG_POINTER_EVENTS = [
+    'pointermove','mousemove','pointerup','mouseup','touchmove','touchend'
+  ];
+
+  function stopPmDragPointerTracking() {
+    if (typeof R.pmDragPointerCleanup === 'function') {
+      R.pmDragPointerCleanup();
+      R.pmDragPointerCleanup = null;
+    }
+
+    const library = document.getElementById('tf-library-pane');
+    if (library) library.classList.remove('tf-drop-active');
+  }
+
+  function startPmDragPointerTracking() {
+    stopPmDragPointerTracking();
+
+    const handler = event => {
+      if (!R.dragThoughtId) return;
+
+      const point = event.changedTouches?.[0] || event.touches?.[0] || event;
+
+      if (!Number.isFinite(point.clientX) || !Number.isFinite(point.clientY)) {
+        return;
+      }
+
+      R.dragPointer = {
+        clientX:point.clientX,
+        clientY:point.clientY
+      };
+
+      // Live visual feedback for the destination pane.
+      const library = document.getElementById('tf-library-pane');
+
+      if (library) {
+        const rect = library.getBoundingClientRect();
+
+        const inside =
+          point.clientX >= rect.left &&
+          point.clientX <= rect.right &&
+          point.clientY >= rect.top &&
+          point.clientY <= rect.bottom;
+
+        library.classList.toggle('tf-drop-active', inside);
+      }
+    };
+
+    PM_DRAG_POINTER_EVENTS.forEach(type =>
+      document.addEventListener(type,handler,true)
+    );
+
+    R.pmDragPointerCleanup = () => {
+      PM_DRAG_POINTER_EVENTS.forEach(type =>
+        document.removeEventListener(type,handler,true)
+      );
+    };
+  }
+
   function destroyMap() {
+    stopPmDragPointerTracking();
+    R.dragThoughtId = null;
+    R.dragPointer = null;
+    R.dragMoved = false;
+
     if (R.pmCy) { R.pmCy.destroy(); R.pmCy = null; }
     if (TD?.networkCy) { TD.networkCy.destroy(); TD.networkCy = null; }
   }
@@ -188,16 +251,60 @@
       const link = (D.s.thoughtLinks || []).find(item => item.id === event.target.data('linkId'));
       if (link && TD?.openNetworkLinkModal) TD.openNetworkLinkModal(link);
     });
-    cy.on('grab','node',event => { R.dragThoughtId = event.target.data('thoughtId'); });
-    cy.on('dragfree','node',event => {
-      const source = event.originalEvent || {};
-      const point = source.changedTouches?.[0] || source;
-      if (!Number.isFinite(point.clientX) || !Number.isFinite(point.clientY)) return;
-      const target = document.elementFromPoint(point.clientX,point.clientY);
-      if (target?.closest('#tf-library-pane') && R.dragThoughtId) {
-        const id = R.dragThoughtId;
+    // Track the node directly grabbed by the user.
+    cy.on('grabon','node',event => {
+      R.dragThoughtId = event.target.data('thoughtId');
+      R.dragPointer = null;
+      R.dragMoved = false;
+      startPmDragPointerTracking();
+    });
+
+    cy.on('drag','node',() => {
+      if (R.dragThoughtId) R.dragMoved = true;
+    });
+
+    // A normal click must clean up tracking.
+    // After an actual drag, preserve pointer coordinates until dragfreeon.
+    cy.on('freeon','node',() => {
+      if (!R.dragMoved) {
         R.dragThoughtId = null;
-        if (R.activeFieldId) setMembership(id,R.activeFieldId,false);
+        R.dragPointer = null;
+        stopPmDragPointerTracking();
+      }
+    });
+
+    // dragfreeon is emitted for the node directly manipulated by the pointer.
+    cy.on('dragfreeon','node',event => {
+      const id = R.dragThoughtId || event.target.data('thoughtId');
+      const pointer = R.dragPointer;
+      const moved = R.dragMoved;
+
+      R.dragThoughtId = null;
+      R.dragPointer = null;
+      R.dragMoved = false;
+      stopPmDragPointerTracking();
+
+      if (!moved || !id) return;
+
+      if (!pointer) {
+        toast('Не удалось определить место отпускания узла. Повторите перетаскивание.','bad');
+        return;
+      }
+
+      const library = document.getElementById('tf-library-pane');
+
+      if (!library || !R.activeFieldId) return;
+
+      const rect = library.getBoundingClientRect();
+
+      const insideLibrary =
+        pointer.clientX >= rect.left &&
+        pointer.clientX <= rect.right &&
+        pointer.clientY >= rect.top &&
+        pointer.clientY <= rect.bottom;
+
+      if (insideLibrary) {
+        setMembership(id,R.activeFieldId,false);
       }
     });
   }

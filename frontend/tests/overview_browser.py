@@ -332,6 +332,7 @@ with tempfile.TemporaryDirectory() as work:
             operation_state=next(x for x in operation_state if x["note"]=="Финансовая проверка")
             assert operation_state["amount"]==2510
             assert operation_state["balance_after"]==97515
+            page.locator('#view [data-fin="back-dashboard"]').click()
             # Income operations may be categorized and the category can be changed later.
             created_income_category=api("modules/finance/categories",{
                 "id":"category_salary_browser","name":"Зарплата (тест)","kind":"income","archived":False,
@@ -548,7 +549,7 @@ with tempfile.TemporaryDirectory() as work:
             expect(page.locator('.ov-quick-entry [data-lg-icon="metrics"]')).to_have_count(0)
             page.locator("#journalBox").fill("Свободная мысль <не разметка>")
             page.locator("#journalBox").press("Control+Enter")
-            expect(page.locator(".ov-inbox-card .ov-record-card")).to_contain_text("Свободная мысль <не разметка>")
+            expect(page.locator(".ov-inbox-card .ov-record-card").filter(has_text="Свободная мысль")).to_contain_text("Свободная мысль <не разметка>")
             expect(page.locator("#saveState")).to_contain_text("Сохранено на сервере",timeout=10000)
             assert api("state")["inbox"][0]["text"]=="Свободная мысль <не разметка>"
             note_card=page.locator(".ov-inbox-card .ov-record-card").filter(has_text="Свободная мысль")
@@ -615,12 +616,12 @@ with tempfile.TemporaryDirectory() as work:
             page.locator("#knowledgeSearch").fill("несуществующий")
             expect(page.locator("#knowledgeItems")).to_contain_text("Записи не найдены")
             page.locator("#knowledgeSearch").fill("")
-            page.locator('#knowledgeItems .record-text').click()
+            page.locator('#knowledgeItems .record-text').filter(has_text="Свободная мысль").click()
             page.locator("#inboxEditText").fill("Уточнённая мысль")
             page.locator("#inboxEditSave").click()
             expect(page.locator("#knowledgeItems")).to_contain_text("Уточнённая мысль")
             page.locator('#navItems [data-v="overview"]').click()
-            expect(page.locator(".ov-inbox-card .ov-record-card")).to_contain_text("Уточнённая мысль")
+            expect(page.locator(".ov-inbox-card .ov-record-card").filter(has_text="Уточнённая мысль")).to_contain_text("Уточнённая мысль")
             page.locator('#navItems [data-v="reflection"]').click()
             expect(page.locator(".lg-thought")).to_contain_text("Уточнённая мысль")
             expect(page.locator('.lg-library h3[data-lg-icon="reflection"]')).to_be_visible()

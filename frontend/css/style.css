@@ -818,11 +818,12 @@ html[data-ui-font-size="17"] #nav,html[data-ui-font-size="18"] #nav{overflow-y:a
 .fin-setting-accounts{margin:10px 0 16px}
 .fin-setting-account{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)}
 .fin-setting-account-info{display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:anywhere}
+.fin-setting-account .row{flex:none}
 .fin-setting-account.archived{opacity:.72}
 .fin-setting-category{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)}
 .fin-setting-category-info{display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:anywhere}
 .fin-setting-category .row{flex:none}
-@media(max-width:600px){.fin-setting-category,.fin-setting-account{align-items:flex-start;flex-direction:column}.fin-setting-category .row,.fin-setting-account .btn{width:100%}}
+@media(max-width:600px){.fin-setting-category,.fin-setting-account{align-items:flex-start;flex-direction:column}.fin-setting-category .row,.fin-setting-account .btn{width:100%}.fin-setting-account .row{width:100%}.fin-setting-account .row .btn{width:auto;flex:1 1 0}}
 
 
 /* ---------- local password gate ---------- */
@@ -2096,6 +2097,40 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
 .tf-card-actions .btn{font-size:.66rem;padding:3px 5px;white-space:nowrap}
 .tf-empty{padding:16px 8px;text-align:center;color:var(--muted);font-size:.76rem}
 .tf-drop-active{outline:2px dashed var(--accent);outline-offset:-4px;background:var(--surface2)}
+#tf-library-pane{position:relative}
+#tf-library-pane.tf-drop-active{
+  outline:3px dashed var(--accent);
+  outline-offset:-6px;
+  border-color:var(--accent);
+  background:var(--accent-weak);
+  box-shadow:inset 0 0 0 3px var(--accent);
+  transition:background .12s ease,box-shadow .12s ease,outline-color .12s ease;
+}
+#tf-library-pane.tf-drop-active::after{
+  content:"Отпустите, чтобы убрать мысль из активного ПМ";
+  position:absolute;
+  z-index:50;
+  top:50%;
+  left:12px;
+  right:12px;
+  transform:translateY(-50%);
+  padding:15px 12px;
+  border:2px solid var(--accent);
+  border-radius:12px;
+  background:var(--surface);
+  color:var(--accent);
+  box-shadow:0 8px 26px rgba(0,0,0,.20);
+  text-align:center;
+  font-size:clamp(.78rem,1.1vw,.96rem);
+  font-weight:750;
+  line-height:1.4;
+  pointer-events:none;
+  animation:tfDropPulse .8s ease-in-out infinite alternate;
+}
+@keyframes tfDropPulse{
+  from{opacity:.88;box-shadow:0 5px 16px rgba(0,0,0,.14)}
+  to{opacity:1;box-shadow:0 8px 28px rgba(0,0,0,.24)}
+}
 .tf-modal{display:flex;flex-direction:column;gap:10px;min-width:min(420px,80vw)}
 .tf-modal h3{margin:0}
 .tf-modal p{margin:0;font-size:.86rem;line-height:1.45}
