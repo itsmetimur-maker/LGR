@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import io
 import sqlite3
 import time
 from contextlib import asynccontextmanager
@@ -168,6 +169,72 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         if request.path_params["kind"] == "import":
             db.backup(cfg, reason="before-finance-import")
         return ok(write(lambda conn: module.mutate(conn, request.path_params["kind"], data)))
+
+    async def finance_report(request):
+        from .modules import finance as finance_module
+        from starlette.responses import Response
+        import datetime as dt
+        params=request.query_params; fmt=request.path_params['format']
+        if fmt not in ('xlsx','pdf'): raise HTTPException(404,'Формат не поддерживается')
+        date_from,date_to=params.get('from',''),params.get('to','')
+        if date_from and date_to and date_from>date_to: raise HTTPException(400,'Начальная дата позже конечной')
+        for value in (date_from,date_to):
+            if value:
+                try:
+                    if dt.date.fromisoformat(value).isoformat()!=value: raise ValueError()
+                except ValueError: raise HTTPException(400,'Некорректная дата периода')
+        with db.reader(cfg) as conn: snapshot=finance_module.state(conn)
+        accounts={x['id']:x['name'] for x in snapshot['accounts']}; categories={x['id']:x['name'] for x in snapshot['categories']}
+        account=params.get('account',''); all_accounts=params.get('all_accounts')=='1'; kind=params.get('kind',''); category=params.get('category',''); query=params.get('query','').strip().casefold()
+        if kind and kind not in ('income','expense','transfer'): raise HTTPException(400,'Неизвестный вид операции')
+        operations=[]
+        for x in snapshot['operations']:
+            title=(accounts.get(x['account_id'],'—')+' → '+accounts.get(x.get('target_id'),'—')) if x['kind']=='transfer' else categories.get(x.get('category_id'),'Доход' if x['kind']=='income' else 'Без категории')
+            hay=' '.join((title,x.get('note',''),x['date'],x['kind'],accounts.get(x['account_id'],''),categories.get(x.get('category_id'),''))).casefold()
+            if date_from and x['date']<date_from or date_to and x['date']>date_to: continue
+            if kind and x['kind']!=kind: continue
+            if not all_accounts and account and x['account_id']!=account and x.get('target_id')!=account: continue
+            if category and x.get('category_id')!=category: continue
+            if query and query not in hay: continue
+            operations.append(x)
+        income=sum(int(x['amount']) for x in operations if x['kind']=='income'); expenses=sum(int(x['amount']) for x in operations if x['kind']=='expense'); transfers=sum(int(x['amount']) for x in operations if x['kind']=='transfer')
+        filename=f"lifegraph-finance-{date_from or 'start'}-{date_to or 'end'}.{fmt}"
+        if fmt=='xlsx':
+            from openpyxl import Workbook
+            from openpyxl.styles import Font,PatternFill
+            from openpyxl.utils import get_column_letter
+            wb=Workbook(); ws=wb.active; ws.title='Операции'
+            ws.append(['Финансовый отчёт LifeGraph']); ws.append(['Период',date_from or '—','по',date_to or '—']); ws.append(['Счёт','Все счета' if all_accounts or not account else accounts.get(account,'—')])
+            ws.append(['Доходы, RUB',income/100]); ws.append(['Расходы, RUB',expenses/100]); ws.append(['Переводы, RUB',transfers/100]); ws.append(['Сальдо, RUB',(income-expenses)/100]); ws.append([])
+            ws.append(['Дата','Вид операции','Сумма, RUB','Счёт','Счёт получателя','Категория','Комментарий'])
+            for x in operations: ws.append([x['date'],{'income':'Доход','expense':'Расход','transfer':'Перевод'}[x['kind']],int(x['amount'])/100,accounts.get(x['account_id'],'—'),accounts.get(x.get('target_id'),'') if x['kind']=='transfer' else '',categories.get(x.get('category_id'),'') if x.get('category_id') else '',x.get('note','')])
+            for c in ws[1]: c.font=Font(bold=True,size=16,color='FFFFFF'); c.fill=PatternFill('solid',fgColor='243B53')
+            for c in ws[9]: c.font=Font(bold=True,color='FFFFFF'); c.fill=PatternFill('solid',fgColor='486581')
+            for row in ws.iter_rows(min_row=4,max_row=7,min_col=2,max_col=2): row[0].number_format='#,##0.00'
+            for row in ws.iter_rows(min_row=10,min_col=3,max_col=3): row[0].number_format='#,##0.00'
+            for i,w in enumerate([14,18,16,28,26,28,48],1): ws.column_dimensions[get_column_letter(i)].width=w
+            ws.freeze_panes='A10'; ws.auto_filter.ref=f'A9:G{9+len(operations)}'; out=io.BytesIO(); wb.save(out)
+            return Response(out.getvalue(),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers={'Content-Disposition':f'attachment; filename="{filename}"'})
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4,landscape
+        from reportlab.lib.styles import getSampleStyleSheet,ParagraphStyle
+        from reportlab.platypus import SimpleDocTemplate,Table,TableStyle,Paragraph,Spacer
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        import os
+        candidates=[os.path.join(os.path.dirname(__file__),'assets','DejaVuSans.ttf'),'C:/Windows/Fonts/arial.ttf','/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf']
+        for path in candidates:
+            if os.path.isfile(path): pdfmetrics.registerFont(TTFont('FinanceUnicode',path)); break
+        font='FinanceUnicode' if 'FinanceUnicode' in pdfmetrics.getRegisteredFontNames() else 'Helvetica'; out=io.BytesIO(); doc=SimpleDocTemplate(out,pagesize=landscape(A4),rightMargin=24,leftMargin=24,topMargin=24,bottomMargin=24); styles=getSampleStyleSheet()
+        normal=ParagraphStyle('FinanceNormal',parent=styles['Normal'],fontName=font,fontSize=7,leading=9); title=ParagraphStyle('FinanceTitle',parent=styles['Title'],fontName=font,fontSize=16,leading=20)
+        story=[Paragraph('Финансовый отчёт LifeGraph',title),Paragraph(f'Период: {date_from or "без начала"} — {date_to or "без окончания"}',normal),Paragraph(f'Счёт: {"Все счета" if all_accounts or not account else accounts.get(account,"—")} · Операций: {len(operations)}',normal),Spacer(1,10)]
+        summary=Table([['Доходы, RUB','Расходы, RUB','Переводы, RUB','Сальдо, RUB'],[f'{income/100:,.2f}',f'{expenses/100:,.2f}',f'{transfers/100:,.2f}',f'{(income-expenses)/100:,.2f}']],colWidths=[180]*4)
+        summary.setStyle(TableStyle([('FONTNAME',(0,0),(-1,-1),font),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#486581')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('GRID',(0,0),(-1,-1),.4,colors.grey),('ALIGN',(0,0),(-1,-1),'CENTER')]))
+        story += [summary,Spacer(1,12)]; data=[['Дата','Вид','Сумма, RUB','Счёт','Получатель','Категория','Комментарий']]
+        for x in operations: data.append([x['date'],{'income':'Доход','expense':'Расход','transfer':'Перевод'}[x['kind']],f"{int(x['amount'])/100:,.2f}",accounts.get(x['account_id'],'—'),accounts.get(x.get('target_id'),'') if x['kind']=='transfer' else '',categories.get(x.get('category_id'),'') if x.get('category_id') else '',Paragraph((x.get('note','') or '').replace('&','&amp;').replace('<','&lt;').replace('>','&gt;'),normal)])
+        table=Table(data,repeatRows=1,colWidths=[58,52,66,100,100,105,230]); table.setStyle(TableStyle([('FONTNAME',(0,0),(-1,-1),font),('FONTSIZE',(0,0),(-1,-1),7),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#243B53')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('GRID',(0,0),(-1,-1),.35,colors.HexColor('#BCCCDC')),('VALIGN',(0,0),(-1,-1),'TOP'),('ALIGN',(2,1),(2,-1),'RIGHT'),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#F0F4F8')])]))
+        story.append(table); doc.build(story)
+        return Response(out.getvalue(),media_type='application/pdf',headers={'Content-Disposition':f'attachment; filename="{filename}"'})
 
     # ------------------------------------------------------------ состояние целиком
     async def state(request):
@@ -521,6 +588,7 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
         Route("/api/state", state), Route("/api/sync", sync, methods=["POST"]),
         Route("/api/modules", modules_list), Route("/api/modules/{module}", module_state),
         Route("/api/modules/{module}/{kind}", module_write, methods=["POST"]),
+        Route("/api/finance/report/{format}", finance_report, methods=["GET"]),
         Route("/api/export", export), Route("/api/import", import_state, methods=["POST"]),
         Route("/api/graph", graph),
         Route("/api/nodes", nodes_list, methods=["GET"]), Route("/api/nodes", node_create, methods=["POST"]),

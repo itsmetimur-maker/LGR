@@ -2191,3 +2191,15 @@ html[data-theme=light] .ov-dashboard-intentions select{color-scheme:light}
   .tf-field-controls .btn{font-size:.7rem;padding:3px 5px}
   .tf-pool-heading-actions{flex-wrap:wrap}
 }
+
+
+/* Finance history totals and all-account mode. */
+.fin-all-accounts{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;margin:0 4px}
+.fin-history-totals{display:flex;flex-direction:column;gap:12px;padding:18px 16px;margin:12px 0;border:1px solid var(--border);border-radius:12px;background:var(--surface2)}
+.fin-history-total-primary{display:flex;flex-direction:column;gap:4px}
+.fin-history-total-primary small,.fin-history-total-grid small{font-size:.82rem;color:var(--muted)}
+.fin-history-total-primary strong{font-size:clamp(1.8rem,4vw,2.7rem);font-weight:750;line-height:1.15;font-variant-numeric:tabular-nums}
+.fin-history-total-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.fin-history-total-grid>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.fin-history-total-grid b{font-size:1.05rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+@media(max-width:600px){.fin-history-total-grid{grid-template-columns:1fr}.fin-all-accounts{width:100%}}
