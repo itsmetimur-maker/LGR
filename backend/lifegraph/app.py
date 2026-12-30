@@ -204,10 +204,13 @@ def create_app(cfg: Config | None = None, static_dir: Path | None = None, assist
             from openpyxl.styles import Font,PatternFill
             from openpyxl.utils import get_column_letter
             wb=Workbook(); ws=wb.active; ws.title='Операции'
+            def safe_text(value):
+                value=str(value or '')
+                return "'"+value if value.startswith(('=','+','-','@','\\t','\\r','\\n')) else value
             ws.append(['Финансовый отчёт LifeGraph']); ws.append(['Период',date_from or '—','по',date_to or '—']); ws.append(['Счёт','Все счета' if all_accounts or not account else accounts.get(account,'—')])
             ws.append(['Доходы, RUB',income/100]); ws.append(['Расходы, RUB',expenses/100]); ws.append(['Переводы, RUB',transfers/100]); ws.append(['Сальдо, RUB',(income-expenses)/100]); ws.append([])
             ws.append(['Дата','Вид операции','Сумма, RUB','Счёт','Счёт получателя','Категория','Комментарий'])
-            for x in operations: ws.append([x['date'],{'income':'Доход','expense':'Расход','transfer':'Перевод'}[x['kind']],int(x['amount'])/100,accounts.get(x['account_id'],'—'),accounts.get(x.get('target_id'),'') if x['kind']=='transfer' else '',categories.get(x.get('category_id'),'') if x.get('category_id') else '',x.get('note','')])
+            for x in operations: ws.append([safe_text(x['date']),{'income':'Доход','expense':'Расход','transfer':'Перевод'}[x['kind']],int(x['amount'])/100,safe_text(accounts.get(x['account_id'],'—')),safe_text(accounts.get(x.get('target_id'),'') if x['kind']=='transfer' else ''),safe_text(categories.get(x.get('category_id'),'') if x.get('category_id') else ''),safe_text(x.get('note',''))])
             for c in ws[1]: c.font=Font(bold=True,size=16,color='FFFFFF'); c.fill=PatternFill('solid',fgColor='243B53')
             for c in ws[9]: c.font=Font(bold=True,color='FFFFFF'); c.fill=PatternFill('solid',fgColor='486581')
             for row in ws.iter_rows(min_row=4,max_row=7,min_col=2,max_col=2): row[0].number_format='#,##0.00'
